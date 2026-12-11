@@ -240,8 +240,15 @@ class CustomerGroupMember(Base):
 
 
 class InvoiceExtraAttachment(Base):
-    """Supplementary file (timesheet, specification, contract PDF/image) attached
-    to a sales invoice for customer portal download and EEA email delivery.
+    """Supplementary file (timesheet, specification, receipt, spreadsheet) attached
+    to a sales invoice for EHF embedding (Peppol BIS Billing 3.0
+    ``cac:AdditionalDocumentReference``), customer portal download, and EEA email
+    delivery.
+
+    Files with a Peppol-allowed MIME type attached before the invoice is issued are
+    embedded in the frozen ``SalesDocument.ehf_xml`` at issue time and stamped
+    ``included_in_ehf = True``, after which they cannot be deleted because they
+    form part of the issued electronic sales document.
 
     Distinct from :class:`~myntos.domain.bilag.models.Attachment`, which stores
     append-only statutory voucher documentation for the general ledger.
@@ -267,6 +274,10 @@ class InvoiceExtraAttachment(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     storage_key: Mapped[str] = mapped_column(String(255), nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Optional human-readable description carried into UBL cbc:DocumentDescription.
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Stamped True at issue() once embedded in SalesDocument.ehf_xml; blocks deletion.
+    included_in_ehf: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     uploaded_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL", name="fk_inv_extra_att_uploaded_by"),
         nullable=True,

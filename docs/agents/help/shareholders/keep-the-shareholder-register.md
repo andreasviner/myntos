@@ -35,22 +35,41 @@ account `2000` (Aksjekapital).
    from «Frister» («Til aksjonærregisteroppgaven →»), or go directly to
    `https://myntos.no/aksjonaer/`.
 2. Pick the income year with the `‹` and `›` arrows at the top right.
-3. **Set up the share class (existing company):**
-   - If the company has an approved Altinn system user, click «Hent fra
-     fjorårets oppgave» to import share classes, shareholders, and opening
-     holdings directly from Skatteetaten's prefill.
-   - Or click «Ny aksjeklasse», choose `01 Ordinære aksjer` (or another code
-     from `01` to `13`), enter opening figures from 31.12 of the prior year,
-     and click «Lagre aksjeklasse».
-   - For a newly founded AS, leave opening figures at `0` and record the
-     founding under «Hendelser i året».
-4. **Add shareholders:** under «Aksjeeierbok», click «Legg til aksjonær», pick
-   «Norsk person», «Norsk selskap (AS mv.)» or «Utenlandsk aksjonær», fill in
-   name, identifier, address (optional), and any opening shares, then click
-   «Lagre aksjonær». Use «Endre» on a row to update details later (leave
-   fødselsnummer blank while editing to keep the stored number).
+3. **Set up the share class:**
+   - **Existing company with prior RF-1086:** Open «Hent fra registre eller fil»
+     inside «Aksjekapital og aksjeklasser». If the company has an approved
+     Altinn system user and existed in the prior year, click «Hent fra fjorårets
+     oppgave» to import share classes, shareholders, and opening holdings
+     directly from Skatteetaten's prefill. (For companies founded in the
+     selected income year, this button is automatically disabled.)
+   - **Import from another system:** Under «Hent fra registre eller fil», click
+     «Importer XML/ZIP» to upload last year's filed RF-1086 (hovedskjema) and
+     RF-1086-U (underskjema) XML files or a ZIP archive directly without needing
+     an Altinn system user.
+   - **Prefill from Brønnøysundregistrene (especially for a newly founded AS):**
+     Myntos fetches registered share capital, share count, derived par value,
+     founding date, and board/management roles automatically (or when clicking
+     «Hent fra Brønnøysund» under «Hent fra registre eller fil»). Click
+     «Opprett 01 Ordinære aksjer» (for a newly founded AS with 0 opening
+     balance) or «Forhåndsutfyll 01 Ordinære aksjer» (for an earlier-founded
+     AS).
+   - **Manual entry:** Click «Ny aksjeklasse», choose `01 Ordinære aksjer` (or
+     another code from `01` to `13`), review any pre-filled figures from
+     Brønnøysund, and click «Lagre aksjeklasse». For a newly founded AS, leave
+     opening figures at `0` and record the founding under «Hendelser i året».
+4. **Add shareholders:** under «Aksjeeierbok», click a suggested name from
+   Brønnøysund (if an owner is on the board or is daglig leder) or click «Legg
+   til aksjonær». Pick «Norsk person», «Norsk selskap (AS mv.)» or «Utenlandsk
+   aksjonær», fill in name, identifier, and any opening shares (expand
+   «Adresse, landkode, e-post og egne aksjer (valgfritt)» if needed), then click
+   «Lagre aksjonær». Public registries do not expose shareholders or exact
+   ownership shares (not even for >25 % owners), so add only actual owners and
+   confirm their national ID. Use «Endre» on a row to update details later
+   (leave fødselsnummer blank while editing to keep the stored number).
 5. **Record events during the year:** under «Hendelser i året», click
-   «Registrer hendelse», choose the share class, event type («Stiftelse»,
+   «Forhåndsutfyll stiftelse» (for a newly founded AS, pre-filling founding
+   date, share count, par value, and share capital from Brønnøysund) or
+   «Registrer hendelse». Choose the share class, event type («Stiftelse»,
    «Nyemisjon», «Overdragelse (kjøp/salg/arv/gave)», «Utbytte», «Aksjesplitt»,
    «Aksjespleis», «Fondsemisjon», «Kapitalforhøyelse (økt pålydende)»,
    «Kapitalnedsettelse» or «Likvidasjon»), date, totals, and one line per

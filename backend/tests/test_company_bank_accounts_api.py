@@ -207,6 +207,26 @@ def test_a_number_with_a_bad_check_digit_is_refused(client: TestClient) -> None:
     assert accounts_of(client, company["id"]) == []
 
 
+def test_an_empty_account_number_returns_domain_invalid_bank_account(client: TestClient) -> None:
+    """Empty strings hit domain validation instead of raw Pydantic RequestValidationError."""
+    company = a_company_with(client, DRIFT)
+
+    added = add_account(client, company["id"], "")
+    assert added.status_code == 422, added.text
+    assert added.json()["code"] == "invalid_bank_account"
+    assert "tomt" in added.json()["detail"]
+
+    patched = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{company['id']}/bankkontoer/{id_of(company, DRIFT)}",
+        json={"account": ""},
+    )
+    assert patched.status_code == 422, patched.text
+    assert patched.json()["code"] == "invalid_bank_account"
+    assert [held["account"] for held in accounts_of(client, company["id"])] == [DRIFT]
+
+
 def test_the_same_number_twice_on_one_company_is_refused(client: TestClient) -> None:
     company = a_company_with(client, DRIFT)
     response = add_account(client, company["id"], "1506.20.33158")

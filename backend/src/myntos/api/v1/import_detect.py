@@ -187,7 +187,7 @@ async def detect_import_files(
     detected_program_name: str | None = None
     if program_votes:
         # Pick the most frequently identified source program across the batch.
-        best_slug, best_name = max(set(program_votes), key=lambda pair: program_votes.count(pair))
+        best_slug, best_name = max(set(program_votes), key=program_votes.count)
         detected_program_slug, detected_program_name = best_slug, best_name
 
     return DetectImportResponse(

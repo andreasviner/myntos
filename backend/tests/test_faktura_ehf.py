@@ -372,3 +372,134 @@ def test_every_sellable_code_produces_a_valid_category(tax_code: str) -> None:
     else:
         # Every other zero category must say why no VAT was charged.
         assert reason is not None and reason.text
+
+
+def test_embedded_attachments_appear_in_ubl_order_and_round_trip_through_ubl_reader() -> None:
+    """AdditionalDocumentReference sits between BillingReference and AccountingSupplierParty."""
+    import base64
+
+    from myntos.domain.peppol import ubl_reader
+
+    pdf_bytes = b"%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n"
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    xml = ehf.render(
+        issued(),
+        attachments=[
+            ehf.EhfAttachment(
+                id="VEDLEGG-1",
+                filename="dir/../timeliste.pdf",
+                mime_type="application/pdf",
+                content=pdf_bytes,
+                description="Timeliste mars 2026",
+            ),
+            ehf.EhfAttachment(
+                id="VEDLEGG-2",
+                filename="timeliste.pdf",
+                mime_type="application/pdf",
+                content=pdf_bytes + b"%copy2",
+            ),
+            ehf.EhfAttachment(
+                id="VEDLEGG-3",
+                filename="kvittering.png",
+                mime_type="image/png",
+                content=png_bytes,
+            ),
+        ],
+    )
+    root = parse(xml)
+    names = local_names(root)
+    supplier_idx = names.index("AccountingSupplierParty")
+    att_indices = [idx for idx, tag in enumerate(names) if tag == "AdditionalDocumentReference"]
+    assert len(att_indices) == 3
+    assert all(idx < supplier_idx for idx in att_indices)
+
+    refs = root.findall("cac:AdditionalDocumentReference", {"cac": CAC})
+    bin0 = find(refs[0], "cac:Attachment/cbc:EmbeddedDocumentBinaryObject")
+    bin1 = find(refs[1], "cac:Attachment/cbc:EmbeddedDocumentBinaryObject")
+    bin2 = find(refs[2], "cac:Attachment/cbc:EmbeddedDocumentBinaryObject")
+
+    assert find(refs[0], "cbc:ID").text == "VEDLEGG-1"
+    assert find(refs[0], "cbc:DocumentDescription").text == "Timeliste mars 2026"
+    assert bin0.attrib["mimeCode"] == "application/pdf"
+    assert bin0.attrib["filename"] == "timeliste.pdf"
+    assert base64.b64decode(bin0.text or "") == pdf_bytes
+
+    # Duplicate filename gets deduplicated case-insensitively.
+    assert bin1.attrib["filename"] == "timeliste-2.pdf"
+    assert refs[1].find(f"{{{CBC}}}DocumentDescription") is None
+    assert bin2.attrib["mimeCode"] == "image/png"
+    assert base64.b64decode(bin2.text or "") == png_bytes
+
+    # Our own incoming EHF reader parses the generated XML and recovers the embedded PDF.
+    parsed = ubl_reader.parse_ehf(xml.encode("utf-8"))
+    assert parsed.has_embedded_pdf is True
+    extracted = ubl_reader.extract_embedded_pdf(xml)
+    assert extracted == (pdf_bytes, "timeliste.pdf")
+
+
+def test_ehf_generator_refuses_disallowed_mime_type_and_empty_attachment() -> None:
+    """PEPPOL-EN16931-CL001 forbids image/webp and empty binary objects."""
+    with pytest.raises(ValueError, match="Unsupported EHF attachment MIME type"):
+        ehf.render(
+            issued(),
+            attachments=[
+                ehf.EhfAttachment(
+                    id="VEDLEGG-1",
+                    filename="photo.webp",
+                    mime_type="image/webp",
+                    content=b"RIFF\x10\x00\x00\x00WEBP",
+                )
+            ],
+        )
+    with pytest.raises(ValueError, match="cannot be empty"):
+        ehf.render(
+            issued(),
+            attachments=[
+                ehf.EhfAttachment(
+                    id="VEDLEGG-1",
+                    filename="tom.pdf",
+                    mime_type="application/pdf",
+                    content=b"",
+                )
+            ],
+        )
+
+
+def test_invoice_attachment_sniffer_accepts_peppol_formats_and_rejects_disguised_files() -> None:
+    """Content sniffing verifies PDF/PNG/JPEG/WebP/XLSX/ODS/CSV without trusting headers."""
+    import io
+    import zipfile
+
+    from myntos.domain.faktura.ehf import (
+        CSV_CONTENT_TYPE,
+        ODS_CONTENT_TYPE,
+        XLSX_CONTENT_TYPE,
+    )
+    from myntos.domain.faktura.portal import sniff_invoice_attachment_type
+
+    xlsx_buf = io.BytesIO()
+    with zipfile.ZipFile(xlsx_buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("xl/workbook.xml", "<workbook/>")
+    assert sniff_invoice_attachment_type(xlsx_buf.getvalue(), "timer.xlsx") == XLSX_CONTENT_TYPE
+
+    ods_buf = io.BytesIO()
+    with zipfile.ZipFile(ods_buf, "w") as zf:
+        zf.writestr("mimetype", ODS_CONTENT_TYPE)
+        zf.writestr("content.xml", "<office/>")
+    assert sniff_invoice_attachment_type(ods_buf.getvalue(), "timer.ods") == ODS_CONTENT_TYPE
+
+    # Plain ZIP without spreadsheet markers must be rejected even with .xlsx name.
+    plain_zip = io.BytesIO()
+    with zipfile.ZipFile(plain_zip, "w") as zf:
+        zf.writestr("payload.txt", "hello")
+    assert sniff_invoice_attachment_type(plain_zip.getvalue(), "fake.xlsx") is None
+
+    # Valid CSV passes; HTML/XML/NUL-byte payloads disguised as .csv are rejected.
+    assert sniff_invoice_attachment_type(b"dato,timer\n2026-03-01,7.5\n", "timer.csv") == (
+        CSV_CONTENT_TYPE
+    )
+    assert sniff_invoice_attachment_type(b"<html><script>alert(1)</script></html>", "x.csv") is None
+    assert sniff_invoice_attachment_type(b"<svg onload=alert(1)>", "x.csv") is None
+    assert sniff_invoice_attachment_type(b"a,b\x00c\n", "x.csv") is None
+    assert sniff_invoice_attachment_type(b"dato,timer\n1,2\n", "plain.txt") is None

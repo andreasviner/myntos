@@ -140,10 +140,6 @@ class InvalidPain002Error(InvalidBankStatementError):
     """The uploaded pain.002 status report is malformed or targets another payment batch."""
 
 
-class BankConsentNotFoundError(BankStatementNotFoundError):
-    """No such Open Banking consent on this company. Same answer for one next door."""
-
-
 class InvalidOpenBankingRequestError(InvalidBankStatementError):
     """The Open Banking provider, redirect URL, or validity period is invalid."""
 

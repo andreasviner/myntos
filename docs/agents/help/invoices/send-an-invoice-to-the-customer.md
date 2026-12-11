@@ -22,6 +22,7 @@ called back.
 
 - «Hvordan sender jeg fakturaen til kunden fra Myntos?»
 - «Hvordan sender jeg e-faktura / EHF?»
+- «Kan jeg sende vedlegg (timeliste, kvittering) med EHF-faktura?»
 - «Har kunden fått fakturaen?»
 - «Sender Myntos fakturaen på e-post?»
 - "How do I send an invoice to my customer from Myntos?"
@@ -33,7 +34,7 @@ called back.
   «Administrator» or «Eier». New companies default to activating sending and
   receiving during setup (`/nytt-selskap/`). Before the first business invoice
   on «Faktura», an unactivated company sees «Sett opp e-faktura (EHF) før
-  første faktura» right on the page — pressing «Aktiver sending og mottak av
+  første faktura» right on the page. Pressing «Aktiver sending og mottak av
   e-faktura» (or «Bekreft med ID-porten og aktiver e-faktura» if unconfirmed)
   activates both sending and receiving by default, with a checkbox to opt out
   of receiving («Aktiver kun sending av e-faktura»). It can also be managed
@@ -105,7 +106,12 @@ by itself when «Krediter» is confirmed:
   to keep accounts) must be invoiced electronically, as EHF over Peppol.
   Private customers are not covered; a PDF is fine for them.
 - What goes is the EHF file made when the invoice was issued, unchanged, the
-  same file «EHF» on the row downloads.
+  same file «EHF» on the row downloads. Any supporting attachments (PDF, PNG,
+  JPEG, CSV, XLSX, or ODS, up to 10 MB per file and 15 MB total) added under
+  «Vedlegg (valgfritt)» before issuing are embedded inside that EHF file and
+  delivered together with the invoice over Peppol. Attachments added after
+  issuing are available only through customer links (`/vis-dokument/`) and
+  e-mail, not inside the frozen EHF.
 - An EHF invoice is addressed by the buyer's organisation number, which is
   why the review asks for it on invoices to businesses. To know whether the
   customer can receive it, Myntos asks the access point when the review

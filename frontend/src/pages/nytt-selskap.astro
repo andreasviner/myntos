@@ -133,8 +133,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span>Første regnskapsår i Myntos</span>
               <input type="number" name="first_financial_year" min="2000" max="2100" required />
               <span class="field-hint">
-                Du kan ikke føre på datoer før dette året, og mva-satsene vi setter opp gjelder fra
-                da.
+                Velg første år du skal føre regnskap i Myntos, ikke selskapets stiftelsesår (velg
+                for eksempel i fjor hvis du skal fullføre fjorårets regnskap). Kan endres senere
+                under Innstillinger for selskapet → Selskapet så lenge ingen tidligere føringer
+                eller avslutninger hindrer det. Standard mva-satser gjelder fra 2022.
               </span>
             </label>
             {/* Spurt her, mens vi har oppmerksomheten: uten kontonummer kan
@@ -486,13 +488,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       border-color 120ms ease,
       background-color 120ms ease;
   }
-  .oppsett-part:hover:not(:disabled) {
+  button.oppsett-part:hover:not(:disabled) {
     border-color: var(--accent);
     background: var(--surface-2);
   }
   .oppsett-part:disabled {
     cursor: default;
     opacity: 0.6;
+  }
+  .oppsett-part-eksisterende {
+    cursor: default;
+    flex-wrap: wrap;
   }
   .oppsett-part-tekst {
     display: flex;
@@ -506,12 +512,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--fg-strong);
   }
   .oppsett-part-meta,
-  .oppsett-part-roller {
+  .oppsett-part-roller,
+  .oppsett-part-funnet {
     font-size: 0.82rem;
     color: var(--muted);
   }
   .oppsett-part-orgnr {
     font-variant-numeric: tabular-nums;
+  }
+  .oppsett-part-slettet {
+    border-style: dashed;
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  button.oppsett-part-slettet:hover:not(:disabled) {
+    border-style: solid;
+    border-color: var(--accent);
+    background: var(--surface);
+  }
+  .oppsett-part-slettet .oppsett-part-navn {
+    color: var(--muted);
+  }
+  .oppsett-part-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.4rem;
+    flex: none;
+  }
+  .oppsett-part-knapper {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.35rem;
+  }
+  .oppsett-part-tags {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    flex: none;
   }
   .oppsett-part-tag {
     flex: none;
@@ -520,6 +560,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     border: 1px solid var(--border);
     border-radius: 999px;
     padding: 0.15rem 0.5rem;
+    background: var(--surface);
+  }
+  .oppsett-part-tag-slettet {
+    color: var(--danger);
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    font-weight: 600;
   }
 
   /* --- Det valgte selskapet ----------------------------------------------- */
@@ -717,6 +764,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let companies: Company[] = [];
   /** The orgnr Altinn vouched for, when it was Altinn that filled the form in. */
   let fromAltinn: string | null = null;
+  /** The orgnr when the Altinn entry picked is marked deleted (`is_deleted`). */
+  let fromAltinnDeleted: string | null = null;
   /**
    * The orgnr the person said «Ja» for in ClaimedDialog, knowing somebody else
    * has confirmed it. Only counts while it is also `fromAltinn`: a number
@@ -896,6 +945,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const pick = (party: AuthorizedParty, agreed: boolean): void => {
       setStatus(altinnStatus, '');
       fromAltinn = party.orgnr;
+      fromAltinnDeleted = party.is_deleted === true ? party.orgnr : null;
       agreedAnyway = agreed ? party.orgnr : null;
       choose(party.orgnr, party.name);
       // Straight to the next question. Picking a company out of Altinn *is*
@@ -906,17 +956,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       visValgt();
     };
 
-    /** One row: the name, then what it is, then why it is being offered. */
-    const drawParty = (party: AuthorizedParty, already: boolean): HTMLButtonElement => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'oppsett-part';
+    const selectParty = (party: AuthorizedParty): void => {
+      // Asked here, where the choice is made, rather than after the books
+      // have been set up: «Ja» picks it and confirms it like any other,
+      // «Avbryt» leaves the list as it was.
+      if (party.claimed) {
+        void askClaimedAnyway(party.name).then((yes) => {
+          if (yes) pick(party, true);
+        });
+        return;
+      }
+      pick(party, false);
+    };
+
+    const openExisting = (company: Company, path: string): void => {
+      setActiveCompany(company);
+      window.location.href = path;
+    };
+
+    /** One row: the name, then what it is, then a short summary of why Altinn offers it. */
+    const drawParty = (
+      party: AuthorizedParty,
+      existing: Company | undefined,
+      inOwnOrg: boolean,
+    ): HTMLElement => {
+      const deleted = party.is_deleted === true;
 
       const text = document.createElement('span');
       text.className = 'oppsett-part-tekst';
 
       const name = document.createElement('span');
       name.className = 'oppsett-part-navn';
+      name.dataset.noTranslate = '';
       name.textContent = party.name;
 
       // The orgnr always, because two companies in a group share a name more
@@ -936,9 +1007,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       text.append(name, meta);
 
-      // Altinns egne koder for hvorfor selskapet tilbys: roller og/eller
-      // tilgangspakker (som erstatter roller fra 2026-12-01). Sist og rolig,
-      // fordi det svarer på hvorfor selskapet står på listen.
+      // En kort oppsummering av hvorfor selskapet tilbys fra Altinn (hovedrolle
+      // eller de mest relevante tilgangspakkene), i stedet for å liste alle
+      // avledede Altinn-koder og tilgangspakker.
       const accessLabel = formatPartyAccess(party);
       if (accessLabel !== '') {
         const roles = document.createElement('span');
@@ -946,41 +1017,131 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         roles.textContent = accessLabel;
         text.append(roles);
       }
-      button.append(text);
 
-      // Two different states, and only one of them is a dead end. "Allerede satt
-      // opp" is about this account and there is nothing left to do; "registrert
-      // av en annen" is about somebody else's, and can still be picked.
-      const label = already ? 'Allerede satt opp' : party.claimed ? 'Registrert av en annen' : null;
-      if (label !== null) {
-        const tag = document.createElement('span');
-        tag.className = 'oppsett-part-tag';
-        tag.textContent = label;
-        button.append(tag);
+      if (
+        existing !== undefined &&
+        existing.name.trim().toLowerCase() !== party.name.trim().toLowerCase()
+      ) {
+        const foundAs = document.createElement('span');
+        foundAs.className = 'oppsett-part-funnet';
+        foundAs.textContent = `Satt opp som «${existing.name}»`;
+        text.append(foundAs);
       }
 
-      button.disabled = already;
-      button.addEventListener('click', () => {
-        // Asked here, where the choice is made, rather than after the books
-        // have been set up: «Ja» picks it and confirms it like any other,
-        // «Avbryt» leaves the list as it was.
-        if (party.claimed) {
-          void askClaimedAnyway(party.name).then((yes) => {
-            if (yes) pick(party, true);
-          });
-          return;
+      const buildTags = (items: { label: string; kind?: 'slettet' }[]): HTMLSpanElement | null => {
+        if (items.length === 0) return null;
+        const group = document.createElement('span');
+        group.className = 'oppsett-part-tags';
+        for (const entry of items) {
+          const tag = document.createElement('span');
+          tag.className =
+            entry.kind === 'slettet'
+              ? 'oppsett-part-tag oppsett-part-tag-slettet'
+              : 'oppsett-part-tag';
+          tag.textContent = entry.label;
+          group.append(tag);
         }
-        pick(party, false);
-      });
+        return group;
+      };
+
+      // Already accessible in Myntos: never leave the user at a disabled dead
+      // end. Offer direct navigation into the existing books (and settings,
+      // where they can verify, adjust, or delete and recreate it). When the
+      // existing access is via another organization, also allow setting up
+      // their own books here.
+      if (existing !== undefined) {
+        const row = document.createElement('div');
+        row.className = deleted
+          ? 'oppsett-part oppsett-part-eksisterende oppsett-part-slettet'
+          : 'oppsett-part oppsett-part-eksisterende';
+        row.append(text);
+
+        const side = document.createElement('span');
+        side.className = 'oppsett-part-side';
+
+        const tags: { label: string; kind?: 'slettet' }[] = [];
+        if (deleted) tags.push({ label: 'Slettet', kind: 'slettet' });
+        tags.push({ label: inOwnOrg ? 'Allerede satt opp' : 'Allerede tilgang' });
+        const tagGroup = buildTags(tags);
+        if (tagGroup !== null) side.append(tagGroup);
+
+        const actions = document.createElement('span');
+        actions.className = 'oppsett-part-knapper';
+        const hasBooks = existing.permissions.includes('ledger:read');
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'btn btn-ghost btn-small';
+        openBtn.textContent = 'Åpne';
+        openBtn.addEventListener('click', () => {
+          openExisting(existing, hasBooks ? '/' : '/timelister/');
+        });
+        actions.append(openBtn);
+
+        if (inOwnOrg) {
+          if (hasBooks) {
+            const settingsBtn = document.createElement('button');
+            settingsBtn.type = 'button';
+            settingsBtn.className = 'btn btn-ghost btn-small';
+            settingsBtn.textContent = 'Innstillinger';
+            settingsBtn.addEventListener('click', () => {
+              openExisting(existing, '/organisasjon/');
+            });
+            actions.append(settingsBtn);
+          }
+        } else {
+          const setupOwnBtn = document.createElement('button');
+          setupOwnBtn.type = 'button';
+          setupOwnBtn.className = 'btn btn-ghost btn-small';
+          setupOwnBtn.textContent = 'Sett opp eget';
+          setupOwnBtn.addEventListener('click', () => selectParty(party));
+          actions.append(setupOwnBtn);
+        }
+
+        side.append(actions);
+        row.append(side);
+        return row;
+      }
+
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = deleted ? 'oppsett-part oppsett-part-slettet' : 'oppsett-part';
+      button.append(text);
+
+      // Status badges on the right: "Slettet" mirrors Altinn's own marking so a
+      // dissolved company is unmistakable yet still pickable for its final tax
+      // return; "Registrert av en annen" warns before proceeding.
+      const tags: { label: string; kind?: 'slettet' }[] = [];
+      if (deleted) tags.push({ label: 'Slettet', kind: 'slettet' });
+      if (party.claimed) tags.push({ label: 'Registrert av en annen' });
+      const tagGroup = buildTags(tags);
+      if (tagGroup !== null) button.append(tagGroup);
+
+      button.addEventListener('click', () => selectParty(party));
       return button;
     };
 
     const draw = (): void => {
       list.replaceChildren();
-      const already = new Set(companies.map((company) => company.orgnr));
-      for (const party of parties) {
+      const ownByOrgnr = new Map<string, Company>();
+      const otherByOrgnr = new Map<string, Company>();
+      for (const company of companies) {
+        if (company.organization_id === membership.organization_id) {
+          ownByOrgnr.set(company.orgnr, company);
+        } else if (!otherByOrgnr.has(company.orgnr)) {
+          otherByOrgnr.set(company.orgnr, company);
+        }
+      }
+      // Active companies first, deleted ones grouped clearly below while keeping
+      // Altinn's relative ordering (main unit before subunits) inside each group.
+      const ordered = [...parties].sort(
+        (a, b) => Number(a.is_deleted === true) - Number(b.is_deleted === true),
+      );
+      for (const party of ordered) {
+        const own = ownByOrgnr.get(party.orgnr);
+        const existing = own ?? otherByOrgnr.get(party.orgnr);
         const item = document.createElement('li');
-        item.append(drawParty(party, already.has(party.orgnr)));
+        item.append(drawParty(party, existing, own !== undefined));
         list.append(item);
       }
       show(list, parties.length > 0);
@@ -1122,7 +1283,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         peppolAvailable = res.available;
         step2ElmaState = externalReceivingState(res.already_receiving_on_peppol);
         const currentUnit = registered();
-        const stillDeleted = currentUnit?.orgnr === orgnr && deletedYear(currentUnit) !== null;
+        const stillDeleted =
+          (currentUnit?.orgnr === orgnr && deletedYear(currentUnit) !== null) ||
+          fromAltinnDeleted === orgnr;
         drawStep2Ehf(orgnr, stillDeleted);
       })
       .catch(() => undefined);
@@ -1132,7 +1295,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const data = new FormData(selskapForm);
     const orgnr = digitsOf(String(data.get('orgnr') ?? ''));
     const unit = registered();
-    const deleted = unit?.orgnr === orgnr && deletedYear(unit) !== null;
+    const deleted =
+      (unit?.orgnr === orgnr && deletedYear(unit) !== null) || fromAltinnDeleted === orgnr;
     if (ehfSendCheck.checked && !step2ReceivingTouched) {
       ehfReceiveCheck.checked = defaultSetupMode(step2ElmaState) === 'send_and_receive';
     }
@@ -1153,13 +1317,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // A deleted company still owes its last skattemelding, and its books start
     // in the year it was dissolved, at the latest: said, and that year filled in.
     const gone = unit?.orgnr === orgnr ? deletedYear(unit) : null;
-    show(el('#valgt-slettet'), gone !== null);
+    const isDeleted = gone !== null || fromAltinnDeleted === orgnr;
+    show(el('#valgt-slettet'), isDeleted);
     if (gone !== null) {
       el<HTMLInputElement>('input[name="first_financial_year"]', regnskapForm).value = String(
         Math.min(gone, thisYear),
       );
     }
-    checkStep2Ehf(orgnr, gone !== null);
+    checkStep2Ehf(orgnr, isDeleted);
   }
 
   selskapForm.addEventListener('submit', (event) => {
@@ -1171,7 +1336,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     // A number typed by hand carries no proof, even if the Altinn list filled
     // the field in earlier and it was then edited.
-    if (fromAltinn !== orgnr) fromAltinn = null;
+    if (fromAltinn !== orgnr) {
+      fromAltinn = null;
+      fromAltinnDeleted = null;
+    }
     visSteg('regnskap');
     visValgt();
   });

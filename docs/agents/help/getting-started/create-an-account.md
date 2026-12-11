@@ -45,8 +45,6 @@ the books show beside every entry the person registers.
    - «Passord»: the hint under the field gives the minimum length (it reads
      «Minst 10 tegn» on myntos.no). «Lengde teller mer enn krøllete tegn»: a
      long passphrase beats a short, complicated password.
-   - «Navn på organisasjonen (valgfritt)»: they can leave it empty (see Good
-     to know).
 4. Press «Opprett konto».
 
 They are signed in at once and land on the front page. It says «Ingen
@@ -78,10 +76,9 @@ The account works fully without it; see
   and colleagues are invited into that company's books, not into the account.
   The page's own intro line («Kollegaer inviteres inn i den samme») is older
   than that rule.
-- **The organization name does not matter.** Signing up also creates an
-  account record that owns the companies the person sets up. Myntos never
-  shows its name anywhere, so leaving the field empty is fine. The hint «Du
-  kan endre dette senere» points at a setting no page offers today.
+- **No company details are needed at sign-up.** Signing up creates a personal
+  account first; company name and organisation number are added in the next step
+  when setting up the books.
 - **Google or Microsoft accounts have no password.** They can set one later
   with «Glemt passordet?»; see
   [Change or set your password](https://myntos.no/llms/help/your-account/change-or-set-your-password.md).

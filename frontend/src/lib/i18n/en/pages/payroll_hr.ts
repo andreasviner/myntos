@@ -794,8 +794,8 @@ const EXACT: Record<string, string> = {
     '12.5% (age 60+ with 4 weeks + 1 day)',
   '14,3 % (over 60 år med 5 uker ferie)': '14.3% (age 60+ with 5 weeks holiday)',
   'Bruk selskapets standard': 'Use company default',
-  'EKOM (telefon / bredbånd — 366 kr/mnd)':
-    'EKOM (phone / broadband — NOK 366/month)',
+  'EKOM (telefon / bredbånd, 366 kr/mnd)':
+    'EKOM (phone / broadband, NOK 366/month)',
   'Firmabil (standardregel 30 % / 20 %)':
     'Company car (standard rule 30% / 20%)',
   'Skattepliktig forsikring': 'Taxable insurance',
@@ -903,8 +903,8 @@ const EXACT: Record<string, string> = {
     'My pay has moved to the Employee Portal',
   'Lønnsslipper, skattekort, sammenstillingsoppgave, vakter, ferie og utlegg er nå samlet på':
     'Payslips, tax cards, annual income statements, shifts, holiday, and expenses are now gathered at',
-  '— helt adskilt fra selskapets regnskap.':
-    "— completely separate from the company's accounts.",
+  ', helt adskilt fra selskapets regnskap.':
+    ", completely separate from the company's accounts.",
   'Åpne ansatt.myntos.no →': 'Open ansatt.myntos.no →',
 
   // =========================================================================
@@ -1739,9 +1739,9 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^(.+?) — (Ferie|Egenmelding|Sykemelding|Omsorgsdager \(sykt barn\)|Foreldrepermisjon|Ulønnet permisjon|Avspasering) \(([\d.,]+) %\)$/,
+      /^(.+?) · (Ferie|Egenmelding|Sykemelding|Omsorgsdager \(sykt barn\)|Foreldrepermisjon|Ulønnet permisjon|Avspasering) \(([\d.,]+) %\)$/,
     replace: (_m, name, kind, pct) =>
-      `${name} — ${ABSENCE_KINDS_EN[kind] ?? kind} (${decDot(pct)}%)`,
+      `${name} · ${ABSENCE_KINDS_EN[kind] ?? kind} (${decDot(pct)}%)`,
   },
   {
     pattern:
@@ -1755,8 +1755,8 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^#(\d+) · (.+?) — (Sykepenger|Foreldrepenger|Svangerskapspenger|Pleiepenger|Omsorgspenger)$/,
-    replace: (_m, id, name, yt) => `#${id} · ${name} — ${YTELSE_EN[yt] ?? yt}`,
+      /^#(\d+) · (.+?) · (Sykepenger|Foreldrepenger|Svangerskapspenger|Pleiepenger|Omsorgspenger)$/,
+    replace: (_m, id, name, yt) => `#${id} · ${name} · ${YTELSE_EN[yt] ?? yt}`,
   },
 
   // --- /hr/ dynamic lines ---

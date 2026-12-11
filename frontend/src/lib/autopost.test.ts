@@ -11,6 +11,7 @@ import {
   extractActionPreviewRows,
   filterAuditEntries,
   normaliseMoneyInput,
+  parseActionHashId,
   percentToConfidenceDecimal,
   ruleMatcherSummary,
   sourceKindLabel,
@@ -205,5 +206,74 @@ describe('autopost helpers', () => {
     expect(mvRows[1]?.label).toBe('Konto 6810');
     expect(mvRows[1]?.amount).toContain('D ');
     expect(mvRows[2]?.amount).toContain('K ');
+
+    expect(actionTypeLabel('reverser_bilag')).toBe('Reversering av bilag');
+    expect(actionConfirmButtonLabel('reverser_bilag')).toBe('Bekreft og reverser');
+    expect(actionOpenLinkLabel('reversering')).toBe('Åpne reverseringsbilag');
+
+    const reversalProposal: ChatActionProposal = {
+      action_id: 9,
+      action_type: 'reverser_bilag',
+      title: 'Reverser bilag 2026-0033',
+      summary: 'Oppretter motpostering (reversering) av bilag 2026-0033.',
+      requires_confirmation: true,
+      preview_total: '89.00',
+      warnings: [],
+      payload: {
+        voucher_id: 5387,
+        voucher_number: '2026-0033',
+        journal: 'KONTANT',
+        occurred_on: '2026-12-08',
+        description: 'Kjøp av kaffe hos Starbucks',
+        explanation: 'Feilført testbilag',
+        lines: [
+          {
+            account_number: '1920',
+            account_description: 'Bankinnskudd',
+            debit: '89.00',
+            credit: '0.00',
+            tax_code: null,
+          },
+          {
+            account_number: '7790',
+            account_description: 'Annen driftskostnad',
+            debit: '0.00',
+            credit: '71.20',
+            tax_code: '1',
+          },
+          {
+            account_number: '2710',
+            account_description: 'Inngående merverdiavgift',
+            debit: '0.00',
+            credit: '17.80',
+            tax_code: null,
+          },
+        ],
+      },
+      executed: false,
+      result_kind: null,
+      result_id: null,
+      result_label: null,
+      result_url: null,
+    };
+    const revRows = extractActionPreviewRows(reversalProposal);
+    expect(revRows).toHaveLength(5);
+    expect(revRows[0]?.label).toBe('Originalbilag');
+    expect(revRows[0]?.amount).toBe('2026-0033');
+    expect(revRows[1]?.label).toBe('Begrunnelse');
+    expect(revRows[2]?.label).toBe('Konto 1920');
+    expect(revRows[2]?.amount).toContain('D ');
+    expect(revRows[3]?.detail).toContain('mva 1');
+    expect(revRows[3]?.amount).toContain('K ');
+  });
+
+  it('parses KI chat action deep-link hashes strictly', () => {
+    expect(parseActionHashId('#bilag-5365', 'bilag')).toBe(5365);
+    expect(parseActionHashId('utkast-12', 'utkast')).toBe(12);
+    expect(parseActionHashId('#tilbud-4', 'tilbud')).toBe(4);
+    expect(parseActionHashId('#bilag-0', 'bilag')).toBeNull();
+    expect(parseActionHashId('#bilag-5365', 'utkast')).toBeNull();
+    expect(parseActionHashId('#bilag-5365-extra', 'bilag')).toBeNull();
+    expect(parseActionHashId('', 'bilag')).toBeNull();
   });
 });

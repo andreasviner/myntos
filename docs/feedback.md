@@ -125,9 +125,17 @@ uv run python -m myntos.domain.feedback.triage list                 # unread
 uv run python -m myntos.domain.feedback.triage list --status all
 uv run python -m myntos.domain.feedback.triage show 12              # marks it read
 uv run python -m myntos.domain.feedback.triage reply 12 "Rettet i dag."
+uv run python -m myntos.domain.feedback.triage reply 12 --status done - < reply.txt
 uv run python -m myntos.domain.feedback.triage status 12 planned    # read, planned, done, declined
 uv run python -m myntos.domain.feedback.triage delete 12            # spam, or a sender's request
 ```
+
+When the sender provided a voluntary `contact_email`, `triage reply` commits
+the reply to the database first and then automatically sends **only the
+operator's reply** via the configured mailer (`feedback_reply` in
+`domain/feedback/mail.py`, `Reply-To: kontakt@myntos.no`) — never quoting the
+sender's raw submission text so no accounting data travels over outbound mail.
+Pass `--no-mail` to update the stored reply without sending an e-mail.
 
 Until 2026-10-28 there was no page at all, and this section said why: a route
 that reads every stranger's words would be the most attractive one in Myntos,
@@ -170,6 +178,16 @@ in one sentence before it sends. An AI with no HTTP requests (a chat
 assistant helping somebody) writes the report into a link instead:
 `/tilbakemelding/#type=feil&tekst=…&side=…` opens the form filled in, and the
 person presses the button. `lib/feedback.ts` reads and builds that fragment.
+
+Inside Myntos's own conversational KI (provided by the optional `myntos-ki`
+plugin's `skills` module), the built-in
+`tilbakemelding` skill handles missing features (`request`) and errors (`bug`):
+it always asks the user first (informing them that most errors and feature
+requests are fixed in under 24 hours) and refuses server-side to write until
+the user confirms on a subsequent turn. Before storing, the text is scrubbed
+through `myntos_ki.ki_questions.redact` against company name, orgnr, user name,
+counterparties, emails, bank accounts, and monetary amounts, and stored with
+`source="agent"`, `agent_name="Myntos KI"`, and `contact_email=None`.
 
 ## Gaps
 

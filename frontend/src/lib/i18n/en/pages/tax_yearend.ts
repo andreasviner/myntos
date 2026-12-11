@@ -54,6 +54,10 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Voucher #$1',
   },
   {
+    pattern: /^Ført som bilag (.+) og (.+)\.$/,
+    replace: 'Posted as vouchers $1 and $2.',
+  },
+  {
     pattern: /^Ført som bilag (.+)\.$/,
     replace: 'Posted as voucher $1.',
   },
@@ -62,8 +66,34 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Posted as voucher $1.',
   },
   {
+    pattern:
+      /^Reversere terminflyttingen \((.+) og (.+)\)\? Begge bilag reverseres i sine terminer\.$/,
+    replace:
+      'Reverse the termin transfer ($1 and $2)? Both vouchers will be reversed in their respective periods.',
+  },
+  {
     pattern: /^Reversere bilag (.+)\? Begge står igjen i regnskapet\.$/,
     replace: 'Reverse voucher $1? Both vouchers will remain in the ledger.',
+  },
+  {
+    pattern: /^Beregnet mva som flyttes: (.+)$/,
+    replace: 'Calculated VAT to move: $1',
+  },
+  {
+    pattern: /^Sats: (.+)$/,
+    replace: 'Rate: $1',
+  },
+  {
+    pattern: /^(.+) \((\d+)\. termin (\d{4})\)$/,
+    replace: '$1 (Period $2 $3)',
+  },
+  {
+    pattern: /^Reversering: (\d+)\. termin (\d{4})$/,
+    replace: 'Reversal: Period $1 $2',
+  },
+  {
+    pattern: /^(\d+)\. termin (\d{4})$/,
+    replace: 'Period $1 $2',
   },
   {
     pattern: /^Kontrollert (.+)$/,
@@ -575,6 +605,72 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
+      /^Ingen aksjeklasse registrert ennå\. Selskapet ble stiftet i (\d{4}), så legg til 01 Ordinære aksjer med 0 i inngående balanse og registrer stiftelsen under\.$/,
+    replace:
+      'No share class registered yet. The company was incorporated in $1, so add 01 Ordinary shares with 0 opening balance and record the incorporation below.',
+  },
+  {
+    pattern:
+      /^Selskapet ble stiftet i (\d{4}), så inngående balanse 01\.01 skal være 0\. Opprett 01 Ordinære aksjer, legg til aksjonærene under og bruk deretter den forhåndsutfylte stiftelseshendelsen\. Brønnøysund oppgir ikke aksjonærer, eventuelle flere aksjeklasser eller overkurs\.$/,
+    replace:
+      'The company was incorporated in $1, so the 01.01 opening balance must be 0. Create 01 Ordinary shares, add the shareholders below, and then use the pre-filled incorporation event. Brønnøysund does not list shareholders, multiple share classes, or share premium.',
+  },
+  {
+    pattern:
+      /^Selskapet ble stiftet før (\d{4})\. Hent helst fjorårets oppgave fra Skatteetaten eller importer XML\/ZIP for å få med alle aksjonærer og innbetalt overkurs\. Du kan også forhåndsutfylle 01 Ordinære aksjer med aksjekapitalen fra Brønnøysund\.$/,
+    replace:
+      "The company was incorporated before $1. Preferably fetch last year's return from Skatteetaten or import XML/ZIP to include all shareholders and paid-in share premium. You can also pre-fill 01 Ordinary shares with share capital from Brønnøysund.",
+  },
+  {
+    pattern:
+      /^Selskapet ble stiftet før (\d{4})\. Hent helst fjorårets oppgave fra Skatteetaten eller importer XML\/ZIP, eller legg inn aksjeklassene manuelt \(Brønnøysund oppgir bare samlet aksjekapital\)\.$/,
+    replace:
+      "The company was incorporated before $1. Preferably fetch last year's return from Skatteetaten or import XML/ZIP, or add the share classes manually (Brønnøysund only reports total share capital).",
+  },
+  {
+    pattern:
+      /^Ikke tilgjengelig – selskapet ble stiftet i (\d{4})\.$/,
+    replace: 'Unavailable – the company was incorporated in $1.',
+  },
+  {
+    pattern:
+      /^Ikke tilgjengelig – selskapet ble stiftet i (\d{4}) og har ingen tidligere oppgave hos Skatteetaten\.$/,
+    replace:
+      'Unavailable – the company was incorporated in $1 and has no prior return on file with Skatteetaten.',
+  },
+  {
+    pattern:
+      /^Skatteetaten har ingen tidligere aksjonærregisteroppgave å hente for (\d{4})\.$/,
+    replace: 'Skatteetaten has no prior shareholder register return to fetch for $1.',
+  },
+  {
+    pattern: /^Opprettet 01 Ordinære aksjer fra Brønnøysund: (.+)\.$/,
+    replace: 'Created 01 Ordinary shares from Brønnøysund: $1.',
+  },
+  {
+    pattern: /^Oppdatert fra Brønnøysund: (.+)\.$/,
+    replace: 'Updated from Brønnøysund: $1.',
+  },
+  {
+    pattern:
+      /^Stiftet i (\d{4}) \(0 kr per 01\.01\)\. Opprett 01 Ordinære aksjer, legg til eierne og registrer stiftelsen under\.$/,
+    replace:
+      'Incorporated in $1 (NOK 0 on 01.01). Create 01 Ordinary shares, add the owners, and record the incorporation below.',
+  },
+  {
+    pattern:
+      /^Stiftet før (\d{4})\. Hent fjorårets oppgave fra Skatteetaten eller XML\/ZIP for full aksjeeierbok, eller forhåndsutfyll aksjeklassen fra Brønnøysund\.$/,
+    replace:
+      "Incorporated before $1. Fetch last year's return from Skatteetaten or import XML/ZIP for the full shareholder register, or pre-fill the share class from Brønnøysund.",
+  },
+  {
+    pattern:
+      /^Stiftet før (\d{4})\. Hent fjorårets oppgave fra Skatteetaten eller importer XML\/ZIP for full aksjeeierbok\.$/,
+    replace:
+      "Incorporated before $1. Fetch last year's return from Skatteetaten or import XML/ZIP for the full shareholder register.",
+  },
+  {
+    pattern:
       /^Aksjonærregisteroppgaven for (\d{4}) er bekreftet mottatt av Skatteetaten \(referanse (.+)\)\.$/,
     replace:
       'The shareholder register return for $1 has been confirmed received by Skatteetaten (reference $2).',
@@ -844,8 +940,8 @@ const EXACT: Record<string, string> = {
   'Alle aksjeselskaper skal sende årsregnskapet til Brønnøysund innen en måned etter fastsettelse i generalforsamlingen og senest 31. juli. Du kan klargjøre innsendingen med Altinn-systembruker eller ID-porten, og signere og sende inn med ID-porten.':
     'All limited companies (AS) must submit their annual accounts to Brønnøysundregistrene within one month after adoption by the general meeting and no later than 31 July. You can prepare the filing with an Altinn system user or ID-porten, and sign and submit using ID-porten.',
   'Henter årsregnskapet …': 'Loading annual accounts …',
-  'Du har ulagrede endringer — lagre før du laster ned PDF eller sender til Altinn':
-    'You have unsaved changes — save before downloading a PDF or submitting to Altinn',
+  'Du har ulagrede endringer. Lagre før du laster ned PDF eller sender til Altinn':
+    'You have unsaved changes. Save before downloading a PDF or submitting to Altinn',
   'Seksjoner i årsregnskapet': 'Sections of the annual accounts',
   'Oversikt og dokumenter': 'Overview & documents',
   'Selskap og styre': 'Company & board',
@@ -1034,14 +1130,60 @@ const EXACT: Record<string, string> = {
   // /aksjonaer/ — Shareholder register return (RF-1086)
   // =========================================================================
   'Aksjonærregisteroppgave (RF-1086)': 'Shareholder register return (RF-1086)',
-  'Før aksjeeierboken (aksjeloven § 4-5) og send aksjonærregisteroppgaven (RF-1086) direkte til Skatteetaten innen 31. januar.':
-    'Maintain the shareholder register (Limited Liability Companies Act § 4-5) and submit the shareholder register return (RF-1086) directly to Skatteetaten by 31 January.',
+  'Aksjeeierbok og aksjonærregisteroppgave (RF-1086) til Skatteetaten. Frist 31. januar.':
+    'Shareholder register and return (RF-1086) to Skatteetaten. Deadline 31 January.',
+  'Aksjeeierbok PDF': 'Shareholder register PDF',
   'Henter aksjeeierboken …': 'Loading shareholder register …',
   'Aksjekapital og aksjeklasser': 'Share capital and share classes',
-  'Post 1-6 i hovedskjemaet (RF-1086). Aksjekapitalen ved årets slutt avstemmes mot konto 2000 i regnskapet.':
-    'Items 1–6 in the main form (RF-1086). Year-end share capital is reconciled against account 2000 in the ledger.',
+  'Avstemmes mot konto 2000 i regnskapet per 31.12.':
+    'Reconciled against ledger account 2000 as of 31.12.',
+  'Aksjekapital 01.01': 'Share capital 01.01',
+  'Konto 2000 (31.12)': 'Account 2000 (31.12)',
+  'Hent fra registre eller fil': 'Fetch from registers or file',
   'Hent fra fjorårets oppgave': "Fetch from last year's return",
+  'Hent fra Brønnøysund': 'Fetch from Brønnøysund',
+  'Henter fra Brønnøysund …': 'Fetching from Brønnøysund …',
+  'Importer XML/ZIP': 'Import XML/ZIP',
+  'Importer RF-1086 fra XML eller ZIP': 'Import RF-1086 from XML or ZIP',
+  'Last opp fjorårets hovedskjema (RF-1086) og underskjema (RF-1086-U) som enkeltfiler eller ZIP-arkiv.':
+    "Upload last year's main form (RF-1086) and sub-forms (RF-1086-U) as individual files or a ZIP archive.",
+  'XML- eller ZIP-filer': 'XML or ZIP files',
+  'Importer fra fil': 'Import from file',
+  Brønnøysundregistrene: 'Brønnøysund Register Centre',
+  'Opplysninger fra Brønnøysundregistrene': 'Details from the Brønnøysund Register Centre',
+  'Forhåndsutfyll 01 Ordinære aksjer': 'Pre-fill 01 Ordinary shares',
+  'Opprett 01 Ordinære aksjer': 'Create 01 Ordinary shares',
+  'Koble til Altinn for fjorårets oppgave →': "Connect Altinn for last year's return →",
+  'Forhåndsutfyll stiftelse': 'Pre-fill incorporation',
+  'Forslag fra styret og ledelsen i Brønnøysund – velg bare faktiske eiere og fyll inn fødselsnummer.':
+    'Suggestions from the board and management in Brønnøysund – select only actual owners and enter their national ID.',
+  'Aksjeklassen er klar. Legg til eierne under og bruk «Forhåndsutfyll stiftelse» under Hendelser i året.':
+    'The share class is ready. Add the owners below and click "Pre-fill incorporation" under Corporate events during the year.',
+  'Ingen aksjeklasse registrert ennå. Opprett 01 Ordinære aksjer eller hent fra Brønnøysund.':
+    'No share class registered yet. Create 01 Ordinary shares or fetch from Brønnøysund.',
+  'Ingen aksjeklasse registrert ennå. Opprett 01 Ordinære aksjer (0 i inngående balanse) og registrer stiftelsen under.':
+    'No share class registered yet. Create 01 Ordinary shares (0 opening balance) and record the incorporation below.',
+  'Ingen aksjeklasse registrert ennå. Opprett 01 Ordinære aksjer, importer XML/ZIP, eller koble til Altinn.':
+    'No share class registered yet. Create 01 Ordinary shares, import XML/ZIP, or connect Altinn.',
+  'Ingen aksjeklasse registrert ennå. Opprett 01 Ordinære aksjer eller hent opplysninger over.':
+    'No share class registered yet. Create 01 Ordinary shares or fetch details above.',
   'Ny aksjeklasse': 'New share class',
+  'Inngående år (tomt for nystiftet)': 'Opening year (blank if newly incorporated)',
+  'Inngående pålydende (kr)': 'Opening par value (NOK)',
+  'Inngående innbetalt AK (kr)': 'Opening paid-in share capital (NOK)',
+  'Inngående overkurs (kr)': 'Opening share premium (NOK)',
+  'For et nystiftet selskap lar du inngående verdier stå på 0 og registrerer stiftelsen under.':
+    'For a newly incorporated company, leave opening values at 0 and record the incorporation below.',
+  'Eiere i selskapet. Fødselsnummer vises maskert.':
+    'Company owners. National ID numbers are shown masked.',
+  'Ingen aksjonærer registrert ennå. Legg til eierne av selskapet over.':
+    'No shareholders registered yet. Add the company owners above.',
+  'Adresse, landkode, e-post og egne aksjer (valgfritt)':
+    'Address, country code, email and treasury shares (optional)',
+  'Endringer i aksjekapital, eierskap eller utbytte i inntektsåret.':
+    'Changes in share capital, ownership, or dividends during the income year.',
+  'Ingen hendelser registrert i dette året. Trengs bare ved stiftelse, endringer eller utbytte.':
+    'No events recorded for this year. Only needed for incorporation, changes, or dividends.',
   'Aksjekapital 01.01 (hele selskapet)': 'Share capital 01.01 (entire company)',
   'Aksjekapital 31.12 (hele selskapet)': 'Share capital 31.12 (entire company)',
   'Konto 2000 i regnskapet (31.12)': 'Account 2000 in the ledger (31.12)',
@@ -1149,6 +1291,16 @@ const EXACT: Record<string, string> = {
     'Could not load the shareholder register return.',
   'Klarte ikke å hente prefill fra Skatteetaten.':
     'Could not fetch pre-filled data from Skatteetaten.',
+  'Henter fra Brønnøysundregistrene og oppretter aksjeklasse …':
+    'Fetching from the Brønnøysund Register Centre and creating share class …',
+  'Henter aksjekapital og roller fra Brønnøysundregistrene …':
+    'Fetching share capital and roles from the Brønnøysund Register Centre …',
+  'Opprettet aksjeklasse 01 Ordinære aksjer fra Brønnøysundregistrene.':
+    'Created share class 01 Ordinary shares from the Brønnøysund Register Centre.',
+  'Hentet oppdaterte opplysninger fra Brønnøysundregistrene.':
+    'Fetched updated details from the Brønnøysund Register Centre.',
+  'Klarte ikke å hente opplysninger fra Brønnøysundregistrene.':
+    'Could not fetch details from the Brønnøysund Register Centre.',
   'Klarte ikke å lagre aksjonæren.': 'Could not save the shareholder.',
   'Klarte ikke å lagre hendelsen.': 'Could not save the event.',
   'Klarte ikke å opprette aksjeklassen.': 'Could not create the share class.',
@@ -1377,8 +1529,8 @@ const EXACT: Record<string, string> = {
     'Only an owner or administrator can enable, rotate, or disable the calendar link.',
   'Vil du hente eventuelle utsatte eller selskapsspesifikke frister direkte fra Skatteetaten? Aktiver Altinn-systembruker under':
     'Want to fetch deferred or company-specific deadlines directly from Skatteetaten? Enable an Altinn system user under',
-  'A-meldingen (den 5. hver måned) og sammenstillingsoppgaven (1. februar) vises automatisk for selskaper som har registrert ansatte eller bokført lønn i Myntos. Er forskuddsskatten for et år null, er det ingenting å betale på de datoene. Faller en lovpålagt frist på helg eller norsk offentlig helligdag (faste og bevegelige helligdager), flyttes datoen automatisk til neste norske virkedag. Se også':
-    'The A-melding (5th of each month) and annual employee summary (1 February) appear automatically for companies with registered employees or posted payroll in Myntos. If advance tax for a year is zero, nothing is due on those dates. When a statutory deadline falls on a weekend or Norwegian public holiday (fixed or movable), the date is automatically moved to the next Norwegian business day. See also',
+  'A-meldingen (den 5. hver måned) og sammenstillingsoppgaven (1. februar) vises automatisk for selskaper som har registrert ansatte eller bokført lønn i Myntos. Er forskuddsskatten for et år null, er det ingenting å betale på de datoene. Faller en frist hos Skatteetaten på helg eller norsk offentlig helligdag (faste og bevegelige helligdager), flyttes datoen automatisk til neste norske virkedag (skatteforvaltningsloven § 5-5 / domstolloven § 149). Årsregnskapet til Regnskapsregisteret har fast frist 31. juli også når datoen faller på helg. Se også':
+    'The A-melding (5th of each month) and annual employee summary (1 February) appear automatically for companies with registered employees or posted payroll in Myntos. If advance tax for a year is zero, nothing is due on those dates. When a Skatteetaten deadline falls on a weekend or Norwegian public holiday (fixed or movable), the date is automatically moved to the next Norwegian business day (Tax Administration Act § 5-5 / Courts of Justice Act § 149). Annual accounts to Regnskapsregisteret have a fixed 31 July deadline even when it falls on a weekend. See also',
   'for brev fra Altinn og krav hos Skatteetaten.':
     'for letters from Altinn and tax claims at Skatteetaten.',
 
@@ -1649,6 +1801,43 @@ const EXACT: Record<string, string> = {
   '· Uttak og justering': '· Withdrawals & adjustments',
   'Før uttak, tap på krav og mva-justeringer som ikke går via banken. Føringene kommer med i meldingen for perioden datoen tilhører.':
     'Record withdrawals, bad debt write-offs, and VAT adjustments that do not pass through the bank. Entries are included in the VAT return for the period matching the date.',
+  'Før uttak, tap på krav, mva-justeringer, terminflytting og ompostering til mva-kode 6 uten at penger går via banken. Føringene kommer med i meldingen for perioden datoen tilhører.':
+    'Record withdrawals, bad debt write-offs, VAT adjustments, termin transfers, and code-6 reclassifications that do not pass through the bank. Entries are included in the VAT return for the period matching the date.',
+  'Omsetning før mva-registrering og etterfakturert mva':
+    'Pre-registration turnover and retroactive VAT invoicing',
+  'Omsetning før registreringsgrensen (50 000 kr):':
+    'Turnover before the registration threshold (50,000 NOK):',
+  'I første mva-termin kan fakturaer fra før registreringsdatoen føres direkte med mva-kode 6. Har du allerede bokført dem på konto 3100 uten mva-kode, bruker du «Rapporter omsetning på mva-kode 6» lenger ned på siden. Det rapporterer grunnlaget på kode 6 uten å dobbeltføre salgsinntektene.':
+    'In the first VAT termin, invoices dated before the registration date can be posted directly with VAT code 6. If you have already booked them on account 3100 without a VAT code, use "Report turnover under VAT code 6" below. This reports the basis under code 6 without double-counting sales revenue.',
+  'Etterfakturert mva og termin:': 'Retroactively invoiced VAT and termin:',
+  'Som hovedregel rapporteres etterfakturert mva i terminen etterfakturaen utstedes (mval § 15-9). Skal mva-en likevel flyttes til en annen termin, bruker du «Flytt mva mellom terminer» under. Legg gjerne ved en kort merknad til Skatteetaten når du kontrollerer meldingen på':
+    'As a general rule, retroactively invoiced VAT is reported in the termin the supplemental invoice is issued (VAT Act § 15-9). If the VAT still needs to be moved to another termin, use "Move VAT between termins" below and add a brief note to Skatteetaten when checking the return on',
+  'Flytt mva mellom terminer': 'Move VAT between termins',
+  'Flytt rapportert grunnlag og mva fra en termin til en annen (for eksempel ved etterfakturert mva). Salgs- eller kostnadskontoen går i null i begge terminer, mens mellomregning på konto 2990 utlignes over paret slik at begge terminer stemmer mot mva-kontoene.':
+    'Move reported basis and VAT from one termin to another (for example for retroactively invoiced VAT). The revenue or expense account nets to zero in both termins, while clearing account 2990 balances across the pair so both termins reconcile with the VAT accounts.',
+  'Fra dato (terminen mva flyttes ut av)': 'From date (termin to move VAT out of)',
+  'Til dato (terminen mva flyttes inn i)': 'To date (termin to move VAT into)',
+  'Grunnlag eks. mva': 'Basis excl. VAT',
+  Grunnlagskonto: 'Basis account',
+  'Valgfri. Standardkonto for valgt mva-kode brukes hvis feltet står tomt.':
+    'Optional. The default account for the selected VAT code is used if left blank.',
+  'Begrunnelse / tekst': 'Reason / description',
+  'Etterfakturert mva flyttet til riktig termin':
+    'Retroactively invoiced VAT moved to the correct termin',
+  Terminflyttinger: 'Termin transfers',
+  'Fra termin': 'From termin',
+  'Til termin': 'To termin',
+  Reversert: 'Reversed',
+  'Rapporter omsetning på mva-kode 6': 'Report turnover under VAT code 6',
+  'Har du bokført tidligere fakturaer før mva-registrering på konto 3100 uten mva-kode? Denne føringen rapporterer beløpet under mva-kode 6 (omsetning utenfor merverdiavgiftsloven) i valgt termin uten å dobbeltføre salgsinntektene (Debet 3100 uten kode / Kredit 3100 med kode 6).':
+    'Have you booked pre-registration invoices on account 3100 without a VAT code? This entry reports the amount under VAT code 6 (turnover outside the VAT Act) in the chosen termin without double-counting sales revenue (Debit 3100 without code / Credit 3100 with code 6).',
+  'Dato (i første mva-termin)': 'Date (in the first VAT termin)',
+  'Beløp uten mva': 'Amount excl. VAT',
+  Salgskonto: 'Sales account',
+  'Standard er 3100.': 'Default is 3100.',
+  'Omsetning før mva-registrering (mva-kode 6)': 'Pre-registration turnover (VAT code 6)',
+  'Rapporter på mva-kode 6': 'Report under VAT code 6',
+  'Omposteringer til mva-kode 6': 'VAT code 6 reclassifications',
   'Henter mva-justeringer …': 'Loading VAT adjustments …',
   'Før en mva-justering': 'Record a VAT adjustment',
   'Uttak: varer eller tjenester tatt ut av virksomheten':
@@ -2245,6 +2434,108 @@ const EXACT: Record<string, string> = {
     'Moving to an accounting program completely without AI?',
   ', er 100 % gratis, manuelt og helt uten kunstig intelligens. Regnskapsdumpen over leses rett inn i Kronel under «Flytt fra Myntos» med alle bilagsbilder og PDF-er.':
     ', is 100% free, manual, and completely without artificial intelligence. The accounting dump above imports directly into Kronel under "Move from Myntos" with every receipt image and PDF.',
+
+  // /aarsregnskap/ — prior-year file import & custom Brønnøysund account mapping
+  'Tall i hele norske kroner (RR-0002-U). Fjorårstall hentes automatisk hvis forrige år er ført i Myntos, eller kan hentes fra Brønnøysund, importeres fra fil eller redigeres manuelt.':
+    'Amounts in whole Norwegian kroner (RR-0002-U). Prior-year figures are loaded automatically if the previous year is kept in Myntos, or can be fetched from Brønnøysund, imported from a file, or edited manually.',
+  'Importer XML/CSV': 'Import XML/CSV',
+  'Importer fjorårstall fra fil (RR-0002 XML, næringsspesifikasjon eller saldobalanse)':
+    'Import prior-year figures from file (RR-0002 XML, business statement, or trial balance)',
+  'Støtter Brønnøysund RR-0002 / RR-0002-U XML (eller ZIP), Skatteetaten næringsspesifikasjon XML, eller saldobalanse i CSV-format. Tilpasset kontomapping under brukes automatisk ved import av næringsspesifikasjon og saldobalanse.':
+    'Supports Brønnøysund RR-0002 / RR-0002-U XML (or ZIP), Skatteetaten business statement XML, or trial balance in CSV format. Custom account mapping below is applied automatically when importing a business statement or trial balance.',
+  'XML-, ZIP- eller CSV-filer': 'XML, ZIP, or CSV files',
+  'Importer fjorårstall': 'Import prior-year figures',
+  'Kontomapping til Brønnøysund-linjer (RR-0002-U)':
+    'Account mapping to Brønnøysund lines (RR-0002-U)',
+  'Viser hvilken Brønnøysund-linje hver konto i regnskapet mappes til i årets årsregnskap. Endringer lagres på selskapet og arves automatisk til neste regnskapsår.':
+    'Shows which Brønnøysund line each ledger account maps to in this year\'s annual accounts. Changes are saved on the company and inherited automatically for the next financial year.',
+  'Brønnøysund-linje (RR-0002-U)': 'Brønnøysund line (RR-0002-U)',
+  'Ingen bokførte kontoer i dette året ennå.': 'No posted accounts in this year yet.',
+  'Lagre kontomapping': 'Save account mapping',
+  'Tilbakestill til standard': 'Reset to default',
+
+  // /aksjonaer/ — RF-1086 restructuring & event-detail fields
+  'Stiftelse (kontant, tingsinnskudd NF, omdanning T)':
+    'Incorporation (cash, contribution in kind NF, conversion T)',
+  'Nyemisjon (kontant, tingsinnskudd, fordring)':
+    'Share issue (cash, contribution in kind, receivable)',
+  'Overdragelse (kjøp/salg/arv/gave/kontinuitet)':
+    'Transfer (purchase/sale/inheritance/gift/continuity)',
+  'Utbytte / aksjonærlån (Post 8/21)': 'Dividend / shareholder loan (Post 8/21)',
+  'Aksjesplitt (Post 10/24)': 'Share split (Post 10/24)',
+  'Aksjespleis (Post 12/26)': 'Reverse share split (Post 12/26)',
+  'Fondsemisjon (Post 10/14)': 'Bonus share issue (Post 10/14)',
+  'Kapitalforhøyelse – økt pålydende (Post 15/29)':
+    'Capital increase – increased par value (Post 15/29)',
+  'Kapitalnedsettelse / tilbakebetaling overkurs (Post 13/16/17)':
+    'Capital reduction / share premium repayment (Post 13/16/17)',
+  'Tilbakebetaling av innbetalt kapital (Post 22)':
+    'Repayment of paid-in capital (Post 22)',
+  'Skattefri utfisjonering – redusert pålydende (Post 18/30)':
+    'Tax-free demerger – reduced par value (Post 18/30)',
+  'Skattefri fisjon – overtakende selskap (Post 10/24)':
+    'Tax-free demerger – acquiring company (Post 10/24)',
+  'Skattefri fisjon med sletting av aksjer (Post 12/26)':
+    'Tax-free demerger with share cancellation (Post 12/26)',
+  'Skattefri fusjon – overtakende selskap (Post 10/24)':
+    'Tax-free merger – acquiring company (Post 10/24)',
+  'Skattefri fusjon / trekantfusjon – avgang (Post 12/26)':
+    'Tax-free merger / triangular merger – disposal (Post 12/26)',
+  'Sammenslåing, deling eller korrigering av aksjeklasse (SD/C)':
+    'Share class merge, split, or correction (SD/C)',
+  'Likvidasjon / partiell likvidasjon / sletting (Post 11/25)':
+    'Liquidation / partial liquidation / cancellation (Post 11/25)',
+  'Klokkeslett (valgfritt, ved flere hendelser samme dag)':
+    'Time of day (optional, for multiple events on the same day)',
+  'Omorganisering og motpartsselskap (fusjon, fisjon, aksjeklasseendring)':
+    'Restructuring and counterparty company (merger, demerger, share class change)',
+  'Oppgi overdragende eller overtakende selskap slik Skatteetaten krever i post 10, 12, 15, 18, 24, 26, 29 og 30. Ved trekantfusjon eller trekantfisjon fyller du inn både overtakende selskaps org.nr. og overtakende morselskap under, og setter vederlagsaksjene kun på morselskapet.':
+    'Specify the transferring or acquiring company as required by Skatteetaten in posts 10, 12, 15, 18, 24, 26, 29, and 30. For triangular mergers or demergers, enter both the acquiring company\'s org. no. and the acquiring parent company below, and record consideration shares on the parent company only.',
+  'Motpartsselskapets org.nr. (9 siffer)': 'Counterparty company org. no. (9 digits)',
+  'Motpartens aksjeklasse (01–13)': 'Counterparty share class (01–13)',
+  'Motpartens ISIN (NO + 10 siffer, valgfritt)': 'Counterparty ISIN (NO + 10 digits, optional)',
+  'Pålydende per motpartsaksje (kr)': 'Par value per counterparty share (NOK)',
+  'Endring skattemessig innbetalt AK (kr, valgfritt)':
+    'Change in tax paid-in share capital (NOK, optional)',
+  'Endring skattemessig overkurs (kr, valgfritt)':
+    'Change in tax share premium (NOK, optional)',
+  'Trekantfusjon / trekantfisjon (overtakende morselskap, valgfritt)':
+    'Triangular merger / demerger (acquiring parent company, optional)',
+  'Overtakende morselskaps org.nr. (9 siffer)': 'Acquiring parent org. no. (9 digits)',
+  'Morselskapets aksjeklasse (01–13)': 'Parent share class (01–13)',
+  'Morselskapets ISIN (NO + 10 siffer, valgfritt)': 'Parent ISIN (NO + 10 digits, optional)',
+  'Vederlagsaksjer i morselskap (antall)': 'Consideration shares in parent (count)',
+  'Pålydende per vederlagsaksje i morselskap (kr)':
+    'Par value per consideration share in parent (NOK)',
+
+  // /skattemelding/ — prior-year carry-forward values & temporary differences
+  'Endring midlertidige forskjeller': 'Change in temporary differences',
+  'Fremførbart underskudd fra tidligere år': 'Tax loss carryforward from prior years',
+  'Fjorårets verdier, underskudd og midlertidige forskjeller':
+    'Prior-year values, tax losses, and temporary differences',
+  'Importer fjorårets næringsspesifikasjon og skattemelding (XML eller ZIP), hent fjoråret fra Skatteetaten, eller legg inn fremførbart underskudd, inngående egenkapital og midlertidige forskjeller direkte. Saldogrupper og gevinst- og tapskonto føres samtidig over til anleggsregisteret når regnskapsåret er åpent.':
+    'Import last year\'s business statement and tax return (XML or ZIP), fetch last year from Skatteetaten, or enter tax loss carryforward, opening equity, and temporary differences directly. Declining-balance groups and gain/loss accounts are carried over to the fixed-asset register at the same time when the financial year is open.',
+  'Importer fjorårets XML/ZIP': 'Import prior-year XML/ZIP',
+  'Hent fjoråret fra Skatteetaten': 'Fetch prior year from Skatteetaten',
+  'Importer fjorårets skattemelding / næringsspesifikasjon (XML eller ZIP)':
+    'Import prior-year tax return / business statement (XML or ZIP)',
+  'Last opp næringsspesifikasjon XML, skattemelding XML, Skatteetaten-konvolutt eller en ZIP-fil fra fjorårets årsoppgjør.':
+    'Upload a business statement XML, tax return XML, Skatteetaten envelope, or a ZIP archive from last year\'s year-end closing.',
+  'Fremførbart underskudd fra tidligere år (kr)': 'Tax loss carryforward from prior years (NOK)',
+  'Inngående egenkapital, valgfri overstyring (kr)':
+    'Opening equity, optional override (NOK)',
+  'Bruk regnskapet': 'Use ledger balance',
+  'Midlertidige forskjeller (regnskap vs. skatt)':
+    'Temporary differences (accounting vs. tax)',
+  'Legg til forskjell': 'Add difference',
+  Forskjellstype: 'Difference type',
+  'Regn. fjorår': 'Acct. prior yr',
+  'Skatt fjorår': 'Tax prior yr',
+  'Regn. i år': 'Acct. this yr',
+  'Skatt i år': 'Tax this yr',
+  'Ingen midlertidige forskjeller registrert for dette inntektsåret.':
+    'No temporary differences recorded for this income year.',
+  'Lagre fjorårsverdier': 'Save prior-year values',
 };
 
 const bundle: TranslationBundle = {

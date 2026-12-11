@@ -432,7 +432,7 @@ async def settlements(
         doc_payments = tuple(listed.get(document.id, ()))
         overpay_total = sum((p.overpayment_amount for p in doc_payments), start=ZERO)
 
-        if credited_amt >= total and total > ZERO:
+        if credited_amt >= total > ZERO:
             state = PaymentState.KREDITERT
             outstanding = -received
             outstanding_nok = -received_nok

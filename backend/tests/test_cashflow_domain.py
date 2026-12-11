@@ -11,7 +11,6 @@ import pytest
 
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import UnsupportedDocumentError
-from myntos.domain.bilag.models import ACCEPTED_CONTENT_TYPES, PDF_CONTENT_TYPE
 from myntos.domain.ledger import posting
 from myntos.domain.ledger.cashflow import (
     CASH_FLOW_TYPES,
@@ -381,24 +380,3 @@ def test_a_fallback_name_gets_the_right_extension() -> None:
     """A PNG stored as "bilag.pdf" is a row an auditor downloads and cannot open."""
     assert bilag_service.sanitise_filename("", content_type="image/png") == "bilag.png"
     assert bilag_service.sanitise_filename("", content_type="application/pdf") == "bilag.pdf"
-
-
-def test_the_archive_and_the_reader_accept_the_same_formats() -> None:
-    """A bilag that can be filed and never read would be a trap.
-
-    The two lists live in different modules for good reasons — one is about what
-    we keep for five years, the other about what Løynd can transcribe — and this
-    is what stops them drifting apart.
-
-    The rule is no longer that they are the same list. HEIC is kept by the
-    archive and not opened by Løynd, so it is read through a JPEG copy instead
-    (``READ_AS``); what has to hold is that every accepted image reaches Løynd
-    one way or the other, and that nothing is converted into a format Løynd
-    does not take either.
-    """
-    from myntos.domain.bilag.models import READ_AS
-    from myntos.integrations.loynd import IMAGE_CONTENT_TYPES
-
-    images = ACCEPTED_CONTENT_TYPES - {PDF_CONTENT_TYPE}
-    assert images == IMAGE_CONTENT_TYPES | set(READ_AS)
-    assert set(READ_AS.values()) <= IMAGE_CONTENT_TYPES

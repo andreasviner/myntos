@@ -24,7 +24,7 @@ loan rules under aksjeloven § 8-7).
 ## Before they start
 
 - **ENK:** Transfers between your personal bank account and business bank
-  account are never income or expenses — they go directly against equity
+  account are never income or expenses; they go directly against equity
   (`2060 Privatuttak` / `2055 Innskudd kontanter`).
 - **AS:** You cannot withdraw money freely as «privatuttak». Payouts to an AS
   owner must be **salary** (`/lonn/`), **dividend** (`/laan/#utbytte`), or
@@ -75,7 +75,7 @@ loan rules under aksjeloven § 8-7).
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| Account `2060` shows a large debit balance at year-end in an ENK | Normal — `2060` accumulates all private withdrawals during the year | `2060` is closed automatically against `2050 Annen egenkapital` when you run «Årsavslutning» (`/arsavslutning/`) |
+| Account `2060` shows a large debit balance at year-end in an ENK | Normal: `2060` accumulates all private withdrawals during the year | `2060` is closed automatically against `2050 Annen egenkapital` when you run «Årsavslutning» (`/arsavslutning/`) |
 | Owner left a positive receivable (company owed by owner) on `1579`/`2915` in an AS | An unpaid debt from a personal shareholder to an AS triggers dividend taxation as a shareholder loan | Repay the exact amount back to the AS bank account promptly (or settle it against an approved salary/expense reimbursement) |
 
 ## Good to know

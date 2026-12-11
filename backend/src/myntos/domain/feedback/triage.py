@@ -29,13 +29,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
+from myntos.core.mail import Mailer, build_mailer
 from myntos.db.session import get_engine, get_session_factory
 from myntos.domain.feedback import service
 from myntos.domain.feedback.errors import FeedbackError
-from myntos.domain.feedback.mail import KIND_LABELS
+from myntos.domain.feedback.mail import KIND_LABELS, feedback_reply
 from myntos.domain.feedback.models import Feedback, FeedbackStatus
 
 _ALL = "all"
+
+
+def _build_mailer() -> Mailer:
+    """Seam for tests to inject a recording mailer without touching global settings."""
+    return build_mailer(get_settings())
 
 
 def _safe_terminal(value: str | None) -> str:
@@ -108,10 +114,22 @@ def main(argv: list[str] | None = None) -> int:
     show = commands.add_parser("show", help="print one item, with the sender's text")
     show.add_argument("id", type=int)
     reply = commands.add_parser(
-        "reply", help="answer it; the sender reads this with their reference"
+        "reply",
+        help="answer it; saves on the reference and e-mails contact_email when set",
     )
     reply.add_argument("id", type=int)
     reply.add_argument("text", help="the reply, or - to read it from stdin")
+    reply.add_argument(
+        "--status",
+        default=None,
+        choices=[status.value for status in FeedbackStatus],
+        help="optional status to set alongside the reply (e.g. done or planned)",
+    )
+    reply.add_argument(
+        "--no-mail",
+        action="store_true",
+        help="save the reply without e-mailing contact_email",
+    )
     status = commands.add_parser("status", help="set where it has got to")
     status.add_argument("id", type=int)
     status.add_argument("status", choices=[status.value for status in FeedbackStatus])
@@ -138,7 +156,39 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "reply":
             text = sys.stdin.read() if args.text == "-" else args.text
             service.set_reply(item, text)
-            return f"Replied to {item.id}."
+            if args.status is not None:
+                service.set_status(item, FeedbackStatus(args.status))
+            contact_email = item.contact_email
+            saved_reply = item.reply
+            item_id = item.id
+            item_kind = item.kind
+            item_created_at = item.created_at
+            # Commit before sending mail so a relay error never rolls back the saved reply.
+            await db.commit()
+            if not saved_reply:
+                return f"Cleared reply on {item_id}."
+            if args.no_mail:
+                return f"Replied to {item_id} (e-mail skipped via --no-mail)."
+            if not contact_email:
+                return f"Replied to {item_id} (no contact e-mail on item)."
+            mailer = _build_mailer()
+            if not mailer.configured:
+                return f"Replied to {item_id} (e-mail not sent: no mail transport configured)."
+            delivery = await mailer.send(
+                feedback_reply(
+                    to=contact_email,
+                    number=item_id,
+                    kind=item_kind,
+                    reply=saved_reply,
+                    created_at=item_created_at,
+                )
+            )
+            if delivery.sent:
+                return f"Replied to {item_id} (e-mail handed to {type(mailer).__name__})."
+            return (
+                f"Replied to {item_id} "
+                f"(WARNING: e-mail not sent: {delivery.error or 'unknown error'})."
+            )
         if args.command == "status":
             service.set_status(item, FeedbackStatus(args.status))
             return f"{item.id} is {args.status}."

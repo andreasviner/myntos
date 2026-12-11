@@ -283,7 +283,7 @@ def _deliver_smtp(message: EmailMessage, settings: EeaDocMailSettings) -> None:
     """Synchronous SMTP delivery, executed inside a worker thread via ``asyncio.to_thread``."""
     host = settings.eea_doc_mail_smtp_host
     if not host:  # pragma: no cover - guarded by smtp_configured
-        raise DocumentMailNotConfiguredError()
+        raise DocumentMailNotConfiguredError
 
     port = settings.eea_doc_mail_smtp_port
     timeout = settings.eea_doc_mail_smtp_timeout_seconds
@@ -334,7 +334,7 @@ async def _deliver_http(
     url = settings.eea_doc_mail_http_url
     api_key = settings.effective_http_api_key
     if not url or not api_key:  # pragma: no cover - guarded by http_configured
-        raise DocumentMailNotConfiguredError()
+        raise DocumentMailNotConfiguredError
 
     payload: dict[str, object] = {
         "from": sender_email,
@@ -391,7 +391,7 @@ async def send_document_email(
     resolved = settings if settings is not None else get_eea_doc_mail_settings()
     provider = eea_doc_mail_provider(resolved)
     if provider == "none":
-        raise DocumentMailNotConfiguredError()
+        raise DocumentMailNotConfiguredError
 
     kind = (
         document_kind
@@ -407,7 +407,7 @@ async def send_document_email(
         resolved.effective_smtp_from if provider == "smtp" else resolved.effective_http_from
     )
     if not sender_email:  # pragma: no cover - guarded by provider != "none"
-        raise DocumentMailNotConfiguredError()
+        raise DocumentMailNotConfiguredError
 
     message = build_document_mime_message(
         sender_email=sender_email,

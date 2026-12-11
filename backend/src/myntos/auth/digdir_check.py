@@ -697,7 +697,9 @@ async def _check_skattemelding_validation(
                     id_porten_token=login.access_token,
                 )
             )
-        early = forhaandsfastsetting.is_early(fetched, final=final, year=year)
+        assessment = forhaandsfastsetting.resolve_format(fetched, final=final, year=year)
+        early = assessment.early
+        schema_year = assessment.schema_year
     except (SkatteetatenError, skattemelding_envelope.EnvelopeError, SkattemeldingError) as error:
         report.fail("skattemelding utkast", f"{error}\n{_reading(str(error), orgnr, year)}")
         return
@@ -708,15 +710,19 @@ async def _check_skattemelding_validation(
     report.ok(
         "skattemelding utkast",
         f"{fetched.type} {fetched.id}, partsnummer {partsnummer}"
-        + (f", forhåndsfastsetting ({fetched.forhaandsfastsetting_format})" if early else ""),
+        + (
+            f", forhåndsfastsetting ({fetched.forhaandsfastsetting_format}, schema {schema_year})"
+            if early
+            else ""
+        ),
     )
 
-    grunnlag = sample_grunnlag(year)
+    grunnlag = replace(sample_grunnlag(year), schema_year=schema_year)
     if last_day is not None:
         grunnlag = replace(grunnlag, end=last_day, wound_up=True)
     nsp = build_naeringsspesifikasjon(grunnlag)
     nsp_xml = xmlwriter.write(
-        skattemelding_schema.naeringsspesifikasjon(year),
+        skattemelding_schema.naeringsspesifikasjon(schema_year),
         naeringsspesifikasjon_document(nsp, partsreferanse=partsnummer),
     )
     completed, _ = skattemelding_upersonlig.complete(
@@ -727,6 +733,7 @@ async def _check_skattemelding_validation(
             wound_up=final,
             liquidation_payout=payout if early else None,
         ),
+        schema_year=schema_year,
     )
     request = skattemelding_envelope.request_xml(
         year=year,

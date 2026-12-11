@@ -17,8 +17,10 @@ Covers:
 from __future__ import annotations
 
 import io
+import json
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -29,7 +31,7 @@ from pypdf import PdfReader
 
 from myntos.amelding import service as amelding_service
 from myntos.amelding.xmlwriter import AMELDING_NAMESPACE
-from myntos.core.config import get_settings
+from myntos.core.config import Settings, get_settings
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import amelding as ske_amelding
 from tests.conftest import agent_header, insert_system_user, register, write
@@ -266,10 +268,16 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
     monkeypatch.setenv("SKATTEETATEN_AMELDING_API_BASE_URL", "https://amelding.test")
     get_settings.cache_clear()
     monkeypatch.setattr(amelding_service, "is_amelding_available", lambda _cfg=None: True)
-    monkeypatch.setattr(amelding_service, "get_token_provider", lambda: _StubTokenProvider())
+    monkeypatch.setattr(amelding_service, "get_token_provider", _StubTokenProvider)
 
     sent_payloads: list[tuple[str, str, bytes]] = []
-    a07_state = {"forskuddstrekk": "15000.00", "gross": "50000.00", "aga": "7191.00"}
+    a07_state: dict[str, Any] = {
+        "forskuddstrekk": "-15000",
+        "gross": "50000.00",
+        "aga": "7191",
+        "polls": 0,
+    }
+    a07_order_id = "019a1111-2222-7333-8444-555555555555"
 
     def amelding_handler(request: httpx.Request) -> httpx.Response:
         if request.method == "POST" and "/innsending/" in request.url.path:
@@ -300,19 +308,87 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
                     },
                 },
             )
-        if request.method == "GET" and "/avstemming/" in request.url.path:
+        if request.method == "POST" and request.url.path.endswith("/bestillinger"):
+            body = json.loads(request.content)
+            assert body == {
+                "opplysningspliktig": "910000012",
+                "oensketInntektsaar": THIS_YEAR,
+                "oensketPeriodeFra": 1,
+                "oensketPeriodeTil": 12,
+                "utenInntektsmottakere": True,
+            }
+            a07_state["polls"] = 0
+            return httpx.Response(201, json={"id": a07_order_id, "status": "OPPRETTES"})
+        if request.method == "GET" and request.url.path.endswith(f"/bestillinger/{a07_order_id}"):
+            a07_state["polls"] += 1
+            return httpx.Response(200, json={"id": a07_order_id, "status": "KLAR"})
+        if request.method == "GET" and request.url.path.endswith(f"/rapporter/{a07_order_id}"):
             return httpx.Response(
                 200,
                 json={
-                    "avstemmingsreferanse": "A07-2026-001",
-                    "sumBruttoloenn": a07_state["gross"],
-                    "sumForskuddstrekk": a07_state["forskuddstrekk"],
-                    "sumArbeidsgiveravgift": a07_state["aga"],
-                    "sumAvgiftsgrunnlag": "51000.00",
+                    "mottatt": {
+                        "avstemmingstidspunkt": f"{THIS_YEAR}-04-01T10:00:00Z",
+                        "fomKalendermaaned": f"{THIS_YEAR}-01",
+                        "tomKalendermaaned": f"{THIS_YEAR}-12",
+                        "opplysningspliktig": {
+                            "norskIdentifikator": "910000012",
+                            "navn": "Melding AS",
+                            "innsendinger": [
+                                {
+                                    "innsender": "910000012",
+                                    "kalendermaaned": f"{THIS_YEAR}-03",
+                                    "meldingsId": "m-1",
+                                    "status": "GODKJENT",
+                                    "mottattAvgiftOgTrekkTotalt": {
+                                        "sumForskuddstrekk": a07_state["forskuddstrekk"],
+                                        "sumArbeidsgiveravgift": a07_state["aga"],
+                                    },
+                                }
+                            ],
+                        },
+                        "oppgave": {
+                            "betalingsinformasjon": {
+                                "sumForskuddstrekk": a07_state["forskuddstrekk"],
+                                "sumArbeidsgiveravgift": a07_state["aga"],
+                            },
+                            "oppsummerteVirksomheter": {
+                                "antallPersonerInnrapportert": {"antall": 2},
+                                "inntekt": [
+                                    {
+                                        "fordel": "kontantytelse",
+                                        "utloeserArbeidsgiveravgift": True,
+                                        "inngaarIGrunnlagForTrekk": True,
+                                        "beloep": a07_state["gross"],
+                                        "loennsinntekt": {"beskrivelse": "fastloenn"},
+                                    }
+                                ],
+                                "arbeidsgiveravgift": {
+                                    "loennOgGodtgjoerelse": [
+                                        {
+                                            "sone": "1",
+                                            "avgiftsgrunnlagBeloep": "50000.00",
+                                            "prosentsatsForAvgiftsberegning": "14.1",
+                                        }
+                                    ],
+                                    "tilskuddOgPremieTilPensjon": [
+                                        {
+                                            "sone": "1",
+                                            "avgiftsgrunnlagBeloep": "1000.00",
+                                            "prosentsatsForAvgiftsberegning": "14.1",
+                                        }
+                                    ],
+                                },
+                            },
+                        },
+                    }
                 },
             )
         return httpx.Response(404)
 
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(ske_amelding, "_sleep", _no_sleep)
     monkeypatch.setattr(
         ske_amelding,
         "_client",
@@ -395,7 +471,7 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
     assert rl["diff_aga"] == "0.00"
 
     # 6. Fetch official A07 with a 0.01 kr (1 øre) discrepancy on forskuddstrekk -> flagged!
-    a07_state["forskuddstrekk"] = "15000.01"
+    a07_state["forskuddstrekk"] = "-15000.01"
     a07_fetch = write(
         client,
         "POST",
@@ -405,10 +481,12 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
     assert a07_fetch.status_code == 200, a07_fetch.text
     af_body = a07_fetch.json()
     assert af_body["source"] == "a07"
-    assert af_body["a07_reference"] == "A07-2026-001"
+    assert af_body["a07_reference"] == a07_order_id
+    assert af_body["reported_aga_basis"] == "51000.00"
     assert af_body["is_balanced"] is False
     assert af_body["diff_forskuddstrekk"] == "0.01"
     assert len(af_body["discrepancies"]) == 1
+    assert a07_state["polls"] == 1
 
     # 7. Annual Sammenstillingsoppgave list & GDPR-safe PDF (no fnr, unencrypted).
     sam_list = client.get(
@@ -435,3 +513,248 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
     assert TENOR_FNR_1 not in pdf_text
     assert "268293" not in pdf_text
     get_settings.cache_clear()
+
+
+def test_a07_avstemming_base_url_resolves_prod_and_test_hosts() -> None:
+    """A07 lives on dedicated Skatteetaten hosts, never under api.skatteetaten.no/api/amelding."""
+    prod_cfg = Settings(
+        skatteetaten_api_base_url="https://api.skatteetaten.no",
+        skatteetaten_amelding_api_base_url=None,
+        skatteetaten_amelding_avstemming_api_base_url=None,
+    )
+    assert (
+        ske_amelding.avstemming_base_url(prod_cfg)
+        == "https://ameldingavstemmingsrapport.api.skatteetaten.no/v1"
+    )
+
+    test_cfg = Settings(
+        skatteetaten_api_base_url="https://api-test.sits.no",
+        skatteetaten_amelding_api_base_url=None,
+        skatteetaten_amelding_avstemming_api_base_url=None,
+    )
+    assert (
+        ske_amelding.avstemming_base_url(test_cfg)
+        == "https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1"
+    )
+
+    explicit_cfg = Settings(
+        skatteetaten_api_base_url="https://api.skatteetaten.no",
+        skatteetaten_amelding_avstemming_api_base_url="https://custom-a07.example/v1/",
+    )
+    assert ske_amelding.avstemming_base_url(explicit_cfg) == "https://custom-a07.example/v1"
+
+    amelding_prod_override = Settings(
+        skatteetaten_amelding_api_base_url="https://innrapporteringamelding.api.skatteetaten.no/v1",
+        skatteetaten_amelding_avstemming_api_base_url=None,
+    )
+    assert (
+        ske_amelding.avstemming_base_url(amelding_prod_override)
+        == "https://ameldingavstemmingsrapport.api.skatteetaten.no/v1"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a07_ingen_data_and_204_return_zero_totals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """INGEN_DATA and HTTP 204 return zero totals rather than failing with 502."""
+    cfg = Settings(skatteetaten_api_base_url="https://api.skatteetaten.no")
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(ske_amelding, "_sleep", _no_sleep)
+
+    # Case 1: POST /bestillinger -> OPPRETTES -> poll -> INGEN_DATA.
+    seen_urls: list[str] = []
+
+    def ingen_data_handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if request.method == "POST" and request.url.path == "/v1/bestillinger":
+            return httpx.Response(201, json={"id": "ord-empty", "status": "OPPRETTES"})
+        if request.method == "GET" and request.url.path == "/v1/bestillinger/ord-empty":
+            return httpx.Response(200, json={"id": "ord-empty", "status": "INGEN_DATA"})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        ske_amelding,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(ingen_data_handler)),
+    )
+    report = await ske_amelding.fetch_a07_reconciliation(
+        "tok", opplysningspliktig="910000012", year=2026, month_from=1, month_to=12, settings=cfg
+    )
+    assert seen_urls == [
+        "https://ameldingavstemmingsrapport.api.skatteetaten.no/v1/bestillinger",
+        "https://ameldingavstemmingsrapport.api.skatteetaten.no/v1/bestillinger/ord-empty",
+    ]
+    assert report.reference == "ord-empty"
+    assert report.sum_gross == Decimal("0.00")
+    assert report.sum_forskuddstrekk == Decimal("0.00")
+    assert report.sum_aga == Decimal("0.00")
+    assert report.raw["status"] == "INGEN_DATA"
+
+    # Case 2: KLAR -> GET /rapporter/{id} returns 204 No Content.
+    def no_content_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/bestillinger":
+            return httpx.Response(201, json={"id": "ord-204", "status": "KLAR"})
+        if request.method == "GET" and request.url.path == "/v1/rapporter/ord-204":
+            return httpx.Response(204)
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        ske_amelding,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(no_content_handler)),
+    )
+    report_204 = await ske_amelding.fetch_a07_reconciliation(
+        "tok", opplysningspliktig="910000012", year=2026, month_from=1, month_to=12, settings=cfg
+    )
+    assert report_204.reference == "ord-204"
+    assert report_204.sum_gross == Decimal("0.00")
+
+
+@pytest.mark.asyncio
+async def test_a07_virksomhet_fallback_fradrag_dedup_and_error_cases(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify virksomhet[] fallback, AGA deductions, superseded submission dedup, and 429/FEILET."""
+    cfg = Settings(skatteetaten_api_base_url="https://api-test.sits.no")
+
+    def full_handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "ameldingavstemmingsrapport.api.skatteetaten-test.no"
+        if request.method == "POST" and request.url.path == "/v1/bestillinger":
+            return httpx.Response(201, json={"id": "ord-ok", "status": "KLAR"})
+        if request.method == "GET" and request.url.path == "/v1/rapporter/ord-ok":
+            return httpx.Response(
+                200,
+                json={
+                    "mottatt": {
+                        "avstemmingstidspunkt": "2026-04-02T12:00:00Z",
+                        "fomKalendermaaned": "2026-01",
+                        "tomKalendermaaned": "2026-03",
+                        "opplysningspliktig": {
+                            "norskIdentifikator": "910000012",
+                            "navn": "Hemmelig Navn AS",
+                            "innsendinger": [
+                                {
+                                    "innsender": "910000012",
+                                    "innsenderVisningsnavn": "Ola Hemmelig",
+                                    "kalendermaaned": "2026-03",
+                                    "meldingsId": "m-old",
+                                    "status": "GODKJENT",
+                                    "mottattAvgiftOgTrekkTotalt": {
+                                        "sumForskuddstrekk": "-9999",
+                                        "sumArbeidsgiveravgift": "9999",
+                                    },
+                                },
+                                {
+                                    "innsender": "910000012",
+                                    "innsenderVisningsnavn": "Ola Hemmelig",
+                                    "kalendermaaned": "2026-03",
+                                    "meldingsId": "m-new",
+                                    "erstatterMeldingsId": "m-old",
+                                    "status": "GODKJENT",
+                                    "mottattAvgiftOgTrekkTotalt": {
+                                        "sumForskuddstrekk": "-12000",
+                                        "sumArbeidsgiveravgift": "5640",
+                                    },
+                                },
+                            ],
+                        },
+                        "oppgave": {
+                            "virksomhet": [
+                                {
+                                    "norskIdentifikator": "910000047",
+                                    "navn": "Underenhet Hemmelig",
+                                    "inntekt": [
+                                        {
+                                            "beloep": "45000.00",
+                                            "loennsinntekt": {"beskrivelse": "fastloenn"},
+                                        },
+                                        {
+                                            "beloep": "9000.00",
+                                            "ytelseFraOffentlige": {"beskrivelse": "sykepenger"},
+                                        },
+                                    ],
+                                    "forskuddstrekk": [{"beloep": "-12000"}],
+                                    "arbeidsgiveravgift": {
+                                        "loennOgGodtgjoerelse": [
+                                            {
+                                                "sone": "1",
+                                                "avgiftsgrunnlagBeloep": "45000.00",
+                                                "prosentsatsForAvgiftsberegning": "14.1",
+                                            }
+                                        ],
+                                        "fradragIGrunnlagetForSone": [
+                                            {
+                                                "sone": "1",
+                                                "avgiftsfradragBeloep": "5000.00",
+                                                "prosentsatsForAvgiftsberegning": "14.1",
+                                            }
+                                        ],
+                                    },
+                                }
+                            ]
+                        },
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        ske_amelding,
+        "_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(full_handler)),
+    )
+    report = await ske_amelding.fetch_a07_reconciliation(
+        "tok", opplysningspliktig="910000012", year=2026, month_from=1, month_to=3, settings=cfg
+    )
+    assert report.sum_gross == Decimal("45000.00")
+    assert report.sum_forskuddstrekk == Decimal("12000.00")
+    assert report.sum_aga_basis == Decimal("40000.00")
+    assert report.sum_aga == Decimal("5640.00")
+    assert len(report.months) == 1
+    assert report.months[0].forskuddstrekk == Decimal("12000.00")
+    assert "Hemmelig" not in json.dumps(report.raw)
+    assert "910000012" not in json.dumps(report.raw)
+
+    # 429 rate-limit response raises clear Norwegian error.
+    monkeypatch.setattr(
+        ske_amelding,
+        "_client",
+        lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(429, json={"kode": "RL"}))
+        ),
+    )
+    with pytest.raises(ske_amelding.SkatteetatenAmeldingError) as rate_err:
+        await ske_amelding.fetch_a07_reconciliation(
+            "tok",
+            opplysningspliktig="910000012",
+            year=2026,
+            month_from=1,
+            month_to=12,
+            settings=cfg,
+        )
+    assert rate_err.value.status_code == 429
+
+    # FEILET status raises clear Norwegian error.
+    monkeypatch.setattr(
+        ske_amelding,
+        "_client",
+        lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(201, json={"id": "ord-fail", "status": "FEILET"})
+            )
+        ),
+    )
+    with pytest.raises(ske_amelding.SkatteetatenAmeldingError) as fail_err:
+        await ske_amelding.fetch_a07_reconciliation(
+            "tok",
+            opplysningspliktig="910000012",
+            year=2026,
+            month_from=1,
+            month_to=12,
+            settings=cfg,
+        )
+    assert fail_err.value.code == "A07_FEILET"

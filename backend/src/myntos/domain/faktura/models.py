@@ -49,7 +49,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from myntos.core.clock import utc_now
 from myntos.db.base import Base
@@ -329,8 +329,14 @@ class SalesDocument(Base):
     credits_document_pk: Mapped[int | None] = mapped_column(
         ForeignKey("sales_document.id", ondelete="RESTRICT")
     )
-    # The e-invoice exactly as it was generated at issue.
-    ehf_xml: Mapped[str | None] = mapped_column(Text)
+    # The e-invoice exactly as it was generated at issue. Deferred so listing
+    # invoices does not pull multi-megabyte base64-embedded attachment payloads
+    # out of PostgreSQL; callers that serve or transmit the XML pass
+    # ``undefer(SalesDocument.ehf_xml)``.
+    ehf_xml: Mapped[str | None] = mapped_column(Text, deferred=True)
+    # Computed in SQL (``ehf_xml IS NOT NULL``) so listings know whether an EHF
+    # exists without loading the XML body.
+    _ehf_xml_present: Mapped[bool] = column_property(ehf_xml.is_not(None))
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -351,6 +357,15 @@ class SalesDocument(Base):
     @property
     def is_credit_note(self) -> bool:
         return self.document_type is DocumentType.KREDITNOTA
+
+    @property
+    def has_ehf(self) -> bool:
+        """Whether this document has a frozen EHF XML without triggering a lazy load."""
+        if "ehf_xml" in self.__dict__:
+            return self.__dict__["ehf_xml"] is not None
+        if "_ehf_xml_present" in self.__dict__:
+            return bool(self.__dict__["_ehf_xml_present"])
+        return False
 
 
 class SalesDocumentLine(Base):

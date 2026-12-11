@@ -30,16 +30,55 @@ describe('kichat markdown parser', () => {
     ]);
   });
 
-  it('validates internal markdown hrefs strictly', () => {
+  it('parses inline *italic* spans including nested code/bold without breaking arithmetic or code stars', () => {
+    expect(
+      parseInline(
+        'Bilaget er **ikke bokført ennå** – se over detaljene. *(Tips: konto `1520.34.91244`, **viktig**.)*',
+      ),
+    ).toEqual([
+      { kind: 'text', value: 'Bilaget er ' },
+      { kind: 'strong', value: 'ikke bokført ennå' },
+      { kind: 'text', value: ' – se over detaljene. ' },
+      { kind: 'em', value: '(Tips: konto `1520.34.91244`, **viktig**.)' },
+    ]);
+
+    // Arithmetic asterisks surrounded by spaces, code spans containing `*`, and
+    // unclosed streaming `*` markers stay literal plain text.
+    expect(parseInline('10 * 5 * 2 og `a * b * c` og *uferdig strøm')).toEqual([
+      { kind: 'text', value: '10 * 5 * 2 og ' },
+      { kind: 'code', value: 'a * b * c' },
+      { kind: 'text', value: ' og *uferdig strøm' },
+    ]);
+  });
+
+  it('validates internal markdown hrefs strictly and unwraps /llms/*.md links cleanly', () => {
     expect(safeInternalMarkdownHref('/frister/')).toBe('/frister/');
     expect(safeInternalMarkdownHref('/organisasjon/#selskap')).toBe('/organisasjon/#selskap');
     expect(safeInternalMarkdownHref('/tidligere-program/?fra=fiken')).toBe(
       '/tidligere-program/?fra=fiken',
     );
+    expect(safeInternalMarkdownHref('https://myntos.no/mva/')).toBe('/mva/');
+    expect(safeInternalMarkdownHref('https://myntos.no/organisasjon/#selskap')).toBe(
+      '/organisasjon/#selskap',
+    );
+    expect(
+      safeInternalMarkdownHref('https://myntos.no/llms/help/vat/mva-grense-og-registrering.md'),
+    ).toBeNull();
+    expect(safeInternalMarkdownHref('/llms/help/vat/send-the-vat-return.md')).toBeNull();
     expect(safeInternalMarkdownHref('//evil.example/a')).toBeNull();
     expect(safeInternalMarkdownHref('https://evil.example')).toBeNull();
     expect(safeInternalMarkdownHref('javascript:alert(1)')).toBeNull();
     expect(safeInternalMarkdownHref('/\\evil.example')).toBeNull();
+
+    expect(
+      parseInline(
+        'Se [Mva-melding](https://myntos.no/mva/) og [mva-registrering](https://myntos.no/llms/help/vat/mva-grense-og-registrering.md).',
+      ),
+    ).toEqual([
+      { kind: 'text', value: 'Se ' },
+      { kind: 'link', label: 'Mva-melding', href: '/mva/' },
+      { kind: 'text', value: ' og mva-registrering.' },
+    ]);
   });
 
   it('parses headings, lists, paragraphs, and tables cleanly', () => {
@@ -70,6 +109,61 @@ describe('kichat markdown parser', () => {
           ['6900', '990 kr'],
         ],
       },
+    ]);
+  });
+
+  it('keeps ordered lists numbered 1, 2, 3 when items contain nested bullets or blank lines', () => {
+    const md = [
+      '1. **Endre på Selskapet**',
+      '   - Gå til [Innstillinger for selskapet](/organisasjon/)',
+      '   - Trykk på blyanten ved **Første regnskapsår i Myntos**',
+      '',
+      '2. **Trekk tilbake inngående balanse først**',
+      '   - Gå til [Inngående balanse](/inngaende-balanse/)',
+      '',
+      '3. **Lagre nytt år**',
+    ].join('\n');
+
+    expect(parseBlocks(md)).toEqual([
+      {
+        kind: 'ol',
+        start: 1,
+        items: [
+          {
+            text: '**Endre på Selskapet**',
+            subitems: [
+              'Gå til [Innstillinger for selskapet](/organisasjon/)',
+              'Trykk på blyanten ved **Første regnskapsår i Myntos**',
+            ],
+          },
+          {
+            text: '**Trekk tilbake inngående balanse først**',
+            subitems: ['Gå til [Inngående balanse](/inngaende-balanse/)'],
+          },
+          { text: '**Lagre nytt år**' },
+        ],
+      },
+    ]);
+  });
+
+  it('preserves explicit start numbers when an ordered list is split by unindented blocks', () => {
+    const md = [
+      '1. Første steg',
+      '- Unindented bullet',
+      '',
+      '2. Andre steg',
+      '',
+      'Et avsnitt mellom.',
+      '',
+      '3. Tredje steg',
+    ].join('\n');
+
+    expect(parseBlocks(md)).toEqual([
+      { kind: 'ol', start: 1, items: [{ text: 'Første steg' }] },
+      { kind: 'ul', items: ['Unindented bullet'] },
+      { kind: 'ol', start: 2, items: [{ text: 'Andre steg' }] },
+      { kind: 'paragraph', text: 'Et avsnitt mellom.' },
+      { kind: 'ol', start: 3, items: [{ text: 'Tredje steg' }] },
     ]);
   });
 

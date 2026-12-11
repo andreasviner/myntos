@@ -1,7 +1,8 @@
 # Skatteetaten's SAF-T Financial files, copied verbatim
 
-From <https://github.com/Skatteetaten/saf-t>, commit `05179521e435`, fetched
-2026-10-09. That repository carries no licence file; the schemas and examples are
+From <https://github.com/Skatteetaten/saf-t>, commit `10c8fd82a6ff` (including
+PR #99 removing `minOccurs="0"` from `SelectionCriteriaStructure`'s sequence).
+That repository carries no licence file; the schemas and examples are
 the published standard every Norwegian accounting system is told to validate
 against. The General Ledger Standard Accounts lists in the same repository are
 Regnskap Norge's copyright and are deliberately **not** copied here.

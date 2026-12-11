@@ -59,7 +59,7 @@ bills fall due.
 - «Likviditetsprognose» is a read-only planning tool; toggling checkboxes or
   horizons never changes your accounting ledger.
 - Check «Forfalte poster» regularly: overdue customer invoices inflate expected
-  cash only if the customer actually pays — send a reminder («Purring») on
+  cash only if the customer actually pays; send a reminder («Purring») on
   `/faktura/` when needed.
 
 ## Related

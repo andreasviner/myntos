@@ -22,7 +22,6 @@ from myntos.domain.ledger import kontoplan, period_locks, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     KNOWN_ACCOUNTS,
-    NO_VAT_CODE,
     OPPGJOR_JOURNAL_DESCRIPTION,
     OPPGJOR_JOURNAL_ID,
     OPPGJOR_JOURNAL_TYPE,
@@ -167,12 +166,9 @@ def validate_sales_tax_code(
         raise InvalidOppgjorError(
             f"mva-kode {cleaned!r} kan ikke brukes i oppgjør. Gyldige koder er: {allowed_text}"
         )
-    registered = vatstatus.registered_on(company, on)
-    if not registered and cleaned != NO_VAT_CODE:
-        raise TaxCodeNotAllowedError(
-            f"selskapet var ikke mva-registrert {on.isoformat()}, så mva-kode {cleaned} kan ikke "
-            "brukes. Bruk mva-kode 0 for salg uten merverdiavgift"
-        )
+    allowed = vatstatus.allowed_tax_codes_on(company, on)
+    if allowed is not None and cleaned not in allowed:
+        raise TaxCodeNotAllowedError(vatstatus.code_refusal_reason(company, cleaned, on))
     tax = tax_codes.get(cleaned)
     if tax is None:
         raise UnknownTaxCodeError(f"mva-koden {cleaned!r} finnes ikke for dette selskapet")

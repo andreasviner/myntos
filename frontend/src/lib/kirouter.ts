@@ -14,6 +14,7 @@
  */
 
 import type {
+  KiChatAttachmentInput,
   KiLevel,
   KiRouteDecision,
   KontantstromPrefill,
@@ -26,7 +27,14 @@ const HANDOFF_KEY = 'myntos.ki.handoff';
 const HANDOFF_TTL_MS = 60_000;
 
 export type KiHandoff =
-  | { kind: 'ki_chat'; companyId: number; prompt: string; level: KiLevel; createdAt: number }
+  | {
+      kind: 'ki_chat';
+      companyId: number;
+      prompt: string;
+      level: KiLevel;
+      attachments?: KiChatAttachmentInput[];
+      createdAt: number;
+    }
   | {
       kind: 'ki_chat_thread';
       companyId: number;
@@ -83,6 +91,7 @@ export function buildKiHandoff(
   decision: KiRouteDecision,
   chosenLevel: KiLevel,
   now: number = Date.now(),
+  attachments?: KiChatAttachmentInput[],
 ): KiHandoff | null {
   if (!Number.isInteger(companyId) || companyId <= 0) return null;
   const level: KiLevel = isKiLevel(chosenLevel) ? chosenLevel : 'free';
@@ -92,6 +101,7 @@ export function buildKiHandoff(
       companyId,
       prompt: decision.prompt.trim(),
       level,
+      ...(attachments && attachments.length > 0 ? { attachments } : {}),
       createdAt: now,
     };
   }

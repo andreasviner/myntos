@@ -29,7 +29,7 @@ optional growth or cost adjustment percentage across all lines.
 1. Open `https://myntos.no/budsjett/` and select the target «Budsjettår» at the
    top right.
 2. Optionally set «Navn på budsjettet» and «Notat (valgfritt)».
-3. Enter a percentage in «Justering (%)» — for example `0` for an exact copy,
+3. Enter a percentage in «Justering (%)», for example `0` for an exact copy,
    `10` for +10 %, or `-5` for -5 %.
 4. Press «Kopier fra fjoråret (± %)». Myntos fills «Inntekter» and «Kostnader»
    with last year's actual monthly amounts for every active operating and

@@ -16,6 +16,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import agent_header, join_company, register, write
 from tests.test_arsoppgjor_api import LAST_YEAR, _books, _close, _saft
 from tests.test_cashflow_api import (
@@ -144,6 +145,40 @@ def test_one_line_is_not_a_voucher(client: TestClient) -> None:
     company = signed_in_company(client)
     review = _review(client, company["id"], _voucher([_line("6800", debit="1.00")]))
     assert "for_faa_linjer" in _codes(review, "feil")
+
+
+def test_blank_account_number_is_a_review_finding_and_logs_no_error(client: TestClient) -> None:
+    """A line with an amount but no account returns mangler_konto, never a /drift/ 422."""
+    company = signed_in_company(client)
+    RECORDER.take()
+
+    for blank in ("", "   "):
+        body = _voucher([_line(blank, debit="100.00"), _line("2400", credit="100.00")])
+        review = _review(client, company["id"], body)
+        assert review["postable"] is False
+        missing = [f for f in review["findings"] if f["code"] == "mangler_konto"]
+        assert len(missing) == 1
+        assert missing[0]["severity"] == "feil"
+        assert missing[0]["message"].startswith("Linje 1: mangler kontonummer.")
+        assert "(konto )" not in missing[0]["message"]
+        # Totals still accumulate valid amounts so the user can see balance alongside the error.
+        assert Decimal(review["total_debit"]) == Decimal("100.00")
+        assert Decimal(review["total_credit"]) == Decimal("100.00")
+
+        refused = _post(client, company["id"], body)
+        assert refused.status_code == 422
+        assert refused.json()["code"] == "invalid_manual_voucher"
+        assert "mangler_konto" in {f["code"] for f in refused.json()["findings"]}
+
+        batch_refused = write(
+            client, "POST", _path(company["id"], "/batch"), json={"vouchers": [body]}
+        )
+        assert batch_refused.status_code == 422
+        assert batch_refused.json()["code"] == "invalid_manual_voucher"
+        assert batch_refused.json()["failed_index"] == 0
+        assert "mangler_konto" in {f["code"] for f in batch_refused.json()["findings"]}
+
+    assert RECORDER.take() == []
 
 
 def test_a_deactivated_account_is_refused_as_the_register_refuses_it(client: TestClient) -> None:
@@ -601,7 +636,7 @@ def test_the_journal_reaches_the_saft_file(client: TestClient, tmp_path: Path) -
     }
     assert "MANUELT" in journals
     journal = journals["MANUELT"]
-    assert journal.findtext("s:Type", namespaces=NS) == "manuelt"
+    assert journal.findtext("s:Type", namespaces=NS) == "GL"
     transaction = journal.find("s:Transaction", NS)
     assert transaction is not None
     assert transaction.findtext("s:Description", namespaces=NS) == "Påløpt kostnad desember"

@@ -71,7 +71,7 @@ Skatteetaten to prepare the return the first time it is checked.
 | «Skriv hva aksjonærene fikk utbetalt, i hele kroner. …» | The payout is empty, has øre, or is not a number | Type whole kroner, for example 29500 |
 | «Svar på om selskapet hadde revisor.» | The revisor question is not answered | Answer it |
 | «Skatteetaten tar bare imot forhåndsfastsetting for et selskap Enhetsregisteret har registrert som oppløst, …» | Brønnøysund has not registered the dissolution yet | Report the dissolution to Brønnøysundregistrene, and check again when it is registered |
-| «Skatteetaten vil ha forhåndsfastsettingen for … i fjorårets skjema, …» | Early in a year, before Skatteetaten has published that year's form | Myntos does not make that one; file it on skatteetaten.no, or check again once the year's form is out |
+| «Skatteetaten ber om forhåndsfastsetting for … i fjorårets skjema …, men Myntos har ikke Skatteetatens skjema for …» (or «i årets skjema …» / «i et ukjent format …») | Skatteetaten requested a schema version Myntos does not have yet | An AS cannot file on skatteetaten.no (SBS is required). File via another accounting or year-end program that supports that schema, or contact Skatteetaten about a deadline extension |
 | «Skatteetaten har gjort klar skattemeldingen for … som forhåndsfastsetting, … men regnskapet i Myntos løper til 31. desember.» | The books do not end at the dissolution in Myntos | End the books on the last day first |
 
 ## Good to know
@@ -81,6 +81,12 @@ Skatteetaten to prepare the return the first time it is checked.
   (`erFulltAvvikletIInntektsaaret`), with the payout to the shareholders.
   Each shareholder's gain or loss on the shares is worked out from that
   payout.
+- **Last year's format (`fjoraaretsSkattemelding`):** throughout the calendar
+  year in which the company dissolves (until Skatteetaten activates next year's
+  ordinary model in early January/February), Skatteetaten serves the draft in
+  last year's schema (`fjoraaretsSkattemelding`). Myntos handles both formats
+  automatically, keeping the dissolution year as `inntektsaar` while writing
+  the documents in the schema version Skatteetaten asks for.
 - **Sending cannot be withdrawn**, only replaced by a newer one for the same
   year, and after it is sent the books' last day can no longer be undone in
   Myntos.

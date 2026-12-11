@@ -79,6 +79,16 @@ Base URL: `{SKATTEETATEN_API_BASE_URL}/api/aksjonaerregister/v1`
 - **Archiving:** On confirmation (`bekreftet`), the exact submitted Hovedskjema
   and every Underskjema XML are archived in append-only `DocumentStorage` and
   kept for the five-year statutory retention period.
+- **Brønnøysundregistrene prefill (`register_prefill.py`, `POST .../aksjonaer/hent-fra-register`):**
+  For newly founded AS companies (where Skatteetaten prefill answers 404) or
+  companies without an Altinn systembruker yet, Myntos derives share capital,
+  share count, exact `Decimal` par value (`pålydende`), founding date
+  (`stiftelsesdato`), and active `STYR`/`DAGL` name candidates from
+  Enhetsregisteret (`CompanyRegisterSnapshot` or live refresh). Public
+  registries do not expose shareholders, exact ownership percentages (including
+  >25 % beneficial owners in RRH, which only stores ownership bands and is
+  restricted by hvitvaskingsloven), multiple share classes, or paid-in share
+  premium (`overkurs`), so Myntos never guesses share splits or personal IDs.
 
 ## Live TT02 verification checklist (owner action)
 

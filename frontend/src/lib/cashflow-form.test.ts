@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { postedReceipt, submitLabel, submittingLabel } from './cashflow-form';
+import {
+  DEFAULT_MISSING_BILAG_MESSAGE,
+  missingBilagWarning,
+  postedReceipt,
+  submitLabel,
+  submittingLabel,
+} from './cashflow-form';
 
 describe('submitLabel', () => {
   it('says Registrer inntekt when penger inn is chosen', () => {
@@ -77,5 +83,88 @@ describe('postedReceipt', () => {
     );
 
     expect(receipt.title).toBe('Bilag 2026-0042 er rettet · Nytt bilag 2026-0045');
+  });
+});
+
+describe('missingBilagWarning', () => {
+  const catalogue = [
+    { code: 'annen_kostnad', requires_bilag: true },
+    { code: 'varekjop', requires_bilag: true },
+    { code: 'bankgebyr', requires_bilag: false },
+    { code: 'egenkapitalinnskudd', requires_bilag: false },
+  ];
+
+  it('requires a bilag and surfaces the AI warning for a text-only coffee purchase', () => {
+    const result = missingBilagWarning({
+      fileCount: 0,
+      typeCodes: ['annen_kostnad'],
+      catalogueTypes: catalogue,
+      suggestion: {
+        bilag_required: true,
+        bilag_warning: 'Kaffekjøp på Starbucks krever kvittering etter bokføringsloven.',
+      },
+    });
+    expect(result.required).toBe(true);
+    expect(result.message).toBe('Kaffekjøp på Starbucks krever kvittering etter bokføringsloven.');
+  });
+
+  it('still blocks manual purchase entries without AI when no file is attached', () => {
+    const result = missingBilagWarning({
+      fileCount: 0,
+      typeCodes: ['varekjop'],
+      catalogueTypes: catalogue,
+      suggestion: null,
+    });
+    expect(result.required).toBe(true);
+    expect(result.message).toBe(DEFAULT_MISSING_BILAG_MESSAGE);
+  });
+
+  it('blocks composite vouchers if any line requires documentation', () => {
+    const result = missingBilagWarning({
+      fileCount: 0,
+      typeCodes: ['bankgebyr', 'varekjop'],
+      catalogueTypes: catalogue,
+      suggestion: null,
+    });
+    expect(result.required).toBe(true);
+  });
+
+  it('allows exempt bank/equity types when AI did not raise a warning', () => {
+    const result = missingBilagWarning({
+      fileCount: 0,
+      typeCodes: ['egenkapitalinnskudd'],
+      catalogueTypes: catalogue,
+      suggestion: { bilag_required: false, bilag_warning: null },
+    });
+    expect(result.required).toBe(false);
+    expect(result.message).toBeNull();
+  });
+
+  it('respects an AI warning even if the user switched to an exempt category', () => {
+    const result = missingBilagWarning({
+      fileCount: 0,
+      typeCodes: ['bankgebyr'],
+      catalogueTypes: catalogue,
+      suggestion: {
+        bilag_required: true,
+        bilag_warning: 'Dette ser ut som et vanlig kjøp som krever kvittering.',
+      },
+    });
+    expect(result.required).toBe(true);
+    expect(result.message).toBe('Dette ser ut som et vanlig kjøp som krever kvittering.');
+  });
+
+  it('never blocks when at least one document is attached', () => {
+    const result = missingBilagWarning({
+      fileCount: 1,
+      typeCodes: ['annen_kostnad'],
+      catalogueTypes: catalogue,
+      suggestion: {
+        bilag_required: true,
+        bilag_warning: 'Mangler bilag.',
+      },
+    });
+    expect(result.required).toBe(false);
+    expect(result.message).toBeNull();
   });
 });

@@ -2218,13 +2218,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
   sprakSelect.addEventListener('change', () => {
     const next: AppLanguage = sprakSelect.value === 'en' ? 'en' : 'nb';
-    void setLanguage(next, { persist: true, syncAccount: true }).then(() => {
-      setStatus(
-        sprakStatus,
-        t('Språkinnstillingen er lagret.', 'Language preference saved.'),
-        'ok',
-      );
-    });
+    void setLanguage(next, { persist: true, syncAccount: true })
+      .then(() => {
+        setStatus(
+          sprakStatus,
+          t('Språkinnstillingen er lagret.', 'Language preference saved.'),
+          'ok',
+        );
+      })
+      .catch(() => undefined);
   });
 
   void loadSession().then((current) => {

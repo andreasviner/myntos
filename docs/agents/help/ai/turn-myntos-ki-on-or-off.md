@@ -47,8 +47,8 @@ pages: /organisasjon/
   switched off under «Innstillinger for selskapet» → «Tilgang»:
   https://myntos.no/llms/help/ai/turn-off-keys-for-the-company.md.
 - No key can change this switch; only a person can.
-- Directly above the switch, a small banner also links to **Kronel.no** — our
-  100 % free, manual sister accounting program built completely without AI —
+- Directly above the switch, a small banner also links to **Kronel.no** (our
+  100 % free, manual sister accounting program built completely without AI),
   together with a shortcut to «Ta ut regnskapsdump» (`/saft/#regnskapsdump`)
   for anyone who prefers to move to an AI-free program instead.
 

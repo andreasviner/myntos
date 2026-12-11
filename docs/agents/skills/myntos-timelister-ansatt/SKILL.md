@@ -1,6 +1,6 @@
 ---
 name: myntos-timelister-ansatt
-description: Self-scoped time tracking on timelister.myntos.no for employees and contractors (including the zero-books ansatt role). List allowed active projects without rates, read own Mon-Sun weekly timesheet with Norwegian public holidays and flexitime, log/edit/delete own entries, copy previous week, run a live stopwatch with pause/resume, submit weekly periods, and export own hours summary/CSV — with zero access to company books or colleagues.
+description: Self-scoped time tracking on timelister.myntos.no for employees and contractors (including the zero-books ansatt role). List allowed active projects without rates, read own Mon-Sun weekly timesheet with Norwegian public holidays and flexitime, log/edit/delete own entries, copy previous week, run a live stopwatch with pause/resume, submit weekly periods, and export own hours summary/CSV, with zero access to company books or colleagues.
 ---
 
 # Myntos Timelister (ansatt / egne timer)

@@ -57,7 +57,7 @@ repeat a key or token to the person. Reading needs only `read`.
    the order asked for.
    To fetch one specific posted voucher directly by its database id (for example
    from a `bilag.bokfort` webhook or a linked `voucher_id`), call
-   `GET /api/v1/companies/{company_id}/bilag/{voucher_id}` — returns the same
+   `GET /api/v1/companies/{company_id}/bilag/{voucher_id}`, which returns the same
    voucher shape with all lines and attached documents, or 404 `voucher_not_found`.
 2. Each voucher has `voucher_no`, `transaction_date`, `description`, `journal`
    and `journal_description`, `total` (the sum of its debits), `lines`, who

@@ -21,6 +21,7 @@ from myntos.api.deps import (
     CurrentCompany,
     CurrentUser,
     DbSession,
+    Storage,
     key_post,
     key_write,
 )
@@ -204,6 +205,7 @@ class InvoiceProjectRequest(BaseModel):
     entry_ids: list[int] | None = None
     expense_ids: list[int] | None = None
     include_expenses: bool = True
+    include_outlay_attachments: bool = True
     party_id: int | None = None
     delivery_date: date | None = None
     due_date: date | None = None
@@ -225,6 +227,7 @@ class InvoiceProjectResponse(BaseModel):
     vat_total: Decimal
     gross_total: Decimal
     line_count: int
+    attached_receipt_count: int = 0
 
 
 # --- Schemas: Employee Time Settings, Stempling, Timelister, Profitability -----------
@@ -1000,7 +1003,9 @@ async def delete_prosjekt(
 async def fakturer_prosjekt(
     project_id: int,
     context: CurrentCompany,
+    user: CurrentUser,
     db: DbSession,
+    storage: Storage,
     payload: InvoiceProjectRequest | None = None,
 ) -> InvoiceProjectResponse:
     """Create a draft sales invoice (fakturautkast) from unbilled project hours and outlays.
@@ -1009,9 +1014,11 @@ async def fakturer_prosjekt(
     billable time entries and unbilled rebill outlays on ``project_id``, builds
     invoice lines (grouped by activity and hourly rate when
     ``group_by="aktivitet"``, or one line per entry when ``group_by="linje"``),
-    creates a normal ``utkast`` invoice for the project's customer, and stamps
-    every included entry and outlay atomically with ``invoiced_document_id`` so
-    nothing can be double-billed.
+    creates a normal ``utkast`` invoice for the project's customer, copies any
+    EHF-compatible receipt attachments from linked outlay vouchers when
+    ``include_outlay_attachments=true``, and stamps every included entry and
+    outlay atomically with ``invoiced_document_id`` so nothing can be
+    double-billed.
 
     Nothing is issued or sent automatically: review and issue the draft on
     ``/faktura/`` (or via the invoicing API). Discarding the draft frees the
@@ -1037,6 +1044,9 @@ async def fakturer_prosjekt(
         delivery_date=body.delivery_date,
         due_date=body.due_date,
         note=body.note,
+        storage=storage,
+        include_outlay_attachments=body.include_outlay_attachments,
+        uploaded_by_user_id=user.id,
     )
     return InvoiceProjectResponse(
         company_id=billed.company_id,
@@ -1053,6 +1063,7 @@ async def fakturer_prosjekt(
         vat_total=billed.vat_total,
         gross_total=billed.gross_total,
         line_count=billed.line_count,
+        attached_receipt_count=billed.attached_receipt_count,
     )
 
 

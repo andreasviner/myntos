@@ -130,6 +130,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           role="tab"
           id="tab-ki"
           data-org-tab="ki"
+          data-ki-only
           aria-controls="ki"
           aria-selected="false"
         >
@@ -197,6 +198,93 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
             </div>
             <p class="status" id="konto-status" hidden></p>
             <ul class="org-kontoliste" id="konto-liste"></ul>
+          </div>
+
+          {/* --- Firmalogo --------------------------------------------------
+
+              En logo per selskap, lagret som normalisert JPEG i dokumentlageret:
+              brukes øverst til venstre på fakturaer, kreditnotaer, tilbud,
+              pakksedler og purringer, og som kjennetegn for selskapet i
+              selskapsvelgeren når kontoen har flere selskaper. Samme logo kan
+              også lastes opp eller fjernes fra /faktura/#logo. */}
+          <div class="org-logo" id="selskap-logo">
+            <div class="org-kort-head">
+              <h3>Firmalogo</h3>
+              <div class="org-logo-handlinger" id="org-logo-actions" hidden>
+                <button type="button" class="btn btn-ghost btn-small" id="org-logo-upload">
+                  Last opp firmalogo
+                </button>
+                <button type="button" class="btn btn-ghost btn-small" id="org-logo-delete" hidden>
+                  Fjern logo
+                </button>
+              </div>
+            </div>
+            <p class="org-logo-tekst">
+              Vises øverst til venstre på fakturaer, tilbud og purringer, og i selskapsvelgeren.
+            </p>
+            <p class="status" id="org-logo-status" role="status" hidden></p>
+            <input
+              type="file"
+              id="org-logo-file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+            />
+
+            <div class="org-logo-sone" id="org-logo-dropzone">
+              <div class="org-logo-stripe" id="org-logo-preview" hidden>
+                <div class="org-logo-ramme" id="org-logo-ramme"></div>
+                <span class="org-logo-skille" aria-hidden="true"></span>
+                <div class="org-logo-velger">
+                  <span class="org-logo-velger-etikett">I selskapsvelgeren</span>
+                  <div class="org-logo-velger-rad">
+                    <span
+                      class="nav-selskap-avatar"
+                      id="org-logo-velger-avatar"
+                      aria-hidden="true"
+                    ></span>
+                    <span class="org-logo-velger-tekst">
+                      <strong id="org-logo-velger-navn"></strong>
+                      <span id="org-logo-velger-orgnr"></span>
+                    </span>
+                  </div>
+                </div>
+                <span class="org-logo-slipp-hint" id="org-logo-drop-hint" hidden>
+                  <span>Slipp nytt bilde for å bytte</span>
+                  <span>PNG, JPEG eller WebP · maks 2 MB</span>
+                </span>
+              </div>
+
+              <button
+                type="button"
+                class="org-logo-tom-slipp"
+                id="org-logo-empty-drop"
+                hidden
+              >
+                <span class="org-logo-slipp-ikon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="16"
+                    height="16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="17 8 12 3 7 8" />
+                    <line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                </span>
+                <span class="org-logo-slipp-tittel">
+                  Slipp firmalogo her, eller klikk for å velge bilde
+                </span>
+                <span class="org-logo-slipp-format">PNG, JPEG eller WebP · maks 2 MB</span>
+              </button>
+            </div>
+            <p class="card-hint org-logo-tom-tekst" id="org-logo-tom" hidden>
+              Ingen firmalogo er lastet opp ennå.
+            </p>
           </div>
 
           {/* Eierskapet.
@@ -886,7 +974,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           <div id="register-roller" hidden>
             <h3>Roller</h3>
             <p class="card-hint">
-              Slik de står registrert i dag. Én rad per person: den som både er daglig leder og
+              Slik de står registrert i dag. En rad per person: den som både er daglig leder og
               sitter i styret står en gang, med begge rollene. Underenheter har ingen egne roller,
               så da er det hovedenhetens som vises.
             </p>
@@ -935,7 +1023,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           informasjonssiden. Bryteren styrer `ki_enabled` på selskapet:
           avkrysset betyr på (standard), umerket betyr av, og bare eiere og
           administratorer kan endre den. */}
-      <section id="ki" role="tabpanel" aria-labelledby="tab-ki" hidden>
+      <section id="ki" role="tabpanel" aria-labelledby="tab-ki" data-ki-only hidden>
         <div class="org-section-head">
           <h2>KI i Myntos</h2>
           <div class="org-section-tools">
@@ -962,6 +1050,176 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
             Bare eiere og administratorer kan slå KI av eller på for selskapet.
           </p>
           <p class="status" id="ki-status" role="status" hidden></p>
+        </div>
+
+        {/* --- Tilkoblet e-post for KI -----------------------------------------
+
+            Selskapets eier eller administrator kan koble til delte
+            selskapse-postbokser (Microsoft 365 / Outlook eller kryptert IMAP)
+            med ren lesetilgang for Myntos KI. E-poster synkroniseres eller
+            lagres aldri i Myntos: KI søker bare direkte ved behov når noen i
+            selskapet spør i KI-chat eller på forsiden. */}
+        <div class="card org-epost-kort" id="ki-epost-kort">
+          <div class="org-epost-hode">
+            <h3>Tilkoblet e-post for KI</h3>
+            <span class="org-epost-antall" id="ki-epost-antall" hidden></span>
+          </div>
+          <p class="card-hint">
+            Koble til selskapets delte e-postboks (for eksempel <code>faktura@</code> eller
+            <code>post@</code>) via Microsoft 365 / Outlook eller kryptert IMAP, slik at Myntos KI
+            kan søke i e-poster direkte når du spør i KI-chat. Myntos ber bare om lesetilgang,
+            synkroniserer aldri hele innboksen til databasen, og endrer eller sletter aldri e-post.
+          </p>
+          <p class="card-hint">
+            Koble bare til en delt selskapse-postboks, ikke en privat innboks: svar i selskapets
+            KI-chat kan leses av andre medlemmer i samme selskap.
+          </p>
+
+          <p class="card-hint" id="ki-epost-les" hidden>
+            Bare eiere og administratorer kan se eller endre tilkoblede e-postbokser for selskapet.
+          </p>
+          <p class="card-hint" id="ki-epost-utilgjengelig" hidden>
+            E-posttilkobling for KI er ikke slått på i denne installasjonen (krypteringsnøkkel mangler).
+          </p>
+          <p class="status" id="ki-epost-status" role="status" hidden></p>
+
+          <ul class="org-epost-liste" id="ki-epost-liste" hidden></ul>
+          <p class="card-hint" id="ki-epost-tom" hidden>
+            Ingen e-postbokser er koblet til ennå.
+          </p>
+
+          <div class="org-epost-koble" id="ki-epost-koble" hidden>
+            <label class="org-agent-check org-epost-samtykke">
+              <input type="checkbox" id="ki-epost-samtykke" />
+              <span>
+                Jeg bekrefter at dette er en delt selskapse-postboks (ikke en privat innboks), og
+                godtar at Myntos KI kan søke i den med lesetilgang når brukere i selskapet spør.
+              </span>
+            </label>
+
+            <div class="org-epost-microsoft" id="ki-epost-ms-boks">
+              <h4>Microsoft 365 / Outlook</h4>
+              <p class="card-hint" id="ki-epost-ms-tekst">
+                Anbefalt for bedrifter med Microsoft 365 eller Outlook. Bruker OAuth 2.0 med bare
+                lesetilgang (<code>Mail.Read</code>).
+              </p>
+              <div class="org-epost-ms-rad">
+                <label class="field org-epost-felt-smal">
+                  <span>Visningsnavn (valgfritt)</span>
+                  <input
+                    type="text"
+                    id="ki-epost-ms-navn"
+                    maxlength="120"
+                    placeholder="For eksempel Faktura-innboks"
+                  />
+                </label>
+                <button type="button" class="btn btn-primary" id="ki-epost-ms-knapp">
+                  Koble til Microsoft 365 / Outlook
+                </button>
+              </div>
+              <p class="card-hint" id="ki-epost-ms-av" hidden>
+                Microsoft 365 / Outlook-tilkobling er ikke satt opp i denne installasjonen ennå.
+                Bruk IMAP under i mellomtiden.
+              </p>
+            </div>
+
+            <details class="org-epost-imap-details" id="ki-epost-imap-details">
+              <summary class="org-epost-imap-summary">
+                Koble til via IMAP (Domeneshop, one.com, PRO ISP, Gmail / iCloud app-passord m.fl.)
+              </summary>
+              <form id="ki-epost-imap-form" class="org-epost-imap-form" novalidate>
+                <div class="org-epost-grid">
+                  <label class="field">
+                    <span>Leverandør</span>
+                    <select id="ki-epost-preset"></select>
+                  </label>
+                  <label class="field">
+                    <span>E-postadresse</span>
+                    <input
+                      type="email"
+                      id="ki-epost-adresse"
+                      required
+                      maxlength="320"
+                      autocomplete="off"
+                      placeholder="faktura@dittdomene.no"
+                    />
+                  </label>
+                </div>
+                <p class="field-hint" id="ki-epost-preset-notat"></p>
+
+                <div class="org-epost-grid">
+                  <label class="field">
+                    <span>IMAP-tjener</span>
+                    <input
+                      type="text"
+                      id="ki-epost-host"
+                      required
+                      maxlength="255"
+                      autocomplete="off"
+                      placeholder="imap.domeneshop.no"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>Kryptering og port</span>
+                    <select id="ki-epost-kryptering">
+                      <option value="ssl">SSL/TLS (port 993)</option>
+                      <option value="starttls">STARTTLS (port 143)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="org-epost-grid">
+                  <label class="field">
+                    <span>Brukernavn (valgfritt, standard e-postadressen)</span>
+                    <input
+                      type="text"
+                      id="ki-epost-brukernavn"
+                      maxlength="320"
+                      autocomplete="username"
+                      placeholder="La stå tomt for å bruke e-postadressen"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>Passord eller app-passord</span>
+                    <input
+                      type="password"
+                      id="ki-epost-passord"
+                      required
+                      maxlength="512"
+                      autocomplete="new-password"
+                    />
+                  </label>
+                </div>
+
+                <div class="org-epost-grid">
+                  <label class="field">
+                    <span>Visningsnavn (valgfritt)</span>
+                    <input
+                      type="text"
+                      id="ki-epost-navn"
+                      maxlength="120"
+                      placeholder="For eksempel Postboks faktura"
+                    />
+                  </label>
+                  <label class="field">
+                    <span>Mappe</span>
+                    <input
+                      type="text"
+                      id="ki-epost-mappe"
+                      maxlength="120"
+                      value="INBOX"
+                    />
+                  </label>
+                </div>
+
+                <div class="org-knapperad">
+                  <button type="submit" class="btn btn-primary" id="ki-epost-imap-lagre">
+                    Koble til via IMAP
+                  </button>
+                </div>
+              </form>
+            </details>
+          </div>
         </div>
       </section>
 
@@ -1334,6 +1592,199 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     padding-top: 1.2rem;
     border-top: 1px solid var(--border);
   }
+  .org-logo {
+    margin-top: 1.45rem;
+    padding-top: 1.15rem;
+    border-top: 1px solid var(--border);
+  }
+  .org-logo .org-kort-head {
+    align-items: center;
+    margin-bottom: 0.25rem;
+  }
+  .org-logo-handlinger {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .org-logo-tekst {
+    margin: 0 0 0.7rem;
+    font-size: 0.87rem;
+    color: var(--muted);
+  }
+  .org-logo .status {
+    margin: 0 0 0.65rem;
+  }
+  .org-logo-stripe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.05rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .org-logo-sone[data-dragover='true'] .org-logo-stripe {
+    border-style: dashed;
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .org-logo-ramme {
+    height: 3.25rem;
+    min-width: 3.75rem;
+    max-width: 9.5rem;
+    padding: 0.3rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    /* Faktura-PDF-en har hvitt papir, så forhåndsvisningen viser logoen mot hvitt også i mørkt tema. */
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+  }
+  .org-logo-ramme img {
+    max-width: 8.3rem;
+    max-height: 2.6rem;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+  }
+  .org-logo-skille {
+    width: 1px;
+    align-self: stretch;
+    margin: 0.25rem 0;
+    background: var(--border);
+    flex: 0 0 auto;
+  }
+  .org-logo-velger {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    min-width: 0;
+  }
+  .org-logo-velger-etikett {
+    font-size: 0.72rem;
+    line-height: 1.1;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--faint);
+    font-weight: 700;
+  }
+  .org-logo-velger-rad {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.26rem 0.6rem 0.26rem 0.35rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+  .org-logo-velger-tekst {
+    display: flex;
+    flex-direction: column;
+    gap: 0.02rem;
+    min-width: 0;
+    line-height: 1.2;
+  }
+  .org-logo-velger-tekst strong {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .org-logo-velger-tekst span {
+    font-size: 0.74rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .org-logo-slipp-hint {
+    margin-left: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.1rem;
+    text-align: right;
+    font-size: 0.76rem;
+    line-height: 1.3;
+    color: var(--faint);
+  }
+  .org-logo-slipp-hint span:first-child {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .org-logo-tom-slipp {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.7rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .org-logo-tom-slipp:hover:not(:disabled),
+  .org-logo-tom-slipp:focus-visible,
+  .org-logo-sone[data-dragover='true'] .org-logo-tom-slipp {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .org-logo-tom-slipp:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+  .org-logo-slipp-ikon {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+  }
+  .org-logo-slipp-tittel {
+    font-size: 0.87rem;
+    font-weight: 500;
+    color: var(--fg-strong);
+  }
+  .org-logo-slipp-format {
+    margin-left: auto;
+    font-size: 0.76rem;
+    color: var(--faint);
+  }
+  .org-logo-tom-tekst {
+    margin: 0;
+  }
+  @media (max-width: 640px) {
+    .org-logo-skille {
+      display: none;
+    }
+    .org-logo-slipp-hint {
+      margin-left: 0;
+      align-items: flex-start;
+      text-align: left;
+      flex-basis: 100%;
+    }
+    .org-logo-slipp-format {
+      margin-left: 0;
+    }
+  }
   .org-kontoliste {
     margin: 0;
     padding: 0;
@@ -1360,6 +1811,38 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     font-size: 0.9rem;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .org-konto-intl {
+    flex: 1 0 100%;
+    font-family: var(--font-numeric);
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .org-konto-felter {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.55rem 0.75rem;
+    flex: 1 0 100%;
+  }
+  .org-konto-felt {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+  }
+  .org-konto-felt span {
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .org-konto-felt input {
+    width: 100%;
+  }
+  .org-konto-knapper {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+    flex: 1 0 100%;
   }
   /* Skyver knappene til høyre uten å gi raden en egen kolonne å holde tom. */
   .org-konto-handlinger {
@@ -2044,22 +2527,169 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     margin: 0;
     color: var(--fg);
   }
+  .org-epost-kort {
+    margin-top: 1.25rem;
+  }
+  .org-epost-hode {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.5rem;
+  }
+  .org-epost-hode h3 {
+    margin: 0;
+  }
+  .org-epost-antall {
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .org-epost-liste {
+    list-style: none;
+    margin: 0.85rem 0 1rem;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+  /* Genererte rader i #ki-epost-liste (denne blokken er allerede is:global). */
+  #ki-epost-liste .org-epost-rad {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  #ki-epost-liste .org-epost-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 14rem;
+    flex: 1 1 18rem;
+  }
+  #ki-epost-liste .org-epost-tittelrad {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+  #ki-epost-liste .org-epost-merke {
+    display: inline-block;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  #ki-epost-liste .org-epost-merke[data-tone='ok'] {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #ki-epost-liste .org-epost-merke[data-tone='warn'] {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  #ki-epost-liste .org-epost-meta {
+    font-size: 0.85rem;
+    color: var(--muted);
+    word-break: break-word;
+  }
+  #ki-epost-liste .org-epost-feil {
+    font-size: 0.85rem;
+    color: var(--danger);
+  }
+  #ki-epost-liste .org-epost-knapper {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+  .org-epost-koble {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .org-epost-samtykke {
+    margin: 0;
+  }
+  .org-epost-microsoft {
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  .org-epost-microsoft h4 {
+    margin: 0 0 0.35rem;
+  }
+  .org-epost-ms-rad {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-top: 0.6rem;
+  }
+  .org-epost-felt-smal {
+    flex: 1 1 15rem;
+    margin: 0;
+  }
+  .org-epost-imap-details {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.75rem 1rem;
+    background: var(--surface);
+  }
+  .org-epost-imap-summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .org-epost-imap-form {
+    margin-top: 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .org-epost-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
+  }
 </style>
 <script>
   import { reportUnexpectedError, setClientErrorReportingEnabled } from '../lib/clienterrors';
   import { callbackErrorMessage } from '../lib/providers';
   import {
     ApiError,
+    FIRST_FINANCIAL_YEAR_CHANGE_BLOCKED,
+    FIRST_FINANCIAL_YEAR_CLOSED,
+    FIRST_FINANCIAL_YEAR_ENTRIES_EXIST,
+    FIRST_FINANCIAL_YEAR_OPENING_EXISTS,
     ORGNR_LOCKED,
     addBankAccount,
     changeMemberRole,
+    connectImapMailbox,
     createSystemUserRequest,
     deleteBankAccount,
+    deleteFakturaLogo,
+    disconnectKiMailbox,
+    fetchFakturaLogo,
     getGovernmentLoginStatus,
     getSystemUserStatus,
     governmentLoginStartUrl,
     inviteMember,
     listInvitations,
+    listKiMailboxes,
     getCompanyRegister,
     getPeppol,
     createAgentKey,
@@ -2072,8 +2702,10 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     setAgentAccess,
     setDataSharing,
     setPeppolReceiving,
+    startMicrosoftMailboxOAuth,
     stopAgentKey,
     stopIntegrationKey,
+    testKiMailbox,
     refreshCompany,
     registerPeppol,
     removeMember,
@@ -2081,6 +2713,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     revokeInvitation,
     updateBankAccount,
     updateCompany,
+    updateKiMailbox,
+    uploadFakturaLogo,
     type AgentKey,
     type BankAccount,
     type Company,
@@ -2088,6 +2722,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     type GovernmentLoginStatus,
     type IntegrationKey,
     type Invitation,
+    type KiImapPreset,
+    type KiMailbox,
+    type KiMailboxesList,
     type Member,
     type Membership,
     type PeppolStanding,
@@ -2096,6 +2733,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     type RegisteredRoleWithAccess,
     type SystemUserStatus,
   } from '../lib/api';
+  import { isKiAvailable } from '../lib/features';
   import {
     isSystemUserPending,
     resolveSystemUserCheck,
@@ -2121,9 +2759,28 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     integrationStateLabel,
     parseAddresses,
   } from '../lib/integrationkeys';
-  import { currentCompany, loadCompanies, mountChromeCompanyMenu } from '../lib/company';
+  import {
+    cleanMailboxCallbackUrl,
+    hasMailboxCallbackParams,
+    mailboxStatusBadge,
+    mailboxTechnicalSummary,
+    providerLabel,
+    readMailboxCallbackBanner,
+  } from '../lib/kimail';
+  import {
+    currentCompany,
+    loadCompanies,
+    mountChromeCompanyMenu,
+    syncUploadedCompanyLogo,
+  } from '../lib/company';
+  import {
+    MAX_LOGO_UPLOAD_BYTES,
+    blobToLogoDataUrl,
+    readCachedCompanyLogo,
+    renderCompanyAvatar,
+  } from '../lib/companylogo';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
+  import { formatIban, isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { confirmOwnership } from '../lib/ownership';
   import { ehfQuotaSentence, receivingSentence, standingSentence } from '../lib/peppol';
@@ -2185,6 +2842,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     const key = rawHash.replace(/^#/, '').toLowerCase();
     switch (key) {
       case 'selskap':
+      case 'logo':
+      case 'selskap-logo':
       case 'eierskap':
       case 'slett-selskap':
         return 'selskap';
@@ -2223,11 +2882,14 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
     const showAltinnTab = !altinnSettled || altinnTilgjengelig;
     const showEfakturaTab = !efakturaSettled || efakturaTilgjengelig;
+    const showKiTab = isKiAvailable();
     show(el('#tab-altinn'), showAltinnTab);
     show(el('#tab-efaktura'), showEfakturaTab);
+    show(el('#tab-ki'), showKiTab);
 
     if (activeOrgTab === 'altinn' && !showAltinnTab) activeOrgTab = 'selskap';
     if (activeOrgTab === 'efaktura' && !showEfakturaTab) activeOrgTab = 'selskap';
+    if (activeOrgTab === 'ki' && !showKiTab) activeOrgTab = 'selskap';
 
     for (const link of orgTabLinks) {
       const isSelected = link.dataset.orgTab === activeOrgTab;
@@ -2248,13 +2910,19 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     show(el('#altinn'), hasSelskap && activeOrgTab === 'altinn' && altinnTilgjengelig);
     show(el('#efaktura'), hasSelskap && activeOrgTab === 'efaktura' && efakturaTilgjengelig);
     show(el('#register'), hasSelskap && activeOrgTab === 'enhetsregisteret');
-    show(el('#ki'), hasSelskap && activeOrgTab === 'ki');
+    show(el('#ki'), hasSelskap && activeOrgTab === 'ki' && showKiTab);
     show(el('#datadeling'), hasSelskap && activeOrgTab === 'datadeling');
   }
 
   function scrollToOrgSubAnchor(rawHash: string): void {
-    const key = rawHash.replace(/^#/, '').toLowerCase();
-    if (key === 'eierskap' || key === 'integrasjoner' || key === 'slett-selskap') {
+    const rawKey = rawHash.replace(/^#/, '').toLowerCase();
+    const key = rawKey === 'logo' ? 'selskap-logo' : rawKey;
+    if (
+      key === 'selskap-logo' ||
+      key === 'eierskap' ||
+      key === 'integrasjoner' ||
+      key === 'slett-selskap'
+    ) {
       const target = document.getElementById(key);
       if (target !== null && !target.hidden) {
         target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2364,6 +3032,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    */
   const mayManage = (): boolean => canInCompany(selskap, 'member:manage');
   const mayAdmin = (): boolean => canInCompany(selskap, 'organization:manage');
+  const mayWrite = (): boolean => canInCompany(selskap, 'ledger:write');
 
   const digitsOf = (value: string): string => value.replace(/[^0-9]+/g, '');
 
@@ -2515,9 +3184,17 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     merke?: string;
     /** Builds the inputs, and reads them back into a save. */
     rediger?: {
-      felter: (
-        | { navn: string; verdi: string; bredde?: string; plassholder?: string }
-      )[];
+      felter: {
+        navn: string;
+        verdi: string;
+        bredde?: string;
+        plassholder?: string;
+        type?: 'text' | 'number';
+        min?: number;
+        max?: number;
+        step?: string;
+        inputMode?: string;
+      }[];
       valg?: { verdi: string; etikett: string }[];
       hjelp?: string;
       lagre: (verdier: string[]) => Promise<void>;
@@ -2591,12 +3268,16 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     } else {
       for (const spec of rediger.felter) {
         const input = document.createElement('input');
-        input.type = 'text';
+        input.type = spec.type ?? 'text';
         input.value = spec.verdi;
         input.autocomplete = 'off';
         input.setAttribute('aria-label', spec.navn);
         if (spec.plassholder !== undefined) input.placeholder = spec.plassholder;
         if (spec.bredde !== undefined) input.style.flex = spec.bredde;
+        if (spec.min !== undefined) input.min = String(spec.min);
+        if (spec.max !== undefined) input.max = String(spec.max);
+        if (spec.step !== undefined) input.step = spec.step;
+        if (spec.inputMode !== undefined) input.inputMode = spec.inputMode;
         controls.push(input);
         form.append(input);
       }
@@ -2634,13 +3315,48 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           redigerer = null;
         })
         .catch((error: unknown) => {
-          setStatus(status, error instanceof ApiError ? error.message : 'Ble ikke lagret.');
+          showFeltError(status, error);
         })
         .finally(() => {
           save.disabled = false;
         });
     });
     return form;
+  }
+
+  /** Show a validation or API error for an edited company field, with a safe link when actionable. */
+  function showFeltError(status: HTMLElement, error: unknown): void {
+    if (error instanceof ApiError) {
+      setStatus(status, error.message);
+      let linkHref: string | null = null;
+      let linkText: string | null = null;
+      if (error.code === FIRST_FINANCIAL_YEAR_CLOSED) {
+        linkHref = '/arsavslutning/';
+        linkText = 'Gå til Årsavslutning';
+      } else if (error.code === FIRST_FINANCIAL_YEAR_OPENING_EXISTS) {
+        const lower = error.message.toLowerCase();
+        if (lower.includes('anleggsregister') || lower.includes('fixed asset')) {
+          linkHref = '/anlegg/';
+          linkText = 'Gå til Anlegg';
+        } else {
+          linkHref = '/inngaende-balanse/';
+          linkText = 'Gå til Inngående balanse';
+        }
+      }
+      if (linkHref !== null && linkText !== null) {
+        status.append(document.createTextNode(' '));
+        const link = document.createElement('a');
+        link.href = linkHref;
+        link.textContent = linkText;
+        status.append(link);
+      }
+      return;
+    }
+    if (error instanceof Error && error.message !== '') {
+      setStatus(status, error.message);
+      return;
+    }
+    setStatus(status, 'Ble ikke lagret.');
   }
 
   /** Save a change to the company, and redraw everything that shows it. */
@@ -2815,6 +3531,64 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
             }
           : undefined,
       },
+      {
+        nokkel: 'first_financial_year',
+        navn: 'Første regnskapsår i Myntos',
+        vis: company.first_financial_year != null ? String(company.first_financial_year) : '',
+        numerisk: true,
+        rediger:
+          may && company.first_financial_year != null
+            ? {
+                felter: [
+                  {
+                    navn: 'Første regnskapsår i Myntos',
+                    verdi: String(company.first_financial_year),
+                    type: 'number',
+                    min: 2000,
+                    max: 2100,
+                    step: '1',
+                    inputMode: 'numeric',
+                    bredde: '0 0 7rem',
+                  },
+                ],
+                hjelp:
+                  'Første år du fører regnskap i Myntos (ikke stiftelsesåret). Kan endres fritt ' +
+                  'når regnskapet er tomt. Med føringer kan året flyttes tidligere når ingen år ' +
+                  'er avsluttet og eventuell inngående balanse er trukket tilbake, og fremover ' +
+                  'bare forbi tomme år. Standard mva-satser gjelder fra 2022.',
+                lagre: async ([raw]) => {
+                  const trimmed = (raw ?? '').trim();
+                  if (!/^\d{4}$/.test(trimmed)) {
+                    throw new Error('Første regnskapsår må være et årstall mellom 2000 og 2100.');
+                  }
+                  const year = Number(trimmed);
+                  if (year < 2000 || year > 2100) {
+                    throw new Error('Første regnskapsår må være et årstall mellom 2000 og 2100.');
+                  }
+                  try {
+                    await lagreSelskap(company, { first_financial_year: year });
+                  } catch (error: unknown) {
+                    // Reload company state on conflict so the row reflects any
+                    // concurrent change made in another tab.
+                    if (
+                      error instanceof ApiError &&
+                      (error.code === FIRST_FINANCIAL_YEAR_CLOSED ||
+                        error.code === FIRST_FINANCIAL_YEAR_OPENING_EXISTS ||
+                        error.code === FIRST_FINANCIAL_YEAR_ENTRIES_EXIST ||
+                        error.code === FIRST_FINANCIAL_YEAR_CHANGE_BLOCKED)
+                    ) {
+                      companies = await loadCompanies(true);
+                      const refreshed = companies.find((item) => item.id === company.id);
+                      if (refreshed !== undefined) selskap = refreshed;
+                      redigerer = null;
+                      showSelskap();
+                    }
+                    throw error;
+                  }
+                },
+              }
+            : undefined,
+      },
       // Abonnementet og rollen sto tidligere på et kort for kontoen, sammen
       // med et kontonavn som så ut som et selskapsnavn. Begge hører hjemme
       // her: et regnskap er det som har en størrelse og en pris, og rollen din
@@ -2906,22 +3680,60 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   function kontoSkjema(company: Company, konto: BankAccount | null): HTMLFormElement {
     const form = document.createElement('form');
     form.className = 'org-endre';
+    form.noValidate = true;
+
+    const feltRad = (
+      etikett: string,
+      input: HTMLInputElement,
+    ): HTMLLabelElement => {
+      const wrap = document.createElement('label');
+      wrap.className = 'org-konto-felt';
+      const span = document.createElement('span');
+      span.textContent = etikett;
+      wrap.append(span, input);
+      return wrap;
+    };
 
     const nummer = document.createElement('input');
     nummer.type = 'text';
     nummer.autocomplete = 'off';
+    nummer.maxLength = 34;
     nummer.placeholder = '1506.20.33158';
     nummer.setAttribute('aria-label', 'Kontonummer');
     nummer.value = konto === null ? '' : kontonummer(konto.account);
-    nummer.style.flex = '2 1 9rem';
 
     const navn = document.createElement('input');
     navn.type = 'text';
     navn.autocomplete = 'off';
+    navn.maxLength = 64;
     navn.placeholder = 'Navn, for eksempel Drift';
     navn.setAttribute('aria-label', 'Navn på kontoen');
     navn.value = konto?.label ?? '';
-    navn.style.flex = '1 1 7rem';
+
+    const ibanInput = document.createElement('input');
+    ibanInput.type = 'text';
+    ibanInput.autocomplete = 'off';
+    ibanInput.maxLength = 42;
+    ibanInput.placeholder = 'F.eks. NO93 8601 1117 947';
+    ibanInput.setAttribute('aria-label', 'IBAN');
+    ibanInput.value = konto?.iban ? formatIban(konto.iban) : '';
+
+    const bicInput = document.createElement('input');
+    bicInput.type = 'text';
+    bicInput.autocomplete = 'off';
+    bicInput.maxLength = 16;
+    bicInput.placeholder = 'F.eks. DNBANOKK';
+    bicInput.setAttribute('aria-label', 'BIC/SWIFT');
+    bicInput.value = konto?.bic ?? '';
+
+    const felter = document.createElement('div');
+    felter.className = 'org-konto-felter';
+    felter.append(
+      feltRad('Kontonummer', nummer),
+      feltRad('Navn på kontoen (valgfritt)', navn),
+      feltRad('IBAN (valgfritt)', ibanInput),
+      feltRad('BIC/SWIFT (valgfritt)', bicInput),
+    );
 
     const lagre = document.createElement('button');
     lagre.type = 'submit';
@@ -2938,18 +3750,34 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       showKontoer(company);
     });
 
+    const knapper = document.createElement('div');
+    knapper.className = 'org-konto-knapper';
+    knapper.append(lagre, avbryt);
+
     const hjelp = document.createElement('p');
     hjelp.className = 'field-hint org-endre-hjelp';
     hjelp.textContent =
       'Elleve siffer. Kontrollsifferet kontrolleres når du lagrer. Navnet er valgfritt og ' +
-      'står ikke på fakturaen. Det er der for å skille kontoene fra hverandre.';
+      'står ikke på fakturaen. IBAN og BIC/SWIFT er valgfritt, men kreves ved fakturering i ' +
+      'utenlandsk valuta og vises på faktura og PDF.';
 
-    form.append(nummer, navn, lagre, avbryt, hjelp);
+    form.append(felter, knapper, hjelp);
     form.addEventListener('submit', (event) => {
       event.preventDefault();
+      const account = nummer.value.trim();
+      if (account === '') {
+        setStatus(kontoStatus, 'Skriv inn et kontonummer (11 siffer).');
+        nummer.focus();
+        return;
+      }
       lagre.disabled = true;
       setStatus(kontoStatus, '');
-      const payload = { account: nummer.value.trim(), label: navn.value.trim() };
+      const payload = {
+        account,
+        label: navn.value.trim(),
+        iban: ibanInput.value.trim(),
+        bic: bicInput.value.trim(),
+      };
       const request =
         konto === null
           ? addBankAccount(company.id, payload)
@@ -2992,7 +3820,20 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       merke.textContent = 'Hovedkonto';
       rad.append(merke);
     }
-    if (!mayAdmin()) return rad;
+
+    const intlParts: string[] = [];
+    if (konto.iban) intlParts.push(`IBAN ${formatIban(konto.iban)}`);
+    if (konto.bic) intlParts.push(`BIC/SWIFT ${konto.bic}`);
+
+    if (!mayAdmin()) {
+      if (intlParts.length > 0) {
+        const intl = document.createElement('div');
+        intl.className = 'org-konto-intl';
+        intl.textContent = intlParts.join(' · ');
+        rad.append(intl);
+      }
+      return rad;
+    }
 
     const handlinger = document.createElement('div');
     handlinger.className = 'org-konto-handlinger';
@@ -3035,6 +3876,12 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     handlinger.append(blyant);
 
     rad.append(handlinger);
+    if (intlParts.length > 0) {
+      const intl = document.createElement('div');
+      intl.className = 'org-konto-intl';
+      intl.textContent = intlParts.join(' · ');
+      rad.append(intl);
+    }
     return rad;
   }
 
@@ -3096,6 +3943,195 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
   el('#konto-ny').addEventListener('click', nyKonto);
 
+  // --- Firmalogo -------------------------------------------------------------------
+
+  const orgLogoStatus = el<HTMLParagraphElement>('#org-logo-status');
+  const orgLogoActions = el<HTMLDivElement>('#org-logo-actions');
+  const orgLogoDropzone = el<HTMLDivElement>('#org-logo-dropzone');
+  const orgLogoPreview = el<HTMLDivElement>('#org-logo-preview');
+  const orgLogoRamme = el<HTMLDivElement>('#org-logo-ramme');
+  const orgLogoVelgerAvatar = el<HTMLSpanElement>('#org-logo-velger-avatar');
+  const orgLogoVelgerNavn = el<HTMLElement>('#org-logo-velger-navn');
+  const orgLogoVelgerOrgnr = el<HTMLElement>('#org-logo-velger-orgnr');
+  const orgLogoDropHint = el<HTMLSpanElement>('#org-logo-drop-hint');
+  const orgLogoEmptyDrop = el<HTMLButtonElement>('#org-logo-empty-drop');
+  const orgLogoTom = el<HTMLParagraphElement>('#org-logo-tom');
+  const orgLogoFile = el<HTMLInputElement>('#org-logo-file');
+  const orgLogoUploadBtn = el<HTMLButtonElement>('#org-logo-upload');
+  const orgLogoDeleteBtn = el<HTMLButtonElement>('#org-logo-delete');
+
+  let orgLogoLoadSeq = 0;
+
+  function paintOrgLogo(company: Company, dataUrl: string | null): void {
+    const canEdit = mayWrite();
+    show(orgLogoActions, canEdit);
+    orgLogoVelgerNavn.textContent = company.name;
+    orgLogoVelgerOrgnr.textContent = orgnummer(company.orgnr);
+    if (dataUrl === null) {
+      orgLogoRamme.replaceChildren();
+      show(orgLogoPreview, false);
+      show(orgLogoDropHint, false);
+      show(orgLogoEmptyDrop, canEdit);
+      show(orgLogoTom, !canEdit);
+      show(orgLogoDeleteBtn, false);
+      orgLogoUploadBtn.textContent = 'Last opp firmalogo';
+      return;
+    }
+    const previewImg = document.createElement('img');
+    previewImg.alt = 'Gjeldende firmalogo';
+    previewImg.src = dataUrl;
+    orgLogoRamme.replaceChildren(previewImg);
+    renderCompanyAvatar(orgLogoVelgerAvatar, {
+      name: company.name,
+      dataUrl,
+      showInitialsFallback: true,
+    });
+    show(orgLogoPreview, true);
+    show(orgLogoDropHint, canEdit);
+    show(orgLogoEmptyDrop, false);
+    show(orgLogoTom, false);
+    show(orgLogoDeleteBtn, canEdit);
+    orgLogoUploadBtn.textContent = 'Bytt logo';
+  }
+
+  function showLogo(company: Company): void {
+    const seq = ++orgLogoLoadSeq;
+    if (!company.has_logo) {
+      paintOrgLogo(company, null);
+      return;
+    }
+    const cached =
+      company.logo_version != null
+        ? readCachedCompanyLogo(company.id, company.logo_version)
+        : null;
+    if (cached !== null) {
+      paintOrgLogo(company, cached);
+      return;
+    }
+    paintOrgLogo(company, null);
+    void fetchFakturaLogo(company.id)
+      .then((blob) => (blob === null ? null : blobToLogoDataUrl(blob)))
+      .then((dataUrl) => {
+        if (seq !== orgLogoLoadSeq || selskap?.id !== company.id) return;
+        paintOrgLogo(company, dataUrl);
+      });
+  }
+
+  async function doUploadOrgLogo(file: File): Promise<void> {
+    const company = bokene();
+    setStatus(orgLogoStatus, '');
+    if (file.size > MAX_LOGO_UPLOAD_BYTES) {
+      setStatus(orgLogoStatus, 'Firmalogoen kan være maks 2 MB.');
+      return;
+    }
+    orgLogoUploadBtn.disabled = true;
+    orgLogoDeleteBtn.disabled = true;
+    orgLogoEmptyDrop.disabled = true;
+    orgLogoUploadBtn.textContent = 'Laster opp …';
+    try {
+      const uploaded = await uploadFakturaLogo(company.id, file);
+      const blob = await fetchFakturaLogo(company.id);
+      const dataUrl = blob === null ? null : await blobToLogoDataUrl(blob);
+      const version = uploaded.logo_version ?? company.logo_version ?? '1';
+      company.has_logo = uploaded.has_logo ?? true;
+      company.logo_version = version;
+      companies = companies.map((item) =>
+        item.id === company.id
+          ? { ...item, has_logo: company.has_logo, logo_version: company.logo_version }
+          : item,
+      );
+      orgLogoFile.value = '';
+      syncUploadedCompanyLogo(company, version, dataUrl);
+      paintOrgLogo(company, dataUrl);
+      setStatus(
+        orgLogoStatus,
+        'Firmalogoen er lastet opp og vises på nye fakturaer og i selskapsvelgeren.',
+        'ok',
+      );
+    } catch (error: unknown) {
+      orgLogoFile.value = '';
+      orgLogoUploadBtn.textContent = company.has_logo ? 'Bytt logo' : 'Last opp firmalogo';
+      setStatus(
+        orgLogoStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke laste opp logoen.',
+      );
+    } finally {
+      orgLogoUploadBtn.disabled = false;
+      orgLogoDeleteBtn.disabled = false;
+      orgLogoEmptyDrop.disabled = false;
+    }
+  }
+
+  function openOrgLogoPicker(): void {
+    if (!mayWrite() || orgLogoUploadBtn.disabled) return;
+    orgLogoFile.click();
+  }
+
+  orgLogoUploadBtn.addEventListener('click', openOrgLogoPicker);
+  orgLogoEmptyDrop.addEventListener('click', openOrgLogoPicker);
+
+  orgLogoFile.addEventListener('change', () => {
+    const file = orgLogoFile.files?.[0];
+    if (file !== undefined) {
+      void doUploadOrgLogo(file);
+    }
+  });
+
+  orgLogoDropzone.addEventListener('dragover', (event) => {
+    if (!mayWrite()) return;
+    event.preventDefault();
+    orgLogoDropzone.dataset.dragover = 'true';
+  });
+  orgLogoDropzone.addEventListener('dragleave', (event) => {
+    if (!orgLogoDropzone.contains(event.relatedTarget as Node | null)) {
+      delete orgLogoDropzone.dataset.dragover;
+    }
+  });
+  orgLogoDropzone.addEventListener('drop', (event) => {
+    if (!mayWrite()) return;
+    event.preventDefault();
+    delete orgLogoDropzone.dataset.dragover;
+    const dropped = event.dataTransfer?.files?.[0];
+    if (dropped !== undefined) {
+      void doUploadOrgLogo(dropped);
+    }
+  });
+
+  orgLogoDeleteBtn.addEventListener('click', () => {
+    const company = bokene();
+    if (
+      !window.confirm('Fjerne firmalogoen fra fremtidige fakturaer og selskapsvelgeren?')
+    ) {
+      return;
+    }
+    orgLogoDeleteBtn.disabled = true;
+    orgLogoUploadBtn.disabled = true;
+    orgLogoEmptyDrop.disabled = true;
+    setStatus(orgLogoStatus, '');
+    void deleteFakturaLogo(company.id)
+      .then(() => {
+        company.has_logo = false;
+        company.logo_version = null;
+        companies = companies.map((item) =>
+          item.id === company.id ? { ...item, has_logo: false, logo_version: null } : item,
+        );
+        syncUploadedCompanyLogo(company, null, null);
+        paintOrgLogo(company, null);
+        setStatus(orgLogoStatus, 'Firmalogoen er fjernet.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          orgLogoStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke fjerne logoen.',
+        );
+      })
+      .finally(() => {
+        orgLogoDeleteBtn.disabled = false;
+        orgLogoUploadBtn.disabled = false;
+        orgLogoEmptyDrop.disabled = false;
+      });
+  });
+
   /** Every fact about the company, and whether anyone has confirmed it. */
   function showSelskapDetaljer(company: Company): void {
     const merke = el<HTMLSpanElement>('#selskap-merke');
@@ -3105,6 +4141,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
     tegnFelt(el<HTMLDListElement>('#selskap-felt'), selskapFelter(company), selskapStatus);
     showKontoer(company);
+    showLogo(company);
     slettSelskapTilgjengelig = canInCompany(company, 'organization:delete');
     syncOrgTabs();
   }
@@ -5111,6 +6148,367 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
         : 'KI er av. Bilag sendes ikke til Løynd, KI-chat og bilagslesing er slått av, og skjemaene fylles ut av vår egen lesing.',
       'ok',
     );
+    void refreshKiMailboxes();
+  }
+
+  // --- Tilkoblet e-post for KI ----------------------------------------------------
+  //
+  // Bare eiere og administratorer (organization:manage) kan se, teste, pause,
+  // koble til eller fjerne tilkoblede e-postbokser. Innstillingene gjelder kun
+  // dette selskapet.
+
+  const kiEpostStatus = el<HTMLParagraphElement>('#ki-epost-status');
+  const kiEpostListe = el<HTMLUListElement>('#ki-epost-liste');
+  const kiEpostTom = el<HTMLParagraphElement>('#ki-epost-tom');
+  const kiEpostAntall = el<HTMLSpanElement>('#ki-epost-antall');
+  const kiEpostLes = el<HTMLParagraphElement>('#ki-epost-les');
+  const kiEpostUtilgjengelig = el<HTMLParagraphElement>('#ki-epost-utilgjengelig');
+  const kiEpostKoble = el<HTMLDivElement>('#ki-epost-koble');
+  const kiEpostSamtykke = el<HTMLInputElement>('#ki-epost-samtykke');
+  const kiEpostMsNavn = el<HTMLInputElement>('#ki-epost-ms-navn');
+  const kiEpostMsKnapp = el<HTMLButtonElement>('#ki-epost-ms-knapp');
+  const kiEpostMsAv = el<HTMLParagraphElement>('#ki-epost-ms-av');
+  const kiEpostImapForm = el<HTMLFormElement>('#ki-epost-imap-form');
+  const kiEpostPresetSelect = el<HTMLSelectElement>('#ki-epost-preset');
+  const kiEpostPresetNotat = el<HTMLParagraphElement>('#ki-epost-preset-notat');
+  const kiEpostAdresse = el<HTMLInputElement>('#ki-epost-adresse');
+  const kiEpostHost = el<HTMLInputElement>('#ki-epost-host');
+  const kiEpostKryptering = el<HTMLSelectElement>('#ki-epost-kryptering');
+  const kiEpostBrukernavn = el<HTMLInputElement>('#ki-epost-brukernavn');
+  const kiEpostPassord = el<HTMLInputElement>('#ki-epost-passord');
+  const kiEpostNavn = el<HTMLInputElement>('#ki-epost-navn');
+  const kiEpostMappe = el<HTMLInputElement>('#ki-epost-mappe');
+  const kiEpostImapLagre = el<HTMLButtonElement>('#ki-epost-imap-lagre');
+
+  let kiMailState: KiMailboxesList | null = null;
+  let kiMailPresets: KiImapPreset[] = [];
+  let kiMailCallbackShown = false;
+
+  function applyImapPreset(presetId: string): void {
+    const preset = kiMailPresets.find((item) => item.id === presetId);
+    if (!preset) return;
+    if (preset.host) {
+      kiEpostHost.value = preset.host;
+    } else if (preset.id === 'custom') {
+      kiEpostHost.value = '';
+    }
+    kiEpostKryptering.value = preset.use_ssl ? 'ssl' : 'starttls';
+    kiEpostPresetNotat.textContent = preset.note;
+  }
+
+  function renderImapPresets(presets: KiImapPreset[]): void {
+    kiMailPresets = presets;
+    const prev = kiEpostPresetSelect.value;
+    kiEpostPresetSelect.replaceChildren();
+    for (const preset of presets) {
+      const opt = document.createElement('option');
+      opt.value = preset.id;
+      opt.textContent = preset.name;
+      kiEpostPresetSelect.appendChild(opt);
+    }
+    if (prev && presets.some((p) => p.id === prev)) {
+      kiEpostPresetSelect.value = prev;
+      const selected = presets.find((p) => p.id === prev);
+      if (selected) kiEpostPresetNotat.textContent = selected.note;
+    } else if (presets.length > 0) {
+      kiEpostPresetSelect.value = presets[0].id;
+      applyImapPreset(presets[0].id);
+    }
+  }
+
+  function renderKiMailboxes(data: KiMailboxesList): void {
+    kiMailState = data;
+    const may = mayAdmin();
+    show(kiEpostLes, !may);
+    show(kiEpostUtilgjengelig, may && !data.encryption_available);
+
+    const activeCount = data.mailboxes.filter((m) => m.enabled).length;
+    kiEpostAntall.textContent = `${activeCount} av ${data.max_mailboxes} aktive`;
+    show(kiEpostAntall, data.mailboxes.length > 0);
+
+    kiEpostListe.replaceChildren();
+    for (const mb of data.mailboxes) {
+      kiEpostListe.appendChild(renderKiMailboxRow(mb));
+    }
+    show(kiEpostListe, data.mailboxes.length > 0);
+    show(kiEpostTom, may && data.encryption_available && data.mailboxes.length === 0);
+
+    const canAddMore = may && data.encryption_available && data.mailboxes.length < data.max_mailboxes;
+    show(kiEpostKoble, canAddMore);
+    kiEpostMsKnapp.disabled = !data.microsoft_configured;
+    show(kiEpostMsAv, !data.microsoft_configured);
+    renderImapPresets(data.imap_presets);
+  }
+
+  function renderKiMailboxRow(mb: KiMailbox): HTMLLIElement {
+    const li = document.createElement('li');
+    li.className = 'org-epost-rad';
+
+    const info = document.createElement('div');
+    info.className = 'org-epost-info';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'org-epost-tittelrad';
+
+    const title = document.createElement('strong');
+    title.dataset.noTranslate = 'true';
+    title.textContent = mb.label;
+
+    const providerPill = document.createElement('span');
+    providerPill.className = 'org-epost-merke';
+    providerPill.textContent = providerLabel(mb.provider);
+
+    const statusInfo = mailboxStatusBadge(mb);
+    const statusPill = document.createElement('span');
+    statusPill.className = 'org-epost-merke';
+    statusPill.dataset.tone = statusInfo.tone;
+    statusPill.textContent = statusInfo.text;
+
+    titleRow.append(title, providerPill, statusPill);
+
+    const addrLine = document.createElement('span');
+    addrLine.className = 'org-epost-meta';
+    addrLine.dataset.noTranslate = 'true';
+    addrLine.textContent = mb.email_address;
+
+    const techLine = document.createElement('span');
+    techLine.className = 'org-epost-meta';
+    techLine.dataset.noTranslate = 'true';
+    techLine.textContent = mailboxTechnicalSummary(mb);
+
+    info.append(titleRow, addrLine, techLine);
+
+    if (mb.last_error) {
+      const errLine = document.createElement('span');
+      errLine.className = 'org-epost-feil';
+      errLine.textContent = mb.last_error;
+      info.append(errLine);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'org-epost-knapper';
+
+    const testBtn = document.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'btn btn-ghost btn-small';
+    testBtn.textContent = 'Test tilkobling';
+    testBtn.addEventListener('click', () => {
+      if (selskap === null) return;
+      testBtn.disabled = true;
+      testBtn.textContent = 'Tester …';
+      clearStatus(kiEpostStatus);
+      void testKiMailbox(bokene().id, mb.id)
+        .then((res) => {
+          const countPart =
+            res.message_count !== null ? ` (${res.message_count} meldinger i ${res.folder ?? 'Innboks'})` : '';
+          setStatus(kiEpostStatus, `${res.detail}${countPart}`, res.ok ? 'ok' : 'error');
+          return refreshKiMailboxes();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            kiEpostStatus,
+            error instanceof ApiError ? error.message : 'Klarte ikke å teste tilkoblingen.',
+          );
+        })
+        .finally(() => {
+          testBtn.disabled = false;
+          testBtn.textContent = 'Test tilkobling';
+        });
+    });
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'btn btn-ghost btn-small';
+    toggleBtn.textContent = mb.enabled ? 'Pause' : 'Aktiver';
+    toggleBtn.addEventListener('click', () => {
+      if (selskap === null) return;
+      toggleBtn.disabled = true;
+      clearStatus(kiEpostStatus);
+      void updateKiMailbox(bokene().id, mb.id, { enabled: !mb.enabled })
+        .then(() => {
+          setStatus(
+            kiEpostStatus,
+            mb.enabled ? 'Postboksen er satt på pause.' : 'Postboksen er aktivert for Myntos KI.',
+            'ok',
+          );
+          return refreshKiMailboxes();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            kiEpostStatus,
+            error instanceof ApiError ? error.message : 'Klarte ikke å oppdatere postboksen.',
+          );
+        })
+        .finally(() => {
+          toggleBtn.disabled = false;
+        });
+    });
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-small';
+    removeBtn.textContent = 'Koble fra';
+    removeBtn.addEventListener('click', () => {
+      if (selskap === null) return;
+      if (
+        !window.confirm(
+          `Koble fra ${mb.email_address}? Lagrede påloggingsdata slettes umiddelbart fra Myntos.`,
+        )
+      ) {
+        return;
+      }
+      removeBtn.disabled = true;
+      clearStatus(kiEpostStatus);
+      void disconnectKiMailbox(bokene().id, mb.id)
+        .then(() => {
+          setStatus(kiEpostStatus, `${mb.email_address} er koblet fra.`, 'ok');
+          return refreshKiMailboxes();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            kiEpostStatus,
+            error instanceof ApiError ? error.message : 'Klarte ikke å koble fra postboksen.',
+          );
+        })
+        .finally(() => {
+          removeBtn.disabled = false;
+        });
+    });
+
+    actions.append(testBtn, toggleBtn, removeBtn);
+    li.append(info, actions);
+    return li;
+  }
+
+  async function refreshKiMailboxes(): Promise<void> {
+    if (selskap === null || !isKiAvailable()) return;
+    if (!mayAdmin()) {
+      show(kiEpostLes, true);
+      show(kiEpostUtilgjengelig, false);
+      show(kiEpostListe, false);
+      show(kiEpostTom, false);
+      show(kiEpostKoble, false);
+      show(kiEpostAntall, false);
+      return;
+    }
+    try {
+      const data = await listKiMailboxes(bokene().id);
+      renderKiMailboxes(data);
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.status === 403) {
+        show(kiEpostLes, true);
+        show(kiEpostKoble, false);
+        return;
+      }
+      setStatus(
+        kiEpostStatus,
+        error instanceof ApiError
+          ? error.message
+          : 'Fikk ikke hentet tilkoblede e-postbokser.',
+      );
+    }
+  }
+
+  function reportKiMailCallback(): void {
+    if (kiMailCallbackShown) return;
+    const banner = readMailboxCallbackBanner(window.location.search);
+    if (!banner) return;
+    kiMailCallbackShown = true;
+    setStatus(kiEpostStatus, banner.text, banner.tone);
+    const cleaned = cleanMailboxCallbackUrl(window.location.href);
+    window.history.replaceState(null, '', cleaned);
+  }
+
+  function wireKiMailboxes(): void {
+    kiEpostPresetSelect.addEventListener('change', () => {
+      applyImapPreset(kiEpostPresetSelect.value);
+    });
+
+    kiEpostMsKnapp.addEventListener('click', () => {
+      if (selskap === null) return;
+      if (!kiEpostSamtykke.checked) {
+        setStatus(
+          kiEpostStatus,
+          'Kryss av for bekreftelsen over før du kobler til en e-postboks.',
+        );
+        return;
+      }
+      kiEpostMsKnapp.disabled = true;
+      const oldLabel = kiEpostMsKnapp.textContent;
+      kiEpostMsKnapp.textContent = 'Sender videre til Microsoft …';
+      clearStatus(kiEpostStatus);
+      void startMicrosoftMailboxOAuth(bokene().id, {
+        label: kiEpostMsNavn.value.trim() || null,
+        redirect_to: '/organisasjon/#ki',
+        privacy_acknowledged: true,
+      })
+        .then((res) => {
+          window.location.assign(res.authorize_url);
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            kiEpostStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Klarte ikke å starte Microsoft-tilkoblingen.',
+          );
+          kiEpostMsKnapp.disabled = !(kiMailState?.microsoft_configured ?? false);
+          kiEpostMsKnapp.textContent = oldLabel;
+        });
+    });
+
+    kiEpostImapForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (selskap === null) return;
+      if (!kiEpostSamtykke.checked) {
+        setStatus(
+          kiEpostStatus,
+          'Kryss av for bekreftelsen over før du kobler til en e-postboks.',
+        );
+        return;
+      }
+      const useSsl = kiEpostKryptering.value === 'ssl';
+      const port = useSsl ? 993 : 143;
+      kiEpostImapLagre.disabled = true;
+      kiEpostImapLagre.textContent = 'Lagrer …';
+      clearStatus(kiEpostStatus);
+      void connectImapMailbox(bokene().id, {
+        email_address: kiEpostAdresse.value.trim(),
+        imap_host: kiEpostHost.value.trim(),
+        imap_port: port,
+        imap_use_ssl: useSsl,
+        imap_username: kiEpostBrukernavn.value.trim(),
+        password: kiEpostPassord.value,
+        imap_folder: kiEpostMappe.value.trim() || 'INBOX',
+        label: kiEpostNavn.value.trim() || null,
+        enabled: true,
+        privacy_acknowledged: true,
+      })
+        .then((created) => {
+          kiEpostPassord.value = '';
+          kiEpostAdresse.value = '';
+          kiEpostBrukernavn.value = '';
+          kiEpostNavn.value = '';
+          setStatus(
+            kiEpostStatus,
+            `${created.email_address} er koblet til. Trykk «Test tilkobling» for å bekrefte påloggingen.`,
+            'ok',
+          );
+          return refreshKiMailboxes();
+        })
+        .catch((error: unknown) => {
+          setStatus(
+            kiEpostStatus,
+            error instanceof ApiError
+              ? error.message
+              : 'Klarte ikke å lagre IMAP-tilkoblingen.',
+          );
+        })
+        .finally(() => {
+          kiEpostImapLagre.disabled = false;
+          kiEpostImapLagre.textContent = 'Koble til via IMAP';
+        });
+    });
   }
 
   function wireKi(): void {
@@ -5321,11 +6719,13 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     wireAltinn();
     wireEfaktura();
     wireKi();
+    wireKiMailboxes();
     wireDatadeling();
 
     applyPermissions();
     showRegister();
     reportCallbackError();
+    reportKiMailCallback();
     // The register panel fills itself in without anybody asking, from what was
     // stored the last time it was fetched. No round trip to Brønnøysund on an
     // ordinary visit, and nothing to go blank when Brønnøysund is slow.
@@ -5349,7 +6749,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     try {
       await refresh();
       const initialHash = window.location.hash;
-      const initialTab = tabForHash(initialHash) ?? 'selskap';
+      const initialTab = hasMailboxCallbackParams(window.location.search)
+        ? 'ki'
+        : (tabForHash(initialHash) ?? 'selskap');
       activeOrgTab = initialTab;
       if (initialTab === 'altinn') await altinnTegnet;
       if (initialTab === 'efaktura') await efakturaTegnet;

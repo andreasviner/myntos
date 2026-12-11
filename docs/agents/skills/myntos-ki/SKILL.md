@@ -8,7 +8,7 @@ description: Myntos's own KI in a company (Løynd, plus Vertex AI EU for «Ultra
 Myntos has its own KI, separate from you. It is run by **Løynd**, a Norwegian
 KI service, and it powers five things inside the app:
 
-- **Front-page assistant & intent router** (`/` — «Hva kan jeg hjelpe med?»):
+- **Front-page assistant & intent router** (`/`, «Hva kan jeg hjelpe med?»):
   answers direct questions about the company's books, deadlines (including live
   MVA filing and payment status), unpaid invoices, balances, or accounting rules
   directly inline on the front page together with verified Myntos page links
@@ -122,33 +122,55 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
      without re-asking the model or spending quota again.
    - `GET /api/v1/companies/{company_id}/ki/samtaler/{thread_id}` reads one
      thread and all its messages (assistant messages include optional `thinking`
-     reasoning trace and `charts`, hydrated live from the Analyse dataset
-     registry; datasets requiring KI tags are omitted if KI is turned off).
+     reasoning trace, `charts` hydrated live from the Analyse dataset registry,
+     `proposed_actions`, and `documents` listing AI-generated PDFs; datasets
+     requiring KI tags are omitted if KI is turned off).
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/meldinger`
      sends `{"content": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (with
-     optional `current_page`, e.g. `"/faktura/"`, and `surface`: `"help"` or
-     `"chat"` so the hidden system prompt knows when the person is asking from
-     the in-app help window and which page they are viewing) and returns the
-     saved turn (`thread`, `user_message`, `assistant_message` with optional
-     `thinking`, `charts`, and `proposed_actions`, `ki_level`, `notices`).
-     General Norwegian accounting/rule and statutory-deadline questions skip
-     ledger reads; questions about the company's own books load the live books
-     snapshot and up to 25 relevant vouchers.
+     optional `current_page`, e.g. `"/faktura/"`, `surface`: `"help"` or
+     `"chat"`, and `attachments`: up to 5 extracted file-context items
+     `{"filename", "text", "content_type", "page_count", "truncated"}` read via
+     `POST …/ki/les`; `content` may be empty when `attachments` is non-empty)
+     and returns the saved turn (`thread`, `user_message` with metadata-only
+     `attachments`, `assistant_message` with optional `thinking`, `charts`,
+     `proposed_actions`, and `documents`, `ki_level`, `notices`). The model
+     starts with a lightweight prompt and activates
+     on-demand skills (`selskap`, `regnskap`, `frister`, `bilag`, `epost`,
+     `kontohjelp`, `regelverk`, `hjelp`, `diagrammer`, `handlinger`, `pdf`,
+     `tilbakemelding`) whenever it needs company settings, live books,
+     statutory deadlines, vouchers, Kontohjelp rules, current Norwegian
+     statutory thresholds/rates, Myntos help articles, chart specs, draft
+     schemas, or PDF generation (`myntos-pdf`); general questions skip ledger
+     reads completely.
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/meldinger/strom`
      takes the same body and streams the reply as Server-Sent Events
-     (`start` with `reads_books`, `status` phase updates — `leser_regnskapet`
-     strictly while reading the ledger, then `tenker` — optional `tenker` frames
-     streaming live reasoning text, `delta`, zero or more `diagram` frames
-     carrying validated `Chart` specs, zero or more `forslag` frames carrying
-     confirm-before-creating action proposals, `ferdig`, or `feil`).
+     (`start` with `reads_books`, `status` phase updates: `leser_regnskapet`
+     with optional `detalj` and `ferdigheter` strictly while fetching company
+     skills, `leser_lovverk` while reading Norwegian statutory rules via
+     `regelverk`, `bygger_pdf` while composing/generating a PDF, and `tenker`
+     otherwise; optional `tenker` frames streaming live reasoning
+     text, `delta`, zero or more `diagram` frames carrying validated `Chart`
+     specs, zero or more `forslag` frames carrying confirm-before-creating
+     action proposals, zero or more `dokument` frames carrying validated
+     generated PDF metadata with `display_mode` `forhandsvisning` or
+     `nedlasting`, `ferdig`, or `feil`).
+   - `GET /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/dokumenter/{document_id}/pdf`
+     downloads one AI-generated PDF from a KI chat thread (custom structured
+     document or live statutory accounting report) as `application/pdf` with
+     `Content-Disposition: attachment` and strict sandbox headers (`read`
+     scope).
    - `POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/utfor-forslag`
      confirms and executes one structured action proposal (`{"action_id": ...}`
      from `assistant_message.proposed_actions`, or inline `{"action_type":
-     "utkast_faktura"|"utkast_tilbud"|"utkast_manuelt_bilag"|"utkast_kontantstrom",
+     "utkast_faktura"|"utkast_tilbud"|"utkast_manuelt_bilag"|"utkast_kontantstrom"|"reverser_bilag",
      "payload": {...}}`). Draft invoices and quotes are strictly created as
-     drafts (never auto-issued); manual vouchers and cash-flow entries enforce
-     open period locks. Needs `post` scope (`key_post`) and returns
-     `result_kind`, `result_id`, `result_label`, and `result_url`.
+     drafts (never auto-issued); manual vouchers, cash-flow entries, and
+     voucher reversals enforce open period locks (manual voucher confirmations
+     auto-create missing standard NS 4102 seed accounts such as `2255` on
+     demand, and `reverser_bilag` posts a linked reversal in the original
+     period for posted `KONTANT` and `MANUELT` vouchers). Needs `post` scope
+     (`key_post`) and returns `result_kind`, `result_id`, `result_label`, and
+     `result_url`.
    - `DELETE /api/v1/companies/{company_id}/ki/samtaler/{thread_id}` deletes a
      thread and its messages permanently.
 5. **Choose the level on other KI routes.**
@@ -160,34 +182,41 @@ writes (`POST`/`DELETE` under `…/ki/samtaler`) need `write`.
    - `POST /api/v1/companies/{company_id}/analyse/kjoringer` (JSON field `niva`).
    Leave it out for `free`. Ask the person first before spending the company's
    paid weekly quota if they have not said which level they want.
-6. **Read a picture into text.** `POST /api/v1/companies/{company_id}/ki/les`,
-   multipart, one file in `file` (PDF, PNG, JPEG, WebP, GIF or HEIC, at most
-   25 MB). Always runs on Løynd's free vision model in Norway, stores nothing,
-   and counts against no weekly quota.
+6. **Read a file into text.** `POST /api/v1/companies/{company_id}/ki/les`,
+   multipart, one file in `file` (PDF, PNG, JPEG, WebP, GIF, or HEIC up to
+   25 MB, or plain-text TXT, MD, CSV, TSV, JSON, XML, LOG up to 2 MB). PDFs and
+   images run on Løynd's free extractor/vision model in Norway (with an isolated
+   local PDF text fallback when needed), plain-text files decode directly,
+   nothing is stored, and it counts against no weekly quota. Returns `text`,
+   `empty`, `filename`, `content_type`, `page_count`, and `truncated`.
 7. **Answer or route a front-page request.**
    - `POST /api/v1/companies/{company_id}/ki/ruter` takes
-     `{"text": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (with
-     `read` scope; `KEY_PREVIEW`) and returns a structured decision: `kind`
-     (`inline_answer`, `ki_chat`, `faktura_fyll`, `tilbud_fyll`,
-     `kontantstrom_fyll`, `manuelt_bilag_fyll`, or `navigate`), validated relative
-     `href`, `label`, `summary`, `ki_used`, `reads_books`, optional `prompt`, and:
-     - for `inline_answer`: concise grounded markdown `answer` (using live ledger
-       figures and deadlines with MVA filing/payment status when `reads_books` is
-       true, or general statutory rules/deadlines without reading the ledger when
-       `reads_books` is false), optional `thinking` reasoning trace, verified page
-       `links` (`[{href, label, description}]`), `ki_level`, and `notices`
-       (answered at the requested `level`, with the usual graceful fallback if
-       quota is spent; falls back to a deterministic deadlines summary when no
-       model responds).
+     `{"text": "...", "level": "free"|"medium"|"thinking"|"ultra"}` (plus
+     optional `previous_question`, `previous_answer`, and `attachments`;
+     `read` scope; `KEY_PREVIEW`) and returns a
+     structured decision: `kind` (`inline_answer`, `ki_chat`, `faktura_fyll`,
+     `tilbud_fyll`, `kontantstrom_fyll`, `manuelt_bilag_fyll`, or `navigate`),
+     validated relative `href`, `label`, `summary`, `ki_used`, `reads_books`,
+     optional `prompt`, and:
+     - for `inline_answer`: concise grounded markdown `answer` (activating
+       on-demand read-only skills (`selskap`, `regnskap`, `frister`, `bilag`,
+       `kontohjelp`, `hjelp`) only when the question needs them; sets
+       `reads_books` true when company data skills were fetched), optional
+       `thinking` reasoning trace, verified page `links`
+       (`[{href, label, description}]`), `ki_level`, and `notices` (answered at
+       the requested `level`, with the usual graceful fallback if quota is
+       spent; falls back to a deterministic deadlines summary when no model
+       responds).
      - for prefill kinds: the matching optional prefill object (`tilbud`,
        `kontantstrom`, or `manuelt_bilag`).
    - `POST /api/v1/companies/{company_id}/ki/ruter/strom` takes the same body
      (with `read` scope; `KEY_PREVIEW`) and streams the same decision as
-     Server-Sent Events: `status` phase updates (`leser_regnskapet` strictly while
-     reading the books, `tenker` while thinking/routing), optional `tenker`
-     reasoning chunks (`{"tekst": ...}`), `delta` markdown chunks for inline
-     answers, and a final `ferdig` frame carrying the complete route decision (or
-     `feil` on error).
+     Server-Sent Events: `status` phase updates (`leser_regnskapet` with
+     optional `detalj` and `ferdigheter` strictly while fetching company skills,
+     `leser_lovverk` while reading Norwegian statutory rules, `tenker` while
+     thinking/routing), optional `tenker` reasoning chunks
+     (`{"tekst": ...}`), `delta` markdown chunks for inline answers, and a final
+     `ferdig` frame carrying the complete route decision (or `feil` on error).
    Intent classification itself runs on `free` (zero paid weekly quota), while
    answering a direct question inline uses the requested `level`. Never creates,
    posts, or issues anything. Returns `409 ki_turned_off` when KI is disabled for
@@ -215,6 +244,7 @@ request falls back to `free` with a notice until Monday reset.
 | --- | --- | --- |
 | 409 `ki_turned_off` | The company has KI off | Tell the person; an owner or administrator switches it on under Innstillinger for selskapet → KI i Myntos (`https://myntos.no/organisasjon/#ki`) |
 | 404 `ki_chat_thread_not_found` | No chat thread by that id in this company | List threads with `GET …/ki/samtaler` or create a new one |
+| 404 `ki_chat_document_not_found` | No generated PDF document by that id in this thread and company | Read the thread with `GET …/ki/samtaler/{thread_id}` to inspect available `documents` |
 | 404 `ki_invoice_not_found` | No KI invoice by that id in this company | List invoices with `GET …/ki/fakturaer` |
 | 502 `ki_model_unavailable` | No model in this installation, or Løynd did not answer | Try again in a minute |
 | 415 `unsupported_document` | Not a PDF or picture Myntos accepts | Ask for a PDF, PNG, JPEG, WebP, GIF or HEIC |

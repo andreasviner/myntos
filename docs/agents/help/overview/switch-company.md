@@ -32,10 +32,11 @@ to, or added themselves, is not in the list.
    company's name at the top right of the screen instead (on a phone, open the
    menu first).
 2. The menu «Selskaper» lists every company they have access to,
-   alphabetically, each with its organisasjonsnummer. The one showing now has
-   a tick.
-3. Click the company to switch to. The page reloads with that company's name
-   at the top and its figures.
+   alphabetically, each with its uploaded company logo (or initials if no logo
+   is uploaded yet) and its organisasjonsnummer. The one showing now has a
+   tick.
+3. Click the company to switch to. The page reloads with that company's logo
+   (if uploaded), name at the top and its figures.
 
 ## If something stops them
 
@@ -61,6 +62,7 @@ to, or added themselves, is not in the list.
 ## Related
 
 - [Read the overview](https://myntos.no/llms/help/overview/read-the-overview.md)
+- [Add a company logo to invoices and the company selector](https://myntos.no/llms/help/invoices/add-a-company-logo-to-invoices.md)
 - [See what is registered about the company](https://myntos.no/llms/help/company-and-access/see-company-details.md)
 - An agent with a key works in exactly one company and cannot switch:
   [myntos-selskap](https://myntos.no/llms/skills/myntos-selskap.md)

@@ -1,6 +1,6 @@
 ---
 title: Correct a bank account number
-description: How an administrator corrects a bank account number or renames an account on the company page in Myntos, with the pencil on the account's line. Use when someone notices the account number on their invoices is wrong.
+description: How an administrator corrects a bank account number, name, IBAN or BIC/SWIFT on the company page in Myntos, with the pencil on the account's line. Use when someone notices the account number, IBAN or BIC/SWIFT on their invoices is wrong or missing.
 pages: /organisasjon/
 skill: myntos-selskap
 ---
@@ -8,9 +8,10 @@ skill: myntos-selskap
 # Correct a bank account number
 
 A bank account on the company page can be corrected in place: the number, its
-name, or both. The correction applies to invoices made from now on. Invoices
-already issued keep the number they were issued with, and an issued invoice
-can only be corrected with a credit note (kreditnota).
+name, its IBAN and its BIC/SWIFT code. The correction applies to invoices made
+from now on. Invoices already issued keep the payment details they were issued
+with, and an issued invoice can only be corrected with a credit note
+(kreditnota).
 
 ## They might ask
 
@@ -28,7 +29,9 @@ can only be corrected with a credit note (kreditnota).
    choose «Innstillinger for selskapet» (`https://myntos.no/organisasjon/`).
 2. In «Selskapet», under «Kontonummer», press the pencil at the end of the
    account's line («Endre kontonummeret»).
-3. Correct the number in the first box, or the name in the second.
+3. Correct «Kontonummer», «Navn på kontoen (valgfritt)», «IBAN (valgfritt)» or
+   «BIC/SWIFT (valgfritt)». Clearing «IBAN (valgfritt)» or «BIC/SWIFT
+   (valgfritt)» removes that value from the account.
 4. Press «Lagre». The list says «Lagret.» «Avbryt» leaves it as it was.
 
 ## If something stops them

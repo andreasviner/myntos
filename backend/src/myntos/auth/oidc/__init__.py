@@ -5,6 +5,11 @@ providers. Nothing here knows about Myntos accounts — turning a verified
 profile into a session is :mod:`myntos.domain.identity.service`'s job.
 """
 
+from myntos.auth.oidc.apple import (
+    AppleIdentityVerifier,
+    get_apple_verifier,
+    reset_apple_verifier,
+)
 from myntos.auth.oidc.client import (
     OidcClient,
     OidcError,
@@ -17,6 +22,7 @@ from myntos.auth.oidc.client import (
 from myntos.auth.oidc.providers import configured_providers, get_oidc_client, reset_clients
 
 __all__ = [
+    "AppleIdentityVerifier",
     "OidcClient",
     "OidcError",
     "OidcProfile",
@@ -24,7 +30,9 @@ __all__ = [
     "ProviderConfig",
     "ProviderNotConfiguredError",
     "configured_providers",
+    "get_apple_verifier",
     "get_oidc_client",
     "new_pkce_pair",
+    "reset_apple_verifier",
     "reset_clients",
 ]

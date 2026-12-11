@@ -21,6 +21,7 @@ function party(id: number, name: string, party_type: Party['party_type'] = 'leve
     address_line: null,
     postal_code: null,
     city: null,
+    country: 'NO',
     balance_account_id: 1,
   };
 }

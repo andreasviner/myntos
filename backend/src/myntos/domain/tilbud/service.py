@@ -35,6 +35,8 @@ from myntos.domain.faktura.service import LineInput as FakturaLineInput
 from myntos.domain.faktura.totals import DocumentTotals
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import posting
+from myntos.domain.ledger.country import validate_country_code
+from myntos.domain.ledger.errors import InvalidCountryCodeError
 from myntos.domain.ledger.models import Account, AccountType, Company, Party, PartyType, TaxCode
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.produkter import service as produkt_service
@@ -311,6 +313,15 @@ async def _build_lines(
     return lines
 
 
+def _validate_buyer_country(value: str | None) -> str:
+    if value is None or not value.strip():
+        return "NO"
+    try:
+        return validate_country_code(value)
+    except InvalidCountryCodeError as error:
+        raise InvalidQuoteError(str(error)) from error
+
+
 def _snapshot_buyer(quote: Quote, party: Party) -> None:
     quote.party_id = party.id
     quote.buyer_name = party.name
@@ -386,6 +397,7 @@ async def create_quote(
     buyer_address_line: str | None = None,
     buyer_postal_code: str | None = None,
     buyer_city: str | None = None,
+    buyer_country: str | None = None,
     buyer_is_business: bool = True,
     buyer_reference: str | None = None,
     issue_date: date | None = None,
@@ -460,6 +472,7 @@ async def create_quote(
         quote.buyer_address_line = _clean_text(buyer_address_line)
         quote.buyer_postal_code = _clean_text(buyer_postal_code)
         quote.buyer_city = _clean_text(buyer_city)
+        quote.buyer_country = _validate_buyer_country(buyer_country)
 
     quote.lines = built_lines
     db.add(quote)
@@ -479,6 +492,7 @@ async def update_quote(
     buyer_address_line: str | None | _UnsetType = UNSET,
     buyer_postal_code: str | None | _UnsetType = UNSET,
     buyer_city: str | None | _UnsetType = UNSET,
+    buyer_country: str | None | _UnsetType = UNSET,
     buyer_is_business: bool | _UnsetType = UNSET,
     buyer_reference: str | None | _UnsetType = UNSET,
     issue_date: date | _UnsetType = UNSET,
@@ -524,6 +538,8 @@ async def update_quote(
         quote.buyer_postal_code = _clean_text(buyer_postal_code)
     if not isinstance(buyer_city, _UnsetType):
         quote.buyer_city = _clean_text(buyer_city)
+    if not isinstance(buyer_country, _UnsetType):
+        quote.buyer_country = _validate_buyer_country(buyer_country)
     if not isinstance(buyer_is_business, _UnsetType):
         quote.buyer_is_business = buyer_is_business
     if not isinstance(buyer_reference, _UnsetType):
@@ -703,6 +719,7 @@ async def convert_to_invoice(
         buyer_address_line=None if quote.party_id is not None else quote.buyer_address_line,
         buyer_postal_code=None if quote.party_id is not None else quote.buyer_postal_code,
         buyer_city=None if quote.party_id is not None else quote.buyer_city,
+        buyer_country=None if quote.party_id is not None else quote.buyer_country,
         buyer_is_business=quote.buyer_is_business,
         delivery_date=effective_delivery,
         due_date=due_date,

@@ -86,6 +86,7 @@ BAD_DEBT_ACCOUNT = "7830"
 # Customer overpayment advance liability (auto-seeded on demand from PERIODISERING_ACCOUNTS)
 # and realized foreign-currency gain/loss accounts (NS 4102 standard).
 CUSTOMER_ADVANCE_ACCOUNT = "2900"
+OTHER_SHORT_TERM_DEBT_ACCOUNT = "2990"
 FX_GAIN_ACCOUNT = "8060"
 FX_LOSS_ACCOUNT = "8160"
 
@@ -175,10 +176,11 @@ CLOSING_JOURNAL_TYPE = "avs"
 # uttak (myntos.domain.arsoppgjor.buskap, .uttak). Each voucher is the posting
 # of a stored list that documents it, and is corrected by posting a corrected
 # list, so the register's reversal refuses both: undone from there, the voucher
-# and its list would part.
+# and its list would part. "telling" is seven characters, inside SAF-T's nine
+# for a journal type (unlike "beholdning", which was ten and failed the XSD).
 COUNT_JOURNAL_ID = "TELLING"
 COUNT_JOURNAL_DESCRIPTION = "Telling av buskap og varelager ved årsslutt"
-COUNT_JOURNAL_TYPE = "beholdning"
+COUNT_JOURNAL_TYPE = "telling"
 WITHDRAWAL_JOURNAL_ID = "UTTAK"
 WITHDRAWAL_JOURNAL_DESCRIPTION = "Private uttak av egne produkter"
 WITHDRAWAL_JOURNAL_TYPE = "uttak"
@@ -1311,6 +1313,13 @@ EXTENDED_NS4102_ACCOUNTS: tuple[SeedAccount, ...] = (
         AccountType.EIENDEL,
         "balanseverdiForAnleggsmiddel",
         "1280",
+    ),
+    SeedAccount(
+        OTHER_SHORT_TERM_DEBT_ACCOUNT,
+        "Annen kortsiktig gjeld",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2990",
     ),
     SeedAccount(
         "5900",

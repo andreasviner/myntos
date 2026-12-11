@@ -26,15 +26,19 @@ directly from Skatteetaten as opening balances (`01.01`) for the current year.
   Aksjonærregisteroppgaven: see
   [Set up an Altinn system user](https://myntos.no/llms/help/shareholders/set-up-altinn-system-user.md).
 - A newly founded AS (no RF-1086 filed for the prior year) has no prefill at
-  Skatteetaten; add the share class, shareholders, and «Stiftelse» event
-  manually instead.
+  Skatteetaten; use «Hent fra Brønnøysund» (or the prefill box shown
+  automatically from Brønnøysundregistrene) to pre-fill share capital, share
+  count, par value, founding date, and board member name suggestions, then add
+  each shareholder's fødselsnummer and confirm the «Stiftelse» event.
 
 ## Steps
 
 1. Open `https://myntos.no/aksjonaer/` and select the income year you want to
    populate using `‹` and `›`.
-2. In the top right of «Aksjekapital og aksjeklasser», click «Hent fra fjorårets
-   oppgave».
+2. Under «Hent fra registre eller fil» inside «Aksjekapital og aksjeklasser»,
+   click «Hent fra fjorårets oppgave». (For companies incorporated in the
+   selected income year, this button is automatically disabled because
+   Skatteetaten has no prior-year RF-1086 on file.)
 3. Wait while Myntos fetches last year's statement («Henter fjorårets
    aksjonærregisteroppgave fra Skatteetaten …»).
 4. Review the imported opening balances (`01.01`) under «Aksjekapital og
@@ -51,7 +55,8 @@ directly from Skatteetaten as opening balances (`01.01`) for the current year.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | The button «Hent fra fjorårets oppgave» is hidden | Either their role is read-only, or the company does not have an approved Altinn 3 system user yet | Approve the Altinn 3 system user under «Innstillinger for selskapet» (`/organisasjon/#altinn`), then reload `/aksjonaer/` |
-| «Klarte ikke å hente prefill fra Skatteetaten.» | Skatteetaten has no prior-year RF-1086 on file for this org.nr., or the year is not yet open for prefill | Enter the share class and shareholders manually under «Ny aksjeklasse» and «Legg til aksjonær» |
+| The button «Hent fra fjorårets oppgave» is disabled («Ikke tilgjengelig – selskapet ble stiftet i …») | The company was incorporated in or after the selected income year, so Skatteetaten has no prior RF-1086 | Use «Hent fra Brønnøysund» / «Opprett 01 Ordinære aksjer», add the shareholders, and record the «Stiftelse» event |
+| «Skatteetaten har ingen tidligere aksjonærregisteroppgave å hente for …» | Skatteetaten has no prior-year RF-1086 on file for this org.nr., or the year is not yet open for prefill | Enter the share class and shareholders manually under «Ny aksjeklasse» and «Legg til aksjonær», or use «Importer XML/ZIP» |
 | Opening share capital differs from account `2000` | Prior-year capital changes were filed differently or opening balance (`IB`) in the ledger is incomplete | Compare the imported 01.01 figure with «Inngående balanse» (`/inngaende-balanse/`) and account `2000` before filing |
 
 ## Good to know

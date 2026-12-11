@@ -16,12 +16,35 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   month: 'long',
   year: 'numeric',
 });
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Kom i gang', item: 'https://myntos.no/kom-i-gang/' },
+    ],
+  },
+  {
+    '@type': 'ItemList',
+    '@id': 'https://myntos.no/kom-i-gang/#guider',
+    name: 'Flytteguider til Myntos',
+    itemListElement: guider.map((guide, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: guide.menyTittel,
+      description: guide.menyTekst,
+      url: `https://myntos.no/kom-i-gang/${guide.slug}/`,
+    })),
+  },
+];
 ---
 
 <BaseLayout
   title="Flytt regnskapet til Myntos: kom i gang"
   description="Slik henter du regnskapet ut av Fiken, Tripletex, PowerOffice Go, Conta eller et annet norsk regnskapsprogram, og hva du gjør med det i Myntos."
   width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
 >
   <div class="head page-banner">
     <div class="page-banner-copy">
@@ -64,7 +87,7 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
     <a class="card guide-card" href="/sammenlign/">
       <h3 class="card-title">Sammenlign programmene</h3>
       <p class="card-hint">
-        Fiken og Tripletex side ved side med Myntos — pris, funksjoner og hva Myntos ikke gjør ennå.
+        Fiken og Tripletex side ved side med Myntos: pris, funksjoner og hva Myntos ikke gjør ennå.
       </p>
       <span class="guide-go" aria-hidden="true">
         Se sammenligningen

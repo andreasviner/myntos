@@ -49,7 +49,7 @@ On `timelister.myntos.no`, employees and invited external contractors (role **«
 2. Under «Innsendte timelister og overføring til lønn», an administrator or owner reviews the row:
    - Press «Godkjenn» to approve and lock the period against edits.
    - Or press «Avvis», enter «Begrunnelse for avvisning», and press «Bekreft avvisning» to unlock the period for correction and re-submission.
-3. For an approved («Godkjent») period, choose «Mål for lønnsoverføring» — either «Opprett nytt utkast for periodens måned» or an existing draft (`utkast`) payroll run — and press «Overfør til lønnskjøring».
+3. For an approved («Godkjent») period, choose «Mål for lønnsoverføring» (either «Opprett nytt utkast for periodens måned» or an existing draft (`utkast`) payroll run) and press «Overfør til lønnskjøring».
 4. A confirmation banner appears with the transferred variable lines (`timelonn`, `overtid`, `tillegg`) and total amount. Press «Åpne lønnskjøring →» to inspect tax withholding, feriepenger, and AGA and post the run on «Lønn».
 
 ## Good to know

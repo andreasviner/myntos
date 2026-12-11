@@ -161,6 +161,12 @@ class ShareEvent(Base):
     total_amount: Mapped[Decimal | None] = mapped_column(MONEY)
     premium_amount: Mapped[Decimal | None] = mapped_column(MONEY)
     amount_per_share: Mapped[Decimal | None] = mapped_column(PER_SHARE)
+    # Optional structured details for restructuring (fusjon, fisjon, trekantfisjon,
+    # aksjeklasseendring) and same-day ordering timestamps (``event_time``).
+    details: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=True,
+    )
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )

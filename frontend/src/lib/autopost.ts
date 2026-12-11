@@ -178,12 +178,17 @@ export function actionTypeLabel(actionType: ChatActionType): string {
       return 'Manuelt bilag';
     case 'utkast_kontantstrom':
       return 'Kontantstrøm-bilag';
+    case 'reverser_bilag':
+      return 'Reversering av bilag';
   }
 }
 
 export function actionConfirmButtonLabel(actionType: ChatActionType): string {
   if (actionType === 'utkast_faktura' || actionType === 'utkast_tilbud') {
     return 'Bekreft og opprett utkast';
+  }
+  if (actionType === 'reverser_bilag') {
+    return 'Bekreft og reverser';
   }
   return 'Bekreft og bokfør';
 }
@@ -198,6 +203,8 @@ export function actionOpenLinkLabel(resultKind: string | null): string {
       return 'Åpne manuelt bilag';
     case 'kontantstrom':
       return 'Åpne bilag i kontantstrøm';
+    case 'reversering':
+      return 'Åpne reverseringsbilag';
     default:
       return 'Åpne opprettet dokument';
   }
@@ -278,6 +285,44 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
     return rows;
   }
 
+  if (proposal.action_type === 'reverser_bilag') {
+    const voucherNo = asString(payload.voucher_number);
+    const occurred = asString(payload.occurred_on);
+    const desc = asString(payload.description);
+    if (voucherNo !== '' || desc !== '') {
+      rows.push({
+        label: 'Originalbilag',
+        detail: [occurred !== '' ? isoDate(occurred) : '', desc].filter(Boolean).join(' · '),
+        amount: voucherNo,
+      });
+    }
+    const explanation = asString(payload.explanation);
+    if (explanation !== '') {
+      rows.push({
+        label: 'Begrunnelse',
+        detail: explanation,
+        amount: '',
+      });
+    }
+    const lines = Array.isArray(payload.lines) ? payload.lines : [];
+    for (const raw of lines) {
+      if (typeof raw !== 'object' || raw === null) continue;
+      const line = raw as Record<string, unknown>;
+      const acc = asString(line.account_number);
+      const accDesc = asString(line.account_description);
+      const debit = asString(line.debit) || '0.00';
+      const credit = asString(line.credit) || '0.00';
+      const isDebit = Number(debit) > 0;
+      const tax = asString(line.tax_code);
+      rows.push({
+        label: `Konto ${acc}`,
+        detail: [accDesc, tax !== '' ? `mva ${tax}` : ''].filter(Boolean).join(' · '),
+        amount: isDebit ? `D ${kroner(debit)}` : `K ${kroner(credit)}`,
+      });
+    }
+    return rows;
+  }
+
   // utkast_kontantstrom
   const occurred = asString(payload.occurred_on);
   const typeCode = asString(payload.type_code);
@@ -289,4 +334,19 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
     amount: kroner(gross),
   });
   return rows;
+}
+
+/**
+ * Parse a KI chat action deep-link hash such as `#bilag-5365`, `#utkast-12`, or
+ * `#tilbud-4` into its positive integer record id, or `null` for any other hash.
+ */
+export function parseActionHashId(
+  hash: string,
+  prefix: 'bilag' | 'utkast' | 'tilbud',
+): number | null {
+  const cleaned = hash.startsWith('#') ? hash.slice(1) : hash;
+  const match = new RegExp(`^${prefix}-([1-9]\\d*)$`).exec(cleaned.trim());
+  if (match === null) return null;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }

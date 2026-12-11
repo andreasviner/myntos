@@ -1,0 +1,1129 @@
+---
+import KronelBanner from '../components/KronelBanner.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { DATABEHANDLER_UNDERLEVERANDORER } from '../data/underdatabehandlere';
+
+/**
+ * Databehandleravtale etter GDPR artikkel 28 mellom kundens virksomhet
+ * (Behandlingsansvarlig) og Lindeman Technologies AS (Org.nr. 938 193 045,
+ * Databehandler) for driftet Myntos på myntos.no.
+ *
+ * Arbeidsdelingen mellom de juridiske sidene i Myntos:
+ *   /vilkar/              = avtalen om bruk av tjenesten
+ *   /personvern/          = personvernerklæring (hva vi lagrer og behandlingsgrunnlag)
+ *   /databehandleravtale/ = databehandleravtale etter GDPR art. 28 ← denne
+ *   /ansvar/              = ansvarsfraskrivelse og ansvarsbegrensning
+ *
+ * Underdatabehandlere importeres fra data/underdatabehandlere.ts, samme kilde
+ * som /personvern/, slik at de to dokumentene aldri kan komme i utakt.
+ */
+
+const versjonsdatoIso = '2026-12-10';
+const versjonsdatoTekst = '10. desember 2026';
+
+const kategorier = [
+  {
+    registrerte: 'Brukere, regnskapsførere og revisorer',
+    opplysninger:
+      'Navn, e-postadresse, rolle og tilganger i selskapet, bokførings- og godkjenningsspor (hvem som førte, attesterte eller sendte inn), samt innloggings- og sikkerhetsdata.',
+  },
+  {
+    registrerte: 'Ansatte, styremedlemmer og lønnsmottakere',
+    opplysninger:
+      'Navn, fødselsnummer eller D-nummer (kryptert ved lagring og maskert i grensesnitt), adresse, bankkontonummer, ansettelsesforhold, skattekort, lønn, feriepenger, pensjon (OTP), timelister, fravær og reiseregninger/utlegg.',
+  },
+  {
+    registrerte: 'Kunder, leverandører og kontaktpersoner',
+    opplysninger:
+      'Navn, organisasjonsnummer, adresse, kontaktinformasjon, kontonummer, fakturahistorikk, betalinger, purringer og utsendte eller mottatte EHF-dokumenter.',
+  },
+  {
+    registrerte: 'Aksjeeiere i aksjeselskaper',
+    opplysninger:
+      'Navn, fødselsnummer eller organisasjonsnummer (benyttet ved aksjeeierbok etter aksjeloven § 4-5 og RF-1086 etter skatteforvaltningsloven § 7-7), eierandeler, utbytte og kapitalhendelser.',
+  },
+  {
+    registrerte: 'Personer nevnt i bilagsarkiv og kontoutskrifter',
+    opplysninger:
+      'Navn, betalingsreferanser og andre opplysninger som fremgår av opplastede PDF-er, kvitteringsbilder, EHF-filer, e-postbilag og importerte kontoutskrifter.',
+  },
+];
+
+const toc = [
+  { id: 'parter', label: '1. Parter, virkeområde og varighet' },
+  { id: 'formal', label: '2. Formål, registrerte og opplysninger' },
+  { id: 'plikter', label: '3. Databehandlers plikter' },
+  { id: 'sikkerhet', label: '4. Sikkerhetstiltak (GDPR art. 32)' },
+  { id: 'underdatabehandlere', label: '5. Underdatabehandlere og EØS' },
+  { id: 'ki', label: '6. KI-behandling og null modelltrening' },
+  { id: 'sikkerhetsbrudd', label: '7. Varsling ved sikkerhetsbrudd' },
+  { id: 'revisjon', label: '8. Innsyn, revisjon og kontroll' },
+  { id: 'opphor', label: '9. Opphør, utlevering og sletting' },
+  { id: 'ansvar', label: '10. Ansvar, lovvalg og verneting' },
+  { id: 'signatur', label: 'Arkiv- og signaturfelt' },
+];
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Databehandleravtale',
+        item: 'https://myntos.no/databehandleravtale/',
+      },
+    ],
+  },
+];
+---
+
+<BaseLayout
+  title="Databehandleravtale (GDPR art. 28) | Myntos"
+  description="Standard databehandleravtale (GDPR art. 28) for Myntos og Lindeman Technologies AS: lagring i EØS, sikkerhet, underdatabehandlere, KI uten trening og sletting."
+  width="wide"
+  schema={schema}
+  dateModified={versjonsdatoIso}
+>
+  <header class="dpa-head">
+    <div class="dpa-head-copy">
+      <h1>Databehandleravtale</h1>
+      <p class="lead">
+        Standard norsk databehandleravtale etter personvernforordningen (GDPR) artikkel 28 mellom
+        kundens virksomhet som behandlingsansvarlig og Lindeman Technologies AS som databehandler
+        for Myntos på myntos.no.
+      </p>
+      <ul class="trust-strip" aria-label="Hovedpunkter">
+        <li>GDPR art. 28</li>
+        <li>Lagring i Norge og EØS</li>
+        <li>Null modelltrening</li>
+        <li>Full SAF-T- og ZIP-eksport</li>
+      </ul>
+      <div class="dpa-actions no-print">
+        <button type="button" class="btn btn-primary btn-small" id="dpa-print-btn">
+          <svg
+            class="dpa-print-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M6 9V3h12v6"></path>
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+            <rect x="6" y="14" width="12" height="7" rx="1"></rect>
+          </svg>
+          <span>Skriv ut / lagre som PDF</span>
+        </button>
+        <a class="btn btn-ghost btn-small" href="/personvern/">Personvernerklæring</a>
+        <a class="btn btn-ghost btn-small" href="/vilkar/">Bruksvilkår</a>
+      </div>
+    </div>
+
+    <aside class="dpa-facts" aria-label="Avtalefakta">
+      <p class="dpa-facts-title">Avtalefakta</p>
+      <dl class="dpa-facts-list">
+        <div>
+          <dt>Databehandler</dt>
+          <dd>Lindeman Technologies AS</dd>
+        </div>
+        <div>
+          <dt>Org.nr.</dt>
+          <dd class="num">938 193 045</dd>
+        </div>
+        <div>
+          <dt>Behandlingsansvarlig</dt>
+          <dd>Kundens virksomhet i Myntos</dd>
+        </div>
+        <div>
+          <dt>Rettslig grunnlag</dt>
+          <dd>GDPR artikkel 28</dd>
+        </div>
+        <div>
+          <dt>Versjonsdato</dt>
+          <dd class="num">{versjonsdatoTekst} ({versjonsdatoIso})</dd>
+        </div>
+        <div>
+          <dt>Kontakt</dt>
+          <dd><a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a></dd>
+        </div>
+      </dl>
+    </aside>
+  </header>
+
+  <div class="legal-layout">
+    <aside class="legal-toc-col no-print">
+      <nav class="legal-toc" aria-labelledby="toc-tittel">
+        <p class="legal-toc-title" id="toc-tittel">Innholdsfortegnelse</p>
+        <ol class="legal-toc-list">
+          {
+            toc.map((item) => (
+              <li>
+                <a href={`#${item.id}`}>{item.label}</a>
+              </li>
+            ))
+          }
+        </ol>
+      </nav>
+    </aside>
+
+    <div class="legal-body">
+      <section class="card summary">
+        <h2 class="summary-title">Kort oppsummert</h2>
+        <ul class="ticks">
+          <li>
+            Kundens virksomhet er behandlingsansvarlig for alt som legges inn i regnskapet;
+            Lindeman Technologies AS (org.nr. 938 193 045) er databehandler.
+          </li>
+          <li>
+            Avtalen gjelder automatisk ved opprettelse og bruk av et selskap i Myntos på myntos.no,
+            og kan skrives ut eller lagres som PDF til eget arkiv.
+          </li>
+          <li>
+            All regnskapsdata, database og bilagsarkiv lagres utelukkende i Norge og EØS.
+          </li>
+          <li>
+            Innebygd KI kjører kun i Norge og EU, trener aldri modeller, og kan slås helt av per
+            selskap.
+          </li>
+          <li>
+            Selskapet kan når som helst eksportere hele regnskapet som SAF-T og komplett ZIP-arkiv
+            med alle bilag og SHA-256-sjekksummer.
+          </li>
+          <li>
+            Kildekoden er offentlig tilgjengelig, slik at sikkerhetstiltak og sletterutiner kan
+            ettergås direkte.
+          </li>
+        </ul>
+      </section>
+
+      <h2 id="parter">1. Parter, virkeområde og varighet</h2>
+      <p>
+        Denne databehandleravtalen regulerer behandlingen av personopplysninger som
+        <strong>Lindeman Technologies AS</strong> (org.nr. 938 193 045, Trondheim, Norge,
+        «Databehandler») utfører på vegne av virksomheten som oppretter og bruker et regnskap i
+        Myntos på myntos.no («Behandlingsansvarlig»).
+      </p>
+      <p>
+        Avtalen inngås og trer i kraft som en integrert del av <a href="/vilkar/">bruksvilkårene</a>
+        når Behandlingsansvarlig oppretter et selskap eller tar i bruk Myntos som driftet tjeneste
+        på myntos.no. Den gjelder så lenge Databehandler lagrer eller på annen måte behandler
+        personopplysninger på vegne av Behandlingsansvarlig, herunder gjennom eventuell lovpålagt
+        oppbevaringsperiode etter bokføringsloven § 13 frem til endelig sletting (se punkt 9).
+      </p>
+      <p>
+        Avtalen gjelder kun for Myntos som driftet tjeneste hos Lindeman Technologies AS. Dersom
+        Behandlingsansvarlig kjører Myntos på egen infrastruktur under Elastic License 2.0, har
+        Lindeman Technologies AS ingen tilgang til dataene, og denne avtalen kommer ikke til
+        anvendelse.
+      </p>
+      <p>
+        For opplysninger som knytter seg direkte til den enkelte brukerkontoen, sikkerhet på
+        plattformen og fakturering av valgfrie KI-planer, er Lindeman Technologies AS selv
+        behandlingsansvarlig; se <a href="/personvern/">personvernerklæringen</a>. Ved motstrid
+        mellom bruksvilkårene og denne databehandleravtalen om behandling av personopplysninger går
+        denne databehandleravtalen foran.
+      </p>
+      <p>
+        Gjeldende versjon er datert <strong>{versjonsdatoTekst}</strong> (<code>{versjonsdatoIso}</code>).
+        Vesentlige endringer varsles registrerte brukere på e-post før de trer i kraft, og tidligere
+        versjoner kan ettergås i den offentlige kildekoden.
+      </p>
+
+      <h2 id="formal">2. Formål, kategorier av registrerte og personopplysninger</h2>
+      <p>
+        Formålet med behandlingen er å levere, drifte, sikre og vedlikeholde regnskapsprogrammet
+        Myntos i samsvar med Behandlingsansvarliges bruk av tjenesten. Dette omfatter dobbel
+        bokføring, bilagsarkiv, utstedelse og mottak av faktura og EHF, leverandørreskontro, lønn og
+        a-melding, timelister, reiseregning og utlegg, mva-melding, skattemelding med
+        næringsspesifikasjon, aksjeeierbok (RF-1086), årsregnskap (RR-0002), bankavstemming,
+        analyse, valgfri innebygd KI-bistand samt lovpålagt eksport (SAF-T og komplett arkiv).
+      </p>
+      <p>
+        Behandlingens art omfatter innsamling, registrering, organisering, strukturering, lagring,
+        visning, eksport, oversendelse etter brukerens direkte instruks (for eksempel utsendelse av
+        EHF over Peppol eller innlevering via ID-porten og Altinn) og sletting.
+      </p>
+      <div class="table-scroll">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Kategorier av registrerte</th>
+              <th>Typer personopplysninger</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              kategorier.map((rad) => (
+                <tr>
+                  <td>{rad.registrerte}</td>
+                  <td>{rad.opplysninger}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p>
+        <strong>Særlige kategorier personopplysninger (GDPR art. 9):</strong> Myntos er et
+        regnskaps- og lønnsprogram og ikke ment for behandling av helse- eller andre sensitive
+        personopplysninger utover det som følger av norsk lønns-, skatte- og arbeidsrett (for
+        eksempel registrering av sykefraværsperioder og inntektsmelding til NAV ved bruk av lønns-
+        og fraværsmodulen). Behandlingsansvarlig er ansvarlig for å ha lovlig grunnlag etter GDPR
+        art. 6 og eventuelt art. 9, og for ikke å laste opp sensitive opplysninger i fritekst eller
+        bilag som ikke hører hjemme i regnskapet.
+      </p>
+
+      <h2 id="plikter">3. Databehandlers plikter</h2>
+      <ul>
+        <li>
+          <strong>Kun etter dokumentert instruks (GDPR art. 28 nr. 3 bokstav a):</strong>
+          Databehandler skal kun behandle personopplysninger etter dokumentert instruks fra
+          Behandlingsansvarlig, slik denne fremgår av databehandleravtalen, bruksvilkårene og de
+          handlinger og innstillinger autoriserte brukere utfører i Myntos, med mindre
+          behandlingen kreves av norsk lov eller EØS-rett. Databehandler skal umiddelbart underrette
+          Behandlingsansvarlig dersom en instruks etter Databehandlers vurdering er i strid med
+          personvernregelverket.
+        </li>
+        <li>
+          <strong>Ingen egen bruk av regnskapsdata:</strong> Databehandler bruker ikke
+          Behandlingsansvarliges personopplysninger til egne formål, ikke til annonsering,
+          profilering, videresalg, bransjestatistikk eller trening av KI-modeller. Eventuell
+          frivillig deling for å forbedre Myntos (<a href="/datadeling/">datadeling</a>) står alltid
+          på «Ingenting» som standard og krever aktivt samtykke fra eier eller administrator per
+          selskap.
+        </li>
+        <li>
+          <strong>Taushetsplikt (GDPR art. 28 nr. 3 bokstav b):</strong> Databehandler sikrer at
+          personer som er autorisert til å behandle personopplysningene eller drifte systemene, er
+          underlagt taushetsplikt. Databehandler åpner eller leser ikke selskapets regnskap, med
+          unntak av når Behandlingsansvarlig ber om bistand i en konkret sak, eller når det er
+          strengt nødvendig for å rette en teknisk feil eller stanse misbruk.
+        </li>
+        <li>
+          <strong>Bistand ved registrertes rettigheter (GDPR art. 28 nr. 3 bokstav e):</strong>
+          Databehandler skal, hensyntatt behandlingens art og ved egnede tekniske og organisatoriske
+          tiltak, bistå Behandlingsansvarlig med å besvare forespørsler fra registrerte om innsyn,
+          retting, sletting, begrensning og dataportabilitet. Behandlingsansvarlig kan selv hente
+          ut, rette og eksportere data i Myntos, og kan kontakte
+          <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a> ved behov for ytterligere bistand.
+        </li>
+        <li>
+          <strong>Bistand ved sikkerhet, avvik og vurdering av personvernkonsekvenser (GDPR art. 28 nr. 3 bokstav f):</strong>
+          Databehandler skal bistå Behandlingsansvarlig med å overholde pliktene etter GDPR artikkel
+          32 til 36, herunder informasjonssikkerhet, avviksmelding, personvernkonsekvensvurdering
+          (DPIA) og eventuelle forhåndsdrøftelser med Datatilsynet, basert på opplysningene som er
+          tilgjengelige for Databehandler.
+        </li>
+      </ul>
+      <p>
+        <strong>Behandlingsansvarliges ansvar:</strong> Behandlingsansvarlig er ansvarlig for eget
+        behandlingsgrunnlag, for å informere sine ansatte, kunder, leverandører og aksjeeiere om
+        behandlingen, for å tildele riktige brukerroller og tilganger i selskapet, samt for å
+        oppfylle bokførings- og oppbevaringsplikten etter norsk lov.
+      </p>
+
+      <h2 id="sikkerhet">4. Tekniske og organisatoriske sikkerhetstiltak (GDPR art. 32)</h2>
+      <p>
+        Databehandler iverksetter og vedlikeholder egnede tekniske og organisatoriske tiltak for å
+        oppnå et sikkerhetsnivå som står i forhold til risikoen ved behandling av regnskaps- og
+        lønnsdata:
+      </p>
+      <ul>
+        <li>
+          <strong>Kryptering i transitt og ved lagring:</strong> All trafikk mellom nettleser, API,
+          database og dokumentlager krypteres med HTTPS/TLS. Databasen og dokumentlageret krypteres
+          ved lagring hos infrastrukturleverandørene. Særlig beskyttelsesverdige verdier, blant
+          annet ansattes fødselsnummer, tofaktorhemmeligheter (TOTP), signeringshemmeligheter for
+          webhooks og tilkoblede e-postpålogginger, krypteres i tillegg på applikasjonsnivå med
+          Fernet-kryptering. Passord lagres kun som Argon2id-hash, og økt-, invitasjons- og
+          API-nøkler lagres utelukkende som SHA-256-hash.
+        </li>
+        <li>
+          <strong>Per-selskap-isolasjon:</strong> Tilgang gis per bruker per selskap. Alle oppslag i
+          API, database og dokumentlager avgrenses eksplisitt mot aktivt selskap, slik at data fra
+          ulike virksomheter ikke kan blandes eller leses på tvers.
+        </li>
+        <li>
+          <strong>Rollebasert tilgang og sterk innlogging:</strong> Tilganger styres gjennom faste
+          roller («Eier», «Administrator», «Medlem», «Leser» samt avgrensede ansatt- og
+          timelisteroller uten innsyn i regnskapet). Kontoer støtter tofaktorautentisering (TOTP med
+          engangskoder), passnøkler (WebAuthn), BankID-innlogging (uten fødselsnummer) og umiddelbar
+          avslutning av aktive økter.
+        </li>
+        <li>
+          <strong>Uforanderlig bilagsarkiv og integritet:</strong> Bokførte bilag kan ikke endres
+          eller slettes, men korrigeres gjennom koblede reverseringer i samsvar med bokføringsloven.
+          Bilagsarkivet er append-only, og hver opplastet fil får beregnet og lagret kryptografisk
+          SHA-256-sjekksum slik at integriteten kan kontrolleres.
+        </li>
+        <li>
+          <strong>Minimal logging uten regnskapsdata:</strong> Tekniske feillogger lagrer kun hvor i
+          koden en feil oppsto, rute uten identifiserende parametere og tidspunkt, aldri navn,
+          fødselsnummer, regnskapstall eller bilagsinnhold. Innloggede regnskapssider laster ingen
+          tredjeparts sporings- eller annonseskript.
+        </li>
+        <li>
+          <strong>Kontroll på API-nøkler og myndighetsinnsending:</strong> Nøkler for KI-agenter og
+          integrasjoner er avslått som standard, gjelder bare ett selskap, kan aldri endre
+          bankkontonummer, administrere tilganger eller godkjenne egne forespørsler, og innsending
+          til Skatteetaten eller Brønnøysundregistrene skjer alltid med brukerens egen ID-porten
+          eller selskapets godkjente Altinn-systembruker.
+        </li>
+        <li>
+          <strong>Sikkerhetskopiering og driftskontroll:</strong> Databasen har løpende
+          sikkerhetskopiering (point-in-time recovery) i EU, og applikasjonsserveren i Norge driftes
+          med begrenset administrasjonstilgang, brannmur og løpende sikkerhetsoppdateringer.
+        </li>
+      </ul>
+
+      <h2 id="underdatabehandlere">5. Underdatabehandlere og lagring i EØS</h2>
+      <p>
+        Behandlingsansvarlig gir med denne avtalen generell skriftlig forhåndsgodkjenning (GDPR art.
+        28 nr. 2) til at Databehandler benytter underdatabehandlerne som fremgår av tabellen under.
+        Databehandler inngår skriftlige databehandleravtaler med hver underdatabehandler som
+        pålegger minst tilsvarende personvernforpliktelser som i denne avtalen (GDPR art. 28 nr. 4),
+        og forblir fullt ansvarlig overfor Behandlingsansvarlig for underdatabehandlernes
+        oppfyllelse av sine plikter.
+      </p>
+      <p>
+        <strong>Varsling ved endringer:</strong> Databehandler varsler registrerte brukere på e-post
+        minst <strong>30 dager</strong> før en ny underdatabehandler tas i bruk eller en eksisterende
+        skiftes ut for behandling av regnskapsdata, og oppdaterer både denne avtalen og
+        <a href="/personvern/">personvernerklæringen</a>. Behandlingsansvarlig kan motsette seg
+        endringen ved saklig grunn ved henvendelse til
+        <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>. Dersom partene ikke kommer til
+        enighet, kan Behandlingsansvarlig eksportere alle sine data og avslutte bruken av tjenesten
+        uten oppsigelsestid eller kostnad.
+      </p>
+
+      <div class="table-scroll">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Underdatabehandler</th>
+              <th>Formål og behandling</th>
+              <th>Sted</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              DATABEHANDLER_UNDERLEVERANDORER.map((rad) => (
+                <tr>
+                  <td>{rad.navn}</td>
+                  <td>{rad.dpaRolle ?? rad.rolle}</td>
+                  <td>{rad.sted}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <p>
+        <strong>Forholdet til andre parter som ikke er underdatabehandlere etter denne avtalen:</strong>
+        Skatteetaten, Altinn og Digitaliseringsdirektoratet (ID-porten) er selvstendig
+        behandlingsansvarlige i Norge for lovpålagte meldinger som sendes inn av virksomheten.
+        Innlogging med Google eller Microsoft velges eventuelt av den enkelte bruker, og Mollie
+        B.V. benyttes kun dersom en eier betaler en KI-plan med kort (uten tilgang til regnskapet,
+        som selvstendig behandlingsansvarlig for kortopplysninger). Google Ads-måling kjører aldri
+        på innloggede regnskapssider og mottar aldri regnskaps- eller personopplysninger (se
+        <a href="/personvern/">personvernerklæringen</a>). Dersom Behandlingsansvarlig selv
+        aktiverer API-nøkler for egne KI-agenter, kobler til egen KI-backend
+        (<a href="/utvikler/">Utviklerinnstillinger</a>), kobler til en ekstern e-postboks eller
+        oppretter utgående webhooks (<a href="/webhooks/">Utgående webhooks</a>), er
+        Behandlingsansvarlig selv ansvarlig for valgt mottaker og eventuelle overføringer utenfor
+        EØS.
+      </p>
+      <p>
+        <strong>Lagring i EØS og bokføringsforskriften § 7-5:</strong> Alt lagret regnskapsmateriale
+        ligger utelukkende i Norge og EØS (applikasjonsserver i Sandefjord, PostgreSQL-database hos
+        Neon i Frankfurt og bilagsarkiv i Cloudflare R2 med jurisdiksjon «eu»). Etter
+        bokføringsforskriften § 7-5 er oppbevaring av elektronisk regnskapsmateriale i et annet
+        EØS-land tillatt uten søknad om dispensasjon når virksomheten sender skriftlig melding til
+        skattekontoret og holder materialet lesbart og utskrivbart fra terminal i Norge. Myntos
+        lager et ferdig utfylt meldingsbrev etter § 7-5 (PDF og tekst) under
+        <a href="/saft/">SAF-T og eksport</a>.
+      </p>
+
+      <h2 id="ki">6. KI-behandling og null modelltrening</h2>
+      <p>
+        Innebygde KI-funksjoner i Myntos (bilagslesing, fakturalinjer, «Analyse», «Dyp KI-analyse»,
+        «KI-revisor» og KI-chat) behandler data utelukkende i Norge og EU/EØS:
+      </p>
+      <ul>
+        <li>
+          <strong>Norge og EU/EØS uten lagring:</strong> Nivået «Lite», all lesing av bilder (OCR)
+          og bakgrunnslesing av bilag for «Analyse» kjører på Løynds egne servere i Norge uten
+          lagring. Nivåene «Medium» og «Smart» (på valgfri KI-plan) kjører på Løynds servere i Norge
+          når de er ledige, og ellers hos Løynds underdatabehandler OVHcloud (AI Endpoints) i
+          Frankrike uten lagring. Toppnivået «Ultra» (kun ved aktivt valg på KI Pro eller KI
+          Ekspert) mottar utelukkende uthentet tekst (aldri bilder eller rå PDF-er) på Google Cloud
+          Vertex AI i EU (multiregion <code>eu</code>) med kortvarig minnebuffer i RAM
+          (<code>EPHEMERAL</code>, aldri lagret på disk; automatiske sikkerhetsfiltre hos Google kan
+          i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for
+          misbrukskontroll).
+        </li>
+        <li>
+          <strong>Null modelltrening:</strong> Verken Databehandler, Løynd, OVHcloud eller Google
+          Cloud (Vertex AI) bruker regnskapsdata, bilag, spørsmål eller analyser til å trene eller
+          videreutvikle KI-modeller.
+        </li>
+        <li>
+          <strong>Valgfritt og kan slås av per selskap:</strong> En eier eller administrator kan når
+          som helst slå innebygd KI helt av under
+          <a href="/organisasjon/#ki">Innstillinger for selskapet → KI</a>. Når bryteren er av,
+          sendes ingen dokumenter, tekster eller regnskapstall til noen KI-leverandør. Lagrede
+          KI-analyser kan også slettes når som helst på <a href="/analyse/">Analyse</a> uten at
+          bokførte bilag berøres.
+        </li>
+        <li>
+          <strong>Menneskelig kontroll:</strong> Innebygd KI foreslår føringer, fakturalinjer og
+          kontroller, men bokfører ingenting uten brukerens bekreftelse, med mindre eier eller
+          administrator selv har slått på regelstyrt autopostering med egne beløps- og
+          tillitsgrenser. Se full oversikt over hvilke felter som sendes på
+          <a href="/ki/about/">Om KI i Myntos</a>.
+        </li>
+      </ul>
+
+      <h2 id="sikkerhetsbrudd">7. Varsling ved brudd på personopplysningssikkerheten</h2>
+      <p>
+        Dersom Databehandler blir kjent med et brudd på personopplysningssikkerheten (GDPR art. 33)
+        som omfatter personopplysninger behandlet på vegne av Behandlingsansvarlig, skal
+        Databehandler varsle Behandlingsansvarlig på e-post <strong>uten ugrunnet opphold</strong>,
+        og normalt innen 24 til 48 timer, slik at Behandlingsansvarlig kan vurdere og overholde
+        72-timersfristen for melding til Datatilsynet.
+      </p>
+      <p>Varselet skal, så langt opplysningene foreligger og ellers med fortløpende oppdateringer, beskrive:</p>
+      <ul>
+        <li>arten av sikkerhetsbruddet, inkludert kategorier og omtrentlig omfang av berørte registrerte og opplysninger,</li>
+        <li>sannsynlige konsekvenser av bruddet,</li>
+        <li>tiltak som er iverksatt eller foreslås iverksatt for å håndtere bruddet og begrense skadevirkninger, og</li>
+        <li>kontaktpunkt hos Databehandler (<a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>) for ytterligere informasjon.</li>
+      </ul>
+      <p>
+        Databehandler dokumenterer alle brudd på personopplysningssikkerheten, faktiske forhold,
+        virkninger og iverksatte utbedringstiltak, og bistår Behandlingsansvarlig ved behov i
+        kontakten med Datatilsynet og berørte registrerte.
+      </p>
+
+      <h2 id="revisjon">8. Innsyn, revisjon og kontroll</h2>
+      <p>
+        Databehandler gjør tilgjengelig all informasjon som er nødvendig for å påvise at pliktene
+        etter GDPR artikkel 28 og denne avtalen overholdes (GDPR art. 28 nr. 3 bokstav h).
+      </p>
+      <ul>
+        <li>
+          <strong>Offentlig kildekode:</strong> Kildekoden til Myntos er offentlig tilgjengelig
+          (offentlig kildekode under Elastic License 2.0), slik at Behandlingsansvarlig og revisor
+          kan ettergå tilgangskontroller, datamodell, kryptering og sletterutiner direkte i koden.
+        </li>
+        <li>
+          <strong>Dokumentasjon og revisjon:</strong> Behandlingsansvarlig, eller en uavhengig
+          revisor utpekt av Behandlingsansvarlig som er bundet av taushetsplikt og ikke er
+          konkurrent av Databehandler, har rett til å gjennomføre rimelige revisjoner etter
+          skriftlig forhåndsvarsel på minst 30 dager. Revisjon gjennomføres fortrinnsvis ved
+          skriftlig dokumentasjonsgjennomgang og spørsmål til
+          <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>.
+        </li>
+        <li>
+          <strong>Avgrensning og kostnader:</strong> Revisjon skal ikke forstyrre normal drift eller
+          gi innsyn i andre kunders data eller forretningshemmeligheter. Behandlingsansvarlig bærer
+          egne kostnader ved revisjon samt rimelig medgått tid hos Databehandler utover ordinær
+          skriftlig dokumentasjon, med mindre revisjonen avdekker vesentlige brudd på denne avtalen
+          fra Databehandlers side.
+        </li>
+      </ul>
+
+      <h2 id="opphor">9. Opphør, utlevering og sletting</h2>
+      <p>
+        <strong>Utlevering og eksport:</strong> Behandlingsansvarlig har ingen bindingstid og kan
+        når som helst laste ned hele regnskapet selv under <a href="/saft/">SAF-T og eksport</a>:
+      </p>
+      <ul>
+        <li>
+          <strong>SAF-T Financial (XML, v1.30 / v1.40)</strong> for hvert regnskapsår med bokførte
+          bilag, og
+        </li>
+        <li>
+          <strong>Komplett eksport (ZIP-arkiv)</strong> som samler alle SAF-T-filer,
+          Excel-arbeidsbøker per år, hele bilagsarkivet (PDF-er og bilder), utstedte fakturaer (PDF
+          og EHF XML) og purringer, kontoutskrifter, arkiverte lønnsslipper, arkiverte
+          innleveringer og kvitteringer, mottatte EHF- og e-postbilag, dokumenter fra tidligere
+          program, samt en manifestfil med SHA-256-sjekksummer for samtlige filer.
+        </li>
+      </ul>
+      <p>
+        <strong>Sletting av selskap og lovpålagt oppbevaringstid (bokføringsloven § 13):</strong>
+      </p>
+      <ul>
+        <li>
+          <strong>Selskap uten bokføringer:</strong> Slettes umiddelbart og permanent med alle
+          tilhørende data når eieren velger å slette selskapet.
+        </li>
+        <li>
+          <strong>Selskap med bokførte bilag eller regnskapsmateriale:</strong> Ved sletting låses
+          selskapet umiddelbart: tilganger for øvrige brukere fjernes, ventende invitasjoner,
+          API-nøkler, webhooks, kalenderlenker, tilkoblede e-postbokser og eventuell datadeling
+          stoppes med en gang. Regnskapsmaterialet oppbevares deretter låst frem til
+          <strong>31. desember fem år etter siste regnskapsår med føringer</strong>, i samsvar med
+          oppbevaringsplikten i bokføringsloven § 13. I oppbevaringstiden kan en eier gjenåpne
+          arkivet fra <a href="/konto/">Din konto</a> ved behov for dokumentasjon (for eksempel
+          bokettersyn). Dagen etter utløpet av oppbevaringstiden slettes alle lagrede filer i
+          dokumentlageret og alle tilhørende databaserader automatisk og for godt.
+        </li>
+        <li>
+          <strong>Tidlig sletting på skriftlig instruks (GDPR art. 28 nr. 3 bokstav g):</strong>
+          Dersom Behandlingsansvarlig har lastet ned og sikkert arkivert alt pliktig
+          regnskapsmateriale selv og skriftlig instruerer Databehandler om å slette et stengt
+          selskap før femårsfristen løper ut, kan eieren kontakte
+          <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a> for verifisert tidlig sletting
+          på Behandlingsansvarliges eget ansvar.
+        </li>
+        <li>
+          <strong>Sletting av brukerkonto:</strong> Når en bruker sletter sin personlige konto under
+          <a href="/konto/">Din konto</a>, slettes e-postadresse, passordhash, eksterne
+          innlogginger, ID-porten-kobling, fødselsnummer og økter umiddelbart. Dersom brukeren har
+          registrert bokførte bilag eller innsendinger i et selskap, beholdes kun brukerens ID og
+          navn som bokføringsspor så lenge selskapets lovpålagte oppbevaringstid løper (GDPR art. 17
+          nr. 3 bokstav b jf. bokføringsloven § 13), og slettes automatisk når det siste selskapet
+          som viser til brukeren slettes.
+        </li>
+        <li>
+          <strong>Sikkerhetskopier:</strong> Slettede data som midlertidig inngår i automatiske
+          point-in-time-sikkerhetskopier hos databaseleverandøren, skrives over automatisk når
+          backup-vinduet løper ut og tas ikke i bruk igjen.
+        </li>
+      </ul>
+
+      <h2 id="ansvar">10. Ansvar, lovvalg og verneting</h2>
+      <p>
+        Partenes ansvar for overtredelsesgebyr og erstatning til registrerte følger reglene i GDPR
+        artikkel 82 og 83. For øvrig gjelder ansvarsreguleringen i
+        <a href="/vilkar/">bruksvilkårene</a> og <a href="/ansvar/">ansvarsfraskrivelsen</a>.
+        Ingenting i denne avtalen begrenser ansvar ved forsett eller grov uaktsomhet, eller
+        ufravikelige bestemmelser i personvernregelverket.
+      </p>
+      <p>
+        Denne databehandleravtalen er underlagt <strong>norsk rett</strong>. Eventuelle tvister
+        søkes først løst i minnelighet ved henvendelse til
+        <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>. Dersom uenighet ikke løses i
+        minnelighet, er verneting Oslo tingrett, med mindre ufravikelig lovgivning fastsetter et
+        annet verneting.
+      </p>
+
+      <section class="dpa-sign-box" id="signatur" aria-labelledby="signatur-tittel">
+        <h2 id="signatur-tittel">Arkiv- og signaturfelt (valgfritt)</h2>
+        <p class="dpa-sign-intro">
+          Denne databehandleravtalen gjelder automatisk ved bruk av Myntos og krever ikke manuell
+          signering. Virksomheter som ønsker en signert kopi i eget internkontroll- eller
+          revisorarkiv, kan skrive ut eller lagre siden som PDF og fylle ut feltene under.
+        </p>
+        <div class="dpa-sign-grid">
+          <div class="dpa-sign-col">
+            <p class="dpa-sign-party">For Behandlingsansvarlig (Kunde)</p>
+            <dl class="dpa-sign-fields">
+              <div>
+                <dt>Virksomhetens navn</dt>
+                <dd class="dpa-sign-line" aria-hidden="true"></dd>
+              </div>
+              <div>
+                <dt>Organisasjonsnummer</dt>
+                <dd class="dpa-sign-line" aria-hidden="true"></dd>
+              </div>
+              <div>
+                <dt>Sted og dato</dt>
+                <dd class="dpa-sign-line" aria-hidden="true"></dd>
+              </div>
+              <div>
+                <dt>Signatur og navn med blokkbokstaver</dt>
+                <dd class="dpa-sign-line" aria-hidden="true"></dd>
+              </div>
+            </dl>
+          </div>
+          <div class="dpa-sign-col">
+            <p class="dpa-sign-party">For Databehandler</p>
+            <dl class="dpa-sign-fields">
+              <div>
+                <dt>Virksomhet</dt>
+                <dd>Lindeman Technologies AS</dd>
+              </div>
+              <div>
+                <dt>Organisasjonsnummer</dt>
+                <dd class="num">938 193 045</dd>
+              </div>
+              <div>
+                <dt>Adresse og kontakt</dt>
+                <dd>Trondheim, Norge · <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a></dd>
+              </div>
+              <div>
+                <dt>Avtaleversjon og gyldighet</dt>
+                <dd>Standardavtale versjon {versjonsdatoIso} (digitalt gjeldende uten fysisk signatur)</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <p class="dpa-print-footer" aria-hidden="true">
+        Kilde: https://myntos.no/databehandleravtale/ · Versjon {versjonsdatoIso} · Lindeman Technologies AS (org.nr. 938 193 045)
+      </p>
+
+      <p class="note no-print">
+        Se også <a href="/personvern/">personvernerklæringen</a>,
+        <a href="/vilkar/">bruksvilkårene</a> og
+        <a href="/ansvar/">ansvarsfraskrivelsen</a>. Spørsmål om databehandleravtalen sendes til
+        <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>.
+      </p>
+
+      <KronelBanner />
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .dpa-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(17.5rem, 22rem);
+    gap: 1.5rem 2.75rem;
+    align-items: start;
+    padding: 1.25rem 0 0.5rem;
+    margin-bottom: 1.5rem;
+  }
+  .dpa-head-copy {
+    min-width: 0;
+  }
+  /* «Databehandleravtale» er 19 tegn i ett ord; skalerer mykt ned på smale skjermer. */
+  .dpa-head-copy h1 {
+    margin-top: 0;
+    font-size: clamp(1.75rem, 1.15rem + 2.6vw, 3.2rem);
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+  .trust-strip {
+    list-style: none;
+    padding: 0;
+    margin: 1rem 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1.2rem;
+    color: var(--muted);
+    font-size: 0.87rem;
+    font-weight: 560;
+  }
+  .trust-strip li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .trust-strip li::before {
+    content: '';
+    width: 0.36rem;
+    height: 0.36rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    opacity: 0.75;
+  }
+  .dpa-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 1.2rem;
+  }
+  .dpa-print-icon {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+  }
+  .dpa-facts {
+    padding: 1rem 1.15rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .dpa-facts-title {
+    margin: 0 0 0.6rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .dpa-facts-list {
+    margin: 0;
+    display: grid;
+    gap: 0.42rem;
+  }
+  .dpa-facts-list > div {
+    display: grid;
+    gap: 0.06rem;
+    padding-bottom: 0.42rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .dpa-facts-list > div:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+  .dpa-facts-list dt {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .dpa-facts-list dd {
+    margin: 0;
+    font-size: 0.91rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .dpa-facts-list dd a {
+    font-weight: 600;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+  .legal-layout {
+    display: grid;
+    grid-template-columns: 16rem minmax(0, 1fr);
+    gap: 2.25rem 3.25rem;
+    align-items: start;
+  }
+  .legal-toc-col {
+    position: sticky;
+    top: 5.25rem;
+  }
+  .legal-toc {
+    padding: 1.1rem 1.15rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    max-height: calc(100vh - 6.75rem);
+    overflow-y: auto;
+  }
+  .legal-toc-title {
+    margin: 0 0 0.65rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+  .legal-toc-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.15rem;
+  }
+  .legal-toc-list a {
+    display: block;
+    padding: 0.34rem 0.55rem;
+    border-radius: var(--radius-small);
+    font-size: 0.86rem;
+    line-height: 1.35;
+    color: var(--muted);
+    text-decoration: none;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .legal-toc-list a:hover,
+  .legal-toc-list a:focus-visible {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .legal-body {
+    min-width: 0;
+  }
+  .legal-body > p,
+  .legal-body > ul,
+  .legal-body > h2,
+  .legal-body > .summary,
+  .legal-body > .note {
+    max-width: 65ch;
+  }
+  .legal-body > .table-scroll {
+    margin: 1rem 0 1.4rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .summary {
+    border-color: var(--accent-line);
+    background: linear-gradient(160deg, var(--accent-soft), var(--surface) 65%);
+    margin-top: 0;
+    margin-bottom: 1.25rem;
+  }
+  .summary-title {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .ticks {
+    list-style: none;
+    padding: 0;
+    margin: 1rem 0 0;
+    display: grid;
+    gap: 0.5rem;
+  }
+  .ticks li {
+    position: relative;
+    padding-left: 1.5rem;
+    font-size: 0.95rem;
+  }
+  .ticks li::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0.5em;
+    width: 0.66rem;
+    height: 0.36rem;
+    border-left: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: rotate(-45deg);
+  }
+  h2 {
+    margin-top: 2.5rem;
+    scroll-margin-top: 5.5rem;
+  }
+  ul:not(.ticks):not(.trust-strip) {
+    display: grid;
+    gap: 0.5rem;
+  }
+  code {
+    font-family: var(--font-numeric);
+    font-size: 0.9em;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 0.05rem 0.3rem;
+    overflow-wrap: anywhere;
+  }
+  .dpa-sign-box {
+    margin: 2.5rem 0 1.5rem;
+    padding: 1.45rem 1.6rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    max-width: 68ch;
+  }
+  .dpa-sign-box h2 {
+    margin-top: 0;
+    font-size: 1.2rem;
+  }
+  .dpa-sign-intro {
+    margin: 0.35rem 0 1.25rem;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+  .dpa-sign-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem 2rem;
+  }
+  .dpa-sign-party {
+    margin: 0 0 0.8rem;
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--fg-strong);
+  }
+  .dpa-sign-fields {
+    margin: 0;
+    display: grid;
+    gap: 0.85rem;
+  }
+  .dpa-sign-fields dt {
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-bottom: 0.2rem;
+  }
+  .dpa-sign-fields dd {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--fg-strong);
+  }
+  .dpa-sign-line {
+    height: 1.7rem;
+    border-bottom: 1px solid var(--border-strong);
+  }
+  .dpa-print-footer {
+    display: none;
+  }
+
+  @media (width < 60rem) {
+    .dpa-head {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.35rem;
+    }
+    .legal-layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.75rem;
+    }
+    .legal-toc-col {
+      position: static;
+    }
+    .legal-toc {
+      max-height: none;
+    }
+    .legal-toc-list {
+      grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
+      gap: 0.2rem 0.75rem;
+    }
+  }
+
+  @media (width < 42rem) {
+    .dpa-sign-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media print {
+    @page {
+      margin: 18mm 16mm;
+    }
+    :global(html),
+    :global(body) {
+      background: #ffffff !important;
+      color: #111111 !important;
+      font-size: 10.5pt;
+      line-height: 1.5;
+    }
+    :global(.site-header),
+    :global(.site-footer),
+    :global(.skip-link),
+    :global(.selskap-byttet),
+    :global(.kronel-banner),
+    .no-print {
+      display: none !important;
+    }
+    :global(.page),
+    :global(.page-wide) {
+      max-width: none !important;
+      padding: 0 !important;
+      margin: 0 !important;
+    }
+    .dpa-head {
+      grid-template-columns: minmax(0, 1fr) 16rem;
+      gap: 1rem 1.5rem;
+      padding: 0 0 0.85rem;
+      margin-bottom: 1rem;
+      border-bottom: 1pt solid #c8d2ce;
+    }
+    .dpa-head-copy h1 {
+      font-size: 20pt;
+      color: #111111;
+    }
+    .dpa-facts {
+      box-shadow: none;
+      border: 0.75pt solid #c8d2ce;
+      background: #ffffff;
+      padding: 0.75rem 0.9rem;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .dpa-facts-title,
+    .dpa-facts-list dt,
+    .dpa-sign-fields dt,
+    .dpa-sign-intro,
+    .trust-strip {
+      color: #3f4a46 !important;
+    }
+    .dpa-facts-list dd,
+    .dpa-sign-fields dd,
+    .dpa-sign-party,
+    h2 {
+      color: #111111 !important;
+    }
+    .legal-layout {
+      display: block;
+    }
+    .legal-body > p,
+    .legal-body > ul,
+    .legal-body > h2,
+    .legal-body > .summary,
+    .legal-body > .dpa-sign-box {
+      max-width: none;
+    }
+    .summary {
+      background: #f6f9f8 !important;
+      border: 0.75pt solid #b7c8c2 !important;
+      box-shadow: none;
+      padding: 0.9rem 1.1rem;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .legal-body > .table-scroll {
+      overflow: visible;
+      border: 0.75pt solid #c8d2ce;
+      border-radius: 4px;
+      background: #ffffff;
+    }
+    :global(table.data) {
+      font-size: 9pt;
+    }
+    :global(table.data thead) {
+      display: table-header-group;
+    }
+    :global(table.data tr) {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    :global(table.data th),
+    :global(table.data td) {
+      padding: 0.45rem 0.55rem;
+      border-bottom: 0.5pt solid #d2dad6;
+      color: #111111;
+    }
+    h2 {
+      font-size: 13pt;
+      margin-top: 1.4rem;
+      margin-bottom: 0.45rem;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    a {
+      color: #111111 !important;
+      text-decoration: none;
+    }
+    code {
+      background: #f3f5f4;
+      border-color: #d2dad6;
+      color: #111111;
+    }
+    .dpa-sign-box {
+      margin-top: 1.5rem;
+      padding: 1rem 1.15rem;
+      border: 0.75pt solid #b7c8c2;
+      background: #ffffff;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .dpa-sign-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem 1.5rem;
+    }
+    .dpa-sign-line {
+      border-bottom-color: #555555;
+    }
+    .dpa-print-footer {
+      display: block;
+      margin-top: 1.25rem;
+      padding-top: 0.5rem;
+      border-top: 0.5pt solid #c8d2ce;
+      font-size: 8.5pt;
+      color: #4a5551;
+    }
+  }
+</style>
+
+<script>
+  document.getElementById('dpa-print-btn')?.addEventListener('click', () => {
+    window.print();
+  });
+</script>

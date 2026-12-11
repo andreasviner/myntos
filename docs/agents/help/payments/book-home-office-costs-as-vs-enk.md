@@ -60,7 +60,7 @@ room or bedroom), and residential home office rent is **without VAT**.
    costs instead of the standard deduction):
    - **Debit:** `6300 Leie lokaler` (or `6395` / `6300` with clear text
      `Hjemmekontor standardfradrag <år>`)
-   - **Credit:** `2055 Innskudd kontanter / privat innskudd` (equity account —
+   - **Credit:** `2055 Innskudd kontanter / privat innskudd` (equity account,
      no bank movement needed)
    - **VAT:** `0 %` (no VAT).
 

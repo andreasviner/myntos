@@ -3,7 +3,22 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 ---
 
 <PortalLayout title="Godkjenning & team | Myntos Timelister">
-  <div id="mgr-banner" class="notice" hidden></div>
+  <header class="page-head">
+    <div>
+      <p id="mgr-company" class="page-eyebrow"></p>
+      <h1>Godkjenning &amp; team</h1>
+    </div>
+    <a id="link-billing" class="btn btn-ghost btn-sm" href="https://myntos.no/timer/" target="_blank" rel="noopener">
+      Fakturering &amp; lønnsomhet i Myntos ↗
+    </a>
+  </header>
+
+  <div id="mgr-banner" class="notice" role="status" aria-live="polite" hidden></div>
+
+  <section id="mgr-loading" class="card skeleton-card" aria-busy="true" aria-label="Laster godkjenning">
+    <span class="skeleton-bar" style="width: 16rem; height: 1.4rem;"></span>
+    <span class="skeleton-bar" style="width: 100%; height: 6rem;"></span>
+  </section>
 
   <section id="no-access" class="card" hidden>
     <h2>Kun for administrator og eier</h2>
@@ -15,6 +30,20 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   </section>
 
   <div id="mgr-workspace" hidden>
+    <div class="tab-bar" role="tablist" aria-label="Lederområder">
+      <button type="button" class="tab-btn" role="tab" id="tab-approvals" aria-selected="true" aria-controls="panel-approvals">
+        <span>Godkjenning &amp; uke</span>
+        <span id="tab-pending-badge" class="badge badge-warn" hidden>0</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" id="tab-invites" aria-selected="false" aria-controls="panel-invites">
+        Invitasjoner
+      </button>
+      <button type="button" class="tab-btn" role="tab" id="tab-projects" aria-selected="false" aria-controls="panel-projects">
+        Prosjekter &amp; maler
+      </button>
+    </div>
+
+    <div id="panel-approvals" role="tabpanel" aria-labelledby="tab-approvals">
     <!-- 1. Teamets ukeoversikt -->
     <section class="card">
       <div class="card-head">
@@ -23,9 +52,6 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           <button id="tm-prev" class="btn btn-ghost btn-sm" type="button">← Forrige</button>
           <strong id="tm-heading" class="num">Laster …</strong>
           <button id="tm-next" class="btn btn-ghost btn-sm" type="button">Neste →</button>
-          <a id="link-billing" class="btn btn-ghost btn-sm" href="https://myntos.no/timer/" target="_blank" rel="noopener">
-            Fakturering &amp; lønnsomhet i Myntos ↗
-          </a>
         </div>
       </div>
 
@@ -71,26 +97,28 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               <th>Periode</th>
               <th class="num">Timer</th>
               <th>Status</th>
-              <th style="text-align:right;">Handling</th>
+              <th class="actions-col">Handling</th>
             </tr>
           </thead>
           <tbody id="queue-body"></tbody>
         </table>
       </div>
     </section>
+    </div>
 
     <!-- 3. Inviter til timelister uten regnskapsinnsyn -->
+    <div id="panel-invites" role="tabpanel" aria-labelledby="tab-invites" hidden>
     <section class="card" id="invite-section">
       <div class="card-head">
         <h2>Inviter til timelister (uten regnskapsinnsyn)</h2>
       </div>
-      <p class="muted-sm" style="margin-top:0;">
+      <p class="muted-sm no-top-margin">
         Personer invitert med rollen <strong>Ansatt</strong> får kun tilgang til
-        <code>timelister.myntos.no</code> og <code>ansatt.myntos.no</code> — null innsyn i regnskap,
+        <code>timelister.myntos.no</code> og <code>ansatt.myntos.no</code>, med null innsyn i regnskap,
         bank, fakturaer, timesatser, kolleger eller regnskaps-KI.
       </p>
 
-      <form id="invite-form" class="invite-grid">
+      <form id="invite-form" class="invite-grid" novalidate>
         <div class="field">
           <label for="inv-email">E-postadresse</label>
           <input id="inv-email" class="input" type="email" required placeholder="kari@bedrift.no" />
@@ -102,9 +130,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         <div class="field">
           <label for="inv-role">Rolle</label>
           <select id="inv-role" class="input">
-            <option value="ansatt" selected>Ansatt — kun timelister &amp; ansattportal (anbefalt)</option>
-            <option value="member">Medlem — også bokføring</option>
-            <option value="admin">Administrator — full tilgang &amp; godkjenning</option>
+            <option value="ansatt" selected>Ansatt: kun timelister &amp; ansattportal (anbefalt)</option>
+            <option value="member">Medlem: også bokføring</option>
+            <option value="admin">Administrator: full tilgang &amp; godkjenning</option>
           </select>
         </div>
         <div class="field">
@@ -121,43 +149,45 @@ import PortalLayout from '../layouts/PortalLayout.astro';
             <option value="">Ingen (innleid / kun timelister)</option>
           </select>
         </div>
-        <div class="field" style="justify-content: flex-end;">
-          <button class="btn btn-primary" type="submit">Send invitasjon</button>
+        <div class="form-actions">
+          <button id="btn-send-invite" class="btn btn-primary" type="submit">Send invitasjon</button>
         </div>
       </form>
 
-      <div id="invite-link-box" class="notice notice-ok" hidden style="margin-top:0.85rem;">
-        <div style="margin-bottom:0.4rem;"><strong>Invitasjon opprettet!</strong> Del denne lenken direkte hvis mottaker ikke bruker e-post:</div>
+      <div id="invite-link-box" class="notice notice-ok invite-link-box" hidden>
+        <div class="invite-link-title"><strong>Invitasjon opprettet!</strong> Del denne lenken direkte hvis mottaker ikke bruker e-post:</div>
         <div class="row-actions">
-          <input id="invite-link-input" class="input" type="text" readonly style="flex:1;" />
+          <input id="invite-link-input" class="input" type="text" readonly aria-label="Invitasjonslenke" style="flex:1;" />
           <button id="btn-copy-invite" class="btn btn-primary btn-sm" type="button">Kopier lenke</button>
         </div>
       </div>
 
-      <h3 style="margin: 1.1rem 0 0.5rem; font-size:0.95rem;">Ventende invitasjoner</h3>
+      <h3 class="sub-heading">Ventende invitasjoner</h3>
       <div id="invitations-list" class="muted-sm">Laster …</div>
     </section>
+    </div>
 
     <!-- 4. Prosjekttilgang & aktivitetsmaler -->
+    <div id="panel-projects" role="tabpanel" aria-labelledby="tab-projects" hidden>
     <section class="two-col">
       <div class="card">
         <div class="card-head">
           <h2>Prosjekttilgang</h2>
         </div>
-        <p class="muted-sm" style="margin-top:0;">
+        <p class="muted-sm no-top-margin">
           Som standard kan alle medlemmer føre på alle aktive prosjekter. Begrens et prosjekt for å
           velge nøyaktig hvem som ser det i Timelister.
         </p>
-        <div class="field" style="margin-bottom:0.75rem;">
+        <div class="field spaced-field">
           <label for="pa-project">Velg prosjekt</label>
           <select id="pa-project" class="input"></select>
         </div>
-        <label class="checkbox-inline" style="margin-bottom:0.65rem;">
+        <label class="checkbox-inline spaced-check">
           <input id="pa-restrict" type="checkbox" />
           Begrens dette prosjektet til utvalgte personer
         </label>
         <div id="pa-members-box" class="member-checks"></div>
-        <button id="btn-save-pa" class="btn btn-primary btn-sm" type="button" style="margin-top:0.75rem;">
+        <button id="btn-save-pa" class="btn btn-primary btn-sm spaced-btn" type="button">
           Lagre prosjekttilgang
         </button>
       </div>
@@ -166,20 +196,48 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         <div class="card-head">
           <h2>Aktivitetsmaler (hurtigvalg)</h2>
         </div>
-        <p class="muted-sm" style="margin-top:0;">
+        <p class="muted-sm no-top-margin">
           Vises som klikkbare brikker i timelisten og stoppeklokken.
         </p>
-        <form id="preset-form" class="row-actions" style="margin-bottom:0.75rem;">
-          <input id="preset-name" class="input" type="text" placeholder="F.eks. Utvikling, Kundemøte" required maxlength="80" style="flex:1;" />
-          <select id="preset-project" class="input" style="max-width:170px;">
+        <form id="preset-form" class="row-actions spaced-field" novalidate>
+          <input id="preset-name" class="input" type="text" placeholder="F.eks. Utvikling, Kundemøte" aria-label="Navn på aktivitetsmal" required maxlength="80" style="flex:1;" />
+          <select id="preset-project" class="input" aria-label="Prosjekt for aktivitetsmal" style="max-width:170px;">
             <option value="">Alle prosjekter</option>
           </select>
-          <button class="btn btn-primary btn-sm" type="submit">Legg til</button>
+          <button id="btn-add-preset" class="btn btn-primary btn-sm" type="submit">Legg til</button>
         </form>
         <div id="presets-list" class="muted-sm">Laster …</div>
       </div>
     </section>
+    </div>
   </div>
+
+  <dialog id="reject-dialog" class="portal-dialog" aria-labelledby="reject-dialog-title">
+    <form id="reject-form" method="dialog" class="dialog-body" novalidate>
+      <h2 id="reject-dialog-title">Avvis timeliste</h2>
+      <p id="reject-dialog-meta" class="muted-sm"></p>
+      <div id="reject-dialog-err" class="notice notice-err" role="alert" hidden></div>
+      <div class="field">
+        <label for="reject-reason">Begrunnelse til den ansatte (minst 3 tegn)</label>
+        <textarea id="reject-reason" class="input" rows="3" maxlength="500" required placeholder="F.eks. Mangler prosjekt på tirsdag, vennligst rett og send inn på nytt."></textarea>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" id="btn-reject-cancel">Avbryt</button>
+        <button type="submit" class="btn btn-danger" id="btn-reject-confirm">Avvis timeliste</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="payroll-dialog" class="portal-dialog" aria-labelledby="payroll-dialog-title">
+    <form id="payroll-form" method="dialog" class="dialog-body" novalidate>
+      <h2 id="payroll-dialog-title">Bekreft overføring til lønn</h2>
+      <p id="payroll-dialog-meta" class="muted-sm"></p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" id="btn-payroll-cancel">Avbryt</button>
+        <button type="submit" class="btn btn-primary" id="btn-payroll-confirm">Overfør til lønn</button>
+      </div>
+    </form>
+  </dialog>
 </PortalLayout>
 
 <script>
@@ -219,14 +277,32 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   let cachedProjectAccess: ProjectAccess | null = null;
   let cachedPresets: ActivityPreset[] | null = null;
   let projectAccessGen = 0;
+  let pendingRejectPeriod: ManagerTimesheetPeriod | null = null;
+  let pendingPayrollPeriod: ManagerTimesheetPeriod | null = null;
 
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
   function showBanner(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok') {
     const el = $('mgr-banner');
     el.className = `notice notice-${kind}`;
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     el.textContent = msg;
     el.hidden = false;
+  }
+
+  function selectTab(tabId: 'approvals' | 'invites' | 'projects') {
+    const tabs: Array<['approvals' | 'invites' | 'projects', string, string]> = [
+      ['approvals', 'tab-approvals', 'panel-approvals'],
+      ['invites', 'tab-invites', 'panel-invites'],
+      ['projects', 'tab-projects', 'panel-projects'],
+    ];
+    for (const [key, btnId, panelId] of tabs) {
+      const active = key === tabId;
+      const btn = $(btnId);
+      const panel = $(panelId);
+      btn.setAttribute('aria-selected', String(active));
+      panel.hidden = !active;
+    }
   }
 
   function renderTeamWeek() {
@@ -262,6 +338,11 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     if (!company || cachedQueue === null) return;
     const cid = company.id;
     const periods = cachedQueue;
+    const pendingCount = periods.filter((p) => p.status === 'innsendt').length;
+    const pendingBadge = $('tab-pending-badge');
+    pendingBadge.textContent = String(pendingCount);
+    pendingBadge.hidden = pendingCount === 0;
+
     const body = $('queue-body');
     if (periods.length === 0) {
       body.innerHTML = `<tr><td colspan="6" class="muted">${escapeHtml(t('Ingen innsendte timelister ennå.', 'No submitted timesheets yet.'))}</td></tr>`;
@@ -273,16 +354,19 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       .map((p) => {
         const canApprove = p.status === 'innsendt';
         const canTransfer = p.status === 'godkjent' && p.employee_id !== null;
+        const periodLabel = `${fmtDateNo(p.period_start)} – ${fmtDateNo(p.period_end)}`;
         return `
           <tr>
-            <td>${canApprove ? `<input type="checkbox" class="chk-period" value="${p.id}" />` : ''}</td>
+            <td>${canApprove ? `<input type="checkbox" class="chk-period" value="${p.id}" aria-label="${escapeHtml(t(`Velg ${p.employee_name} (${periodLabel})`, `Select ${p.employee_name} (${periodLabel})`))}" />` : ''}</td>
             <td><strong data-no-translate>${escapeHtml(p.employee_name)}</strong>${p.employee_id === null ? ` <span class="badge">${escapeHtml(t('Ekstern', 'External'))}</span>` : ''}</td>
-            <td class="num">${fmtDateNo(p.period_start)} – ${fmtDateNo(p.period_end)}</td>
+            <td class="mono-cell">${periodLabel}</td>
             <td class="num"><strong>${fmtHoursUnit(p.hours.total_worked_hours)}</strong></td>
             <td><span class="badge ${p.status === 'godkjent' || p.status === 'overfort_lonn' ? 'badge-ok' : p.status === 'avvist' ? 'badge-err' : 'badge-warn'}">${escapeHtml(periodStatusLabel(p.status))}</span></td>
-            <td style="text-align:right;" class="row-actions">
-              ${canApprove ? `<button class="btn btn-primary btn-sm" type="button" data-app="${p.id}">${escapeHtml(t('Godkjenn', 'Approve'))}</button> <button class="btn btn-ghost btn-sm" type="button" data-rej="${p.id}">${escapeHtml(t('Avvis', 'Reject'))}</button>` : ''}
-              ${canTransfer ? `<button class="btn btn-gold btn-sm" type="button" data-pay="${p.id}">${escapeHtml(t('Overfør til lønn', 'Transfer to payroll'))}</button>` : ''}
+            <td class="actions-col">
+              <div class="row-actions">
+                ${canApprove ? `<button class="btn btn-primary btn-sm" type="button" data-app="${p.id}">${escapeHtml(t('Godkjenn', 'Approve'))}</button> <button class="btn btn-ghost btn-sm" type="button" data-rej="${p.id}">${escapeHtml(t('Avvis', 'Reject'))}</button>` : ''}
+                ${canTransfer ? `<button class="btn btn-gold btn-sm" type="button" data-pay="${p.id}">${escapeHtml(t('Overfør til lønn', 'Transfer to payroll'))}</button>` : ''}
+              </div>
             </td>
           </tr>
         `;
@@ -291,7 +375,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     const updateBulkBtn = () => {
       const checked = Array.from(document.querySelectorAll<HTMLInputElement>('.chk-period:checked'));
-      $<HTMLButtonElement>('btn-bulk-approve').disabled = checked.length === 0;
+      const bulkBtn = $<HTMLButtonElement>('btn-bulk-approve');
+      bulkBtn.disabled = checked.length === 0;
+      bulkBtn.textContent =
+        checked.length > 0
+          ? t(`Godkjenn valgte (${checked.length})`, `Approve selected (${checked.length})`)
+          : t('Godkjenn valgte', 'Approve selected');
     };
     document.querySelectorAll<HTMLInputElement>('.chk-period').forEach((c) => {
       c.onchange = updateBulkBtn;
@@ -300,6 +389,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     body.querySelectorAll<HTMLButtonElement>('[data-app]').forEach((btn) => {
       btn.onclick = async () => {
+        const idle = btn.textContent ?? '';
+        btn.disabled = true;
+        btn.textContent = t('Godkjenner …', 'Approving …');
         try {
           await api.approvePeriod(cid, Number(btn.dataset.app));
           showBanner(t('Timelisten ble godkjent.', 'The timesheet was approved.'));
@@ -311,51 +403,33 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               : t('Kunne ikke godkjenne timelisten.', 'Could not approve timesheet.'),
             'err',
           );
+          btn.disabled = false;
+          btn.textContent = idle;
         }
       };
     });
     body.querySelectorAll<HTMLButtonElement>('[data-rej]').forEach((btn) => {
-      btn.onclick = async () => {
-        const reason = window.prompt(
-          t(
-            'Oppgi årsak til avvisning (minst 3 tegn):',
-            'Enter reason for rejection (at least 3 characters):',
-          ),
-        );
-        if (!reason || reason.trim().length < 3) return;
-        try {
-          await api.rejectPeriod(cid, Number(btn.dataset.rej), reason.trim());
-          showBanner(t('Timelisten ble avvist.', 'The timesheet was rejected.'), 'warn');
-          await Promise.all([loadQueue(), loadTeamWeek()]);
-        } catch (err) {
-          showBanner(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke avvise timelisten.', 'Could not reject timesheet.'),
-            'err',
-          );
-        }
+      btn.onclick = () => {
+        const p = periods.find((item) => item.id === Number(btn.dataset.rej));
+        if (!p) return;
+        pendingRejectPeriod = p;
+        $('reject-dialog-meta').textContent = `${p.employee_name} · ${fmtDateNo(p.period_start)}–${fmtDateNo(p.period_end)} · ${fmtHoursUnit(p.hours.total_worked_hours)}`;
+        $('reject-dialog-err').hidden = true;
+        $<HTMLTextAreaElement>('reject-reason').value = '';
+        ($<HTMLDialogElement>('reject-dialog')).showModal();
+        $<HTMLTextAreaElement>('reject-reason').focus();
       };
     });
     body.querySelectorAll<HTMLButtonElement>('[data-pay]').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          const res = await api.transferPeriodToPayroll(cid, Number(btn.dataset.pay));
-          showBanner(
-            t(
-              `Overført til lønnskjøring ${res.payroll_period}.`,
-              `Transferred to payroll run ${res.payroll_period}.`,
-            ),
-          );
-          await loadQueue();
-        } catch (err) {
-          showBanner(
-            err instanceof Error
-              ? err.message
-              : t('Kunne ikke overføre til lønn.', 'Could not transfer to payroll.'),
-            'err',
-          );
-        }
+      btn.onclick = () => {
+        const p = periods.find((item) => item.id === Number(btn.dataset.pay));
+        if (!p) return;
+        pendingPayrollPeriod = p;
+        $('payroll-dialog-meta').textContent = t(
+          `Overfør godkjent timeliste for ${p.employee_name} (${fmtDateNo(p.period_start)}–${fmtDateNo(p.period_end)}, totalt ${fmtHoursUnit(p.hours.total_worked_hours)}) til lønnskjøring?`,
+          `Transfer approved timesheet for ${p.employee_name} (${fmtDateNo(p.period_start)}–${fmtDateNo(p.period_end)}, total ${fmtHoursUnit(p.hours.total_worked_hours)}) to payroll?`,
+        );
+        ($<HTMLDialogElement>('payroll-dialog')).showModal();
       };
     });
   }
@@ -382,10 +456,12 @@ import PortalLayout from '../layouts/PortalLayout.astro';
             <td data-no-translate>${escapeHtml(i.email)}${i.full_name ? ` (${escapeHtml(i.full_name)})` : ''}</td>
             <td>${escapeHtml(roleLabel(i.role))}</td>
             <td>${escapeHtml(i.portal ?? t('standard', 'default'))}</td>
-            <td class="num">${fmtDateNo(i.expires_at)}</td>
-            <td style="text-align:right;">
-              <button class="btn btn-ghost btn-sm" type="button" data-resend="${i.id}">${escapeHtml(t('Ny lenke', 'New link'))}</button>
-              <button class="btn btn-ghost btn-sm" type="button" data-revoke="${i.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button>
+            <td class="mono-cell">${fmtDateNo(i.expires_at)}</td>
+            <td class="actions-col">
+              <div class="row-actions">
+                <button class="btn btn-ghost btn-sm" type="button" data-resend="${i.id}">${escapeHtml(t('Ny lenke', 'New link'))}</button>
+                <button class="btn btn-ghost btn-sm" type="button" data-revoke="${i.id}">${escapeHtml(t('Trekk tilbake', 'Revoke'))}</button>
+              </div>
             </td>
           </tr>`,
       )
@@ -393,6 +469,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     box.querySelectorAll<HTMLButtonElement>('[data-resend]').forEach((btn) => {
       btn.onclick = async () => {
+        const idle = btn.textContent ?? '';
+        btn.disabled = true;
+        btn.textContent = t('Genererer …', 'Generating …');
         try {
           const res = await api.resendInvitation(cid, Number(btn.dataset.resend));
           if (res.invite_url) {
@@ -407,11 +486,29 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               : t('Kunne ikke generere ny lenke.', 'Could not generate new link.'),
             'err',
           );
+        } finally {
+          btn.disabled = false;
+          btn.textContent = idle;
         }
       };
     });
     box.querySelectorAll<HTMLButtonElement>('[data-revoke]').forEach((btn) => {
       btn.onclick = async () => {
+        if (btn.dataset.armed !== 'true') {
+          btn.dataset.armed = 'true';
+          btn.className = 'btn btn-danger btn-sm';
+          btn.textContent = t('Bekreft', 'Confirm');
+          window.setTimeout(() => {
+            if (btn.isConnected && btn.dataset.armed === 'true') {
+              delete btn.dataset.armed;
+              btn.className = 'btn btn-ghost btn-sm';
+              btn.textContent = t('Trekk tilbake', 'Revoke');
+            }
+          }, 5000);
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = t('Trekker tilbake …', 'Revoking …');
         try {
           await api.revokeInvitation(cid, Number(btn.dataset.revoke));
           showBanner(t('Invitasjonen ble trukket tilbake.', 'The invitation was revoked.'));
@@ -423,6 +520,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               : t('Kunne ikke trekke tilbake invitasjonen.', 'Could not revoke invitation.'),
             'err',
           );
+          btn.disabled = false;
+          delete btn.dataset.armed;
+          btn.className = 'btn btn-ghost btn-sm';
+          btn.textContent = t('Trekk tilbake', 'Revoke');
         }
       };
     });
@@ -493,11 +594,25 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     box.innerHTML = `<div class="chip-row">${list
       .map(
         (p) =>
-          `<span class="badge"><span data-no-translate>${escapeHtml(p.name)}</span> <button type="button" data-del-preset="${p.id}" style="border:none;background:none;cursor:pointer;color:inherit;margin-left:0.25rem;" title="${escapeHtml(t('Slett', 'Delete'))}">×</button></span>`,
+          `<span class="badge preset-pill"><span data-no-translate>${escapeHtml(p.name)}</span> <button type="button" class="preset-del-btn" data-del-preset="${p.id}" aria-label="${escapeHtml(t(`Slett aktivitetsmal ${p.name}`, `Delete preset ${p.name}`))}" title="${escapeHtml(t('Slett', 'Delete'))}">×</button></span>`,
       )
       .join('')}</div>`;
     box.querySelectorAll<HTMLButtonElement>('[data-del-preset]').forEach((btn) => {
       btn.onclick = async () => {
+        if (btn.dataset.armed !== 'true') {
+          btn.dataset.armed = 'true';
+          btn.textContent = '?';
+          btn.title = t('Trykk en gang til for å slette', 'Press again to delete');
+          window.setTimeout(() => {
+            if (btn.isConnected && btn.dataset.armed === 'true') {
+              delete btn.dataset.armed;
+              btn.textContent = '×';
+              btn.title = t('Slett', 'Delete');
+            }
+          }, 4000);
+          return;
+        }
+        btn.disabled = true;
         try {
           await api.deleteActivityPreset(cid, Number(btn.dataset.delPreset));
           await loadPresets();
@@ -508,6 +623,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
               : t('Kunne ikke slette aktiviteten.', 'Could not delete activity.'),
             'err',
           );
+          btn.disabled = false;
         }
       };
     });
@@ -522,16 +638,105 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx || !ctx.company) return;
+      if (!ctx || !ctx.company) {
+        $('mgr-loading').hidden = true;
+        return;
+      }
       company = ctx.company;
+      $('mgr-company').textContent = company.name;
 
       const canClose = canInCompany(company, 'ledger:close');
       const canInvite = canInCompany(company, 'member:manage');
       if (!canClose && !canInvite) {
+        $('mgr-loading').hidden = true;
         $('no-access').hidden = false;
         return;
       }
-      $('mgr-workspace').hidden = false;
+      if (!canInvite) {
+        $('tab-invites').hidden = true;
+      }
+      if (!canClose) {
+        $('tab-approvals').hidden = true;
+        $('tab-projects').hidden = true;
+        selectTab('invites');
+      }
+      $('tab-approvals').onclick = () => selectTab('approvals');
+      $('tab-invites').onclick = () => selectTab('invites');
+      $('tab-projects').onclick = () => selectTab('projects');
+
+      $('btn-reject-cancel').onclick = () => {
+        ($<HTMLDialogElement>('reject-dialog')).close();
+      };
+      $('reject-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        if (!company || !pendingRejectPeriod) return;
+        const reason = $<HTMLTextAreaElement>('reject-reason').value.trim();
+        if (reason.length < 3) {
+          const errEl = $('reject-dialog-err');
+          errEl.textContent = t(
+            'Skriv en kort begrunnelse på minst 3 tegn så den ansatte vet hva som må rettes.',
+            'Enter a brief reason of at least 3 characters so the employee knows what to fix.',
+          );
+          errEl.hidden = false;
+          $<HTMLTextAreaElement>('reject-reason').focus();
+          return;
+        }
+        const btn = $<HTMLButtonElement>('btn-reject-confirm');
+        const idle = btn.textContent ?? '';
+        btn.disabled = true;
+        btn.textContent = t('Avviser …', 'Rejecting …');
+        try {
+          await api.rejectPeriod(company.id, pendingRejectPeriod.id, reason);
+          ($<HTMLDialogElement>('reject-dialog')).close();
+          showBanner(t('Timelisten ble avvist.', 'The timesheet was rejected.'), 'warn');
+          await Promise.all([loadQueue(), loadTeamWeek()]);
+        } catch (err) {
+          const errEl = $('reject-dialog-err');
+          errEl.textContent =
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke avvise timelisten.', 'Could not reject timesheet.');
+          errEl.hidden = false;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = idle;
+        }
+      };
+
+      $('btn-payroll-cancel').onclick = () => {
+        ($<HTMLDialogElement>('payroll-dialog')).close();
+      };
+      $('payroll-form').onsubmit = async (ev) => {
+        ev.preventDefault();
+        if (!company || !pendingPayrollPeriod) return;
+        const btn = $<HTMLButtonElement>('btn-payroll-confirm');
+        const idle = btn.textContent ?? '';
+        btn.disabled = true;
+        btn.textContent = t('Overfører …', 'Transferring …');
+        try {
+          const res = await api.transferPeriodToPayroll(company.id, pendingPayrollPeriod.id);
+          ($<HTMLDialogElement>('payroll-dialog')).close();
+          showBanner(
+            t(
+              `Overført til lønnskjøring ${res.payroll_period}.`,
+              `Transferred to payroll run ${res.payroll_period}.`,
+            ),
+          );
+          await loadQueue();
+        } catch (err) {
+          ($<HTMLDialogElement>('payroll-dialog')).close();
+          showBanner(
+            err instanceof Error
+              ? err.message
+              : t('Kunne ikke overføre til lønn.', 'Could not transfer to payroll.'),
+            'err',
+          );
+        } finally {
+          btn.disabled = false;
+          btn.textContent = idle;
+        }
+      };
+
       $<HTMLAnchorElement>('link-billing').href = withLangParam(`${MYNTOS_BASE_URL}/timer/`);
 
       const cid = company.id;
@@ -550,7 +755,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         const o1 = document.createElement('option');
         o1.value = String(p.id);
         o1.setAttribute('data-no-translate', '');
-        o1.textContent = `${p.code} — ${p.name}`;
+        o1.textContent = `${p.code} · ${p.name}`;
         paSel.appendChild(o1);
         const o2 = o1.cloneNode(true) as HTMLOptionElement;
         prSel.appendChild(o2);
@@ -608,11 +813,17 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 
     $<HTMLInputElement>('chk-all-periods').onchange = (ev) => {
       const checked = (ev.target as HTMLInputElement).checked;
-      document.querySelectorAll<HTMLInputElement>('.chk-period').forEach((c) => {
+      const checkboxes = Array.from(document.querySelectorAll<HTMLInputElement>('.chk-period'));
+      checkboxes.forEach((c) => {
         c.checked = checked;
       });
-      $<HTMLButtonElement>('btn-bulk-approve').disabled =
-        !checked || document.querySelectorAll('.chk-period').length === 0;
+      const count = checked ? checkboxes.length : 0;
+      const bulkBtn = $<HTMLButtonElement>('btn-bulk-approve');
+      bulkBtn.disabled = count === 0;
+      bulkBtn.textContent =
+        count > 0
+          ? t(`Godkjenn valgte (${count})`, `Approve selected (${count})`)
+          : t('Godkjenn valgte', 'Approve selected');
     };
 
     $('btn-bulk-approve').onclick = async () => {
@@ -620,6 +831,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         (c) => Number(c.value),
       );
       if (ids.length === 0) return;
+      const bulkBtn = $<HTMLButtonElement>('btn-bulk-approve');
+      bulkBtn.disabled = true;
+      bulkBtn.textContent = t('Godkjenner …', 'Approving …');
       try {
         await api.bulkApprovePeriods(cid, ids);
         showBanner(
@@ -634,17 +848,27 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           err instanceof Error ? err.message : t('Kunne ikke massegodkjenne.', 'Could not bulk-approve.'),
           'err',
         );
+        bulkBtn.disabled = false;
+        bulkBtn.textContent = t(`Godkjenn valgte (${ids.length})`, `Approve selected (${ids.length})`);
       }
     };
 
     $('invite-form').onsubmit = async (ev) => {
       ev.preventDefault();
       const email = $<HTMLInputElement>('inv-email').value.trim();
+      if (!email) {
+        showBanner(t('Oppgi en e-postadresse.', 'Enter an email address.'), 'err');
+        return;
+      }
       const full_name = $<HTMLInputElement>('inv-name').value.trim() || null;
       const role = $<HTMLSelectElement>('inv-role').value;
       const portal = $<HTMLSelectElement>('inv-portal').value as 'timelister' | 'ansatt' | 'regnskap';
       const empVal = $<HTMLSelectElement>('inv-emp').value;
       const employee_id = empVal ? Number(empVal) : null;
+      const btn = $<HTMLButtonElement>('btn-send-invite');
+      const idle = btn.textContent ?? '';
+      btn.disabled = true;
+      btn.textContent = t('Sender …', 'Sending …');
       try {
         const res = await api.inviteMember(cid, { email, role, full_name, employee_id, portal });
         $<HTMLInputElement>('inv-email').value = '';
@@ -664,6 +888,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
             : t('Kunne ikke sende invitasjon.', 'Could not send invitation.'),
           'err',
         );
+      } finally {
+        btn.disabled = false;
+        btn.textContent = idle;
       }
     };
 
@@ -672,8 +899,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       if (!navigator.clipboard?.writeText) {
         showBanner(
           t(
-            'Kunne ikke kopiere automatisk — merk lenken og kopier den manuelt.',
-            'Could not copy automatically — select the link and copy it manually.',
+            'Kunne ikke kopiere automatisk. Merk lenken og kopier den manuelt.',
+            'Could not copy automatically. Select the link and copy it manually.',
           ),
           'warn',
         );
@@ -690,8 +917,8 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       } catch {
         showBanner(
           t(
-            'Kunne ikke kopiere automatisk — merk lenken og kopier den manuelt.',
-            'Could not copy automatically — select the link and copy it manually.',
+            'Kunne ikke kopiere automatisk. Merk lenken og kopier den manuelt.',
+            'Could not copy automatically. Select the link and copy it manually.',
           ),
           'warn',
         );
@@ -742,7 +969,10 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         tasks.push(loadInvitations());
       }
       await Promise.all(tasks);
+      $('mgr-loading').hidden = true;
+      $('mgr-workspace').hidden = false;
     } catch (err) {
+      $('mgr-loading').hidden = true;
       showBanner(
         err instanceof Error
           ? err.message
@@ -756,12 +986,75 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 </script>
 
 <style>
+  .tab-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 1.15rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.48rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .tab-btn:hover {
+    background: var(--surface-2);
+    color: var(--fg-strong);
+  }
+  .tab-btn[aria-selected='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .no-top-margin { margin-top: 0; }
+  .invite-link-box { margin-top: 0.85rem; }
+  .invite-link-title { margin-bottom: 0.4rem; }
+  .sub-heading { margin: 1.15rem 0 0.5rem; font-size: 0.96rem; }
+  .spaced-field { margin-bottom: 0.75rem; }
+  .spaced-check { margin-bottom: 0.65rem; }
+  .spaced-btn { margin-top: 0.75rem; }
   .row-actions,
-  #queue-body :global(.row-actions) {
+  #queue-body :global(.row-actions),
+  #invitations-list :global(.row-actions) {
     display: inline-flex;
     flex-wrap: wrap;
     gap: 0.45rem;
     align-items: center;
+    justify-content: flex-end;
+  }
+  #presets-list :global(.preset-pill) {
+    gap: 0.25rem;
+    padding-right: 0.35rem;
+  }
+  #presets-list :global(.preset-del-btn) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 0.95rem;
+    line-height: 1;
+  }
+  #presets-list :global(.preset-del-btn:hover) {
+    background: var(--surface-3);
+    color: var(--fg-strong);
   }
   .invite-grid {
     display: grid;

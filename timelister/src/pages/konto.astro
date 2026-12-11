@@ -3,7 +3,13 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 ---
 
 <PortalLayout title="Konto & tilgang | Myntos Timelister">
-  <div id="acc-banner" class="notice" hidden></div>
+  <header class="page-head">
+    <div>
+      <h1>Konto &amp; tilgang</h1>
+    </div>
+  </header>
+
+  <div id="acc-banner" class="notice" role="status" aria-live="polite" hidden></div>
 
   <section class="card">
     <div class="card-head">
@@ -11,13 +17,13 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     </div>
     <dl class="acc-dl">
       <dt>Navn</dt>
-      <dd id="acc-name">—</dd>
+      <dd id="acc-name">–</dd>
       <dt>E-post</dt>
-      <dd id="acc-email">—</dd>
+      <dd id="acc-email">–</dd>
       <dt>Aktivt selskap</dt>
-      <dd id="acc-company">—</dd>
+      <dd id="acc-company">–</dd>
       <dt>Rolle</dt>
-      <dd id="acc-role">—</dd>
+      <dd id="acc-role">–</dd>
     </dl>
     <p class="muted-sm" style="margin-top:0.85rem;">
       Passord, passnøkler og tofaktor-innstillinger administreres på
@@ -52,13 +58,13 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     </div>
     <p class="muted-sm" style="margin-top:0;">
       Selskapet har skrudd på API-tilgang for KI-agenter. Nøkler du oppretter her er strengt bundet
-      til din rolle og kan <strong>kun</strong> lese eller registrere dine egne timer og ansattdata
-      — aldri selskapets regnskap eller kollegers data.
+      til din rolle og kan <strong>kun</strong> lese eller registrere dine egne timer og ansattdata,
+      aldri selskapets regnskap eller kollegers data.
     </p>
 
-    <form id="key-form" class="key-form">
-      <input id="key-name" class="input" type="text" required maxlength="64" placeholder="Navn (f.eks. Min Claude MCP)" />
-      <select id="key-scope" class="input" style="max-width:230px;">
+    <form id="key-form" class="key-form" novalidate>
+      <input id="key-name" class="input" type="text" required maxlength="64" placeholder="Navn (f.eks. Min Claude MCP)" aria-label="Navn på nøkkel" />
+      <select id="key-scope" class="input" style="max-width:230px;" aria-label="Tilganger">
         <option value="read">Kun lese (mine prosjekter &amp; uke)</option>
         <option value="read,write" selected>Lese og registrere egne timer</option>
       </select>
@@ -66,7 +72,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     </form>
 
     <div id="new-key-box" class="notice notice-ok" hidden style="margin-top:0.75rem;">
-      <strong>Lagre tilkoblingsnøkkelen nå (vises bare én gang):</strong>
+      <strong>Lagre tilkoblingsnøkkelen nå (vises bare en gang):</strong>
       <div style="margin-top:0.4rem;">
         <code id="new-key-secret" class="num" style="word-break:break-all;"></code>
       </div>
@@ -104,7 +110,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   function renderAccountMeta() {
     if (!company) {
       $('acc-company').textContent = t('Ingen', 'None');
-      $('acc-role').textContent = '—';
+      $('acc-role').textContent = '–';
     } else {
       $('acc-company').textContent = company.name;
       $('acc-role').textContent = roleLabel(company.role);

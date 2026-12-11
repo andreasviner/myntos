@@ -39,7 +39,14 @@ from myntos.integrations.altinn.client_delegations import (
     parse_delegated_clients,
 )
 from myntos.integrations.altinn.tokens import AltinnAuthError
-from tests.conftest import PASSWORD, agent_header, join_company, register, write
+from tests.conftest import (
+    PASSWORD,
+    agent_header,
+    join_company,
+    register,
+    verify_latest_email,
+    write,
+)
 
 
 def _run_db(client: TestClient, fn: Callable[[Any], Awaitable[None]]) -> None:
@@ -401,6 +408,7 @@ def test_klienter_overview_aggregates_metrics_and_enforces_strict_isolation(
     assert inv.status_code == 201, inv.text
     token = inv.json()["invite_url"].split("token=")[1]
     _sign_in_password(client, "regnskap@byra.no")
+    verify_latest_email(client, email="regnskap@byra.no")
     assert (
         write(client, "POST", "/api/v1/auth/invitations/accept", json={"token": token}).status_code
         == 200
@@ -899,7 +907,7 @@ def altinn_clients(monkeypatch: pytest.MonkeyPatch) -> Iterator[_StubAltinnClien
         f"altinn:accessmanagement/authorizedparties {MYCLIENTS_SCOPE}",
     )
     get_settings.cache_clear()
-    monkeypatch.setattr(skatt_endpoints, "get_client", lambda: _StubIdPorten())
+    monkeypatch.setattr(skatt_endpoints, "get_client", _StubIdPorten)
     monkeypatch.setattr(skatt_endpoints, "is_configured", lambda *a, **k: True)
     stub = _StubAltinnClients()
     monkeypatch.setattr(

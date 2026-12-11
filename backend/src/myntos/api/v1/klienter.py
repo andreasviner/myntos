@@ -44,6 +44,8 @@ class ClientOverviewRowResponse(BaseModel):
     overdue_payables_count: int
     last_voucher_date: date | None
     locked_through: str | None
+    has_logo: bool = False
+    logo_version: str | None = None
 
 
 class ClientOverviewSummaryResponse(BaseModel):
@@ -129,6 +131,8 @@ async def list_clients(
                 overdue_payables_count=row.overdue_payables_count,
                 last_voucher_date=row.last_voucher_date,
                 locked_through=row.locked_through,
+                has_logo=row.has_logo,
+                logo_version=row.logo_version,
             )
             for row in overview.clients
         ],

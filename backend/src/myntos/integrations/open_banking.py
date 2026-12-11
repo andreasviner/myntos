@@ -266,7 +266,7 @@ class _BaseHttpOpenBankingProvider:
         expires_raw = body.get("expiresAt")
         try:
             expires_at = (
-                as_utc(datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00")))
+                as_utc(datetime.fromisoformat(str(expires_raw)))
                 if expires_raw
                 else utc_now() + timedelta(days=valid_days)
             )

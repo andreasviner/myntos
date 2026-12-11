@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BankConsent } from './api_bank_payments';
 import {
+  SUPPORTED_PAYMENT_CURRENCIES,
   batchKindLabel,
   batchStatusBadge,
   canExportPain001,
@@ -8,6 +9,8 @@ import {
   consentStatusBadge,
   countRenewableConsents,
   evaluateBatchApproval,
+  isValidBic,
+  isValidIban,
   isValidKid,
   isValidNorwegianAccount,
   itemKindLabel,
@@ -47,6 +50,23 @@ describe('Norwegian mod-11 bank account & KID validation', () => {
     expect(isValidKid('2026112515')).toBe(false);
     expect(isValidKid('1')).toBe(false);
     expect(isValidKid('abc')).toBe(false);
+  });
+
+  it('validates international IBANs (mod-97) and BIC/SWIFT codes', () => {
+    expect(isValidIban('NO93 8601 1117 947')).toBe(true);
+    expect(isValidIban('DE89370400440532013000')).toBe(true);
+    expect(isValidIban('DE89370400440532013001')).toBe(false);
+    expect(isValidIban('15062033158')).toBe(false);
+
+    expect(isValidBic('DNBANOKK')).toBe(true);
+    expect(isValidBic('COBADEFFXXX')).toBe(true);
+    expect(isValidBic('dnba nokk')).toBe(true);
+    expect(isValidBic('BAD')).toBe(false);
+    expect(isValidBic('12345678')).toBe(false);
+
+    expect(SUPPORTED_PAYMENT_CURRENCIES).toContain('NOK');
+    expect(SUPPORTED_PAYMENT_CURRENCIES).toContain('EUR');
+    expect(SUPPORTED_PAYMENT_CURRENCIES).toContain('USD');
   });
 });
 

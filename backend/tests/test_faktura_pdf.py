@@ -444,3 +444,19 @@ def test_embedded_company_logo_produces_valid_xref_and_stream_lengths() -> None:
 
     # Deterministic bytes across repeated renders.
     assert pdf.render(issued(), logo=logo) == raw
+
+
+def test_attachment_filenames_rendered_in_norwegian_and_english_pdf_footer() -> None:
+    """Finding 5: outgoing PDF lists attached supporting filenames without breaking layout."""
+    nb_raw = pdf.render(issued(), attachment_names=("togbillett.pdf", "timeliste.xlsx"))
+    nb_streams = content_streams(nb_raw)
+    assert b"Vedlegg: togbillett.pdf, timeliste.xlsx" in nb_streams
+
+    en_raw = pdf.render(issued(language="en"), attachment_names=("receipt.pdf", "hours.csv"))
+    en_streams = content_streams(en_raw)
+    assert b"Attachments: receipt.pdf, hours.csv" in en_streams
+
+    credit = issued()
+    credit.document_type = DocumentType.KREDITNOTA
+    credit_streams = content_streams(pdf.render(credit, attachment_names=("grunnlag.pdf",)))
+    assert b"Vedlegg: grunnlag.pdf" in credit_streams

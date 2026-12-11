@@ -66,7 +66,7 @@ can look up an account without leaving the form you are filling in.
    - Type any accounting question, cost, term or 4-digit account number. While
      you type, matching accounts and help articles appear right underneath.
    - When signed in with KI switched on, pick a «KI-nivå» («Lite», «Medium»
-     or «Smart») — or attach/paste a screenshot with «Legg ved bilde» — and
+     or «Smart»), or attach/paste a screenshot with «Legg ved bilde», and
      press «Spør» (or `Enter`) to stream a live answer grounded in the active
      company's books. Click «Åpne full KI-chat →» to continue on «KI», or
      «Tøm svar» to clear the reply.

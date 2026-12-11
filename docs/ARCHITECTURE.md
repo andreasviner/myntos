@@ -495,13 +495,19 @@ One OIDC implementation (`auth/oidc/client.py`), several providers as data
 `nonce` in an `oauth_login_attempt` row, and full ID-token verification.
 The `state` is also bound to the browser that started the flow: `start` sets
 a short-lived httpOnly cookie on the API holding its digest
-(`api/deps.py` `bind_flow`), and a callback without it is refused
-(`innlogging_annen_nettleser`). A single-use, unguessable state is no defence
-when the attacker is the one who started the flow and stopped short of the
-callback: opened in somebody else's browser, that link signed them into the
-attacker's account, and what they then typed, uploaded or proved with
-ID-porten belonged to it. The ID-porten flow carries the same cookie, and its
-callback also requires the session to be the account that started it.
+(`api/deps.py` `bind_flow`), and a web callback without it is refused
+(`innlogging_annen_nettleser`) and logged at ERROR so it reaches `/drift/`. A
+single-use, unguessable state is no defence when the attacker is the one who
+started the flow and stopped short of the callback: opened in somebody else's
+browser, that link signed them into the attacker's account, and what they then
+typed, uploaded or proved with ID-porten belonged to it. Mobile OAuth login
+flows (`mobile_challenge`, `intent=login`) never set a session cookie in the
+callback; instead they return a 2-minute single-use exchange code bound to the
+native app's RFC 7636 S256 PKCE verifier (`POST /api/v1/auth/mobile/exchange`),
+so PKCE binds mobile callbacks even when iOS `ASWebAuthenticationSession` drops
+redirect-only `Set-Cookie` headers on a first visit. The ID-porten flow carries
+the same cookie, and its callback also requires the session to be the account
+that started it.
 `/auth/{provider}/start` and `/auth/{provider}/callback` are generic, and
 `/auth/providers` lists only what this deployment has credentials for — so a
 button can never lead to a 503. Adding a provider needs no migration:
@@ -1119,14 +1125,14 @@ everywhere is no easier to find than one present where you are.
 | `/tidligere-program/` | «Hent regnskapet fra et annet program»: the old program's SAF-T files, one per year, uploaded once and read and posted on the server (see [§ Work done after the answer](#work-done-after-the-answer)); the review in tiles and folded lists; «Programmet du kommer fra», which adds what one program has (`lib/programs.ts`); with Tripletex chosen, «Vedlegg fra Tripletex», Tripletex's printout of the vouchers with attachments, each voucher's pages put on the voucher with its number ([integrations/saf-t.md](integrations/saf-t.md)); the parallel run's comparison. Reached from the overview (a card while the books are empty, and the note), `/inngaende-balanse/` and the move guides (with `?fra=` naming the guide's program) |
 | `/bilag/` | The bilagsjournal: every posted voucher of a year from every journal, newest first, with its lines and its documents in the bilag archive; narrowed to an account, its movements and balance (1920: the bank's ins and outs), or to the vouchers with a document («Bare bilag med dokument»). Reached from «Se alle bilag →» on the overview and from a finished import |
 | `/regnskap/` | Statutory accounting reports (bokføringsloven § 5) in five tabs, each with pure-Python PDF and Norwegian Excel CSV exports: «Resultat og balanse» (every year side by side or custom date range `fra`/`til`, grouped by NS 4102 class, `domain/ledger/report.py`), «Saldobalanse» (trial balance with IB, period debit/credit, net change, UB), «Hovedbok» (general ledger specification per account), «Kunde- og leverandørspesifikasjon» (aged open items reconciled to 1500/2400), and «MVA-spesifikasjon» (SAF-T VAT code summary plus underlying posted lines) (`domain/ledger/statutory.py`, `report_pdf.py`, `report_csv.py`). Reached from «Regnskapet år for år» on the overview, which also says where the books stop once a VAT deadline has passed with nothing posted since (`positions_as_of` on the summary) |
-| `/analyse/` | Inntekter, kostnader and resultat før skatt for this year, the last twelve months or an earlier year, against the same dates a year earlier: three figures, two or three template sentences, columns per month and donuts per account, every number from the books and none from a model (`domain/analyse/`, `GET …/analyse`). The period and the comparison are remembered per company in the browser. In the top menu. See [analyse.md](analyse.md) |
+| `/analyse/` | Inntekter, kostnader and resultat før skatt for this year, the last twelve months or an earlier year, against the same dates a year earlier: three figures, two or three template sentences, columns per month and donuts per account, every number from the books and none from a model (supplied by the optional `myntos-ki` plugin via `myntos.ext`; `GET …/analyse`). The period and the comparison are remembered per company in the browser. In the top menu when KI is enabled (`myntos-ki/docs/analyse.md`) |
 | `/arsavslutning/` | One financial year's result, tax (AS) and disposition, shown line by line before a confirmed close; reopening with a reason and the log of both. Reached from the overview's note |
 | `/perioder/` | Monthly period locks (`periodelas`) for any open financial year (lock single month, lock up to a cutoff month, unlock with mandatory written reason, immutable lock/unlock history) and the company's filterable chronological event log (`hendelseslogg`) with Norwegian Excel CSV export. Reached from the company menu («Periodelås og hendelseslogg») and the overview's note |
 | `/skattemelding/` | An aksjeselskap's skattemelding and næringsspesifikasjon for a closed year: what stops it (each with a link to where it is fixed), the taxable result and the formue as Skatteetaten will compute them, every post with its accounts; the one question only the person can answer, Skatteetaten's check, a confirmation step before filing, the answer afterwards. Reached from the overview's note and from a closed year on `/arsavslutning/`. See [integrations/skatteetaten.md](integrations/skatteetaten.md#filing-from-myntos-built-2026-10-22) |
 | `/parter/` | Customers and suppliers (SAF-T `Party`) for the active company: the register a counterparty is picked from. Reached from `/faktura/` and the register's entry form, not from the menu |
 | `/datadeling/` | What each level of sharing with Myntos shares and keeps, public, drawn from `lib/datasharing.ts` like the choice on `/organisasjon/`. See [data-sharing.md](data-sharing.md) |
-| `/ki/` | Signed-in KI chat over the company's books («Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.»), with saved threads per company, full books snapshot + targeted voucher lookup, streaming replies, and the KI level picker. See [§ KI](#ki-anywhere-in-the-product-one-provider-only) |
-| `/ki/about/` | Public overview of Myntos's built-in KI: privacy guarantees in Norway and the EU (no training, no retention), visual data flow, the four levels (open models via Løynd in Norway/EU plus closed-weights «Ultra» on Vertex AI EU), exact fields sent per feature, and comparison with custom backends/API assistants. The KI on/off switch (`Company.ki_enabled`) lives under `/organisasjon/#ki`. See [§ KI](#ki-løynd-by-default-plus-vertex-ai-eu-for-ultra) |
+| `/ki/` | Signed-in KI chat over the company's books («Jeg har lest hele regnskapet ditt. Spør meg om hva som helst.»), with saved threads per company, full books snapshot + targeted voucher lookup, streaming replies, and the KI level picker. See [§ KI](#ki-optional-in-process-plugin-myntos-ki-løynd-by-default--vertex-ai-eu-for-ultra) |
+| `/ki/about/` | Public overview of Myntos's built-in KI: privacy guarantees in Norway and the EU (no training, no retention), visual data flow, the four levels (open models via Løynd in Norway/EU plus closed-weights «Ultra» on Vertex AI EU), exact fields sent per feature, and comparison with custom backends/API assistants. The KI on/off switch (`Company.ki_enabled`) lives under `/organisasjon/#ki`. See [§ KI](#ki-optional-in-process-plugin-myntos-ki-løynd-by-default--vertex-ai-eu-for-ultra) |
 | `/planer/` | Dedicated public page for the four optional monthly KI plans (`KI Start`, `KI Pluss`, `KI Pro`, `KI Ekspert`) with the blue «Inkluderer Ultra» badge on Ultra tiers, plus signed-in weekly percentage quota status, ehandelsloven §§ 11–12 confirmation dialog, plan switching/cancellation, and downloadable KI invoices |
 | `/godkjenning/` | What keys for agents and programs asked to do and that waits for the key's person: approve (runs the stored request as the key), decline with a reason the agent reads, or go to the MVA or Skattemelding page for a request to file. A request that sends something out of Myntos (`key_send`: a check or a filing with Skatteetaten) always lands here, and the card asks for the person's ID-porten login before «Godkjenn» when it goes with it. Decided ones below. In the top menu only while the company has keys switched on, with a count of what waits. See [agents-and-api.md](agents-and-api.md) rule 13 |
 | `/nytt-selskap/` | Setting up books for another company: orgnr (pre-fillable via `?orgnr=`, or Altinn's list of companies the person may act for), then the books, then inviting colleagues or a `revisor`. Reached from «Legg til selskap» in the company menu, and only for an account holder with `organization:manage` |
@@ -1219,7 +1225,8 @@ Consequences for the code:
 | `core` | Settings (pydantic-settings, env-driven), security middleware, clock | — |
 | `auth` | Myntos login (passwords, tokens, sessions, Google/Microsoft/BankID OIDC), keys for agents and integrations (`agent_keys`), the operator key (`operator`), **and** Maskinporten + ID-porten token acquisition | core, domain.identity; `agent_keys` also reads two ledger models, because a key belongs to a company and its stamp goes on a voucher |
 | `domain` | Ledger (incl. the cash-flow register), bilag, faktura (incl. partial kreditnota, discounts, company logo, recurring templates, reminders), produkter, tilbud (quotes and order confirmations with pure-Python PDF and 1-click conversion to draft invoice), bank (camt.053 import and matching), mva (incl. deviation reconciliation), årsoppgjør (opening balance, year-end closing, farm counts/uttak and ENK farm tax cards `skattekort.py`), budsjett (annual/monthly budgets, prior-year seeding, variance comparison with `Chart` specs, PDF/CSV export), klienter (multi-client accountant overview), identity (accounts/organizations), feedback (anonymous bug reports and wishes, and the operator's triage command), server_errors (the server's failures, kept without their data, [operator.md](operator.md)), peppol (who may register a company with the access point and send an EHF, and what it answered; the endpoint makes the calls, [integrations/peppol.md](integrations/peppol.md)): business logic | core, db; the `storage` protocol and keys, and one data type from `integrations.brreg` (below) |
-| `integrations` | Skatteetaten/Altinn/Brreg/Løynd/Norges Bank/Ademico/Peppol SMP clients (translate domain ⇄ external APIs) | auth, core |
+| `integrations` | Skatteetaten/Altinn/Brreg/Norges Bank/Ademico/Peppol SMP/Open Banking clients (translate domain ⇄ external APIs). Optional KI provider clients (Løynd, Vertex AI EU, Mollie) attach via the private `myntos-ki` plugin | auth, core |
+| `ext.py` | In-process plugin protocol (`MyntosPlugin`) and `importlib.metadata.entry_points(group="myntos.plugins")` loader. Lets optional deployment-specific capabilities attach routers, error handlers, lifespan tasks, daily maintenance, GDPR erasure/closure/pruning hooks, and Peppol plan policies without core importing any plugin code | core |
 | `saft` | SAF-T Financial export: snapshot, writer, cross-reference check, vendored code lists | domain |
 | `skattemelding` | The skattemelding and næringsspesifikasjon: the year's XSD read for order and what Skatteetaten derives, the writer, the builder from plain figures, the envelope, vendored XSDs and code lists; and the one module that reads the books for it (`service`, through `saft.service`) and the filings (`models`) | domain, saft |
 | `db` | SQLAlchemy base/session; Alembic in `backend/migrations/` | core |
@@ -1245,13 +1252,19 @@ What would break the rule is a domain function that makes a request: a model, a
 register or a bucket called from inside the accounting core. Those are passed
 in (the `ask` callable below) or done by the caller.
 
-### KI: Løynd by default, plus Vertex AI EU for «Ultra»
+### KI: optional in-process plugin (`myntos-ki`), Løynd by default + Vertex AI EU for «Ultra»
 
-**The rule: Myntos's default KI — «Lite», «Medium», «Smart», background
+Core Myntos runs, migrates (`alembic_version`), and passes its full test suite
+standalone with zero AI dependencies. On the hosted service (`myntos.no`), the
+private `myntos-ki` package installs into the same Python environment and
+registers via the `myntos.plugins` entry point (`backend/src/myntos/ext.py`),
+tracking its own `ki_*` schema migrations in `alembic_version_ki`.
+
+**The rule when the KI plugin is active: Myntos's default KI — «Lite», «Medium», «Smart», background
 Analyse reading, and all image/PDF OCR — runs only through
 [Løynd](https://loynd.no).** The one deliberate extension for built-in KI is
 **«Ultra»** (`Level.ULTRA`, owner's decision of 2026-11-30), which routes
-text-only prompts to **Google Cloud Vertex AI in the EU** (`integrations/vertex.py`,
+text-only prompts to **Google Cloud Vertex AI in the EU** (`myntos_ki.integrations.vertex`,
 pinned to the `eu` multi-region with `EPHEMERAL` RAM-only caching, no search or
 grounding, and no model training) exclusively for companies on `KI Pro` or
 `KI Ekspert`. No other built-in model provider, no global endpoints, and never
@@ -1280,7 +1293,7 @@ decides whether to send queries through the search instance beside it, which
 forwards them to the search engines it fronts. A bilag's seller or order number
 turned into a search query has left the EEA. Nothing in Myntos said either way
 until 2026-10-17; every chat request now says `"search": false`
-(`integrations/loynd.py`, asserted in `test_loynd_requests.py`), which also
+(`myntos_ki.integrations.loynd`, asserted in `myntos-ki`), which also
 saves the routing pass's own generation ahead of every answer.
 
 This rule is about the models *Myntos* calls by default. Two opt-in company
@@ -1290,8 +1303,9 @@ choices sit beside it:
   by [agents-and-api.md](agents-and-api.md): Myntos sends that agent's provider
   nothing, the agent fetches the data, and the company turned that on itself.
 - **Per-company custom AI backend** (owner's decision of 2026-11-29; table
-  `ki_custom_backend`, migration `d540e7f2b504`, `domain/ki/backend.py`,
-  `api/v1/ki_backend.py`, page `/utvikler/#ki-backend`, public self-hosting
+  `ki_custom_backend`, migration `d540e7f2b504`, `myntos_ki.ki.backend` and
+  `myntos_ki.api.ki_backend` in the optional `myntos-ki` plugin, page
+  `/utvikler/#ki-backend`, public self-hosting
   guide `/ki/selvhosting/`): an owner or administrator (`organization:manage`,
   closed to every agent and integration key) may explicitly configure their own
   OpenAI-compatible `/v1/chat/completions` endpoint — either their own Løynd API
@@ -1326,7 +1340,7 @@ first three are Løynd configuration (`LOYND_MODEL`, `LOYND_MODEL_MEDIUM`,
 | --- | --- | --- |
 | `free` | Løynd's own model on its own machines in Norway | Nobody: it costs Myntos nothing per call, so it is counted against nothing and every company has it, for good |
 | `medium`, `thinking` | Løynd's own machines when they are free, otherwise extra KI capacity in the EU that Løynd uses | Any active KI plan (`start`, `pluss`, `pro`, `ekspert`), deducted at Løynd's live NOK prices against a weekly NOK value budget (shown as % remaining) |
-| `ultra` | Google Cloud Vertex AI in the EU (`eu` multi-region, `EPHEMERAL` RAM-only caching, no training, no search/grounding; `integrations/vertex.py` hard-refuses non-EU locations) | Exclusively **`KI Pro`** and **`KI Ekspert`**, deducted from the same weekly NOK value budget including Gemini's reasoning tokens and discounted RAM cache hits |
+| `ultra` | Google Cloud Vertex AI in the EU (`eu` multi-region, `EPHEMERAL` RAM-only caching, no training, no search/grounding; `myntos_ki.integrations.vertex` hard-refuses non-EU locations) | Exclusively **`KI Pro`** and **`KI Ekspert`**, deducted from the same weekly NOK value budget including Gemini's reasoning tokens and discounted RAM cache hits |
 
 **Pictures never leave the free model.** `/ki/les` and a bilag's images go to
 `settings.loynd_model` whatever the level, and count against no plan: the
@@ -1336,8 +1350,8 @@ chosen level. That is what keeps "pictures are read in Norway" true on the help
 pages.
 
 **Paid plans have weekly value-based quotas (% for users, NOK in the backend)
-and monthly section 5-1 invoicing** (`domain/ki/plans.py`,
-`domain/ki/service.py`, `domain/ki/invoicing.py`). Because «Medium», «Smart»
+and monthly section 5-1 invoicing** (optional `myntos-ki` plugin:
+`myntos_ki.ki.plans`, `myntos_ki.ki.service`, `myntos_ki.ki.invoicing`). Because «Medium», «Smart»
 and «Ultra» use different models with very different per-token costs, weekly
 limits are not bound to raw token counts. Start, Pluss, Pro and Ekspert cost
 49, 149, 399 and 1 999 kr/month excluding 25 % VAT and grant internal weekly
@@ -1678,7 +1692,7 @@ wants to watch cross the description field on the way past.
 and the finished value still comes from `apply_description` on the complete
 answer. Streaming is for the wait, not for the answer.
 
-**And the reading is remembered** (`domain/bilag/reading_cache.py`), because
+**And the reading is remembered** (`myntos_ki.bilag.reading_cache`), because
 re-reading on every edit would otherwise cost another ninety seconds of GPU. The
 text is cached in memory, keyed by a SHA-256 of the file's own bytes plus its
 name, type and whether KI was allowed to see it. Content-addressed is what makes
@@ -1689,7 +1703,7 @@ document. Measured on the three-screenshot `utlegg` bilag: 26.5 s the first time
 — every entry may vanish between two requests, and a miss costs the reading,
 which is what would have happened anyway.
 
-**The company, the user's intent, and what they typed go with them** (`domain/bilag/context.py`).
+**The company, the user's intent, and what they typed go with them** (`myntos_ki.bilag.context`).
 The company's own name and orgnr, its registered vedtektsfestet formål and
 aktivitet from `company_register_snapshot`, its næringskode, whether it is in
 Merverdiavgiftsregisteret, whether the user chose to register a payment out or
@@ -1711,7 +1725,7 @@ counterparty or the date. The user's sentence is the description field
 (sent as `forklaring`), and stored and posted as the bilagstekst when the
 payment is registered. The reading request itself stores nothing.
 
-**And the register asks back** (`domain/bilag/questions.py`). A field with no
+**And the register asks back** (`myntos_ki.bilag.questions`). A field with no
 prompt gets left as it was, so a proposal comes with up to three questions whose
 answers would settle it: what was actually charged when no total was found,
 whether money in from a private person is a deposit or a sale, which rate
@@ -1780,7 +1794,7 @@ per bilag: once that is answered it may not ask another, because a model that
 may ask again after every answer can keep a person answering for ever.
 
 **An answer continues the conversation; it does not start a new one**
-(`domain/bilag/followup.py`, `domain/bilag/readings.py`). An answer used to be a
+(`myntos_ki.bilag.followup`, `myntos_ki.bilag.readings`). An answer used to be a
 whole new read with the sentence at the top: every file uploaded again, photos
 converted again, the bilag in front of the model again, the pictures asked for
 an app's name again. The text cache above saved the transcription and nothing
@@ -1830,7 +1844,7 @@ question mark — and marked in the interface as the model's. A question is the 
 model output that cannot be wrong expensively: nothing follows from it until a
 person replies.
 
-Whatever the text came from, `domain/bilag/interpretation.py` reads the date,
+Whatever the text came from, `myntos_ki.bilag.interpretation` reads the date,
 the total, the VAT, the organisasjonsnummer, the item line and the counterparty
 **off the page**. Those are printed facts, and a language model that got one of
 them subtly wrong would be both invisible and expensive.
@@ -1838,11 +1852,11 @@ them subtly wrong would be both invisible and expensive.
 Two questions are put to a model there, and they are the two the page does not
 answer. The first is *which category is this?* — the thing an invoice never
 states, and the thing that decides the account and through it the
-næringsspesifikasjon post. `domain/bilag/classification.py` renders the
+næringsspesifikasjon post. `myntos_ki.bilag.classification` renders the
 cash-flow catalogue as a **numbered menu** and accepts one number back, or two
 when the model is in doubt (above); anything else is discarded and the keyword
 reading stands. The menu is narrowed to one direction when a registered party has
-already settled that question. The second is `domain/bilag/extraction.py`, for
+already settled that question. The second is `myntos_ki.bilag.extraction`, for
 the documents that print none of the words the parser looks for: the date,
 currency and seller must be **quoted verbatim** and are thrown out when the quote
 is not in what the model was shown, and only the one-sentence description is
@@ -1909,7 +1923,7 @@ plainly showed 25 %. For a registered company it was 25 % of 9 771,76, which
 deducts 1 954 kroner when 333 were charged and none could be deducted. The
 proposal now says why the code is 0.
 
-The second use is `domain/faktura/drafting.py`, behind
+The second use is `myntos_ki.faktura.drafting`, behind
 `POST /companies/{id}/faktura/forslag` and `…/linjeforslag`: what the seller
 pastes, a sentence about the sale or the customer's e-mail with their invoice
 details, becomes a proposed buyer, terms and lines (the second route asks for
@@ -1944,7 +1958,7 @@ Four properties follow, and they are the reason for the shape:
   callable, so the domain never imports the model's client (the only thing it
   takes from `integrations` is one data type, see
   [§ Backend layout](#backend-layout-backendsrcmyntos)); the endpoint passes
-  `integrations/loynd.py` and catches its errors.
+  `myntos_ki.integrations.loynd` and catches its errors.
 - **Optional by construction, and switchable by the user.** No `LOYND_KEY`, no
   request — the entry form is filled in as far as the text allows, and the
   invoice form leaves the box out entirely
@@ -2160,6 +2174,21 @@ ordered to store in Norway after a compliance breach.
   are closed to every AI agent key and integration key. Just like agent keys,
   the company chooses and is responsible for its own receiver URL (which may
   lie outside the EEA).
+- **Connected read-only company mailboxes for KI (`domain/ki_mail/`, `api/v1/ki_mail.py`,
+  `/organisasjon/#ki`):** owners and administrators (`organization:manage`, strictly
+  closed to all agent and integration keys) can connect up to 5 shared company
+  mailboxes via **Microsoft Graph** (separate OAuth 2.0 PKCE + `bind_flow` cookie flow
+  requesting only `User.Read`, `Mail.Read`, `offline_access` with `prompt=select_account`)
+  or **encrypted IMAP** (public domain names only, restricted to ports 993 SSL/TLS and
+  143 STARTTLS, with DNS-pinned TLS sockets blocking private/loopback/link-local/CGNAT
+  IPs and DNS rebinding). Credentials are Fernet-encrypted at rest (`KI_MAIL_ENCRYPTION_KEY`,
+  falling back via HKDF to the deployment Fernet chain; fail-closed 503 if unset).
+  Myntos never syncs or stores emails in Postgres: when a company has active mailboxes
+  and `ki_enabled` is on, the on-demand `epost` skill in `myntos_ki.ki.skills` performs
+  strictly read-only live search (IMAP `EXAMINE` + `BODY.PEEK[]`, Graph `GET /v1.0/me/messages`
+  with `Prefer: outlook.body-content-type="text"`), wraps excerpts as untrusted data,
+  and omits email-assisted answers from `ki_question_log`. Closing a company immediately
+  deletes all `ki_mailbox` and `ki_mailbox_oauth_attempt` rows.
 - **Time tracking, projects and re-invoicing (`domain/timer/`,
   `api/v1/timer.py`, `/timer/`):** company-scoped projects (`time_project`,
   optionally linked to a customer `party` and an analytical `dimension_value`),

@@ -17,14 +17,14 @@ _CHILD_ADDRESS_SPACE: Final = 2 * 1024 * 1024 * 1024
 # Crisp on 300 DPI PDF headers (max drawn size is 132 x 36 pt -> ~550 x 150 px).
 _MAX_WIDTH: Final = 600
 _MAX_HEIGHT: Final = 240
-_ALLOWED_FORMATS: Final = frozenset({"JPEG", "PNG"})
+_ALLOWED_FORMATS: Final = frozenset({"JPEG", "PNG", "WEBP"})
 
 
 def normalize_logo_bytes(content: bytes) -> bytes:
-    """Decode JPEG/PNG bytes and re-encode as a clean baseline RGB JPEG.
+    """Decode JPEG/PNG/WebP bytes and re-encode as a clean baseline RGB JPEG.
 
     Strips all EXIF/XMP/ICC metadata by pasting onto a fresh white RGB canvas,
-    handles PNG alpha transparency cleanly, and scales down to fit the header.
+    handles PNG/WebP alpha transparency cleanly, and scales down to fit the header.
     """
     from PIL import Image, ImageOps
 

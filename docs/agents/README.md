@@ -23,7 +23,11 @@ reads first. It is published as `myntos.no/llms.txt`, and every file in either h
 is read straight from this folder by the frontend build
 (`frontend/src/pages/llms.txt.ts`, `llms/skills/[skill].md.ts`,
 `llms/help/[...topic].md.ts`), so the published text and the repository never
-disagree.
+disagree. Alongside it, `frontend/src/pages/llms-full.txt.ts` builds
+`myntos.no/llms-full.txt` straight from `frontend/src/data/*.ts` (pricing tiers,
+free-program overview, AS/ENK/holding checklists, competitor comparisons and
+migration guides) so search-grounding assistants get the complete product fact
+sheet in one request without duplicating copy.
 
 **Many small files, not a few big ones.** One skill per feature, one help
 article per thing a person sets out to do. An AI fetches the one file that
@@ -251,7 +255,7 @@ features in the order a person does.
 
 | Area folder | Pages it explains | Matching skill |
 | --- | --- | --- |
-| `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/` | – |
+| `getting-started` | `/registrer/`, `/logg-inn/`, `/bekreft-epost/`, `/glemt-passord/`, `/nytt-passord/`, `/fullfor-registrering/`, `/invitasjon/`, `/nytt-selskap/`, `/kom-i-gang/`, `/selvhosting/` | – |
 | `overview` | `/`, `/frister/`, `/meldinger/`, `/kontohjelp/`, `/forening/`, `/avtaler/` | `myntos-selskap`, `myntos-frister`, `myntos-meldinger`, `myntos-kontohjelp`, `myntos-forening`, `myntos-avtaler` |
 | `payments` | `/kontantstrom/`, `/oppgjor/`, `/firmakort/` | `myntos-kontantstrom`, `myntos-oppgjor`, `myntos-firmakort` |
 | `travel` | `/reise/` | `myntos-reise` |
@@ -271,7 +275,7 @@ features in the order a person does.
 | `departments` | `/avdelinger/` | `myntos-avdelinger` |
 | `farming` | The «Landbruk» card on `/kontoplan/`, the farm types on `/kontantstrom/`, NIBIO's driftsgrener on `/avdelinger/`, the year-end count and ENK tax cards on `/buskap/`, `/skattemelding/` and `/private-uttak/` | `myntos-landbruk`, `myntos-avdelinger`, `myntos-landbruk-arsoppgjor` |
 | `saf-t` | `/saft/` | `myntos-saft` |
-| `company-and-access` | `/klienter/`, `/byraa/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/` | `myntos-selskap`, `myntos-byraa` |
+| `company-and-access` | `/klienter/`, `/byraa/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/`, `/databehandleravtale/` | `myntos-selskap`, `myntos-byraa` |
 | `ai` | `/api/`, `/ki/`, `/ki/selvhosting/`, `/utvikler/`, `/oauth-godkjenn/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
 | `your-account` | `/konto/`, `/bytt-til-epost/` | – |
 | `feedback` | `/tilbakemelding/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding` |

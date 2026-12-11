@@ -85,7 +85,7 @@ export function fmtDays(value: string | number | null | undefined): string {
 }
 
 export function fmtDateNo(iso: string | null | undefined): string {
-  if (!iso) return '—';
+  if (!iso) return '–';
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!match) return escapeHtml(iso);
   const [, y, m, d] = match;

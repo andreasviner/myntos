@@ -6,7 +6,7 @@ roles and delegations behind that answer live in Altinn's access management, and
 the list itself is one call::
 
     GET {platform}/accessmanagement/api/v1/authorizedparties
-        ?includeAltinn2=true&includeAccessPackages=true
+        ?includeAltinn2=true&includeAccessPackages=true&includeInactiveParties=true
         Authorization: Bearer <an Altinn token>
 
 This is the same list Altinn's own "Velg aktør" picker is built from. A
@@ -37,7 +37,10 @@ roles that still appear during the transition. ``includeAccessPackages`` is
 also sent as true so Altinn includes Altinn 3 access packages (tilgangspakker)
 on each party: Altinn roles stop counting in access checks on 2026-12-01, after
 which parties may be authorized solely via tilgangspakker with an empty
-``authorizedRoles`` list.
+``authorizedRoles`` list. ``includeInactiveParties`` is sent as true so
+dissolved/deleted companies the person still has rights for are returned (with
+``isDeleted: true``) regardless of their Altinn profile toggle — a dissolved
+company still owes its final skattemelding (forhåndsfastsetting).
 
 Nothing here is stored. The list is a suggestion to whoever is filling in the
 setup form, exactly as :mod:`myntos.integrations.brreg` is: the person stays the
@@ -130,8 +133,14 @@ class AuthorizedParty:
 
     @property
     def is_usable(self) -> bool:
-        """Whether the person can actually do anything as this party."""
-        return not self.is_deleted and not self.only_hierarchy_element_with_no_access
+        """Whether the person holds rights to act for this party.
+
+        Deleted companies (``is_deleted=True``) remain usable: a dissolved
+        Norwegian business still owes its final skattemelding
+        (forhåndsfastsetting) and its representatives keep Altinn access. Only
+        hierarchy placeholders included solely to hold subunits carry no rights.
+        """
+        return not self.only_hierarchy_element_with_no_access
 
 
 async def fetch_authorized_parties(
@@ -139,6 +148,7 @@ async def fetch_authorized_parties(
     *,
     include_altinn2: bool = True,
     include_access_packages: bool = True,
+    include_inactive_parties: bool = True,
 ) -> list[AuthorizedParty]:
     """The parties the holder of ``altinn_token`` may act for.
 
@@ -146,20 +156,25 @@ async def fetch_authorized_parties(
     subunits, because the hierarchy is information a chooser should be able to
     show. Use :func:`flatten` when a flat list is what is wanted.
 
-    Both ``include_altinn2`` and ``include_access_packages`` default to true.
-    Altinn roles stop counting in access checks on 2026-12-01 when Altinn 3
-    tilgangspakker replace them; requesting access packages explicitly ensures
-    package-only parties and their ``authorizedAccessPackages`` are returned
-    ahead of and after that cutoff while preserving Altinn 2 compatibility.
+    ``include_altinn2``, ``include_access_packages`` and
+    ``include_inactive_parties`` all default to true. Altinn roles stop
+    counting in access checks on 2026-12-01 when Altinn 3 tilgangspakker
+    replace them; requesting access packages explicitly ensures package-only
+    parties and their ``authorizedAccessPackages`` are returned ahead of and
+    after that cutoff while preserving Altinn 2 compatibility. Requesting
+    ``includeInactiveParties=true`` overrides Altinn's ``auto`` profile default
+    so dissolved companies (marked ``isDeleted: true``) are returned too.
     """
     base = get_settings().altinn_platform_base_url.rstrip("/")
     url = f"{base}{_PATH}"
-    # Keep includeAltinn2 for backwards compatibility while explicitly asking
-    # Altinn for tilgangspakker ahead of the 2026-12-01 role cutoff, so parties
-    # authorized only via access packages are never omitted.
+    # Keep includeAltinn2 for backwards compatibility, ask explicitly for
+    # tilgangspakker ahead of the 2026-12-01 role cutoff, and ask for inactive
+    # (deleted) parties so dissolved companies can still be picked and confirmed
+    # for their final tax return regardless of the user's Altinn profile toggle.
     params = {
         "includeAltinn2": "true" if include_altinn2 else "false",
         "includeAccessPackages": "true" if include_access_packages else "false",
+        "includeInactiveParties": "true" if include_inactive_parties else "false",
     }
     async with _client() as http:
         try:

@@ -40,9 +40,16 @@ through Altinn 3.
    overview page or «Til årsregnskapet» from «Frister») and select the
    financial year with `‹` and `›`.
 2. Review any red error messages or yellow notes at the top of the page.
-3. Check «Resultatregnskap og balanse». If the previous year was not kept in
-   Myntos, click «Rediger sammenligningstall (fjoråret)», type whole-NOK
-   prior-year figures, and click «Lagre sammenligningstall».
+3. Check «Resultatregnskap og balanse». Each line shows which ledger accounts
+   map to that Brønnøysund RR-0002-U line, and you can expand «Kontomapping til
+   Brønnøysund-linjer (RR-0002-U)» below the tables to customize how individual
+   accounts map (saved per company and inherited into subsequent years). If the
+   previous year was not kept in Myntos, click «Hent fra Brønnøysund» to pull
+   last year's published annual accounts from Regnskapsregisteret, click
+   «Importer XML/CSV» to upload last year's RR-0002 / RR-0002-U XML,
+   Næringsspesifikasjon XML, or Saldobalanse CSV, or click «Rediger
+   sammenligningstall (fjoråret)» to edit individual whole-NOK lines manually
+   and click «Lagre sammenligningstall».
 4. Under «Fastsettelse, revisjon og protokoller», fill in «Fastsettelsesdato
    (generalforsamling)», «Bekreftende representant (fullt navn)», optional
    «E-post for vedtak fra Brønnøysund (valgfritt)», and verify the checkboxes

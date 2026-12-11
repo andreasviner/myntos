@@ -21,8 +21,32 @@
  * KI Pro/Ekspert, «Smart» on KI Start/Pluss, or «Lite» without a plan/quota).
  */
 
-import { ApiError, getKiStatus, readKiFile, type KiLevel, type KiStatus } from './api';
-import { currentLocale } from './i18n';
+import {
+  ApiError,
+  getKiStatus,
+  readKiFile,
+  type KiChatAttachmentInput,
+  type KiChatAttachmentSummary,
+  type KiLevel,
+  type KiStatus,
+} from './api';
+import { isKiAvailable } from './features';
+import { currentLocale, t } from './i18n';
+import {
+  createPendingAttachmentChip,
+  isDirectVisionImageFile,
+  isSupportedKiAttachmentFile,
+  isTextAttachmentFile,
+  MAX_CHAT_ATTACHMENT_BYTES,
+  MAX_CHAT_ATTACHMENTS,
+  MAX_TEXT_ATTACHMENT_BYTES,
+  prepareDirectImageAttachment,
+  prepareReadingImageFile,
+  toAttachmentInputs,
+  toAttachmentSummaries,
+  toVoucherAttachmentFiles,
+  type PendingKiAttachment,
+} from './kiattachments';
 import { formatLevelList } from './kibackend';
 
 export const KI_LEVELS: readonly KiLevel[] = ['free', 'medium', 'thinking', 'ultra'];
@@ -423,6 +447,20 @@ export interface KiInputs {
   answered(asked: KiLevel, answeredAt: KiLevel | null | undefined): void;
   /** The last status read, or null before the first. */
   status(): KiStatus | null;
+  /** Ready extracted file-context payloads attached to box `id` (`attachMode="context"`). */
+  attachments(id: string): KiChatAttachmentInput[];
+  /** Metadata-only summaries of ready files attached to box `id` for optimistic rendering. */
+  attachmentSummaries(id: string): KiChatAttachmentSummary[];
+  /** Original PDF/image files ready to be archived onto a voucher if the user confirms one. */
+  attachmentFiles(id: string): File[];
+  /** True while one or more files attached to box `id` are still being read or prepared. */
+  isReadingFiles(id: string): boolean;
+  /** Resolves once all currently in-flight file reads for box `id` have settled. */
+  waitForPendingReads(id: string): Promise<void>;
+  /** Remove all pending attachments from box `id` (for example right after sending). */
+  clearAttachments(id: string): void;
+  /** Disable or re-enable the paperclip picker for box `id` while a turn is in flight. */
+  setAttachmentsDisabled(id: string, disabled: boolean): void;
 }
 
 /**
@@ -442,6 +480,75 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
     scope === document ? found.filter((node) => node.dataset.kiScope === undefined) : found;
   let status: KiStatus | null = null;
   let wanted: KiLevel | null = rememberedLevel(browserStorage());
+
+  interface ContextAttachmentBox {
+    items: PendingKiAttachment[];
+    pendingReads: Set<Promise<void>>;
+    strip: HTMLElement | null;
+    note: HTMLElement | null;
+    fileInput: HTMLInputElement | null;
+    attachLabel: HTMLElement | null;
+    disabled: boolean;
+    render(): void;
+    clear(): void;
+    setDisabled(disabled: boolean): void;
+  }
+
+  const contextBoxes = new Map<string, ContextAttachmentBox>();
+  let attachmentSeq = 0;
+
+  const setBoxNote = (
+    note: HTMLElement | null,
+    message: string,
+    tone: 'ok' | 'error' = 'ok',
+  ): void => {
+    if (note === null) return;
+    note.textContent = message;
+    note.dataset.tone = tone;
+    note.hidden = message === '';
+  };
+
+  const wireDragAndDrop = (
+    box: HTMLElement,
+    onDropFiles: (files: File[]) => void,
+    isAllowed: () => boolean,
+  ): void => {
+    let dragDepth = 0;
+    const clearDrag = (): void => {
+      dragDepth = 0;
+      delete box.dataset.dragover;
+    };
+    box.addEventListener('dragenter', (event) => {
+      if (!isAllowed()) return;
+      if (!event.dataTransfer?.types || !Array.from(event.dataTransfer.types).includes('Files')) {
+        return;
+      }
+      event.preventDefault();
+      dragDepth += 1;
+      box.dataset.dragover = 'true';
+    });
+    box.addEventListener('dragover', (event) => {
+      if (!isAllowed()) return;
+      if (!event.dataTransfer?.types || !Array.from(event.dataTransfer.types).includes('Files')) {
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      box.dataset.dragover = 'true';
+    });
+    box.addEventListener('dragleave', () => {
+      if (dragDepth > 0) dragDepth -= 1;
+      if (dragDepth === 0) delete box.dataset.dragover;
+    });
+    box.addEventListener('drop', (event) => {
+      clearDrag();
+      if (!isAllowed()) return;
+      const dropped = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+      if (dropped.length === 0) return;
+      event.preventDefault();
+      onDropFiles(dropped);
+    });
+  };
 
   const radios = (root: HTMLElement): HTMLInputElement[] => [
     ...root.querySelectorAll<HTMLInputElement>('[data-ki-levels] input[type="radio"]'),
@@ -530,16 +637,231 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
     const note = root.querySelector<HTMLElement>('[data-ki-status]');
     const attach = root.querySelector<HTMLElement>('[data-ki-attach]');
     const attachFor = root.querySelector<HTMLElement>('[data-ki-attach-for]')?.dataset.kiAttachFor;
+    const attachMode = root.dataset.kiAttachMode ?? 'inline';
+    const boxId = root.dataset.kiInput ?? '';
     if (textarea === null) continue;
     const box = root.querySelector<HTMLElement>('.ki-input-box') ?? textarea;
 
-    if (file !== null) {
+    if (file !== null && attachMode === 'context') {
+      const strip = root.querySelector<HTMLElement>('[data-ki-attachments]');
+      const ctxBox: ContextAttachmentBox = {
+        items: [],
+        pendingReads: new Set<Promise<void>>(),
+        strip,
+        note,
+        fileInput: file,
+        attachLabel: attach,
+        disabled: false,
+        render(): void {
+          if (strip === null) return;
+          strip.replaceChildren();
+          for (const item of ctxBox.items) {
+            strip.append(
+              createPendingAttachmentChip(item, (removeId) => {
+                ctxBox.items = ctxBox.items.filter((entry) => entry.id !== removeId);
+                ctxBox.render();
+                if (ctxBox.items.every((entry) => entry.status !== 'error')) {
+                  setBoxNote(note, '');
+                }
+              }),
+            );
+          }
+          strip.hidden = ctxBox.items.length === 0;
+        },
+        clear(): void {
+          ctxBox.items = [];
+          ctxBox.render();
+          setBoxNote(note, '');
+        },
+        setDisabled(disabled: boolean): void {
+          ctxBox.disabled = disabled;
+          file.disabled = disabled;
+          if (disabled) {
+            attach?.setAttribute('aria-disabled', 'true');
+          } else {
+            attach?.removeAttribute('aria-disabled');
+          }
+        },
+      };
+      if (boxId !== '') contextBoxes.set(boxId, ctxBox);
+
+      const addContextFiles = async (incoming: readonly File[]): Promise<void> => {
+        if (incoming.length === 0 || ctxBox.disabled) return;
+        setBoxNote(note, '');
+        const accepted: File[] = [];
+        for (const candidate of incoming) {
+          if (!isSupportedKiAttachmentFile(candidate)) {
+            setBoxNote(
+              note,
+              t(
+                `Filtypen for ${candidate.name} støttes ikke. Bruk PDF, bilde eller tekstfil (TXT, MD, CSV, JSON, XML).`,
+                `The file type of ${candidate.name} is not supported. Use PDF, an image, or a text file (TXT, MD, CSV, JSON, XML).`,
+              ),
+              'error',
+            );
+            continue;
+          }
+          const maxBytes = isTextAttachmentFile(candidate)
+            ? MAX_TEXT_ATTACHMENT_BYTES
+            : MAX_CHAT_ATTACHMENT_BYTES;
+          if (candidate.size > maxBytes) {
+            const mb = Math.round(maxBytes / (1024 * 1024));
+            setBoxNote(
+              note,
+              t(
+                `${candidate.name} er større enn ${mb} MB.`,
+                `${candidate.name} is larger than ${mb} MB.`,
+              ),
+              'error',
+            );
+            continue;
+          }
+          if (ctxBox.items.length + accepted.length >= MAX_CHAT_ATTACHMENTS) {
+            setBoxNote(
+              note,
+              t(
+                `Du kan legge ved inntil ${MAX_CHAT_ATTACHMENTS} filer per melding.`,
+                `You can attach up to ${MAX_CHAT_ATTACHMENTS} files per message.`,
+              ),
+              'error',
+            );
+            break;
+          }
+          accepted.push(candidate);
+        }
+        if (accepted.length === 0) return;
+
+        const queued: Array<{ entry: PendingKiAttachment; file: File }> = [];
+        for (const picked of accepted) {
+          attachmentSeq += 1;
+          const entry: PendingKiAttachment = {
+            id: `att-${attachmentSeq}`,
+            filename: picked.name || t('vedlegg', 'attachment'),
+            contentType: picked.type || null,
+            pageCount: null,
+            text: '',
+            charCount: 0,
+            truncated: false,
+            status: 'reading',
+            file: picked,
+          };
+          ctxBox.items.push(entry);
+          queued.push({ entry, file: picked });
+        }
+        ctxBox.render();
+
+        const processOne = async (entry: PendingKiAttachment, picked: File): Promise<void> => {
+          try {
+            if (isDirectVisionImageFile(picked)) {
+              const prepared = await prepareDirectImageAttachment(picked);
+              if (!ctxBox.items.some((item) => item.id === entry.id)) return;
+              if (prepared !== null) {
+                entry.contentType = prepared.contentType;
+                entry.imageDataUri = prepared.dataUri;
+                entry.previewUrl = prepared.dataUri;
+                entry.text = '';
+                entry.charCount = 0;
+                entry.truncated = false;
+                entry.status = 'ready';
+                ctxBox.render();
+                return;
+              }
+            }
+
+            const uploadFile = isDirectVisionImageFile(picked)
+              ? await prepareReadingImageFile(picked)
+              : picked;
+            const read = await readKiFile(companyId(), uploadFile);
+            if (!ctxBox.items.some((item) => item.id === entry.id)) return;
+            const cleanedText = read.text.trim();
+            if (read.empty || cleanedText === '') {
+              ctxBox.items = ctxBox.items.filter((item) => item.id !== entry.id);
+              ctxBox.render();
+              setBoxNote(
+                note,
+                t(
+                  `Vi fant ingen lesbar tekst i ${picked.name}.`,
+                  `No readable text was found in ${picked.name}.`,
+                ),
+                'error',
+              );
+              return;
+            }
+            entry.filename =
+              read.filename && read.filename.trim() !== '' ? read.filename : entry.filename;
+            entry.contentType =
+              read.content_type && read.content_type.trim() !== ''
+                ? read.content_type
+                : entry.contentType;
+            entry.pageCount = read.page_count ?? null;
+            entry.text = cleanedText;
+            entry.charCount = cleanedText.length;
+            entry.truncated = Boolean(read.truncated);
+            entry.status = 'ready';
+            ctxBox.render();
+            if (entry.truncated) {
+              setBoxNote(
+                note,
+                t(
+                  `${entry.filename} er lagt ved (avkortet til første del av teksten).`,
+                  `${entry.filename} attached (trimmed to the first part of the text).`,
+                ),
+                'ok',
+              );
+            }
+          } catch (error: unknown) {
+            if (!ctxBox.items.some((item) => item.id === entry.id)) return;
+            entry.status = 'error';
+            entry.error =
+              error instanceof ApiError
+                ? error.message
+                : t('Vi fikk ikke lest filen.', 'Could not read the file.');
+            ctxBox.render();
+            setBoxNote(note, entry.error, 'error');
+          }
+        };
+
+        const batch = Promise.all(queued.map(({ entry, file: picked }) => processOne(entry, picked)))
+          .then(() => undefined);
+        ctxBox.pendingReads.add(batch);
+        try {
+          await batch;
+        } finally {
+          ctxBox.pendingReads.delete(batch);
+        }
+        textarea.focus();
+      };
+
+      for (const event of ['input', 'change']) {
+        file.addEventListener(event, (changed) => changed.stopPropagation());
+      }
+      file.addEventListener('change', () => {
+        const picked = file.files ? Array.from(file.files) : [];
+        file.value = '';
+        if (picked.length === 0) return;
+        void addContextFiles(picked);
+      });
+      box.addEventListener('paste', (event) => {
+        if (attach?.hidden === true || ctxBox.disabled) return;
+        const pasted = pastedFiles(event.clipboardData);
+        if (pasted.length === 0) return;
+        event.preventDefault();
+        void addContextFiles(pasted);
+      });
+      wireDragAndDrop(
+        box,
+        (dropped) => {
+          void addContextFiles(dropped);
+        },
+        () => attach?.hidden !== true && !ctxBox.disabled,
+      );
+    } else if (file !== null) {
       for (const event of ['input', 'change']) {
         file.addEventListener(event, (changed) => changed.stopPropagation());
       }
       file.addEventListener('change', () => {
         const picked = file.files?.[0];
-        // Emptied at once, so the same picture can be picked again after an edit.
+        // Emptied at once, so the same file can be picked again after an edit.
         file.value = '';
         if (picked === undefined) return;
         void readFilesInto([picked], textarea, note, attach);
@@ -552,6 +874,14 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
         if (textarea.disabled) return;
         void readFilesInto(images, textarea, note, attach);
       });
+      wireDragAndDrop(
+        box,
+        (dropped) => {
+          if (textarea.disabled) return;
+          void readFilesInto(dropped.slice(0, 1), textarea, note, attach);
+        },
+        () => attach?.hidden !== true && !textarea.disabled,
+      );
     } else if (attachFor !== undefined) {
       box.addEventListener('paste', (event) => {
         const target = document.getElementById(attachFor);
@@ -592,7 +922,10 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
             ? `Leser bilde ${index + 1} av ${files.length} (${picked.name}) …`
             : `Leser ${picked.name} …`,
         );
-        const read = await readKiFile(companyId(), picked);
+        const readingCopy = isDirectVisionImageFile(picked)
+          ? await prepareReadingImageFile(picked)
+          : picked;
+        const read = await readKiFile(companyId(), readingCopy);
         if (read.empty || read.text === '') {
           emptyCount += 1;
           continue;
@@ -646,6 +979,11 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
   }
 
   async function refresh(): Promise<void> {
+    if (!isKiAvailable()) {
+      status = null;
+      draw();
+      return;
+    }
     // Re-read the browser preference so a choice made in another KI box on the
     // same page (for example the page body vs. the help drawer) stays in step.
     const stored = rememberedLevel(browserStorage());
@@ -679,5 +1017,34 @@ export function mountKiInputs(companyId: () => number, scope: ParentNode = docum
       void refresh();
     },
     status: () => status,
+    attachments(id: string): KiChatAttachmentInput[] {
+      const box = contextBoxes.get(id);
+      return box === undefined ? [] : toAttachmentInputs(box.items);
+    },
+    attachmentSummaries(id: string): KiChatAttachmentSummary[] {
+      const box = contextBoxes.get(id);
+      return box === undefined ? [] : toAttachmentSummaries(box.items);
+    },
+    attachmentFiles(id: string): File[] {
+      const box = contextBoxes.get(id);
+      return box === undefined ? [] : toVoucherAttachmentFiles(box.items);
+    },
+    isReadingFiles(id: string): boolean {
+      const box = contextBoxes.get(id);
+      return box !== undefined && box.items.some((item) => item.status === 'reading');
+    },
+    async waitForPendingReads(id: string): Promise<void> {
+      const box = contextBoxes.get(id);
+      if (box === undefined) return;
+      while (box.pendingReads.size > 0) {
+        await Promise.allSettled([...box.pendingReads]);
+      }
+    },
+    clearAttachments(id: string): void {
+      contextBoxes.get(id)?.clear();
+    },
+    setAttachmentsDisabled(id: string, disabled: boolean): void {
+      contextBoxes.get(id)?.setDisabled(disabled);
+    },
   };
 }

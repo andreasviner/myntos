@@ -20,45 +20,170 @@ import {
 } from './api';
 import { el } from './dom';
 
-const ACCESS_PACKAGE_URN_PREFIX = 'urn:altinn:accesspackage:';
+const ALTINN_URN_PREFIX =
+  /^urn:altinn:(?:accesspackage|rolecode|external-role:ccr|role):/i;
 
-function normalizeAccessPackage(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.startsWith(ACCESS_PACKAGE_URN_PREFIX)) {
-    return trimmed.slice(ACCESS_PACKAGE_URN_PREFIX.length);
+const MAX_ACCESS_LABELS = 3;
+
+/**
+ * Enhetsregisteret / organizational roles, ordered by human relevance.
+ * Altinn 3 returns both 4-letter codes (DAGL, INNH) and slugs (daglig-leder,
+ * innehaver) alongside ~25 derived Altinn 2 role codes and ~130 derived access
+ * packages for an owner; showing just the registered role(s) answers "why is
+ * this company in my list?" without flooding the picker.
+ */
+const PRIMARY_ROLES: readonly (readonly [label: string, codes: readonly string[]])[] = [
+  ['Daglig leder', ['dagl', 'daglig-leder']],
+  ['Styrets leder', ['lede', 'styrets-leder', 'styreleder']],
+  ['Innehaver', ['innh', 'innehaver']],
+  ['Nestleder', ['nest', 'nestleder']],
+  ['Styremedlem', ['medl', 'styremedlem']],
+  ['Varamedlem', ['vara', 'varamedlem']],
+  ['Regnskapsfører', ['regn', 'regnskapsforer']],
+  ['Revisor', ['revi', 'revisor']],
+  ['Deltaker', ['dtpr', 'dtso', 'deltaker-delt-ansvar', 'deltaker-fullt-ansvar']],
+  ['Komplementær', ['komp', 'komplementar']],
+  ['Forretningsfører', ['ffor', 'forretningsforer']],
+  ['Kontaktperson', ['kont', 'kontaktperson', 'kontaktperson-nuf']],
+  ['Norsk representant', ['repr', 'norsk-representant-for-utenlandsk-enhet']],
+  ['Bestyrende reder', ['best', 'bestyrende-reder']],
+  ['Bostyrer', ['bobu', 'bostyrer']],
+  ['Signatur', ['sign', 'signatur', 'signaturrett', 'signatur-i-fellesskap', 'signatur-hver-for-seg']],
+  ['Prokura', ['prok', 'prokura', 'prokura-i-fellesskap', 'prokura-hver-for-seg']],
+];
+
+/**
+ * High-level Altinn 3 access packages (and legacy `hadm`) that summarize broad
+ * authority when no registered organizational role is present (for example
+ * after Altinn 2 roles stop being returned, or for delegated client packages).
+ */
+const HEADLINE_ACCESS_PACKAGES: readonly (readonly [label: string, codes: readonly string[]])[] = [
+  ['Regnskapsfører med signeringsrettighet', ['regnskapsforer-med-signeringsrettighet']],
+  ['Regnskapsfører uten signeringsrettighet', ['regnskapsforer-uten-signeringsrettighet']],
+  ['Regnskapsfører lønn', ['regnskapsforer-lonn']],
+  ['Ansvarlig revisor', ['ansvarlig-revisor']],
+  ['Revisormedarbeider', ['revisormedarbeider']],
+  ['Forretningsfører', ['forretningsforer-eiendom']],
+  ['Hovedadministrator', ['hovedadministrator']],
+];
+
+/** Accounting-relevant Altinn 3 access packages, shown first when no headline role applies. */
+const ACCOUNTING_ACCESS_PACKAGES: readonly (readonly [code: string, label: string])[] = [
+  ['merverdiavgift', 'Merverdiavgift'],
+  ['skatt-naering', 'Skatt næring'],
+  ['regnskap-okonomi-rapport', 'Regnskap og økonomi'],
+  ['lonn', 'Lønn'],
+  ['a-ordning', 'A-ordning'],
+  ['aksjer-og-eierforhold', 'Aksjer og eierforhold'],
+  ['krav-og-utlegg', 'Krav og utlegg'],
+  ['skattegrunnlag', 'Skattegrunnlag'],
+  ['saeravgifter', 'Særavgifter'],
+  ['tilgangsstyrer', 'Tilgangsstyrer'],
+  ['klientadministrator', 'Klientadministrator'],
+];
+
+/** Delegated legacy Altinn 2 role codes, used only when no ER role or access package exists. */
+const DELEGATED_ROLES: readonly (readonly [code: string, label: string])[] = [
+  ['regna', 'Regnskapsmedarbeider'],
+  ['loper', 'Lønn og personalmedarbeider'],
+  ['signe', 'Begrenset signeringsrettighet'],
+  ['utinn', 'Utfyller/innsender'],
+  ['kladm', 'Klientadministrator'],
+  ['admai', 'Altinn-administrator'],
+  ['apiadm', 'API-administrator'],
+  ['attst', 'Attestering'],
+];
+
+function normalizeAltinnCode(value: string): string {
+  return value.trim().replace(ALTINN_URN_PREFIX, '').trim();
+}
+
+function collectUniqueCodes(items: readonly string[] | undefined): Map<string, string> {
+  const byKey = new Map<string, string>();
+  for (const raw of items ?? []) {
+    const code = normalizeAltinnCode(raw);
+    if (code === '') continue;
+    const key = code.toLowerCase();
+    if (!byKey.has(key)) byKey.set(key, code);
   }
-  return trimmed;
+  return byKey;
+}
+
+function matchOrderedGroups(
+  codes: ReadonlyMap<string, string>,
+  groups: readonly (readonly [label: string, keys: readonly string[]])[],
+): string[] {
+  const matched: string[] = [];
+  for (const [label, keys] of groups) {
+    if (keys.some((key) => codes.has(key))) {
+      matched.push(label);
+    }
+  }
+  return matched;
+}
+
+function summarizeList(items: readonly string[], total = items.length): string {
+  if (items.length === 0) return '';
+  const visible = items.slice(0, MAX_ACCESS_LABELS);
+  const remaining = total - visible.length;
+  return remaining > 0 ? `${visible.join(', ')} + ${remaining} til` : visible.join(', ');
+}
+
+function summarizePrioritized(
+  codes: ReadonlyMap<string, string>,
+  known: readonly (readonly [code: string, label: string])[],
+): string {
+  const prioritized: string[] = [];
+  const consumed = new Set<string>();
+  for (const [code, label] of known) {
+    if (codes.has(code)) {
+      prioritized.push(label);
+      consumed.add(code);
+    }
+  }
+  for (const [key, raw] of codes) {
+    if (!consumed.has(key)) prioritized.push(raw);
+  }
+  return summarizeList(prioritized);
 }
 
 /**
- * Format Altinn's own authorization codes for a party row: legacy roles,
- * Altinn 3 access packages (tilgangspakker), or both.
+ * Format a concise human-readable summary of why Altinn offers a company in
+ * the picker on `/nytt-selskap/`.
  *
- * From 2026-12-01 Altinn roles stop counting in access checks and
- * tilgangspakker replace them, so a party may arrive with `access_packages`
- * and an empty `roles` list. Deduplicates across both lists (including URN vs
- * short-slug forms) so transition overlap never repeats the same code.
+ * In production Altinn expands an owner's role (e.g. `innehaver` or
+ * `daglig-leder`) into ~25 derived Altinn 2 role codes and 130+ Altinn 3
+ * access packages. Rather than dumping every code, this picks the highest
+ * signal tier:
+ *
+ * 1. Registered organizational roles (`Innehaver`, `Daglig leder`, `Styrets leder`…)
+ * 2. Headline Altinn 3 access packages (accountant/auditor packages, `Hovedadministrator`)
+ * 3. Up to three delegated access packages (accounting-relevant first, `+ N til`)
+ * 4. Up to three delegated legacy roles (`Regnskapsmedarbeider`…, `+ N til`)
  */
 export function formatPartyAccess(
   party: Pick<AuthorizedParty, 'roles' | 'access_packages'>,
 ): string {
-  const seen = new Set<string>();
-  const unique = (
-    items: readonly string[] | undefined,
-    normalize: (value: string) => string,
-  ): string[] => {
-    const out: string[] = [];
-    for (const raw of items ?? []) {
-      const value = normalize(raw);
-      if (value === '' || seen.has(value)) continue;
-      seen.add(value);
-      out.push(value);
-    }
-    return out;
-  };
-  const roles = unique(party.roles, (value) => value.trim());
-  const packages = unique(party.access_packages, normalizeAccessPackage);
-  return [roles.join(', '), packages.join(', ')].filter(Boolean).join(' · ');
+  const roles = collectUniqueCodes(party.roles);
+  const packages = collectUniqueCodes(party.access_packages);
+
+  const primaryRoles = matchOrderedGroups(roles, PRIMARY_ROLES);
+  if (primaryRoles.length > 0) return summarizeList(primaryRoles);
+
+  const headlinePackages = matchOrderedGroups(packages, HEADLINE_ACCESS_PACKAGES);
+  if (headlinePackages.length > 0) return summarizeList(headlinePackages);
+
+  if (roles.has('hadm')) return 'Hovedadministrator';
+
+  if (packages.size > 0) {
+    return summarizePrioritized(packages, ACCOUNTING_ACCESS_PACKAGES);
+  }
+
+  if (roles.size > 0) {
+    return summarizePrioritized(roles, DELEGATED_ROLES);
+  }
+
+  return '';
 }
 
 /** Put the question to the person; true means «Ja». */

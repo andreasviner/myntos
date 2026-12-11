@@ -54,7 +54,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     {/* Ulagrede endringer: alltid synlig på tvers av fanene når utkastet er endret. */}
     <div class="dirty-banner" id="dirty-banner" role="status" hidden>
       <span class="dirty-banner-text">
-        Du har ulagrede endringer — lagre før du laster ned PDF eller sender til Altinn
+        Du har ulagrede endringer. Lagre før du laster ned PDF eller sender til Altinn
       </span>
       <button type="button" class="btn btn-primary btn-small" id="dirty-save-btn">
         Lagre utkast
@@ -163,15 +163,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <h2 class="card-title">Resultatregnskap og balanse</h2>
           <p class="card-hint" id="prior-hint">
             Tall i hele norske kroner (RR-0002-U). Fjorårstall hentes automatisk hvis forrige år er
-            ført i Myntos, eller kan fylles inn manuelt.
+            ført i Myntos, eller kan hentes fra Brønnøysund, importeres fra fil eller redigeres
+            manuelt.
           </p>
         </div>
         <div class="card-actions" id="prior-actions" hidden>
+          <button type="button" class="btn btn-ghost btn-small" id="fetch-brreg-btn">
+            Hent fra Brønnøysund
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="toggle-rr-import">
+            Importer XML/CSV
+          </button>
           <button type="button" class="btn btn-ghost btn-small" id="toggle-prior-edit">
             Rediger sammenligningstall (fjoråret)
           </button>
         </div>
       </div>
+
+      <form id="rr-import-form" class="subform" novalidate hidden>
+        <h3>Importer fjorårstall fra fil (RR-0002 XML, næringsspesifikasjon eller saldobalanse)</h3>
+        <p class="card-hint">
+          Støtter Brønnøysund RR-0002 / RR-0002-U XML (eller ZIP), Skatteetaten
+          næringsspesifikasjon XML, eller saldobalanse i CSV-format. Tilpasset kontomapping under
+          brukes automatisk ved import av næringsspesifikasjon og saldobalanse.
+        </p>
+        <div class="form-grid">
+          <label class="field">
+            <span>XML-, ZIP- eller CSV-filer</span>
+            <input
+              type="file"
+              id="rr-import-files"
+              accept=".xml,.zip,.csv,.tsv,application/xml,text/xml,application/zip,text/csv"
+              multiple
+            />
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-small" id="rr-import-submit">
+            Importer fjorårstall
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="rr-import-cancel">Avbryt</button>
+        </div>
+      </form>
 
       <div class="statement-block">
         <h3>Resultatregnskap</h3>
@@ -249,6 +282,39 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <span class="field-hint">Skriv hele kroner uten desimaler. La stå tomt for å fjerne overstyring.</span>
       </div>
       <p class="status" id="prior-status" role="status" hidden></p>
+
+      <details class="sub-details" id="mapping-details">
+        <summary id="mapping-summary">Kontomapping til Brønnøysund-linjer (RR-0002-U)</summary>
+        <p class="card-hint">
+          Viser hvilken Brønnøysund-linje hver konto i regnskapet mappes til i årets årsregnskap.
+          Endringer lagres på selskapet og arves automatisk til neste regnskapsår.
+        </p>
+        <div class="table-scroll" id="mapping-table-wrap" hidden>
+          <table class="data mapping-table">
+            <thead>
+              <tr>
+                <th>Konto</th>
+                <th>Kontonavn</th>
+                <th class="num">Beløp (kr)</th>
+                <th>Brønnøysund-linje (RR-0002-U)</th>
+              </tr>
+            </thead>
+            <tbody id="mapping-body"></tbody>
+          </table>
+        </div>
+        <p class="card-hint" id="mapping-empty" hidden>
+          Ingen bokførte kontoer i dette året ennå.
+        </p>
+        <div class="form-actions" id="mapping-actions" hidden>
+          <button type="button" class="btn btn-primary btn-small" id="save-mapping-btn">
+            Lagre kontomapping
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="reset-mapping-btn">
+            Tilbakestill til standard
+          </button>
+        </div>
+        <p class="status" id="mapping-status" role="status" hidden></p>
+      </details>
     </section>
     </div>
 
@@ -767,6 +833,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding: 0.2rem 0.4rem;
     font-variant-numeric: tabular-nums;
   }
+  .statement :global(.line-accounts) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+    font-weight: 400;
+    margin-top: 0.1rem;
+  }
+  .mapping-table :global(select.mapping-select) {
+    width: 100%;
+    min-width: 15rem;
+    padding: 0.25rem 0.45rem;
+    font-size: 0.88rem;
+  }
+  .mapping-table :global(tr.mapping-custom td:first-child) {
+    font-weight: 600;
+    color: var(--accent);
+  }
+  .subform {
+    margin: 0.75rem 0 1rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .subform h3 {
+    margin: 0 0 0.35rem;
+    font-size: 0.98rem;
+  }
   .form-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
@@ -927,8 +1020,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     aarsregnskapDocumentUrl,
     aarsregnskapPdfUrl,
     aarsregnskapXmlUrl,
+    fetchAarsregnskapFromBrreg,
     getAarsregnskap,
     governmentLoginStartUrl,
+    importAarsregnskapPriorFiles,
     prepareAarsregnskapSystembruker,
     refreshAarsregnskapStatus,
     saveAarsregnskapDraft,
@@ -959,6 +1054,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const priorStatus = el<HTMLParagraphElement>('#prior-status');
+  const mappingStatus = el<HTMLParagraphElement>('#mapping-status');
+  const rrImportForm = el<HTMLFormElement>('#rr-import-form');
+  const rrImportFiles = el<HTMLInputElement>('#rr-import-files');
   const draftStatus = el<HTMLParagraphElement>('#draft-status');
   const sendStatus = el<HTMLParagraphElement>('#send-status');
   const filingsStatus = el<HTMLParagraphElement>('#filings-status');
@@ -1044,7 +1142,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const line of lines) {
       const tr = document.createElement('tr');
       if (line.kind === 'sum') tr.className = 'sum-row';
-      tr.append(makeCell(line.label));
+      const labelTd = makeCell(line.label);
+      if (line.kind === 'post' && line.accounts && line.accounts.length > 0) {
+        const accSpan = document.createElement('span');
+        accSpan.className = 'line-accounts';
+        accSpan.textContent = `${line.accounts.length === 1 ? 'Konto' : 'Kontoer'} ${line.accounts.join(', ')}`;
+        labelTd.append(accSpan);
+      }
+      tr.append(labelTd);
       tr.append(makeCell(line.note_ref ?? '', 'num'));
       tr.append(makeCell(formatWholeKr(line.current), 'num'));
 
@@ -1314,6 +1419,51 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLButtonElement>('#toggle-prior-edit').textContent = editingPrior
       ? 'Avslutt redigering av fjorårstall'
       : 'Rediger sammenligningstall (fjoråret)';
+    renderAccountMapping(data);
+  }
+
+  function renderAccountMapping(data: AarsregnskapOverview): void {
+    const assignments = data.account_assignments ?? [];
+    const customCount = assignments.filter((a) => a.is_custom).length;
+    el('#mapping-summary').textContent =
+      customCount > 0
+        ? `Kontomapping til Brønnøysund-linjer (RR-0002-U) (${customCount} tilpasset)`
+        : 'Kontomapping til Brønnøysund-linjer (RR-0002-U)';
+    const tbody = el<HTMLTableSectionElement>('#mapping-body');
+    tbody.replaceChildren();
+    const resOpts = data.available_result_lines ?? [];
+    const balOpts = data.available_balance_lines ?? [];
+    const writable = mayWrite();
+
+    for (const item of assignments) {
+      const tr = document.createElement('tr');
+      if (item.is_custom) tr.className = 'mapping-custom';
+      tr.append(makeCell(item.account_number));
+      tr.append(makeCell(item.description));
+      tr.append(makeCell(formatWholeKr(item.amount), 'num'));
+      const selTd = document.createElement('td');
+      const select = document.createElement('select');
+      select.className = 'mapping-select';
+      select.dataset.accountNumber = item.account_number;
+      select.dataset.defaultKey = item.default_key;
+      select.disabled = !writable;
+      const options = item.statement === 'resultat' ? resOpts : balOpts;
+      for (const opt of options) {
+        const option = document.createElement('option');
+        option.value = opt.key;
+        option.textContent =
+          opt.key === item.default_key ? `${opt.label} (standard)` : opt.label;
+        select.append(option);
+      }
+      select.value = item.mapped_key;
+      selTd.append(select);
+      tr.append(selTd);
+      tbody.append(tr);
+    }
+
+    show(el('#mapping-table-wrap'), assignments.length > 0);
+    show(el('#mapping-empty'), assignments.length === 0);
+    show(el('#mapping-actions'), writable && assignments.length > 0);
   }
 
   function render(data: AarsregnskapOverview): void {
@@ -1502,6 +1652,122 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     editingPrior = !editingPrior;
     setStatus(priorStatus, '');
     if (view) renderStatements(view);
+  });
+
+  el('#fetch-brreg-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#fetch-brreg-btn');
+    btn.disabled = true;
+    setStatus(priorStatus, 'Henter fjorårets årsregnskap fra Brønnøysundregistrene …', 'ok');
+    void fetchAarsregnskapFromBrreg(company.id, year)
+      .then((res) => {
+        editingPrior = false;
+        render(res.overview);
+        const noteText = res.notes.length > 0 ? ` ${res.notes.join(' ')}` : '';
+        setStatus(
+          priorStatus,
+          `Hentet ${res.lines_imported} fjorårslinjer fra Brønnøysund (${res.source_year ?? year - 1}).${noteText}`,
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          priorStatus,
+          error instanceof ApiError
+            ? error.message
+            : 'Klarte ikke å hente årsregnskap fra Brønnøysundregistrene.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  el('#toggle-rr-import').addEventListener('click', () => {
+    show(rrImportForm, rrImportForm.hidden);
+    if (!rrImportForm.hidden) {
+      setStatus(priorStatus, '');
+      rrImportFiles.value = '';
+    }
+  });
+  el('#rr-import-cancel').addEventListener('click', () => {
+    show(rrImportForm, false);
+    rrImportFiles.value = '';
+  });
+
+  rrImportForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const files = Array.from(rrImportFiles.files ?? []);
+    if (files.length === 0) {
+      setStatus(priorStatus, 'Velg minst en XML-, ZIP- eller CSV-fil først.');
+      return;
+    }
+    const submitBtn = el<HTMLButtonElement>('#rr-import-submit');
+    submitBtn.disabled = true;
+    setStatus(priorStatus, 'Importerer fjorårstall …', 'ok');
+    void importAarsregnskapPriorFiles(company.id, year, files)
+      .then((res) => {
+        show(rrImportForm, false);
+        rrImportFiles.value = '';
+        editingPrior = false;
+        render(res.overview);
+        const noteText = res.notes.length > 0 ? ` ${res.notes.join(' ')}` : '';
+        setStatus(
+          priorStatus,
+          `Importerte ${res.lines_imported} fjorårslinjer.${noteText}`,
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          priorStatus,
+          error instanceof ApiError ? error.message : 'Klarte ikke å importere fjorårstall fra fil.',
+        );
+      })
+      .finally(() => {
+        submitBtn.disabled = false;
+      });
+  });
+
+  el('#save-mapping-btn').addEventListener('click', () => {
+    if (!view || !mayWrite()) return;
+    const selects = document.querySelectorAll<HTMLSelectElement>('select.mapping-select');
+    const mapping: Record<string, string> = {};
+    for (const sel of selects) {
+      const acc = sel.dataset.accountNumber;
+      const defKey = sel.dataset.defaultKey;
+      if (!acc) continue;
+      if (sel.value && sel.value !== defKey) {
+        mapping[acc] = sel.value;
+      }
+    }
+    setStatus(mappingStatus, 'Lagrer kontomapping …', 'ok');
+    void saveAarsregnskapDraft(company.id, { aar: year, account_mapping: mapping })
+      .then((updated) => {
+        render(updated);
+        setStatus(mappingStatus, 'Kontomapping til Brønnøysund-linjer er lagret.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          mappingStatus,
+          error instanceof ApiError ? error.message : 'Klarte ikke å lagre kontomapping.',
+        );
+      });
+  });
+
+  el('#reset-mapping-btn').addEventListener('click', () => {
+    if (!view || !mayWrite()) return;
+    setStatus(mappingStatus, 'Tilbakestiller kontomapping …', 'ok');
+    void saveAarsregnskapDraft(company.id, { aar: year, account_mapping: {} })
+      .then((updated) => {
+        render(updated);
+        setStatus(mappingStatus, 'Kontomapping er tilbakestilt til standard.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          mappingStatus,
+          error instanceof ApiError ? error.message : 'Klarte ikke å tilbakestille kontomapping.',
+        );
+      });
   });
 
   el('#cancel-prior-btn').addEventListener('click', () => {

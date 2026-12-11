@@ -33,6 +33,11 @@ from typing import Any
 
 from pydantic import SecretStr
 
+from myntos.auth.oidc.apple import (
+    apple_profile,
+    load_apple_private_key,
+    make_apple_client_secret,
+)
 from myntos.auth.oidc.client import (
     OidcClient,
     OidcError,
@@ -58,6 +63,7 @@ logger = logging.getLogger(__name__)
 LABELS: dict[IdentityProvider, str] = {
     IdentityProvider.GOOGLE: "Google",
     IdentityProvider.MICROSOFT: "Microsoft",
+    IdentityProvider.APPLE: "Apple",
     IdentityProvider.BANKID: "BankID",
 }
 
@@ -361,6 +367,38 @@ def _build(provider: IdentityProvider, settings: Settings) -> ProviderConfig | N
             asserts_email=False,
         )
 
+    if provider is IdentityProvider.APPLE:
+        client_id = _clean(settings.apple_client_id)
+        team_id = _clean(settings.apple_team_id)
+        key_id = _clean(settings.apple_key_id)
+        redirect_uri = _clean(settings.apple_redirect_uri)
+        key_material = _secret(settings.apple_private_key)
+        key_file = settings.apple_private_key_file
+        if not (client_id and team_id and key_id and redirect_uri and (key_material or key_file)):
+            return None
+        private_key = load_apple_private_key(key_material=key_material, key_file=key_file)
+        issuer = settings.apple_issuer.strip().rstrip("/")
+        return ProviderConfig(
+            code=provider.value,
+            label=LABELS[provider],
+            scope="name email",
+            client_id=client_id,
+            client_secret_factory=lambda: make_apple_client_secret(
+                team_id=team_id,
+                client_id=client_id,
+                key_id=key_id,
+                private_key=private_key,
+                audience=issuer,
+            ),
+            redirect_uri=redirect_uri,
+            well_known_url=settings.apple_well_known_url,
+            # Apple requires form_post whenever requesting name or email scopes.
+            authorization_params={"response_mode": "form_post"},
+            issuer_matches=exact_issuer,
+            profile_from=apple_profile,
+            send_pkce=False,
+        )
+
     return None  # pragma: no cover - every member is handled above
 
 
@@ -372,7 +410,10 @@ _CLIENTS: dict[IdentityProvider, OidcClient] = {}
 
 def reset_clients() -> None:
     """Drop the cached clients. For tests that change the configuration."""
+    from myntos.auth.oidc.apple import reset_apple_verifier
+
     _CLIENTS.clear()
+    reset_apple_verifier()
 
 
 def get_oidc_client(provider: IdentityProvider) -> OidcClient:

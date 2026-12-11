@@ -28,7 +28,6 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from myntos.api.v1 import cashflow
 from myntos.domain.bilag import derived
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.errors import UnsupportedDocumentError
@@ -205,19 +204,6 @@ async def test_a_decompression_bomb_is_refused_before_it_is_decoded() -> None:
     assert len(bomb) < 1_000_000  # small on the wire, which is the trick
     with pytest.raises(derived.DerivationError):
         await derived.thumbnail(bomb, "image/png")
-
-
-async def test_heic_is_read_through_a_stripped_jpeg_copy() -> None:
-    """Løynd does not open HEIC, so it gets a JPEG, renamed so its extension agrees."""
-    readable = await cashflow._as_loynd_reads(
-        [(HEIC_WITH_GPS, "IMG_0042.HEIC", "image/heic"), (b"%PDF-1.7", "a.pdf", "application/pdf")]
-    )
-
-    copy, filename, content_type = readable[0]
-    assert (filename, content_type) == ("IMG_0042.jpg", "image/jpeg")
-    has_no_metadata(copy)
-    # Everything Løynd already reads goes through untouched.
-    assert readable[1] == (b"%PDF-1.7", "a.pdf", "application/pdf")
 
 
 # --- Storage keys -----------------------------------------------------------------

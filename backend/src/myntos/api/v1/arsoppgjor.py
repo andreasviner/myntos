@@ -69,7 +69,7 @@ from myntos.domain.arsoppgjor.saldobalanse import MAX_BYTES
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.ledger.models import AccountType, PartyType, Transaction
+from myntos.domain.ledger.models import AccountType, Company, PartyType, Transaction
 from myntos.saft import opening_import, reader
 from myntos.saft.errors import InvalidSaftFileError
 
@@ -112,7 +112,10 @@ def _refused(detail: str, code: str, findings: list[Finding]) -> JSONResponse:
 
 
 class OpeningLineRequest(BaseModel):
-    account_number: str = Field(min_length=1, max_length=32)
+    # Default rather than min_length=1, so a line typed with an amount but no
+    # account comes back as a finding in the review beside the others instead of
+    # a bare Pydantic 422 (which answers in English and logs at ERROR to /drift/).
+    account_number: str = Field(default="", max_length=32)
     debit: Decimal = Decimal("0.00")
     credit: Decimal = Decimal("0.00")
     party_id: int | None = None
@@ -325,6 +328,8 @@ async def review_opening(
     - ``mva_konto``: 2700 or 2710. VAT not settled at the turn of the year goes
       on 2740, where its payment clears it; on 2700/2710 it would be swept into
       the first VAT return in Myntos.
+    - ``mangler_konto``: the line has no account number. Choose one from the
+      kontoplan.
     - ``ukjent_konto``: not in the kontoplan. Add it there, or use the account
       it belongs with.
     - ``ukjent_part`` and ``part_paa_feil_konto``: the customer or supplier is
@@ -886,19 +891,34 @@ def _plan(company_id: int, plan: closing.ClosingPlan) -> ClosingPlanResponse:
     )
 
 
-_Year = Annotated[int, Query(ge=2000, le=2100)]
+_OptionalYear = Annotated[int | None, Query(ge=2000, le=2100)]
+
+
+async def _default_closing_year(db: DbSession, company: Company) -> int:
+    """Pick the earliest open financial year (matching ``/arsavslutning/``), else latest."""
+    years = await closing.list_years(db, company=company)
+    for item in years:
+        if item.closed_at is None:
+            return item.year
+    if years:
+        return years[-1].year
+    return _today().year - 1
 
 
 @router.get("/companies/{company_id}/arsavslutning", openapi_extra=KEY_READ)
 async def closing_plan(
-    aar: _Year,
     context: CurrentCompany,
     db: DbSession,
+    aar: _OptionalYear = None,
     skattekostnad: Annotated[Decimal, Query()] = Decimal("0.00"),
     midlertidige_forskjeller: Annotated[Decimal | None, Query()] = None,
     balansefor_utsatt_skattefordel: Annotated[bool, Query()] = False,
 ) -> ClosingPlanResponse:
     """What closing financial year ``aar`` would do (årsavslutning), without doing it.
+
+    When ``aar`` is omitted, defaults to the company's earliest open financial
+    year (matching ``/arsavslutning/``), or its latest financial year if all are
+    closed.
 
     Closing a year moves its result (income minus costs) onto equity, so the
     next year opens its income and cost accounts at zero, and then locks the
@@ -950,10 +970,11 @@ async def closing_plan(
     Myntos. Needs read access only.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    year = aar if aar is not None else await _default_closing_year(db, context.company)
     plan = await closing.plan_closing(
         db,
         company=context.company,
-        year=aar,
+        year=year,
         today=_today(),
         tax=skattekostnad,
         temporary_differences=midlertidige_forskjeller,

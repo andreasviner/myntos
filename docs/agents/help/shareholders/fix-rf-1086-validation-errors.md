@@ -17,7 +17,7 @@ yellow warnings let you file after verifying the reason.
 - «Hvorfor kan jeg ikke sende inn aksjonærregisteroppgaven?»
 - «Hvordan retter jeg røde feilmeldinger på /aksjonaer/?»
 - «Hva betyr avviket mot konto 2000 i aksjonærregisteroppgaven?»
-- «Skatteetaten avviste RF-1086 — hva gjør jeg?»
+- «Skatteetaten avviste RF-1086, hva gjør jeg?»
 - "How do I fix RF-1086 validation errors in Myntos?"
 
 ## Before they start

@@ -14,12 +14,15 @@ balance sheet, unpaid invoices, incoming unbooked bills, deadlines, and up to
 25 relevant posted vouchers looked up automatically for the question), and the
 chat can also show interactive charts (columns, lines, donuts, horizontal bars,
 and tables) drawn directly from the books using the same chart backend as
-«Analyse».
+«Analyse», as well as generate A4 PDF documents (custom summaries, tables,
+checklists, or official accounting reports) that can either be previewed
+directly inside the chat window or downloaded via «Last ned PDF».
 
 ## They might ask
 
 - «Kan jeg chatte med regnskapet mitt i Myntos?»
 - «Kan KI-chatten lage grafer og diagrammer av regnskapet mitt?»
+- «Kan KI-chatten lage og forhåndsvise en PDF jeg kan laste ned?»
 - «Hvor er KI-chat i Myntos?»
 - «Lagres samtalene mine i KI-chat?»
 - «Hvilke data sendes når jeg spør KI-en?»
@@ -36,14 +39,14 @@ and tables) drawn directly from the books using the same chart backend as
 ## Steps
 
 1. Ask directly in the «Hva kan jeg hjelpe med?» box at the top of «Oversikt»
-   (`https://myntos.no/`) — direct questions (such as upcoming deadlines,
+   (`https://myntos.no/`): direct questions (such as upcoming deadlines,
    statutory rules, or unpaid invoices) stream right below the box with the
    animated mascot loader («Leser regnskapet …» only when reading your books,
    «Tenker …» otherwise, with a clickable dropdown to inspect the thought
    process), links to the relevant page, and a «Fortsett i KI-chat →» button
    that moves the existing question and answer straight into a saved KI chat
    thread without re-asking, while requests for graphs or deeper analysis open
-   KI chat and send the question straight away — or click **KI** in the top menu
+   KI chat and send the question straight away, or click **KI** in the top menu
    (`https://myntos.no/ki/`).
 2. Click one of the suggested questions or type your own question in the box
    («Spør om kostnader, fakturaer, bilag, mva eller frister …»).
@@ -73,6 +76,11 @@ and tables) drawn directly from the books using the same chart backend as
   tallene» data table as «Analyse» (`https://myntos.no/analyse/`): the AI only
   chooses which dataset, view and period to show, while Myntos computes every
   figure straight from the ledger.
+- Generated PDFs in KI chat support both inline preview («Forhåndsvis i
+  chatten», where the browser supports inline PDF viewing) and direct download
+  («Last ned PDF» and «Åpne i ny fane»). Official statutory reports
+  (Resultatregnskap og balanse, Saldobalanse, Hovedbok, Reskontro, and
+  MVA-spesifikasjon) are computed directly from the books.
 - Saved threads belong strictly to one company, stay in Myntos's database in
   the EEA, and are deleted if you delete the thread or when the company is
   deleted.

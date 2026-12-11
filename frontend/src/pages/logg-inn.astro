@@ -4,7 +4,11 @@ import ProviderButtons from '../components/ProviderButtons.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
-<BaseLayout title="Logg inn | Myntos" description="Logg inn på Myntos med e-post, Google, Microsoft eller BankID.">
+<BaseLayout
+  title="Logg inn | Myntos"
+  description="Logg inn på Myntos med e-post, Google, Microsoft, Apple eller BankID."
+  chrome="minimal"
+>
   <div class="auth-page">
     <div class="auth-head">
       <div>
@@ -15,7 +19,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
 
     <div class="card">
-      <p class="status" id="status" hidden></p>
+      <p class="status" id="status" role="alert" hidden></p>
 
       {/* Hjelpen som hører til «ingen konto er koblet til denne BankID-en».
           Lenker kan ikke stå i statusfeltet, som bare tar tekst, så de står

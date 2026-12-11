@@ -658,7 +658,7 @@ async def _skattemelding_request(
 ) -> tuple[int, None, None]:
     """The income year a skattemelding request names, refused as the page would refuse it."""
     year = payload.aar
-    skattemelding_service.require_supported(year)
+    skattemelding_service.require_supported(year, company=company)
     if not skattemelding_service.is_over(company, year, utc_now().astimezone(_OSLO).date()):
         first = skattemelding_service.last_day(company, year) + timedelta(days=1)
         raise SkattemeldingYearNotSupportedError(

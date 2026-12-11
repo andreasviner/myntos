@@ -30,6 +30,7 @@ produces a PDF that some readers repair silently and others refuse.
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -49,6 +50,7 @@ from myntos.domain.faktura.totals import (
 )
 from myntos.domain.faktura.vat import VatCategory, percent
 from myntos.domain.ledger.bankkonto import format_iban
+from myntos.domain.ledger.country import country_name
 from myntos.domain.ledger.posting import ZERO
 
 if TYPE_CHECKING:
@@ -135,6 +137,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "kid": "KID",
         "due": "Forfall",
         "reverse_charge_short": "OA",
+        "attachments": "Vedlegg",
     },
     "en": {
         "invoice": "INVOICE",
@@ -178,6 +181,7 @@ _LABELS: dict[str, dict[str, str]] = {
         "kid": "KID",
         "due": "Due date",
         "reverse_charge_short": "RC",
+        "attachments": "Attachments",
     },
 }
 
@@ -565,9 +569,16 @@ def _header(
     buyer_y = y
     page.text(MARGIN, y, document.buyer_name, size=10, bold=True)
     y -= 12
+    buyer_country_code = (getattr(document, "buyer_country", None) or "NO").strip().upper()
+    buyer_country_line = (
+        country_name(buyer_country_code, language=document.language or DEFAULT_LANGUAGE)
+        if buyer_country_code and buyer_country_code != "NO"
+        else None
+    )
     for value in (
         document.buyer_address_line,
         " ".join(filter(None, (document.buyer_postal_code, document.buyer_city))),
+        buyer_country_line,
         f"Org.nr. {document.buyer_orgnr}" if document.buyer_orgnr else None,
     ):
         if value:
@@ -612,7 +623,14 @@ def _table_head(page: _Page, document: SalesDocument, y: float) -> float:
     return y - 17
 
 
-def _foot(page: _Page, document: SalesDocument, computed: DocumentTotals, y: float) -> None:
+def _foot(
+    page: _Page,
+    document: SalesDocument,
+    computed: DocumentTotals,
+    y: float,
+    *,
+    attachment_names: Sequence[str] = (),
+) -> None:
     """The § 5-1-5 breakdown, optional document discount, totals, and payment line."""
     labels = _labels(document)
     lang = _lang(document)
@@ -739,28 +757,44 @@ def _foot(page: _Page, document: SalesDocument, computed: DocumentTotals, y: flo
             page.text(MARGIN, y, line, size=8.5)
         y -= 12
 
-    if document.is_credit_note:
-        return
-    payment = []
-    if document.seller_bank_account:
-        payment.append(f"{labels['account']} {document.seller_bank_account}")
-    if document.payment_reference:
-        payment.append(f"{labels['kid']} {document.payment_reference}")
-    if document.due_date is not None:
-        payment.append(f"{labels['due']} {document.due_date.isoformat()}")
-    if payment:
-        y -= 6
-        page.text(MARGIN, y, "   ".join(payment), size=9, bold=True)
-        y -= 13
-    intl_payment = []
-    seller_iban = getattr(document, "seller_iban", None)
-    seller_bic = getattr(document, "seller_bic", None)
-    if seller_iban:
-        intl_payment.append(f"{labels['iban']} {format_iban(seller_iban)}")
-    if seller_bic:
-        intl_payment.append(f"{labels['bic']} {seller_bic}")
-    if intl_payment:
-        page.text(MARGIN, y, "   ".join(intl_payment), size=8.5, bold=True)
+    if not document.is_credit_note:
+        payment = []
+        if document.seller_bank_account:
+            payment.append(f"{labels['account']} {document.seller_bank_account}")
+        if document.payment_reference:
+            payment.append(f"{labels['kid']} {document.payment_reference}")
+        if document.due_date is not None:
+            payment.append(f"{labels['due']} {document.due_date.isoformat()}")
+        if payment:
+            y -= 6
+            page.text(MARGIN, y, "   ".join(payment), size=9, bold=True)
+            y -= 13
+        intl_payment = []
+        seller_iban = getattr(document, "seller_iban", None)
+        seller_bic = getattr(document, "seller_bic", None)
+        if seller_iban:
+            intl_payment.append(f"{labels['iban']} {format_iban(seller_iban)}")
+        if seller_bic:
+            intl_payment.append(f"{labels['bic']} {seller_bic}")
+        if intl_payment:
+            page.text(MARGIN, y, "   ".join(intl_payment), size=8.5, bold=True)
+            y -= 12
+
+    att_lines = _attachment_lines(document, attachment_names)
+    if att_lines:
+        y -= 4
+        for index, line in enumerate(att_lines):
+            if index:
+                y -= 10
+            page.text(MARGIN, y, line, size=8.0)
+
+
+def _attachment_lines(document: SalesDocument, attachment_names: Sequence[str]) -> list[str]:
+    names = [name.strip() for name in attachment_names if name and name.strip()]
+    if not names:
+        return []
+    labels = _labels(document)
+    return wrap(f"{labels['attachments']}: {', '.join(names)}", 8.0, PAGE_WIDTH - 2 * MARGIN)
 
 
 def _note_lines(document: SalesDocument) -> list[str]:
@@ -802,7 +836,12 @@ def _exemption_reasons(computed: DocumentTotals) -> list[str]:
     return seen
 
 
-def _foot_height(document: SalesDocument, computed: DocumentTotals) -> float:
+def _foot_height(
+    document: SalesDocument,
+    computed: DocumentTotals,
+    *,
+    attachment_names: Sequence[str] = (),
+) -> float:
     """How much vertical room the foot needs so lines never collide with totals."""
     extra_note_lines = max(0, len(_note_lines(document)) - 1)
     discount_rows = 28 if computed.allowance_total > ZERO else 0
@@ -815,11 +854,14 @@ def _foot_height(document: SalesDocument, computed: DocumentTotals) -> float:
         and (getattr(document, "seller_iban", None) or getattr(document, "seller_bic", None))
         else 0
     )
+    att_lines = _attachment_lines(document, attachment_names)
+    att_block = (14 + 10 * len(att_lines)) if att_lines else 0
     return (
         150
         + discount_rows
         + nok_block
         + intl_payment
+        + att_block
         + 12 * len(computed.subtotals)
         + 10 * len(_exemption_reasons(computed))
         + 11 * extra_note_lines
@@ -832,14 +874,18 @@ def _row_height(line: SalesDocumentLine) -> float:
 
 
 def _paginate(
-    document: SalesDocument, computed: DocumentTotals, *, logo: LogoImage | None = None
+    document: SalesDocument,
+    computed: DocumentTotals,
+    *,
+    logo: LogoImage | None = None,
+    attachment_names: Sequence[str] = (),
 ) -> list[list[SalesDocumentLine]]:
     """Split lines across pages so total page count is known before drawing page 1."""
     probe = _Page()
     start = _table_head(
         probe, document, _header(probe, document, page_no=1, page_count=2, logo=logo)
     )
-    foot_height = _foot_height(document, computed)
+    foot_height = _foot_height(document, computed, attachment_names=attachment_names)
     line_floor = MARGIN + 24
     foot_floor = MARGIN + foot_height
 
@@ -863,7 +909,12 @@ def _paginate(
     return pages
 
 
-def render(document: SalesDocument, *, logo: LogoImage | None = None) -> bytes:
+def render(
+    document: SalesDocument,
+    *,
+    logo: LogoImage | None = None,
+    attachment_names: Sequence[str] = (),
+) -> bytes:
     """``document`` as PDF bytes, optionally with an embedded company logo.
 
     Works on a draft as well as an issued document: a draft simply prints
@@ -871,8 +922,8 @@ def render(document: SalesDocument, *, logo: LogoImage | None = None) -> bytes:
     """
     computed = totals(document)
     labels = _labels(document)
-    chunks = _paginate(document, computed, logo=logo)
-    foot_height = _foot_height(document, computed)
+    chunks = _paginate(document, computed, logo=logo, attachment_names=attachment_names)
+    foot_height = _foot_height(document, computed, attachment_names=attachment_names)
     pages: list[_Page] = []
 
     for index, chunk in enumerate(chunks):
@@ -901,7 +952,13 @@ def render(document: SalesDocument, *, logo: LogoImage | None = None) -> bytes:
                 )
                 y -= 10
         if index == len(chunks) - 1:
-            _foot(page, document, computed, min(y, MARGIN + foot_height))
+            _foot(
+                page,
+                document,
+                computed,
+                min(y, MARGIN + foot_height),
+                attachment_names=attachment_names,
+            )
 
     return _build_pdf(pages, logo=logo)
 

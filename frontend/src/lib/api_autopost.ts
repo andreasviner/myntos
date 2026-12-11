@@ -227,7 +227,8 @@ export type ChatActionType =
   | 'utkast_faktura'
   | 'utkast_tilbud'
   | 'utkast_manuelt_bilag'
-  | 'utkast_kontantstrom';
+  | 'utkast_kontantstrom'
+  | 'reverser_bilag';
 
 export interface ChatActionProposal {
   action_id: number | null;

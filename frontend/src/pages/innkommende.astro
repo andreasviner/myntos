@@ -341,6 +341,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
 
           <p class="meta-note" id="detail-note" hidden></p>
+
+          <div class="fs-attachments-section" id="detail-attachments-wrap" hidden>
+            <h2>Vedlegg i EHF</h2>
+            <ul class="ehf-attachment-list" id="detail-attachments"></ul>
+          </div>
         </div>
       </div>
 
@@ -428,7 +433,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <input type="date" id="book-date" required />
               </label>
               <label class="field" for="book-amount">
-                <span>Beløp i NOK (inkl. mva)</span>
+                <span id="book-amount-label">Beløp i NOK (inkl. mva)</span>
                 <input type="text" id="book-amount" inputmode="decimal" required />
               </label>
             </div>
@@ -441,6 +446,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <label class="field" for="book-kid">
                 <span>KID / betalingsreferanse</span>
                 <input type="text" id="book-kid" maxlength="64" />
+              </label>
+            </div>
+
+            <div class="form-row" id="book-fx-row" hidden>
+              <label class="field" for="book-exchange-rate">
+                <span>Valutakurs (valgfritt)</span>
+                <input
+                  type="text"
+                  id="book-exchange-rate"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  placeholder="Hentes automatisk fra Norges Bank"
+                />
+              </label>
+              <label class="field" for="book-exchange-rate-date">
+                <span>Kursdato (valgfritt)</span>
+                <input type="date" id="book-exchange-rate-date" />
               </label>
             </div>
 
@@ -517,7 +539,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
 
           <div class="mail-preview" id="mail-preview-wrap" hidden>
-            <img id="mail-preview-img" alt="Forhåndsvisning av mottatt vedlegg" hidden />
+            <div id="mail-preview-img-slot" hidden></div>
             <object id="mail-preview-pdf" type="application/pdf" hidden>
               <p class="card-hint">
                 Nettleseren kunne ikke vise PDF-en direkte. Bruk «Åpne vedlegg» eller «Last ned» over.
@@ -1259,9 +1281,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .fs-lines-section {
     margin-top: 0.85rem;
   }
-  .fs-lines-section h2 {
+  .fs-lines-section h2,
+  .fs-attachments-section h2 {
     margin: 0 0 0.4rem;
     font-size: 0.92rem;
+  }
+  .fs-attachments-section {
+    margin-top: 0.9rem;
+  }
+  .ehf-attachment-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  .ehf-attachment-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .ehf-attachment-list :global(.ehf-att-info) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+  .ehf-attachment-list :global(.ehf-att-head) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.88rem;
+  }
+  .ehf-attachment-list :global(.ehf-att-meta) {
+    font-size: 0.8rem;
+    color: var(--muted);
   }
   .meta-note {
     margin: 0.75rem 0 0;
@@ -1476,7 +1538,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     overflow: hidden;
     background: var(--bg);
   }
-  .mail-preview img {
+  .mail-preview :global(img) {
     display: block;
     max-width: 100%;
     max-height: min(62vh, 42rem);
@@ -1584,6 +1646,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getIncomingEhf,
     getIncomingMail,
     getPeppol,
+    incomingEhfAttachmentUrl,
     incomingEhfPdfUrl,
     incomingEhfXmlUrl,
     incomingMailFileUrl,
@@ -1819,9 +1882,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       currentPreviewUrl = null;
     }
     currentPreviewBlob = null;
-    el<HTMLImageElement>('#mail-preview-img').src = '';
-    el<HTMLObjectElement>('#mail-preview-pdf').data = '';
-    show(el('#mail-preview-img'), false);
+    const imgSlot = el('#mail-preview-img-slot');
+    imgSlot.replaceChildren();
+    el<HTMLObjectElement>('#mail-preview-pdf').removeAttribute('data');
+    show(imgSlot, false);
     show(el('#mail-preview-pdf'), false);
     show(el('#mail-preview-wrap'), false);
   }
@@ -1919,7 +1983,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ? 'Slå på mottak av e-faktura (EHF)'
         : 'Aktiver sending og mottak av e-faktura (EHF)';
       el('#ehf-receiving-text').textContent = canSend
-        ? 'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt — klart for 2027.'
+        ? 'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt, klart for 2027.'
         : 'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn her.';
       el('#ehf-receiving-conflict').textContent = taken ? externalReceivingConflictHint() : '';
       show(el('#ehf-receiving-conflict'), taken);
@@ -2187,6 +2251,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
+  const SUPPORTED_EHF_FX_CURRENCIES = new Set([
+    'EUR', 'USD', 'GBP', 'SEK', 'DKK', 'CHF', 'CAD', 'AUD', 'JPY', 'PLN',
+    'ISK', 'CZK', 'HUF', 'NZD', 'SGD', 'HKD', 'CNY', 'INR', 'KRW', 'MXN',
+    'BRL', 'ZAR', 'TRY', 'RON', 'BGN', 'THB', 'MYR', 'IDR', 'PHP', 'TWD',
+    'ILS', 'AED', 'SAR',
+  ]);
+
   function syncEhfBookingMode(): void {
     const asAp = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
     show(el('#book-ap-row'), asAp);
@@ -2194,6 +2265,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#book-supplier-wrap'), !asAp);
     el('#book-date-label').textContent = asAp ? 'Fakturadato' : 'Betalingsdato';
     el('#book-submit').textContent = asAp ? 'Bokfør som ubetalt leverandørfaktura' : 'Bokfør bilag';
+
+    const doc = selectedEhf;
+    const isForeign = doc !== null && doc.currency !== 'NOK';
+    const isSupportedFx = isForeign && SUPPORTED_EHF_FX_CURRENCIES.has(doc.currency.toUpperCase());
+    const amountInput = el<HTMLInputElement>('#book-amount');
+    const amountLabel = el('#book-amount-label');
+    const currencyHint = el('#book-currency-hint');
+    const fxRow = el('#book-fx-row');
+
+    if (asAp && isSupportedFx && doc !== null) {
+      show(fxRow, true);
+      amountInput.required = false;
+      amountLabel.textContent = 'Beløp i NOK (valgfritt)';
+      currencyHint.textContent = `Fakturaen er i ${doc.currency}. La beløp i NOK stå tomt for å bokføre på konto 2400 i ${doc.currency} med Norges Banks midkurs, eller oppgi valutakurs manuelt.`;
+      show(currencyHint, true);
+    } else if (isForeign && doc !== null) {
+      show(fxRow, false);
+      amountInput.required = true;
+      amountLabel.textContent = 'Beløp i NOK (inkl. mva)';
+      currencyHint.textContent = `Fakturaen er i ${doc.currency}. Skriv inn beløpet i norske kroner (NOK) slik det ble betalt fra banken.`;
+      show(currencyHint, true);
+    } else {
+      show(fxRow, false);
+      amountInput.required = true;
+      amountLabel.textContent = 'Beløp i NOK (inkl. mva)';
+      show(currencyHint, false);
+    }
   }
 
   function syncMailBookingMode(): void {
@@ -2272,7 +2370,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     };
     addMeta('Fakturadato', doc.issue_date ? isoDate(doc.issue_date) : '–');
     addMeta('Forfallsdato', doc.due_date ? isoDate(doc.due_date) : '–');
+    if (doc.delivery_date) addMeta('Leveringsdato', isoDate(doc.delivery_date));
     addMeta('Fakturanummer', doc.invoice_number);
+    if (doc.credited_invoice_number) {
+      addMeta('Krediterer faktura', doc.credited_invoice_number);
+    }
     if (doc.payment_reference) addMeta('KID', doc.payment_reference);
     if (doc.seller_bank_account) addMeta('Kontonummer', kontonummer(doc.seller_bank_account));
     if (doc.buyer_reference) addMeta('Deres referanse', doc.buyer_reference);
@@ -2280,7 +2382,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const linesBody = el<HTMLTableSectionElement>('#detail-lines');
     linesBody.replaceChildren();
-    show(el('#detail-lines-wrap'), doc.lines.length > 0);
+    const allowances = doc.allowances_charges ?? [];
+    show(el('#detail-lines-wrap'), doc.lines.length > 0 || allowances.length > 0);
     for (const line of doc.lines) {
       const tr = document.createElement('tr');
       const d = document.createElement('td');
@@ -2297,10 +2400,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       tr.append(d, q, v, a);
       linesBody.append(tr);
     }
+    for (const ac of allowances) {
+      const tr = document.createElement('tr');
+      const d = document.createElement('td');
+      const prefix = ac.is_charge ? 'Tillegg' : 'Rabatt';
+      d.textContent = ac.reason ? `${prefix}: ${ac.reason}` : prefix;
+      const q = document.createElement('td');
+      q.className = 'num';
+      q.textContent = '–';
+      const v = document.createElement('td');
+      v.className = 'num';
+      v.textContent = ac.vat_percent !== null ? `${ac.vat_percent} %` : '–';
+      const a = document.createElement('td');
+      a.className = 'num';
+      const signed = ac.is_charge ? ac.amount : `-${ac.amount.replace(/^-/, '')}`;
+      a.textContent = formatMoney(signed, doc.currency);
+      tr.append(d, q, v, a);
+      linesBody.append(tr);
+    }
 
     const noteEl = el('#detail-note');
     noteEl.textContent = doc.note ?? '';
     show(noteEl, Boolean(doc.note));
+
+    const attList = el<HTMLUListElement>('#detail-attachments');
+    attList.replaceChildren();
+    const ehfAttachments = doc.attachments ?? [];
+    show(el('#detail-attachments-wrap'), ehfAttachments.length > 0);
+    for (const att of ehfAttachments) {
+      const li = document.createElement('li');
+      const info = document.createElement('div');
+      info.className = 'ehf-att-info';
+      const head = document.createElement('div');
+      head.className = 'ehf-att-head';
+      const nameEl = document.createElement('strong');
+      nameEl.textContent = att.filename;
+      head.append(nameEl);
+      if (att.is_invoice_pdf) {
+        const pdfBadge = document.createElement('span');
+        pdfBadge.className = 'badge';
+        pdfBadge.textContent = 'Faktura-PDF';
+        head.append(pdfBadge);
+      }
+      const metaEl = document.createElement('span');
+      metaEl.className = 'ehf-att-meta';
+      const metaParts = [formatByteSize(att.size_bytes)];
+      if (att.description) metaParts.push(att.description);
+      metaEl.textContent = metaParts.join(' · ');
+      info.append(head, metaEl);
+
+      const dlLink = document.createElement('a');
+      dlLink.className = 'btn btn-ghost btn-small';
+      dlLink.href = incomingEhfAttachmentUrl(company.id, doc.id, att.index);
+      dlLink.target = '_blank';
+      dlLink.rel = 'noopener';
+      dlLink.textContent = 'Last ned';
+      li.append(info, dlLink);
+      attList.append(li);
+    }
 
     const mayWrite = canInCompany(company, 'ledger:write');
     show(el('#detail-booked-box'), doc.status === 'bokfort');
@@ -2331,15 +2488,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el<HTMLInputElement>('#book-due-date').value = doc.due_date ?? issueIso;
       el<HTMLInputElement>('#book-kid').value = doc.payment_reference ?? '';
       const amountInput = el<HTMLInputElement>('#book-amount');
-      const currencyHint = el('#book-currency-hint');
+      el<HTMLInputElement>('#book-exchange-rate').value = '';
+      el<HTMLInputElement>('#book-exchange-rate-date').value = '';
       if (doc.currency === 'NOK') {
         amountInput.value = doc.gross_amount.replace('-', '');
-        show(currencyHint, false);
       } else {
         amountInput.value = '';
-        currencyHint.textContent = `Fakturaen er i ${doc.currency}. Skriv inn beløpet i norske kroner (NOK) slik det ble betalt fra banken.`;
-        show(currencyHint, true);
       }
+      syncEhfBookingMode();
       const descPrefix = doc.document_type === 'kreditnota' ? 'kreditnota' : 'faktura';
       el<HTMLInputElement>('#book-desc').value = `${doc.seller_name}, ${descPrefix} ${doc.invoice_number}`;
     }
@@ -2360,9 +2516,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(obj, true);
       show(el('#mail-preview-wrap'), true);
     } else if (contentType.startsWith('image/')) {
-      const img = el<HTMLImageElement>('#mail-preview-img');
+      const imgSlot = el('#mail-preview-img-slot');
+      const img = document.createElement('img');
+      img.alt = 'Forhåndsvisning av mottatt vedlegg';
       img.src = currentPreviewUrl;
-      show(img, true);
+      imgSlot.replaceChildren(img);
+      show(imgSlot, true);
       show(el('#mail-preview-wrap'), true);
     }
   }
@@ -2791,6 +2950,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       clearAllEhfStatuses();
       const rawAmount = el<HTMLInputElement>('#book-amount').value.trim().replace(',', '.');
       const asSupplierInvoice = el<HTMLSelectElement>('#book-mode').value === 'supplier_invoice';
+      const isForeignAp = asSupplierInvoice && selectedEhf.currency !== 'NOK';
+      const rawRate = isForeignAp
+        ? el<HTMLInputElement>('#book-exchange-rate').value.trim().replace(',', '.')
+        : '';
+      const rawRateDate = isForeignAp
+        ? el<HTMLInputElement>('#book-exchange-rate-date').value || null
+        : null;
       void bookIncomingEhf(activeCompany().id, ehfId, {
         type_code: ehfTypeSelect.value,
         occurred_on: el<HTMLInputElement>('#book-date').value || null,
@@ -2804,6 +2970,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         payment_reference: asSupplierInvoice
           ? el<HTMLInputElement>('#book-kid').value.trim() || null
           : null,
+        exchange_rate: rawRate || null,
+        exchange_rate_date: rawRateDate,
       })
         .then(async (updated) => {
           if (selectedEhf !== null && selectedEhf.id === ehfId) {

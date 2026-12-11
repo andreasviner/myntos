@@ -26,7 +26,11 @@ from myntos.domain.faktura.pdf import (
     wrap,
 )
 from myntos.domain.peppol.models import IncomingDocumentType, PeppolIncomingDocument
-from myntos.domain.peppol.ubl_reader import extract_embedded_pdf
+from myntos.domain.peppol.ubl_reader import (
+    extract_document_extras,
+    extract_embedded_attachments,
+    extract_visual_invoice_pdf,
+)
 
 logger = logging.getLogger(__name__)
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
@@ -86,6 +90,13 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
     if not isinstance(subtotals, list):
         subtotals = []
 
+    extras = extract_document_extras(document.ehf_xml)
+    supporting_filenames = [
+        att.filename
+        for att in extract_embedded_attachments(document.ehf_xml)
+        if not att.is_invoice_pdf
+    ]
+
     pages: list[_Page] = []
 
     def new_page(page_no: int) -> tuple[_Page, float]:
@@ -118,6 +129,22 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
                 f"Ref.: {truncate(document.buyer_reference, 9, 200)}",
                 size=9,
             )
+        if extras.credited_invoice_number or extras.delivery_date is not None:
+            y -= 12
+            if extras.credited_invoice_number:
+                page.text(
+                    MARGIN,
+                    y,
+                    f"Krediterer faktura nr. {truncate(extras.credited_invoice_number, 9, 240)}",
+                    size=9,
+                )
+            if extras.delivery_date is not None:
+                page.right(
+                    right_edge,
+                    y,
+                    f"Leveringsdato: {_dato(extras.delivery_date)}",
+                    size=9,
+                )
         y -= 14
         page.line(MARGIN, y, right_edge, width=0.75, grey=0.5)
         y -= 16
@@ -144,6 +171,18 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
         page.right(MARGIN + 320, y, truncate(qty, 8.5, 65), size=8.5)
         page.right(MARGIN + 380, y, vat, size=8.5)
         page.right(right_edge, y, net, size=9)
+        y -= 14
+
+    for ac in extras.allowances_charges:
+        if y < MARGIN + 120:
+            page, y = new_page(len(pages) + 1)
+        prefix = "Tillegg" if ac.is_charge else "Rabatt"
+        label = f"{prefix}: {ac.reason}" if ac.reason else prefix
+        vat = f"{ac.vat_percent} %" if ac.vat_percent is not None else "—"
+        signed = ac.amount if ac.is_charge else -ac.amount
+        page.text(MARGIN, y, truncate(label, 9, 255), size=9)
+        page.right(MARGIN + 380, y, vat, size=8.5)
+        page.right(right_edge, y, _amount(signed), size=9)
         y -= 14
 
     if y < MARGIN + 115:
@@ -184,6 +223,14 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
             page.text(MARGIN, y, line, size=8)
             y -= 10
 
+    if supporting_filenames:
+        att_text = f"Vedlegg: {', '.join(supporting_filenames)}"
+        for line in wrap(att_text, 8, right_edge - MARGIN)[:3]:
+            if y < MARGIN + 18:
+                break
+            page.text(MARGIN, y, line, size=8)
+            y -= 10
+
     page.text(
         MARGIN,
         MARGIN,
@@ -194,8 +241,13 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
 
 
 def pdf_for(document: PeppolIncomingDocument) -> tuple[bytes, str]:
-    """Return ``(pdf_bytes, filename)`` — the supplier's embedded PDF or a rendered summary."""
-    embedded = extract_embedded_pdf(document.ehf_xml)
+    """Return ``(pdf_bytes, filename)``: the visual invoice PDF or a rendered summary.
+
+    Supporting receipt or timesheet PDFs (``is_invoice_pdf=False``) are never
+    substituted for the invoice itself; they are archived separately alongside
+    the rendered summary when booking.
+    """
+    embedded = extract_visual_invoice_pdf(document.ehf_xml)
     if embedded is not None:
         return embedded
     return render_summary(document), filename_for(document)

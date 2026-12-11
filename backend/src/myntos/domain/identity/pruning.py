@@ -40,6 +40,7 @@ from datetime import datetime
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos import ext
 from myntos.auth.oauth_models import OAuthAuthCode
 from myntos.auth.passkey_models import PasskeyChallenge
 from myntos.core.clock import utc_now
@@ -65,6 +66,7 @@ class PruneResult:
     biometric_challenges: int = 0
     passkey_challenges: int = 0
     oauth_auth_codes: int = 0
+    ki_mailbox_oauth_attempts: int = 0
     tombstones: int = 0
 
     @property
@@ -77,6 +79,7 @@ class PruneResult:
             + self.biometric_challenges
             + self.passkey_challenges
             + self.oauth_auth_codes
+            + self.ki_mailbox_oauth_attempts
             + self.tombstones
         )
 
@@ -161,6 +164,12 @@ async def prune_oauth_auth_codes(db: AsyncSession, *, now: datetime | None = Non
     return _rowcount(result)
 
 
+async def prune_ki_mailbox_oauth_attempts(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Delegate plugin-owned OAuth attempt pruning to installed plugins."""
+    cutoff = now or utc_now()
+    return await ext.on_identity_prune(db, now=cutoff)
+
+
 async def prune_expired_tombstones(db: AsyncSession) -> int:
     """Delete erased-user tombstones no longer referenced by any retained record.
 
@@ -194,5 +203,6 @@ async def prune_expired(db: AsyncSession, *, now: datetime | None = None) -> Pru
         biometric_challenges=await prune_biometric_login_challenges(db, now=cutoff),
         passkey_challenges=await prune_passkey_challenges(db, now=cutoff),
         oauth_auth_codes=await prune_oauth_auth_codes(db, now=cutoff),
+        ki_mailbox_oauth_attempts=await prune_ki_mailbox_oauth_attempts(db, now=cutoff),
         tombstones=await prune_expired_tombstones(db),
     )

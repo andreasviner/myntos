@@ -64,14 +64,14 @@ def test_saft_owners_validate_against_both_xsds_without_personal_fnr(
             owner_id="SH-1",
             name="Holding Invest AS",
             registration_number=CORP_OWNER_ORGNR,
-            address=Address("Storgata 10", "Oslo", "0155", "NO"),
+            address=Address("Storgata 10", "0155", "Oslo", "NO"),
             account_id="2000",
         ),
         OwnerEntry(
             owner_id="SH-2",
             name="Kari Nordmann",
             registration_number=None,
-            address=Address("Fjordveien 2", "Bergen", "5003", "NO"),
+            address=Address("Fjordveien 2", "5003", "Bergen", "NO"),
             account_id="2000",
         ),
     )

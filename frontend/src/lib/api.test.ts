@@ -284,6 +284,76 @@ describe('an invoice PDF shown in the page', () => {
 
     await expect(api.fetchFakturaPdf(12, 5)).resolves.toBeNull();
   });
+
+  it('enforces company wall and PDF content type on fetchKiChatDocumentPdf', async () => {
+    const { api, fetchMock } = await load(storedCompany(12));
+
+    await expect(api.fetchKiChatDocumentPdf(99, 4, 7)).rejects.toBeInstanceOf(
+      api.WrongCompanyError,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('<html>oops</html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    await expect(api.fetchKiChatDocumentPdf(12, 4, 7)).resolves.toBeNull();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('%PDF-1.4', {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf' },
+      }),
+    );
+    const blob = await api.fetchKiChatDocumentPdf(12, 4, 7);
+    expect(blob).not.toBeNull();
+    expect(await blob?.text()).toBe('%PDF-1.4');
+  });
+
+  it('enforces company wall and safe non-scriptable content types on fetchDocumentBlob', async () => {
+    const { api, fetchMock } = await load(storedCompany(12));
+
+    await expect(api.fetchDocumentBlob(99, 7)).rejects.toBeInstanceOf(api.WrongCompanyError);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('<html>oops</html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    await expect(api.fetchDocumentBlob(12, 7)).resolves.toBeNull();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('<svg onload="alert(1)"/>', {
+        status: 200,
+        headers: { 'Content-Type': 'image/svg+xml' },
+      }),
+    );
+    await expect(api.fetchDocumentBlob(12, 7)).resolves.toBeNull();
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('%PDF-1.7', {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf' },
+      }),
+    );
+    const pdfBlob = await api.fetchDocumentBlob(12, 7);
+    expect(pdfBlob).not.toBeNull();
+    expect(await pdfBlob?.text()).toBe('%PDF-1.7');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('PNGDATA', {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      }),
+    );
+    const imgBlob = await api.fetchDocumentBlob(12, 8);
+    expect(imgBlob).not.toBeNull();
+    expect(await imgBlob?.text()).toBe('PNGDATA');
+  });
 });
 
 describe('starting a federated flow', () => {
@@ -539,6 +609,76 @@ describe('KI chat SSE streaming with charts', () => {
     });
   });
 
+  it('dispatches dokument frames on streamKiChatMessage', async () => {
+    const doc = {
+      document_id: 9,
+      title: 'Økonomisk oppsummering',
+      subtitle: '2026',
+      filename: 'okonomisk-oppsummering.pdf',
+      display_mode: 'forhandsvisning' as const,
+      doc_kind: 'dokument' as const,
+      page_count: 1,
+      byte_size: 2048,
+    };
+    const sse = [
+      `event: delta\ndata: ${JSON.stringify({ tekst: 'Her er PDF-en.' })}\n\n`,
+      `event: dokument\ndata: ${JSON.stringify({ ...doc, document_id: null })}\n\n`,
+      `event: ferdig\ndata: ${JSON.stringify({
+        thread: {
+          id: 4,
+          title: 'PDF',
+          message_count: 2,
+          preview: 'Her er PDF-en.',
+          created_at: '2026-12-07T12:00:00Z',
+          updated_at: '2026-12-07T12:00:01Z',
+        },
+        user_message: {
+          id: 1,
+          role: 'user',
+          content: 'Lag PDF',
+          level: null,
+          requested_level: 'free',
+          notices: [],
+          charts: [],
+          documents: [],
+          created_at: '2026-12-07T12:00:00Z',
+        },
+        assistant_message: {
+          id: 2,
+          role: 'assistant',
+          content: 'Her er PDF-en.',
+          level: 'free',
+          requested_level: 'free',
+          notices: [],
+          charts: [],
+          documents: [doc],
+          created_at: '2026-12-07T12:00:01Z',
+        },
+        ki_level: 'free',
+        notices: [],
+      })}\n\n`,
+    ].join('');
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    vi.stubGlobal('window', { localStorage: fakeStorage(storedCompany(12)) });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+    const api = await import('./api');
+
+    const docs: unknown[] = [];
+    const turn = await api.streamKiChatMessage(12, 4, 'Lag PDF', 'free', {
+      onDocument: (d) => docs.push(d),
+    });
+
+    expect(docs).toEqual([{ ...doc, document_id: null }]);
+    expect(turn.assistant_message.documents).toEqual([doc]);
+  });
+
   it('dispatches status and tenker frames on streamKiChatMessage and streamRouteKiIntent', async () => {
     const sse = [
       `event: status\ndata: ${JSON.stringify({ fase: 'tenker', leser_regnskapet: false })}\n\n`,
@@ -599,6 +739,150 @@ describe('KI chat SSE streaming with charts', () => {
     });
   });
 
+  it('dispatches nullstill reset events on streamKiChatMessage and streamRouteKiIntent', async () => {
+    const sse = [
+      `event: delta\ndata: ${JSON.stringify({ tekst: 'Jeg skal sjekke …' })}\n\n`,
+      `event: nullstill\ndata: {}\n\n`,
+      `event: status\ndata: ${JSON.stringify({ fase: 'tenker', leser_regnskapet: false, detalj: 'Slår opp i Myntos-hjelp …' })}\n\n`,
+      `event: delta\ndata: ${JSON.stringify({ tekst: 'Endelig svar.' })}\n\n`,
+      `event: ferdig\ndata: ${JSON.stringify({
+        thread: {
+          id: 4,
+          title: 'Oppstartsår',
+          message_count: 2,
+          preview: 'Endelig svar.',
+          created_at: '2026-04-12T10:00:00Z',
+          updated_at: '2026-04-12T10:00:05Z',
+        },
+        user_message: {
+          id: 10,
+          role: 'user',
+          content: 'hvordan endrer jeg oppstartsår?',
+          level: null,
+          requested_level: 'free',
+          notices: [],
+          charts: [],
+          created_at: '2026-04-12T10:00:00Z',
+        },
+        assistant_message: {
+          id: 11,
+          role: 'assistant',
+          content: 'Endelig svar.',
+          level: 'free',
+          requested_level: 'free',
+          notices: [],
+          charts: [],
+          created_at: '2026-04-12T10:00:05Z',
+        },
+        ki_level: 'free',
+        notices: [],
+      })}\n\n`,
+    ].join('');
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    vi.stubGlobal('window', { localStorage: fakeStorage(storedCompany(12)) });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+    const api = await import('./api');
+
+    let streamed = '';
+    let resets = 0;
+    const details: Array<string | null | undefined> = [];
+    await api.streamKiChatMessage(12, 4, 'hvordan endrer jeg oppstartsår?', 'free', {
+      onDelta: (piece) => {
+        streamed += piece;
+      },
+      onReset: () => {
+        resets += 1;
+        streamed = '';
+      },
+      onStatus: (status) => {
+        details.push(status.detalj);
+      },
+    });
+
+    expect(resets).toBe(1);
+    expect(streamed).toBe('Endelig svar.');
+    expect(details).toEqual(['Slår opp i Myntos-hjelp …']);
+  });
+
+  it('forwards previous_question/previous_answer and parses skill status detail on streamRouteKiIntent', async () => {
+    const sse = [
+      `event: status\ndata: ${JSON.stringify({
+        fase: 'leser_regnskapet',
+        leser_regnskapet: true,
+        detalj: 'Henter frister og mva-status …',
+        ferdigheter: ['frister'],
+      })}\n\n`,
+      `event: ferdig\ndata: ${JSON.stringify({
+        kind: 'faktura_fyll',
+        href: '/faktura/',
+        label: 'Faktura',
+        summary: 'Åpner fakturaskjemaet og fyller inn.',
+        ki_used: false,
+        prompt: 'Nordlys AS, 10 timer rådgivning à 1200 kr',
+        answer: null,
+        thinking: null,
+        reads_books: false,
+        links: [],
+        ki_level: null,
+        notices: [],
+        tilbud: null,
+        kontantstrom: null,
+        manuelt_bilag: null,
+      })}\n\n`,
+    ].join('');
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    vi.stubGlobal('window', { localStorage: fakeStorage(storedCompany(12)) });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+    const api = await import('./api');
+
+    const details: Array<string | null | undefined> = [];
+    const skills: Array<string[] | undefined> = [];
+    const decision = await api.streamRouteKiIntent(
+      12,
+      'Nordlys AS, 10 timer rådgivning à 1200 kr',
+      'ultra',
+      {
+        onStatus: (s) => {
+          details.push(s.detalj);
+          skills.push(s.ferdigheter);
+        },
+      },
+      undefined,
+      {
+        previous_question: 'Hvordan sender jeg faktura?',
+        previous_answer: 'Gå til Ny faktura eller fortell meg hvem du skal sende til.',
+      },
+    );
+
+    expect(details).toEqual(['Henter frister og mva-status …']);
+    expect(skills).toEqual([['frister']]);
+    expect(decision.kind).toBe('faktura_fyll');
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({
+      text: 'Nordlys AS, 10 timer rådgivning à 1200 kr',
+      level: 'ultra',
+      previous_question: 'Hvordan sender jeg faktura?',
+      previous_answer: 'Gå til Ny faktura eller fortell meg hvem du skal sende til.',
+    });
+  });
+
   it('sends initial_turn payload when createKiChatThread moves an existing front-page Q&A', async () => {
     const { api, fetchMock } = await load(storedCompany(12), {
       id: 77,
@@ -631,5 +915,161 @@ describe('KI chat SSE streaming with charts', () => {
         notices: [],
       },
     });
+  });
+
+  it('forwards attachments on streamKiChatMessage and streamRouteKiIntent', async () => {
+    const sseChat = [
+      `event: ferdig\ndata: ${JSON.stringify({
+        thread: {
+          id: 4,
+          title: 'laneavtale.pdf',
+          message_count: 2,
+          preview: 'Ok',
+          created_at: '2026-12-07T20:00:00Z',
+          updated_at: '2026-12-07T20:00:00Z',
+        },
+        user_message: {
+          id: 1,
+          role: 'user',
+          content: 'Sjekk avtalen',
+          level: null,
+          requested_level: 'free',
+          notices: [],
+          charts: [],
+          attachments: [
+            {
+              filename: 'laneavtale.pdf',
+              content_type: 'application/pdf',
+              page_count: 1,
+              char_count: 20,
+              truncated: false,
+            },
+          ],
+          created_at: '2026-12-07T20:00:00Z',
+        },
+        assistant_message: {
+          id: 2,
+          role: 'assistant',
+          content: 'Ok',
+          level: 'free',
+          requested_level: 'free',
+          notices: [],
+          charts: [],
+          created_at: '2026-12-07T20:00:01Z',
+        },
+        ki_level: 'free',
+        notices: [],
+      })}\n\n`,
+    ].join('');
+    const chatFetchMock = vi.fn(
+      async () =>
+        new Response(sseChat, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    vi.stubGlobal('window', { localStorage: fakeStorage(storedCompany(12)) });
+    vi.stubGlobal('fetch', chatFetchMock);
+    vi.resetModules();
+    const api = await import('./api');
+    const att = [
+      {
+        filename: 'laneavtale.pdf',
+        text: 'Lånebeløp 100 000 kr',
+        content_type: 'application/pdf',
+        page_count: 1,
+        truncated: false,
+      },
+    ];
+    const turn = await api.streamKiChatMessage(12, 4, 'Sjekk avtalen', 'free', {
+      attachments: att,
+    });
+    expect(turn.user_message.attachments?.[0]?.filename).toBe('laneavtale.pdf');
+    const [, chatInit] = chatFetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(chatInit.body))).toEqual({
+      content: 'Sjekk avtalen',
+      level: 'free',
+      attachments: att,
+    });
+
+    const sseRoute = [
+      `event: ferdig\ndata: ${JSON.stringify({
+        kind: 'inline_answer',
+        href: '/ki/',
+        label: 'KI-chat',
+        summary: 'Svar klart.',
+        ki_used: true,
+        prompt: 'Se vedlagt fil.',
+        answer: 'Lånet er på 100 000 kr.',
+        links: [],
+        ki_level: 'free',
+        notices: [],
+        tilbud: null,
+        kontantstrom: null,
+        manuelt_bilag: null,
+      })}\n\n`,
+    ].join('');
+    const routeFetchMock = vi.fn(
+      async () =>
+        new Response(sseRoute, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    vi.stubGlobal('fetch', routeFetchMock);
+    await api.streamRouteKiIntent(12, '', 'free', {}, undefined, null, att);
+    const [, routeInit] = routeFetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(routeInit.body))).toEqual({
+      text: '',
+      level: 'free',
+      attachments: att,
+    });
+  });
+
+  it('accepts valid JSON null on 200 and 202 responses without reporting invalid_json', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/klientfeil')) return new Response(null, { status: 204 });
+      if (url.endsWith('/api/v1/auth/password/forgot')) {
+        return new Response('null', {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/v1/companies/12/register')) {
+        return new Response('null', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('<html>proxy</html>', { status: 200 });
+    });
+    vi.stubGlobal('window', {
+      localStorage: fakeStorage(storedCompany(12)),
+      location: { origin: 'https://myntos.no', pathname: '/glemt-passord/' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+    const clienterrors = await import('./clienterrors');
+    clienterrors.resetClientErrorReporting();
+    clienterrors.setClientErrorReportingEnabled(true);
+    const api = await import('./api');
+
+    await expect(api.forgotPassword('kari@example.no')).resolves.toBeNull();
+    await expect(api.request('/api/v1/companies/12/register')).resolves.toBeNull();
+
+    const reportsBeforeBad = fetchMock.mock.calls.filter(([u]) =>
+      String(u).endsWith('/api/v1/klientfeil'),
+    );
+    expect(reportsBeforeBad).toHaveLength(0);
+
+    await expect(api.request('/api/v1/auth/providers')).rejects.toMatchObject({
+      name: 'ApiError',
+      code: 'invalid_json',
+    });
+    const reportedKinds = fetchMock.mock.calls
+      .filter(([u]) => String(u).endsWith('/api/v1/klientfeil'))
+      .map(([, init]) => JSON.parse(String((init as RequestInit | undefined)?.body)).kind);
+    expect(reportedKinds).toContain('api_invalid_json');
   });
 });

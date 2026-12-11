@@ -1,6 +1,6 @@
 """Getting the text out of an uploaded PDF.
 
-Kept apart from :mod:`myntos.domain.bilag.interpretation` because the two fail
+Kept apart from bilag interpretation (in the optional ``myntos-ki`` plugin) because the two fail
 in different ways and for different reasons. This module deals with a file
 format — a PDF may be encrypted, damaged or built entirely out of scanned
 images — while interpretation deals with what an invoice *says*. Splitting them

@@ -19,12 +19,20 @@ describe('api_portal public customer portal client', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/api/v1/klientfeil')) return new Response(null, { status: 204 });
+      if (url.includes('null-token')) {
+        return new Response('null', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       if (url.includes('html-token')) {
         return new Response('<html>proxy page</html>', { status: 200 });
       }
       return new Response('gateway error', { status: 502 });
     });
     vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getPublicDocument('null-token')).resolves.toBeNull();
 
     await expect(getPublicDocument('html-token')).rejects.toMatchObject({
       name: 'ApiError',

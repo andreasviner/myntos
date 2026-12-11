@@ -14,6 +14,7 @@ from myntos.domain.faktura.errors import (
     InvalidLineError,
     InvalidLogoError,
     InvalidReminderError,
+    InvoiceNotDraftError,
     InvoiceNotFoundError,
     NotPayableError,
 )
@@ -58,3 +59,7 @@ class InvoiceExtraAttachmentNotFoundError(InvoiceNotFoundError):
 
 class InvalidInvoiceAttachmentError(InvalidLogoError):
     """The uploaded extra invoice attachment is empty, too large, or unsupported (422)."""
+
+
+class LockedEhfAttachmentError(InvoiceNotDraftError):
+    """Attachment is embedded in an issued EHF XML and cannot be deleted (409)."""

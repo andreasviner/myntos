@@ -10,10 +10,11 @@ quota, is in
 It is the same provider and the same design as Løynd's own checkout
 (`loynd-backend/app/mollie.py`), so the owner runs one way of taking money.
 
-Code: `backend/src/myntos/integrations/mollie.py` (the client),
-`domain/ki/plans.py` (prices), `domain/ki/service.py` (`start_purchase`,
-`settle`), `api/v1/ki.py` (the routes). Frontend: `/ki/` and
-`frontend/src/lib/kiplan.ts`. Tests: `backend/tests/test_ki_purchase.py`.
+Code (lives in the optional `myntos-ki` plugin, attached via `myntos.ext`):
+`myntos_ki.integrations.mollie` (the client), `myntos_ki.ki.plans` (prices),
+`myntos_ki.ki.service` (`start_purchase`, `settle`), and the plugin's KI routes.
+Frontend: `/ki/` and `frontend/src/lib/kiplan.ts`. Tests: `myntos-ki` plugin
+purchase suite.
 
 ## The flow
 

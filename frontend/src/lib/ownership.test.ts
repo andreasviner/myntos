@@ -122,42 +122,136 @@ describe('every other refusal', () => {
 });
 
 describe('formatPartyAccess', () => {
-  it('formats legacy roles when access_packages is empty or absent', async () => {
+  it('condenses an owner with dozens of derived Altinn 2 roles and 100+ access packages into their registered role', async () => {
     const { ownership } = await load();
-    expect(ownership.formatPartyAccess({ roles: ['DAGL', 'REGN'], access_packages: [] })).toBe(
-      'DAGL, REGN',
-    );
-    expect(ownership.formatPartyAccess({ roles: ['DAGL'] })).toBe('DAGL');
+    expect(
+      ownership.formatPartyAccess({
+        roles: [
+          'a0212',
+          'a0236',
+          'a0278',
+          'admai',
+          'apiadm',
+          'hadm',
+          'innehaver',
+          'innh',
+          'loper',
+          'regna',
+          'signe',
+          'utinn',
+        ],
+        access_packages: [
+          'a-ordning',
+          'aksjer-og-eierforhold',
+          'akvakultur',
+          'barnehageeier',
+          'hovedadministrator',
+          'merverdiavgift',
+          'reindrift',
+          'skatt-naering',
+          'yrkesskade',
+        ],
+      }),
+    ).toBe('Innehaver');
   });
 
-  it('shows access_packages when roles is empty after 2026-12-01', async () => {
+  it('formats primary registered roles in human-readable Norwegian and caps overflow', async () => {
+    const { ownership } = await load();
+    expect(ownership.formatPartyAccess({ roles: ['DAGL', 'REGN'], access_packages: [] })).toBe(
+      'Daglig leder, Regnskapsfører',
+    );
+    expect(ownership.formatPartyAccess({ roles: ['DAGL'] })).toBe('Daglig leder');
+    expect(
+      ownership.formatPartyAccess({
+        roles: ['styrets-leder', 'daglig-leder', 'DAGL', 'urn:altinn:external-role:ccr:styrets-leder'],
+        access_packages: ['merverdiavgift', 'skatt-naering'],
+      }),
+    ).toBe('Daglig leder, Styrets leder');
+    expect(
+      ownership.formatPartyAccess({
+        roles: ['DAGL', 'LEDE', 'SIGN', 'PROK'],
+        access_packages: [],
+      }),
+    ).toBe('Daglig leder, Styrets leder, Signatur + 1 til');
+  });
+
+  it('uses headline Altinn 3 access packages when no registered role is present', async () => {
     const { ownership } = await load();
     expect(
       ownership.formatPartyAccess({
         roles: [],
-        access_packages: ['merverdiavgift', 'skatt-naering'],
+        access_packages: [
+          'a-ordning',
+          'akvakultur',
+          'hovedadministrator',
+          'merverdiavgift',
+          'reindrift',
+          'skatt-naering',
+        ],
       }),
-    ).toBe('merverdiavgift, skatt-naering');
+    ).toBe('Hovedadministrator');
+    expect(
+      ownership.formatPartyAccess({
+        roles: [],
+        access_packages: [
+          'urn:altinn:accesspackage:regnskapsforer-med-signeringsrettighet',
+          'merverdiavgift',
+          'skatt-naering',
+        ],
+      }),
+    ).toBe('Regnskapsfører med signeringsrettighet');
   });
 
-  it('formats both roles and access packages without duplicates or URN prefixes', async () => {
+  it('shows accounting packages first and caps at three when only specific packages are delegated', async () => {
     const { ownership } = await load();
     expect(
       ownership.formatPartyAccess({
-        roles: ['DAGL', 'REGN', 'DAGL'],
+        roles: [],
         access_packages: [
           'urn:altinn:accesspackage:merverdiavgift',
           'merverdiavgift',
           'skatt-naering',
         ],
       }),
-    ).toBe('DAGL, REGN · merverdiavgift, skatt-naering');
+    ).toBe('Merverdiavgift, Skatt næring');
     expect(
       ownership.formatPartyAccess({
         roles: ['merverdiavgift'],
-        access_packages: ['merverdiavgift', 'skatt-naering'],
+        access_packages: [
+          'byggesoknad',
+          'dyrehold',
+          'merverdiavgift',
+          'skatt-naering',
+          'lonn',
+          'a-ordning',
+        ],
       }),
-    ).toBe('merverdiavgift · skatt-naering');
+    ).toBe('Merverdiavgift, Skatt næring, Lønn + 3 til');
+    expect(
+      ownership.formatPartyAccess({
+        roles: [],
+        access_packages: ['byggesoknad', 'dyrehold', 'fiske', 'toll'],
+      }),
+    ).toBe('byggesoknad, dyrehold, fiske + 1 til');
+  });
+
+  it('falls back to delegated legacy roles when no ER role or access package exists', async () => {
+    const { ownership } = await load();
+    expect(
+      ownership.formatPartyAccess({
+        roles: ['a0212', 'hadm', 'regna', 'loper'],
+        access_packages: [],
+      }),
+    ).toBe('Hovedadministrator');
+    expect(
+      ownership.formatPartyAccess({
+        roles: ['a0212', 'regna', 'loper', 'utinn'],
+        access_packages: [],
+      }),
+    ).toBe('Regnskapsmedarbeider, Lønn og personalmedarbeider, Utfyller/innsender + 1 til');
+    expect(ownership.formatPartyAccess({ roles: ['CUSTOM1'], access_packages: [] })).toBe(
+      'CUSTOM1',
+    );
   });
 
   it('returns an empty string when neither roles nor access packages are present', async () => {

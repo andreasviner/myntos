@@ -55,11 +55,13 @@ from sqlalchemy.orm import selectinload
 from myntos.aksjonaer import compute as aksjonaer_compute
 from myntos.aksjonaer import service as aksjonaer_service
 from myntos.domain.identity.models import User
+from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.chart import OPENING_JOURNAL_ID
 from myntos.domain.ledger.models import (
     Account,
     AccountGrouping,
     AccountOpeningBalance,
+    AccountType,
     Company,
     DimensionType,
     FinancialYear,
@@ -72,6 +74,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
     TransactionLineAnalysis,
 )
+from myntos.domain.mva.codes import MVA_CODES, CodeKind
 from myntos.saft import check as check_module
 from myntos.saft.errors import SaftYearNotFoundError
 from myntos.saft.export import (
@@ -80,6 +83,7 @@ from myntos.saft.export import (
     AnalysisValue,
     AuditFile,
     Balance,
+    BankAccountEntry,
     CompanyHeader,
     Entry,
     GLAccount,
@@ -88,6 +92,7 @@ from myntos.saft.export import (
     LineAnalysis,
     LineTax,
     OwnerEntry,
+    PartyBalanceAccount,
     PartyEntry,
     PartyKind,
     TaxRatePeriod,
@@ -95,6 +100,95 @@ from myntos.saft.export import (
 
 # Where a prior year's undisposed result lands in a derived opening balance.
 EQUITY_ACCOUNT = "2050"
+
+# Secondary subledger accounts where Myntos posts party-tagged prepayments or
+# advances alongside a party's primary control account (1500/2400).
+_CUSTOMER_ADVANCE_ACCOUNTS = frozenset({"2900"})
+_SUPPLIER_PREPAYMENT_ACCOUNTS = frozenset({"1480", "1570"})
+
+
+def _is_party_subledger_account(party_type: PartyType, account_number: str) -> bool:
+    """Whether ``account_number`` is a customer or supplier subledger account."""
+    if party_type is PartyType.KUNDE:
+        if account_number in _CUSTOMER_ADVANCE_ACCOUNTS:
+            return True
+        return account_number.isdigit() and 1500 <= int(account_number) <= 1569
+    if account_number in _SUPPLIER_PREPAYMENT_ACCOUNTS:
+        return True
+    return account_number.isdigit() and 2400 <= int(account_number) <= 2499
+
+
+def _saft_journal_type(journal_type: str) -> str:
+    """Map Myntos's internal journal type onto Skatteetaten's standard codes.
+
+    Skatteetaten's technical description defines ``GL`` (general ledger),
+    ``AR`` (accounts receivable), ``AP`` (accounts payable), and ``A``
+    (assorted). Mapping here also keeps legacy rows carrying the earlier
+    10-character ``beholdning`` type within XSD ``SAFcodeType`` (max 9 chars).
+    """
+    normalised = journal_type.strip().lower()
+    if normalised in {"salg", "ar"}:
+        return "AR"
+    if normalised in {"kjop", "ap"}:
+        return "AP"
+    if normalised in {"bank", "import", "diverse", "bilag", "a"}:
+        return "A"
+    return "GL"
+
+
+def _export_transaction_id(journal_id: str, transaction_id: str) -> str:
+    """Make ``TransactionID`` globally unique across journals (``KeyTransactionReference``).
+
+    Myntos numbers each journal independently (``2026-0001`` in ``KONTANT``,
+    ``SALG``, ``KJOP``, ``MANUELT``...), whereas SAF-T defines ``TransactionID``
+    as a file-wide key across every ``Journal/Transaction``. Prefixing with
+    ``{JournalID}-`` prevents cross-journal collisions without double-prefixing.
+    """
+    prefix = f"{journal_id}-"
+    if transaction_id.startswith(prefix):
+        return transaction_id
+    return f"{prefix}{transaction_id}"
+
+
+def _compact_phone(phone: str | None) -> str | None:
+    if phone is None:
+        return None
+    compact = "".join(phone.split())
+    return compact or None
+
+
+def _export_line_tax(tax_code: TaxCode, line: TransactionLine) -> LineTax:
+    """Translate internal VAT line amounts to Skatteetaten's SAF-T convention.
+
+    Myntos stores reverse-charge VAT (codes 81-92) on the basis line's own side
+    so ``domain.mva.melding`` can derive output and input return lines directly.
+    For SAF-T export:
+
+    - Deductible reverse charge (81, 83, 86, 88, 91): output VAT (2700 Cr) and
+      input VAT (2710 Dr) net to zero on the same voucher, so Skatteetaten's
+      SAF-T documentation (v1.7, p. 37) requires ``0.00`` as the tax amount on
+      the single basis line.
+    - Non-deductible reverse charge (82, 84, 87, 89, 92): only output VAT
+      (2700 Cr on a purchase, Dr on a credit note) is booked, so the exported
+      tax amount sits on the opposite side of the basis line to reconcile with
+      GL account 2700.
+    """
+    debit_tax = line.debit_tax_amount or ZERO
+    credit_tax = line.credit_tax_amount or ZERO
+    mva_meta = MVA_CODES.get(tax_code.standard_tax_code)
+    if mva_meta is not None and mva_meta.kind is CodeKind.OMVENDT:
+        if mva_meta.deductible:
+            debit_tax = ZERO
+            credit_tax = ZERO
+        else:
+            debit_tax, credit_tax = credit_tax, debit_tax
+    return LineTax(
+        code=tax_code.code,
+        rate=line.tax_rate,
+        base=line.tax_base,
+        debit_tax=debit_tax,
+        credit_tax=credit_tax,
+    )
 
 
 @dataclass(frozen=True)
@@ -299,9 +393,20 @@ async def load(
             undisposed += moved.net
     if undisposed != ZERO:
         equity = next((a for a in accounts if a.account_number == EQUITY_ACCOUNT), None)
+        if equity is None:
+            equity = next(
+                (
+                    a
+                    for a in accounts
+                    if (g := groupings.get(a.id)) is not None and g.grouping_code == EQUITY_ACCOUNT
+                ),
+                None,
+            )
+        if equity is None:
+            equity = next((a for a in accounts if a.account_type is AccountType.EGENKAPITAL), None)
         if equity is not None:
             openings[equity.id] = openings[equity.id].plus(
-                undisposed if undisposed > ZERO else ZERO,
+                max(ZERO, undisposed),
                 -undisposed if undisposed < ZERO else ZERO,
             )
             notes.append(
@@ -310,12 +415,20 @@ async def load(
                     "udisponert_resultat",
                     "Resultatet for tidligere år er ikke disponert i Myntos, fordi året ikke "
                     "er avsluttet der. Den inngående balansen fører det på konto "
-                    f"{EQUITY_ACCOUNT} slik at den går i null. Avslutt året under "
+                    f"{equity.account_number} slik at den går i null. Avslutt året under "
                     "Årsavslutning, så disponeres det med riktige kontoer.",
                 )
             )
 
+    parties = list(
+        await db.scalars(
+            select(Party).where(Party.company_id == company.id).order_by(Party.party_id)
+        )
+    )
+    party_balance_pks = {party.balance_account_id for party in parties}
+
     gl_accounts = []
+    gl_account_pks: set[int] = set()
     for account in accounts:
         opening = openings[account.id]
         moved = this_year.get(account.id, Balance())
@@ -326,6 +439,7 @@ async def load(
             and account.created_date > financial_year.end_date
             and opening == Balance()
             and moved == Balance()
+            and account.id not in party_balance_pks
         ):
             # Added to the kontoplan after this year was closed, so it was
             # never grouped for it (myntos.domain.ledger.kontoplan writes no
@@ -333,25 +447,36 @@ async def load(
             # It was not part of these books then; listing it would only make
             # the check refuse a year whose filing has already been made.
             continue
+        gl_account_pks.add(account.id)
         gl_accounts.append(
             GLAccount(
                 account_id=account.account_number,
                 description=account.description,
                 grouping_category=grouping.grouping_category if grouping else None,
                 grouping_code=grouping.grouping_code if grouping else None,
-                created=account.created_date,
+                # Omit AccountCreationDate when the account row was created in
+                # Myntos after an imported historical year ended.
+                created=(
+                    account.created_date
+                    if account.created_date is not None
+                    and account.created_date <= financial_year.end_date
+                    else None
+                ),
                 opening=opening,
                 closing=opening.plus(moved.debit, moved.credit),
             )
         )
+    gl_account_numbers = {account.account_id for account in gl_accounts}
 
     # --- Customers and suppliers ----------------------------------------------
-    parties = list(
-        await db.scalars(
-            select(Party).where(Party.company_id == company.id).order_by(Party.party_id)
-        )
-    )
+    party_activity_accounts: dict[int, set[int]] = defaultdict(set)
+    for p_id, acc_id in party_earlier:
+        party_activity_accounts[p_id].add(acc_id)
+    for p_id, acc_id in party_this_year:
+        party_activity_accounts[p_id].add(acc_id)
+
     party_entries = []
+    party_subledger_pks: dict[int, set[int]] = {}
     for party in parties:
         key = (party.id, party.balance_account_id)
         opening = party_stored.get(party.id, Balance())
@@ -359,6 +484,34 @@ async def load(
         opening = opening.plus(before.debit, before.credit)
         moved = party_this_year.get(key, Balance())
         balance_account = by_pk.get(party.balance_account_id)
+
+        # Include secondary subledger accounts (such as 1480/1570 supplier
+        # prepayments or 2900 customer advances) whenever the party has an
+        # opening balance or movement on them, so every exported CustomerID /
+        # SupplierID line reconciles against a declared <BalanceAccount>.
+        extra_balances: list[PartyBalanceAccount] = []
+        subledger_pks: set[int] = {party.balance_account_id}
+        for acc_id in party_activity_accounts.get(party.id, ()):
+            if acc_id == party.balance_account_id or acc_id not in gl_account_pks:
+                continue
+            acc = by_pk[acc_id]
+            if not _is_party_subledger_account(party.party_type, acc.account_number):
+                continue
+            sec_opening = party_earlier.get((party.id, acc_id), Balance())
+            sec_moved = party_this_year.get((party.id, acc_id), Balance())
+            if sec_opening.net == ZERO and sec_moved == Balance():
+                continue
+            subledger_pks.add(acc_id)
+            extra_balances.append(
+                PartyBalanceAccount(
+                    account_id=acc.account_number,
+                    opening=sec_opening,
+                    closing=sec_opening.plus(sec_moved.debit, sec_moved.credit),
+                )
+            )
+        extra_balances.sort(key=lambda item: item.account_id)
+        party_subledger_pks[party.id] = subledger_pks
+
         party_entries.append(
             PartyEntry(
                 kind=PartyKind.CUSTOMER
@@ -371,9 +524,36 @@ async def load(
                 balance_account_id=balance_account.account_number if balance_account else "",
                 opening=opening,
                 closing=opening.plus(moved.debit, moved.credit),
+                extra_balance_accounts=tuple(extra_balances),
             )
         )
     party_by_pk = {party.id: party for party in parties}
+
+    # --- The year's vouchers ------------------------------------------------------
+    transactions = list(
+        await db.scalars(
+            select(Transaction)
+            .join(Journal, Transaction.journal_id == Journal.id)
+            .where(
+                *_posted_in(company),
+                *_journal_filter(False),
+                Transaction.financial_year == year,
+            )
+            .options(
+                selectinload(Transaction.journal),
+                selectinload(Transaction.lines)
+                .selectinload(TransactionLine.analysis)
+                .selectinload(TransactionLineAnalysis.dimension_value),
+            )
+            .order_by(Journal.journal_id, Transaction.transaction_date, Transaction.id)
+        )
+    )
+    used_tax_code_pks = {
+        line.tax_code_id
+        for transaction in transactions
+        for line in transaction.lines
+        if line.tax_code_id is not None
+    }
 
     # --- VAT table ----------------------------------------------------------------
     tax_codes = list(
@@ -384,19 +564,43 @@ async def load(
         )
     )
     tax_by_pk = {code.id: code for code in tax_codes}
-    rates = sorted(
-        (
-            TaxRatePeriod(
-                code=code.code,
-                description=code.description,
-                standard_tax_code=code.standard_tax_code,
-                rate=rate.rate,
-                valid_from=rate.valid_from,
-                valid_to=rate.valid_to,
-            )
-            for code in tax_codes
+    rates_list: list[TaxRatePeriod] = []
+    for code in tax_codes:
+        # Export only rates overlapping the exported financial year so retired
+        # prior-year rates do not create duplicate <TaxCode> entries in TaxTable.
+        # For historical years imported before a code's seeded rate began, keep
+        # a future-only rate only if a transaction in this year actually uses it.
+        overlapping = [
+            rate
             for rate in code.rates
-        ),
+            if rate.valid_from <= financial_year.end_date
+            and (rate.valid_to is None or rate.valid_to > financial_year.start_date)
+        ]
+        if overlapping:
+            chosen_rates = overlapping
+        elif code.rates:
+            up_to_end = [r for r in code.rates if r.valid_from <= financial_year.end_date]
+            if up_to_end:
+                chosen_rates = [max(up_to_end, key=lambda r: r.valid_from)]
+            elif code.id in used_tax_code_pks:
+                chosen_rates = [min(code.rates, key=lambda r: r.valid_from)]
+            else:
+                chosen_rates = []
+        else:
+            chosen_rates = []
+        for rate in chosen_rates:
+            rates_list.append(
+                TaxRatePeriod(
+                    code=code.code,
+                    description=code.description,
+                    standard_tax_code=code.standard_tax_code,
+                    rate=rate.rate,
+                    valid_from=rate.valid_from,
+                    valid_to=rate.valid_to,
+                )
+            )
+    rates = sorted(
+        rates_list,
         key=lambda r: (int(r.code) if r.code.isdigit() else 10_000, r.code, r.valid_from),
     )
 
@@ -421,29 +625,17 @@ async def load(
         for value in sorted(dimension.values, key=lambda v: v.value)
     )
 
-    # --- The year's vouchers ------------------------------------------------------
-    transactions = list(
-        await db.scalars(
-            select(Transaction)
-            .join(Journal, Transaction.journal_id == Journal.id)
-            .where(
-                *_posted_in(company),
-                *_journal_filter(False),
-                Transaction.financial_year == year,
-            )
-            .options(
-                selectinload(Transaction.journal),
-                selectinload(Transaction.lines)
-                .selectinload(TransactionLine.analysis)
-                .selectinload(TransactionLineAnalysis.dimension_value),
-            )
-            .order_by(Journal.journal_id, Transaction.transaction_date, Transaction.id)
-        )
-    )
     dimension_code = {dimension.id: dimension.code for dimension in dimension_types}
 
     def _line(line: TransactionLine, transaction: Transaction) -> Line:
         party = party_by_pk.get(line.party_id) if line.party_id is not None else None
+        # SAF-T restricts CustomerID/SupplierID to subledger (AR/AP) lines whose
+        # AccountID matches a BalanceAccount on that party. Internal Myntos
+        # party references on P&L, cashflow, or loan lines are omitted here so
+        # subledger balances reconcile exactly with the exported lines.
+        on_subledger = party is not None and line.account_id in party_subledger_pks.get(
+            party.id, set()
+        )
         tax_code = tax_by_pk.get(line.tax_code_id) if line.tax_code_id is not None else None
         account = by_pk[line.account_id]
         return Line(
@@ -453,24 +645,16 @@ async def load(
             debit=line.debit,
             credit=line.credit,
             customer_id=party.party_id
-            if party is not None and party.party_type is PartyType.KUNDE
+            if on_subledger and party is not None and party.party_type is PartyType.KUNDE
             else None,
             supplier_id=party.party_id
-            if party is not None and party.party_type is PartyType.LEVERANDOR
+            if on_subledger and party is not None and party.party_type is PartyType.LEVERANDOR
             else None,
             source_document_id=transaction.source_document_id,
             currency_code=line.currency_code,
             currency_amount=line.currency_amount,
             exchange_rate=line.exchange_rate,
-            tax=LineTax(
-                code=tax_code.code,
-                rate=line.tax_rate,
-                base=line.tax_base,
-                debit_tax=line.debit_tax_amount or ZERO,
-                credit_tax=line.credit_tax_amount or ZERO,
-            )
-            if tax_code is not None
-            else None,
+            tax=_export_line_tax(tax_code, line) if tax_code is not None else None,
             analysis=tuple(
                 LineAnalysis(
                     analysis_type=dimension_code.get(a.dimension_value.dimension_type_id, ""),
@@ -487,7 +671,9 @@ async def load(
         journals[transaction.journal.id] = transaction.journal
         grouped[transaction.journal.id].append(
             Entry(
-                transaction_id=transaction.transaction_id,
+                transaction_id=_export_transaction_id(
+                    transaction.journal.journal_id, transaction.transaction_id
+                ),
                 period=transaction.period,
                 year=transaction.financial_year,
                 transaction_date=transaction.transaction_date,
@@ -498,6 +684,7 @@ async def load(
                 source_id=str(transaction.created_by_user_id)
                 if transaction.created_by_user_id is not None
                 else None,
+                system_id=str(transaction.id),
                 lines=tuple(
                     _line(line, transaction)
                     for line in sorted(
@@ -514,7 +701,7 @@ async def load(
         JournalEntries(
             journal_id=journal.journal_id,
             description=journal.description,
-            journal_type=journal.journal_type,
+            journal_type=_saft_journal_type(journal.journal_type),
             entries=tuple(grouped[pk]),
         )
         for pk, journal in sorted(journals.items(), key=lambda item: item[1].journal_id)
@@ -555,6 +742,16 @@ async def load(
         owner_entries.sort(key=lambda item: item.owner_id)
 
     primary_first = sorted(company.bank_accounts, key=lambda b: (not b.is_primary, b.id))
+    vat_registered_in_year = vatstatus.was_registered_during(
+        company, financial_year.start_date, financial_year.end_date
+    )
+    tax_verification_date = (
+        company.vat_registered_from
+        if vat_registered_in_year
+        and company.vat_registered_from is not None
+        and company.vat_registered_from <= financial_year.end_date
+        else None
+    )
     audit = AuditFile(
         year=year,
         start=financial_year.start_date,
@@ -568,10 +765,25 @@ async def load(
                 company.address_line, company.postal_code, company.city, company.country
             ),
             contact_name=exported_by.full_name,
-            telephone=company.phone,
+            telephone=_compact_phone(company.phone),
             email=company.email,
-            vat_registered=company.vat_registered,
-            bank_accounts=tuple((b.account, b.label) for b in primary_first),
+            vat_registered=vat_registered_in_year,
+            tax_verification_date=tax_verification_date,
+            bank_accounts=tuple(
+                BankAccountEntry(
+                    account_number=b.account,
+                    name=b.label,
+                    iban=b.iban,
+                    bic=b.bic,
+                    currency_code=b.currency,
+                    gl_account_id=(
+                        b.effective_ledger_account
+                        if b.effective_ledger_account in gl_account_numbers
+                        else None
+                    ),
+                )
+                for b in primary_first
+            ),
         ),
         accounts=tuple(gl_accounts),
         parties=tuple(party_entries),
@@ -579,6 +791,7 @@ async def load(
         analysis_values=analysis_values,
         owners=tuple(owner_entries),
         journals=journal_entries,
+        user_id=str(exported_by.id),
     )
     return Snapshot(audit=audit, notes=tuple(notes))
 

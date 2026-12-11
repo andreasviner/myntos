@@ -183,22 +183,95 @@ disposition vouchers *are* transactions of the closed year and appear in its
 `GeneralLedgerEntries`, which is what an auditor expects to find there.
 
 **Manual vouchers** (`/manuelt-bilag/`, built 2026-10-15) are their own
-journal, `JournalID` `MANUELT` and `Type` `manuelt` (the standard caps them at
-18 and 9 characters), exported like every other journal with the bilagstekst
-as the transaction's `Description`. The written reason each one carries is
-not in the file, which has no field for it: it stays in Myntos beside the
-voucher, as the documentation bokføringsforskriften § 5-12 asks for, and is
-produced from there on request.
+journal (`JournalID` `MANUELT`, internal `journal_type` `manuelt`), exported
+under Skatteetaten's standard `Type` `GL` with the bilagstekst as the
+transaction's `Description`. The written reason each one carries is not in the
+file, which has no field for it: it stays in Myntos beside the voucher, as the
+documentation bokføringsforskriften § 5-12 asks for, and is produced from there
+on request.
+
+**Compliance audit fixes (2026-12-10):** an independent compliance audit
+against Skatteetaten's April 2026 Documentation (v1.7), Technical Description
+(v1.6), `Skatteetaten/saf-t` commit `10c8fd82a6ff` (PR #99), and Saftlint's
+42 semantic rules caught and fixed five critical exporter bugs plus structural
+hardening:
+
+1. **Subledger-only `CustomerID`/`SupplierID` and multiple `BalanceAccount`s:**
+   Myntos attaches `TransactionLine.party_id` on P&L, cashflow, accrual, and
+   loan lines for internal reporting, whereas SAF-T allows `CustomerID` /
+   `SupplierID` strictly on subledger (AR/AP) lines matching a declared
+   `<BalanceAccount>` on that party. `saft.service` now exports each party's
+   primary control account plus any active secondary subledger accounts
+   (`2900` customer advances, `1480`/`1570` supplier prepayments, `1500`–`1569`
+   / `2400`–`2499`) as repeating `<BalanceAccount>` elements, and emits
+   `CustomerID`/`SupplierID` on `<Line>` only for those accounts.
+2. **Globally unique `TransactionID` across journals (`KeyTransactionReference`):**
+   Because Myntos numbers each journal independently (`2026-0001` in `KONTANT`,
+   `SALG`, `KJOP`, `MANUELT`…), `saft.service` exports `TransactionID` as
+   `{JournalID}-{transaction_id}` (avoiding double-prefixing) and writes the
+   internal numeric key to `<SystemID>`.
+3. **Year-scoped `TaxTable` (`KeyTaxCode`):** `saft.service` filters each
+   `TaxCode`'s `TaxRate` rows to periods overlapping the exported financial
+   year so expired prior-year rates do not emit duplicate `<TaxCode>` elements.
+4. **Standard `Journal/Type` & `COUNT_JOURNAL_TYPE`:** `COUNT_JOURNAL_TYPE` in
+   `domain/ledger/chart.py` was shortened from `"beholdning"` (10 chars, > XSD
+   `SAFcodeType` max 9) to `"telling"`, and `saft.service` maps internal
+   journal types onto Skatteetaten's standard codes (`AR`, `AP`, `A`, `GL`).
+5. **Reverse-charge VAT (`81`–`92`) `TaxInformation`:** Myntos internally keeps
+   reverse-charge VAT on the basis line's own side for `domain.mva.melding`.
+   `saft.service` now translates it on export: deductible codes (`81, 83, 86,
+   88, 91`) emit `0.00` (Skatteetaten Doc v1.7 p. 37, matching `2700 Cr +
+   2710 Dr = 0.00`), while non-deductible codes (`82, 84, 87, 89, 92`) swap
+   sides (`CreditTaxAmount` on a debit purchase, matching `2700 Cr`).
+   `saft.voucher_import.vat_as_kept` handles both conventions cleanly on
+   round-trip import.
+6. **Structural hygiene:** exact uppercase UTF-8 XML declaration
+   (`<?xml version="1.0" encoding="UTF-8"?>`), `FirstName="NotUsed"` for
+   unstructured/single-word `ContactPerson` names, `<HeaderComment>`,
+   `<UserID>`, optional `<BankAccount>` `BIC`/`CurrencyCode`/
+   `GeneralLedgerAccountID`, omitting empty `<GeneralLedgerAccounts>` /
+   `<MasterFiles>` / whitespace-only `<Address>`, and quantizing v1.30
+   `ExchangeRate` to `SAFexchangerateType`'s 8 fractional digits.
+7. **Deep compliance hardening (2026-12-11):**
+   - **XML 1.0 control-character sanitization & unsigned `-0.00`:** `saft.export`
+     strips forbidden XML 1.0 control characters before element serialization
+     and emptiness checks (preventing malformed XML or empty containers), and
+     normalizes `Decimal("-0.00")` to `"0.00"`.
+   - **Historical VAT status & metadata scoping:** `saft.service` computes
+     `<TaxRegistration>` from `vatstatus.was_registered_during(...)` for the
+     exported financial year (rather than current `company.vat_registered`),
+     emits `<TaxVerificationDate>` from `vat_registered_from` when registered
+     in that year, omits future `<AccountCreationDate>` on historical years,
+     and omits unused future-only `TaxTable` entries whose rates begin after the
+     exported year.
+   - **Compact IBAN/BIC & full code-list/XSD validation:** `saft.export`
+     compacts internal whitespace in `IBANNumber` and `BIC` consistently with
+     `saft.check`. `saft.codes` ships official ISO 3166-1 alpha-2 country and
+     ISO 4217 currency sets, and `saft.check` enforces them alongside all
+     remaining XSD field limits (`ContactPerson` `FirstName`/`LastName`,
+     `JournalDescription`, `TaxCode`/`Description`, `AnalysisDescription`,
+     `Owner.RegistrationNumber`), empty keys, non-positive `ExchangeRate`,
+     negative/over-precise `TaxBase`, invalid `Analysis/Status`, 11-digit
+     personal identity numbers on `Owner`, and `2711` import VAT lines.
 
 **What the check blocks:** an account with no grouping for the year or a pair
-not in the year's list; a line on an account, customer, supplier, tax code or
-dimension the master files do not hold; an unbalanced voucher or ledger; an
-opening balance that does not sum to zero; a duplicate voucher or line number;
-an identifier longer than the schema allows (refused, never truncated: two ids
-differing past the limit would merge). **What it notes:** a year with no
+not in the year's list; duplicate or empty master keys (`AccountID`,
+`CustomerID`, `SupplierID`, `OwnerID`, `(AnalysisType, AnalysisID)`,
+`JournalID`, overlapping/expired `TaxCode` periods); a line on an account,
+customer, supplier, tax code or dimension the master files do not hold;
+`CustomerID` / `SupplierID` together or on a non-subledger account; negative,
+dual-sided, or >2-decimal amounts (including `TaxBase`), non-positive
+`ExchangeRate`, or invalid `Analysis/Status`; invalid IBAN or official
+ISO 3166-1 country / ISO 4217 currency codes; an 11-digit personal identity
+number on an `Owner`; an unbalanced voucher, ledger, opening balance, or
+closing balance; any GL account or customer/supplier `BalanceAccount`
+rollforward mismatch; a duplicate `TransactionID` anywhere across journals or
+duplicate `RecordID` on a voucher; and any identifier or text longer than its
+XSD limit (refused, never truncated). **What it notes:** a year with no
 published grouping list (2027 today: the list is year-versioned, and checking
 2027 against 2026's would pass a retired post silently), negative equity under
-the positive-equity post, TaxInformation on a VAT account line, a period that
+the positive-equity post, `TaxInformation` on a VAT account line (`2700`,
+`2710`, `2711`), subledger-to-GL control-account differences, a period that
 disagrees with the date, and the derived result above.
 
 **Owners, Excel workbook export, and saldobalanse PDF archiving (built 2026-11-29):**
@@ -217,17 +290,25 @@ the posted `IB` voucher.
 optional in the schema. `Header/Company/Contact` is mandatory and names the
 person who produced the file.
 
-**Tests.** The XSDs and Skatteetaten's example files are in
-`backend/tests/fixtures/saft/` (see its README). The examples are validated first
-as a control; our output is validated against both schemas with `xmllint`, from a
-hand-built snapshot (`test_saft_export.py`) and from real postings through the API
-(`test_saft_api.py`), including a second year's derived opening balance and that
-another company's vouchers never reach the file. `test_arsoppgjor_api.py` adds
-the opening voucher arriving as opening balance (account and customer) and not
-as an entry, and a closed year's file and the next year's, both validated
-against both schemas. The examples are not compared
-byte for byte: they are generated test data with fields Myntos does not hold, so
-a diff would test the example and not the exporter.
+**Tests.** The vendored XSDs (`Skatteetaten/saf-t` commit `10c8fd82a6ff`) and
+Skatteetaten's example files live in `backend/tests/fixtures/saft/` (see its
+README). The examples are validated first as a control; our output is validated
+against both schemas with `lxml.etree.XMLSchema` and `xmllint`, from a
+hand-built snapshot (`test_saft_export.py`, also checking every account in both
+`STANDARD_ACCOUNTS` and `KNOWN_ACCOUNTS` against the published grouping list),
+from real postings through the API (`test_saft_api.py`, `test_arsoppgjor_api.py`),
+and through an independent zero-trust compliance verifier
+(`test_saft_compliance.py`) that enforces all semantic rules, official ISO
+3166-1/4217 code sets, namespace-aware `xs:key`/`xs:keyref` identity constraints
+(which standard XSD 1.0 validators miss due to unprefixed XPaths in the OECD
+schema), GL and subledger rollforwards, subledger-to-GL control tie-out,
+VAT-to-GL `2700+2710+2711` reconciliation (ordinary, credit notes, reversals,
+MVA adjustments, proportional VAT, customs `81`/`82`, border VAT `14`, and
+reverse charge `86`/`87`), FX invoicing/revaluation, AS year-end closing,
+historical VAT registration windows, empty non-VAT ENKs, and round-trip parsing
+through `saft.reader` and `saft.voucher_import`. The examples are not compared
+byte for byte: they are generated test data with fields Myntos does not hold,
+so a diff would test the example and not the exporter.
 
 **When Skatteetaten publishes the 2027 grouping list:** add the file to
 `saft/codes/`, an entry to `codes.GROUPING_LISTS`, run

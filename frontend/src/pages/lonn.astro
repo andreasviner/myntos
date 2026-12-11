@@ -1924,7 +1924,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ? kroner(d.monthly_amount)
           : d.percent_of_gross
             ? `${d.percent_of_gross} % av brutto`
-            : '—';
+            : '–';
         const debtText =
           d.total_debt_amount !== null
             ? `${kroner(d.deducted_so_far)} / rest ${kroner(d.remaining_debt ?? '0.00')}`
@@ -1947,7 +1947,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           cell(`${d.creditor_name} · ${deductionKindLabel(d.deduction_kind)}`),
           cell(rule, 'num'),
           cell(debtText, 'num'),
-          cell(payInfo || '—'),
+          cell(payInfo || '–'),
           stTd,
         );
 

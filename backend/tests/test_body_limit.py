@@ -51,12 +51,12 @@ def test_an_upload_has_room_for_a_few_bilag_but_not_more(client: TestClient) -> 
 
     # Unauthenticated, so a body that is let through is answered 401, not 413.
     within = client.post(
-        "/api/v1/companies/1/cashflow/forslag",
+        "/api/v1/companies/1/cashflow/1/dokument",
         content=head + b"%PDF-" + b"0" * (30 * MIB) + tail,
         headers=headers,
     )
     over = client.post(
-        "/api/v1/companies/1/cashflow/forslag",
+        "/api/v1/companies/1/cashflow/1/dokument",
         content=head + b"%PDF-" + b"0" * (65 * MIB) + tail,
         headers=headers,
     )

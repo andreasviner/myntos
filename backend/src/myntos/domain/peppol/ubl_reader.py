@@ -22,9 +22,17 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from typing import Any
 from xml.parsers import expat
 
-from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, PDF_CONTENT_TYPE, PDF_MAGIC
+from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, PDF_CONTENT_TYPE
+from myntos.domain.faktura.ehf import (
+    CSV_CONTENT_TYPE,
+    EHF_ALLOWED_MIME_TYPES,
+    ODS_CONTENT_TYPE,
+    XLSX_CONTENT_TYPE,
+    sniff_ehf_attachment_type,
+)
 from myntos.domain.ledger.errors import InvalidOrgnrError
 from myntos.domain.ledger.orgnr import validate_orgnr
 from myntos.domain.ledger.posting import ZERO, quantize_money
@@ -35,11 +43,42 @@ logger = logging.getLogger(__name__)
 _NO_MVA_RE = re.compile(r"^NO(\d{9})MVA$", re.IGNORECASE)
 _DIGITS_9_RE = re.compile(r"^\d{9}$")
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9æøå]+")
 # Cap raw UBL XML at 35 MiB (enough for a 25 MiB embedded PDF in base64 plus XML).
 MAX_UBL_XML_BYTES = 35 * 1024 * 1024
 # Base64 expands 3 bytes to 4 chars; add modest headroom for line breaks.
 _MAX_EMBEDDED_PDF_B64_CHARS = ((MAX_ATTACHMENT_BYTES + 2) // 3) * 4 + 1024 * 1024
 _MAX_DECIMAL_EXPONENT = 15
+
+_MIME_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    PDF_CONTENT_TYPE: (".pdf",),
+    "image/png": (".png",),
+    "image/jpeg": (".jpg", ".jpeg"),
+    CSV_CONTENT_TYPE: (".csv",),
+    XLSX_CONTENT_TYPE: (".xlsx",),
+    ODS_CONTENT_TYPE: (".ods",),
+}
+_INVOICE_COMPOUND_WORDS = (
+    "faktura",
+    "invoice",
+    "kreditnota",
+    "creditnote",
+    "credit-note",
+    "credit_note",
+)
+_SUPPORTING_DOC_WORDS = (
+    "vedlegg",
+    "kvittering",
+    "timeliste",
+    "bilag",
+    "utlegg",
+    "billett",
+    "receipt",
+    "timesheet",
+    "attachment",
+    "ticket",
+)
+_SUPPORTING_ID_PREFIXES = ("VEDLEGG-", "ATTACHMENT-")
 
 
 class InvalidEhfXmlError(Exception):
@@ -224,6 +263,49 @@ class ParsedTaxSubtotal:
 
 
 @dataclass(frozen=True)
+class EmbeddedAttachment:
+    """One validated binary attachment embedded in ``cac:AdditionalDocumentReference``."""
+
+    index: int
+    doc_id: str | None
+    filename: str
+    mime_type: str
+    size_bytes: int
+    description: str | None
+    is_invoice_pdf: bool
+    content: bytes
+
+
+@dataclass(frozen=True)
+class ParsedAllowanceCharge:
+    """Document-level discount (``is_charge=False``) or surcharge (``is_charge=True``)."""
+
+    is_charge: bool
+    amount: Decimal
+    reason: str | None
+    vat_category: str | None
+    vat_percent: Decimal | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "is_charge": self.is_charge,
+            "amount": format(quantize_money(self.amount), "f"),
+            "reason": self.reason,
+            "vat_category": self.vat_category,
+            "vat_percent": format(self.vat_percent, "f") if self.vat_percent is not None else None,
+        }
+
+
+@dataclass(frozen=True)
+class IncomingDocumentExtras:
+    """Additional UBL document-level metadata read directly from frozen ``ehf_xml``."""
+
+    credited_invoice_number: str | None
+    delivery_date: date | None
+    allowances_charges: tuple[ParsedAllowanceCharge, ...]
+
+
+@dataclass(frozen=True)
 class ParsedEhf:
     document_type: IncomingDocumentType
     invoice_number: str
@@ -248,6 +330,9 @@ class ParsedEhf:
     lines: tuple[ParsedLine, ...]
     tax_subtotals: tuple[ParsedTaxSubtotal, ...]
     has_embedded_pdf: bool
+    credited_invoice_number: str | None = None
+    delivery_date: date | None = None
+    allowances_charges: tuple[ParsedAllowanceCharge, ...] = ()
 
     def lines_json(self) -> str:
         return json.dumps([line.to_dict() for line in self.lines], ensure_ascii=False)
@@ -256,43 +341,195 @@ class ParsedEhf:
         return json.dumps([sub.to_dict() for sub in self.tax_subtotals], ensure_ascii=False)
 
 
-def _extract_embedded_pdf_from_root(root: ET.Element) -> tuple[bytes, str] | None:
-    """Return ``(pdf_bytes, filename)`` if the UBL carries a valid embedded PDF."""
+def _sanitise_attachment_name(raw_name: str, *, doc_id: str | None, mime: str) -> str:
+    exts = _MIME_EXTENSIONS[mime]
+    default_ext = exts[0]
+    candidate = raw_name.strip()
+    if not candidate:
+        candidate = f"{doc_id or 'vedlegg'}{default_ext}"
+    base_name = candidate.replace("\\", "/").rsplit("/", 1)[-1]
+    cleaned = _SAFE_NAME_RE.sub("_", base_name).strip("._") or f"vedlegg{default_ext}"
+    if not any(cleaned.lower().endswith(ext) for ext in exts):
+        cleaned += default_ext
+    return cleaned[:200]
+
+
+def _extract_embedded_attachments_from_root(
+    root: ET.Element, *, invoice_number: str | None = None
+) -> tuple[EmbeddedAttachment, ...]:
+    """Extract and validate all Peppol-allowed attachments embedded in ``root``."""
+    raw_candidates: list[tuple[str | None, str, str, str | None, bytes]] = []
     for doc_ref in _children(root, "AdditionalDocumentReference"):
         binary = _child(doc_ref, "Attachment", "EmbeddedDocumentBinaryObject")
         if binary is None or not binary.text:
             continue
         mime = (binary.attrib.get("mimeCode") or "").strip().lower()
-        if mime != PDF_CONTENT_TYPE:
+        if mime not in EHF_ALLOWED_MIME_TYPES:
             continue
         raw_b64 = binary.text.strip()
-        if len(raw_b64) > _MAX_EMBEDDED_PDF_B64_CHARS:
+        if not raw_b64 or len(raw_b64) > _MAX_EMBEDDED_PDF_B64_CHARS:
             continue
         try:
             decoded = base64.b64decode(raw_b64, validate=False)
         except (binascii.Error, ValueError):
             continue
-        if not decoded.startswith(PDF_MAGIC) or len(decoded) > MAX_ATTACHMENT_BYTES:
+        if not decoded or len(decoded) > MAX_ATTACHMENT_BYTES:
             continue
-        raw_name = (binary.attrib.get("filename") or "").strip()
-        if not raw_name:
-            doc_id = _text(doc_ref, "ID") or "vedlegg"
-            raw_name = f"{doc_id}.pdf"
-        cleaned = _SAFE_NAME_RE.sub("_", raw_name).strip("._") or "vedlegg.pdf"
-        if not cleaned.lower().endswith(".pdf"):
-            cleaned += ".pdf"
-        return decoded, cleaned[:200]
+        raw_doc_id = _text(doc_ref, "ID")
+        doc_id = raw_doc_id[:128] if raw_doc_id else None
+        raw_desc = _text(doc_ref, "DocumentDescription")
+        description = raw_desc[:255] if raw_desc else None
+        cleaned = _sanitise_attachment_name(
+            binary.attrib.get("filename") or "", doc_id=doc_id, mime=mime
+        )
+        detected = sniff_ehf_attachment_type(decoded, cleaned)
+        if detected != mime:
+            continue
+        raw_candidates.append((doc_id, cleaned, mime, description, decoded))
+
+    if not raw_candidates:
+        return ()
+
+    inv_no = (invoice_number or _text(root, "ID") or "").strip().lower()
+    inv_no_pattern = (
+        re.compile(rf"(?<![a-z0-9æøå]){re.escape(inv_no)}(?![a-z0-9æøå])")
+        if len(inv_no) >= 3 and inv_no != "uten-nummer"
+        else None
+    )
+
+    attachments: list[EmbeddedAttachment] = []
+    visual_assigned = False
+    for index, (doc_id, filename, mime, description, decoded) in enumerate(raw_candidates):
+        is_invoice_pdf = False
+        if mime == PDF_CONTENT_TYPE and not visual_assigned:
+            haystack = f"{filename} {description or ''}".lower()
+            tokens = set(_WORD_TOKEN_RE.findall(haystack))
+            has_supporting_word = any(word in haystack for word in _SUPPORTING_DOC_WORDS)
+            doc_id_supporting = bool(doc_id and doc_id.upper().startswith(_SUPPORTING_ID_PREFIXES))
+            has_invoice_cue = (not has_supporting_word) and (
+                any(word in haystack for word in _INVOICE_COMPOUND_WORDS)
+                or "bill" in tokens
+                or (inv_no_pattern is not None and bool(inv_no_pattern.search(haystack)))
+            )
+            is_sole_generic_pdf = (
+                len(raw_candidates) == 1 and not doc_id_supporting and not has_supporting_word
+            )
+            if has_invoice_cue or is_sole_generic_pdf:
+                is_invoice_pdf = True
+                visual_assigned = True
+
+        attachments.append(
+            EmbeddedAttachment(
+                index=index,
+                doc_id=doc_id,
+                filename=filename,
+                mime_type=mime,
+                size_bytes=len(decoded),
+                description=description,
+                is_invoice_pdf=is_invoice_pdf,
+                content=decoded,
+            )
+        )
+    return tuple(attachments)
+
+
+def extract_embedded_attachments(xml: str) -> tuple[EmbeddedAttachment, ...]:
+    """Extract all validated Peppol BIS Billing 3.0 attachments from stored EHF XML."""
+    if "EmbeddedDocumentBinaryObject" not in xml:
+        return ()
+    try:
+        root = _parse_xml(xml.encode("utf-8"))
+    except InvalidEhfXmlError:
+        logger.exception("Could not parse stored EHF XML when extracting embedded attachments")
+        return ()
+    return _extract_embedded_attachments_from_root(root)
+
+
+def extract_visual_invoice_pdf(xml: str) -> tuple[bytes, str] | None:
+    """Return ``(pdf_bytes, filename)`` only when the EHF embeds a visual invoice PDF.
+
+    Supporting receipt or timesheet PDFs (``is_invoice_pdf=False``) are never
+    returned here, so they cannot replace the rendered invoice summary.
+    """
+    for att in extract_embedded_attachments(xml):
+        if att.is_invoice_pdf:
+            return att.content, att.filename
     return None
 
 
 def extract_embedded_pdf(xml: str) -> tuple[bytes, str] | None:
-    """Extract the first valid embedded PDF from a stored EHF XML string, if any."""
+    """Extract the first valid embedded PDF from a stored EHF XML string, if any.
+
+    Prefers the visual invoice PDF when present and falls back to the first
+    valid PDF attachment for backwards compatibility.
+    """
+    attachments = extract_embedded_attachments(xml)
+    for att in attachments:
+        if att.is_invoice_pdf:
+            return att.content, att.filename
+    for att in attachments:
+        if att.mime_type == PDF_CONTENT_TYPE:
+            return att.content, att.filename
+    return None
+
+
+def _extract_document_extras_from_root(root: ET.Element) -> IncomingDocumentExtras:
+    credited_invoice_number: str | None = None
+    for billing_ref in _children(root, "BillingReference"):
+        ref_id = _text(billing_ref, "InvoiceDocumentReference", "ID")
+        if ref_id:
+            credited_invoice_number = ref_id[:128]
+            break
+
+    delivery_date = _date(_text(root, "Delivery", "ActualDeliveryDate"))
+
+    allowances_charges: list[ParsedAllowanceCharge] = []
+    for ac in _children(root, "AllowanceCharge"):
+        amount_raw = _decimal(_text(ac, "Amount"))
+        if amount_raw is None:
+            continue
+        is_charge = (_text(ac, "ChargeIndicator") or "").lower() == "true"
+        reason_raw = _text(ac, "AllowanceChargeReason")
+        cat = _child(ac, "TaxCategory")
+        allowances_charges.append(
+            ParsedAllowanceCharge(
+                is_charge=is_charge,
+                amount=quantize_money(amount_raw),
+                reason=reason_raw[:255] if reason_raw else None,
+                vat_category=_text(cat, "ID"),
+                vat_percent=_decimal(_text(cat, "Percent")),
+            )
+        )
+
+    return IncomingDocumentExtras(
+        credited_invoice_number=credited_invoice_number,
+        delivery_date=delivery_date,
+        allowances_charges=tuple(allowances_charges),
+    )
+
+
+def extract_document_extras(xml: str) -> IncomingDocumentExtras:
+    """Extract credited invoice ref, delivery date, and document AllowanceCharge from XML."""
+    if (
+        "AllowanceCharge" not in xml
+        and "BillingReference" not in xml
+        and "ActualDeliveryDate" not in xml
+    ):
+        return IncomingDocumentExtras(
+            credited_invoice_number=None,
+            delivery_date=None,
+            allowances_charges=(),
+        )
     try:
         root = _parse_xml(xml.encode("utf-8"))
     except InvalidEhfXmlError:
-        logger.exception("Could not parse stored EHF XML when extracting embedded PDF")
-        return None
-    return _extract_embedded_pdf_from_root(root)
+        logger.exception("Could not parse stored EHF XML when extracting document extras")
+        return IncomingDocumentExtras(
+            credited_invoice_number=None,
+            delivery_date=None,
+            allowances_charges=(),
+        )
+    return _extract_document_extras_from_root(root)
 
 
 def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
@@ -411,6 +648,9 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
             )
         )
 
+    attachments = _extract_embedded_attachments_from_root(root, invoice_number=invoice_number)
+    extras = _extract_document_extras_from_root(root)
+
     return ParsedEhf(
         document_type=doc_type,
         invoice_number=invoice_number,
@@ -434,7 +674,10 @@ def parse_ehf(raw_xml: bytes, *, fallback_sender: str = "") -> ParsedEhf:
         note=note,
         lines=tuple(lines),
         tax_subtotals=tuple(subtotals),
-        has_embedded_pdf=_extract_embedded_pdf_from_root(root) is not None,
+        has_embedded_pdf=any(att.mime_type == PDF_CONTENT_TYPE for att in attachments),
+        credited_invoice_number=extras.credited_invoice_number,
+        delivery_date=extras.delivery_date,
+        allowances_charges=extras.allowances_charges,
     )
 
 

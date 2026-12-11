@@ -50,9 +50,11 @@ approve them.
    - the files sent with it (a receipt, say): press a file name to open it;
    - «Det som blir sendt»: open it to see every field the request carries;
    - «Se …» links to the page where the result will show.
-4. Press «Godkjenn». The button says «Utfører …» while it runs, then the card
-   says «Utført.», or «Myntos avviste det: …» if Myntos refused it (a closed
-   year, a missing account), with the reason.
+4. Press «Godkjenn». The button says «Utfører …» while it runs, then a
+   confirmation at the top of the page says «Utført.», or «Myntos avviste
+   det: …» if Myntos refused it (a closed year, a missing account), with the
+   reason. The notice stays visible until you close it with «Lukk» or act on
+   another request.
 5. Done requests move down to «Avgjort».
 
 ## If something stops them

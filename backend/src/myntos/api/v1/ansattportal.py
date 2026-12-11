@@ -41,7 +41,6 @@ from sqlalchemy.orm import selectinload
 
 from myntos.amelding import service as amelding_service
 from myntos.api.deps import (
-    KEY_PREVIEW,
     KEY_READ,
     CurrentCompany,
     CurrentUser,
@@ -51,14 +50,11 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.core.clock import as_utc, utc_now
-from myntos.domain.bilag import derived
-from myntos.domain.bilag import service as bilag_service
-from myntos.domain.bilag.models import PDF_CONTENT_TYPE, READ_AS
+from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.fravaer import service as fravaer_service
 from myntos.domain.fravaer.errors import AbsenceNotFoundError, AbsenceStateError
 from myntos.domain.fravaer.models import AbsenceKind, AbsenceRecord, AbsenceStatus
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.ki.errors import KiModelUnavailableError, KiTurnedOffError
 from myntos.domain.ledger.models import DimensionValue
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.errors import EmployeeNotFoundError, PayslipNotFoundError
@@ -79,7 +75,6 @@ from myntos.domain.timer import self_service as timer_self_service
 from myntos.domain.vaktplan import service as vaktplan_service
 from myntos.domain.vaktplan.errors import ShiftStateError, WorkShiftNotFoundError
 from myntos.domain.vaktplan.models import ShiftSwapRequest, WorkShift, WorkShiftStatus
-from myntos.integrations import loynd
 
 router = APIRouter(tags=["ansattportal"])
 _OSLO = ZoneInfo("Europe/Oslo")
@@ -368,11 +363,6 @@ class PortalClaimResponse(BaseModel):
     created_at: datetime
     items: list[PortalClaimItemResponse]
     attachments: list[PortalClaimAttachmentResponse]
-
-
-class PortalReadReceiptResponse(BaseModel):
-    text: str
-    empty: bool
 
 
 class PortalDashboardResponse(BaseModel):
@@ -1521,45 +1511,3 @@ async def attach_own_claim_receipt(
         content_type=attachment.content_type,
         byte_size=attachment.byte_size,
     )
-
-
-@router.post(
-    "/companies/{company_id}/ansatt/utlegg/les-kvittering",
-    summary="Read receipt photo or PDF with Løynd OCR for own utlegg form",
-    openapi_extra=KEY_PREVIEW,
-)
-async def read_own_receipt(
-    context: CurrentCompany,
-    file: Annotated[UploadFile, File()],
-) -> PortalReadReceiptResponse:
-    """Extract plain text from an uploaded receipt image or PDF using Løynd OCR.
-
-    Stores nothing and reads ZERO accounting data — helps an employee fill in
-    their own utlegg / reiseregning form on ``ansatt.myntos.no``. Requires
-    ``employee:ki`` and ``company.ki_enabled=true``. Refusals: 409
-    ``ki_turned_off``; 502 ``ki_model_unavailable``.
-    """
-    require_permission(context.membership.role, Permission.EMPLOYEE_KI)
-    if not context.company.ki_enabled:
-        raise KiTurnedOffError("KI er slått av for dette selskapet.")
-    content = await file.read()
-    content_type = bilag_service.validate_document(content)
-    filename = file.filename or ""
-    if content_type in READ_AS:
-        try:
-            content = await derived.reading_copy(content)
-        except derived.DerivationError as error:
-            raise KiModelUnavailableError(
-                "Bildet kunne ikke leses. Prøv et annet format."
-            ) from error
-        stem = filename.rsplit(".", maxsplit=1)[0] if "." in filename else filename
-        filename, content_type = f"{stem or 'kvittering'}.jpg", READ_AS[content_type]
-    try:
-        document = await loynd.extract_file(
-            content=content, filename=filename, content_type=content_type
-        )
-    except loynd.LoyndError as error:
-        raise KiModelUnavailableError(
-            "Vi fikk ikke lest filen nå. Skriv det inn selv, eller prøv igjen."
-        ) from error
-    return PortalReadReceiptResponse(text=document.text.strip(), empty=document.empty)

@@ -13,7 +13,7 @@ every voucher. In addition to SAF-T (XML, ZIP, and complete exports with nested
 ZIPs such as Fiken and Visma eAccounting), Myntos also automatically detects and
 reads **Tripletex Årsregnskap dumps** (ZIP or loose CSVs), **Nordic SIE4**
 (`.se`/`.si`), **Norwegian GBAT10**, and **general ledger CSV or Excel (`.xlsx`)
-exports** — plus additional files like **bilag ZIP archives**, **saldobalanse**,
+exports**, plus additional files like **bilag ZIP archives**, **saldobalanse**,
 **customer/supplier lists**, and **product lists** dropped in the same box.
 
 Myntos reads the ledger files and brings **every year in them** over in one

@@ -29,7 +29,7 @@ import enum
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from myntos.core.holidays import next_norwegian_business_day
+from myntos.core.holidays import next_norwegian_business_day, shift_to_norwegian_business_day
 from myntos.domain.mva.codes import Meldingskategori
 
 
@@ -142,19 +142,27 @@ class Termin:
     def contains(self, day: date) -> bool:
         return self.start <= day <= self.end
 
-    def deadline(self, category: Meldingskategori) -> date:
-        """The filing and payment deadline, moved off weekends and Norwegian public holidays."""
+    def statutory_deadline(self, category: Meldingskategori) -> date:
+        """The raw statutory deadline date before any weekend/holiday shift."""
         if self.period_type is PeriodType.AAR:
             month = 4 if category is Meldingskategori.PRIMAERNAERING else 3
-            due = date(self.year + 1, month, 10)
-        elif self.end.month == 6 and self.period_type is PeriodType.TO_MAANEDER:
-            due = date(self.year, 8, 31)
-        else:
-            following = self.end + timedelta(days=1)
-            month = following.month + 1
-            year = following.year + (1 if month > 12 else 0)
-            due = date(year, (month - 1) % 12 + 1, 10)
-        return next_norwegian_business_day(due)
+            return date(self.year + 1, month, 10)
+        if self.end.month == 6 and self.period_type is PeriodType.TO_MAANEDER:
+            return date(self.year, 8, 31)
+        following = self.end + timedelta(days=1)
+        month = following.month + 1
+        year = following.year + (1 if month > 12 else 0)
+        return date(year, (month - 1) % 12 + 1, 10)
+
+    def deadline(self, category: Meldingskategori) -> date:
+        """The filing and payment deadline, moved off weekends and Norwegian public holidays."""
+        return next_norwegian_business_day(self.statutory_deadline(category))
+
+    def deadline_with_shift(
+        self, category: Meldingskategori
+    ) -> tuple[date, date | None, str | None]:
+        """Return ``(deadline, opprinnelig_frist, flyttet_grunn)`` for this term."""
+        return shift_to_norwegian_business_day(self.statutory_deadline(category))
 
 
 def terminer(period_type: PeriodType, year: int) -> list[Termin]:

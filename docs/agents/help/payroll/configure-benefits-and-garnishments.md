@@ -43,7 +43,7 @@ self-service access on «Min lønn».
 1. Scroll to «Naturalytelser, utleggstrekk og lønnsarter» → «Naturalytelser
    (EKOM, firmabil, forsikring)» and click «Legg til naturalytelse».
 2. Choose «Ansatt» and «Type naturalytelse»:
-   - For `EKOM (telefon / bredbånd — 366 kr/mnd)`, Myntos applies the 2026
+   - For `EKOM (telefon / bredbånd, 366 kr/mnd)`, Myntos applies the 2026
      statutory cap of `366,00 kr/mnd` (`4 392 kr/år`) automatically.
    - For `Firmabil (standardregel 30 % / 20 %)`, fill in «Listepris som ny
      (kr)» and «Førstegangsregistrert (år)» to calculate the 2026 monthly

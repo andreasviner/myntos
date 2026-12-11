@@ -21,19 +21,19 @@ without reading low-level API documentation.
 
 ## What the guide covers
 
-1. **Easiest path — Løynd on-prem or your own Løynd key:** Links directly to
+1. **Easiest path (Løynd on-prem or your own Løynd key):** Links directly to
    Løynd on-prem (`https://loynd.no/on-prem/`) for turnkey private hosting in
    Norway, and explains pasting a personal Løynd API key (`loynd.no/developers`)
    using the «Løynd» preset on «Utviklerinnstillinger».
 2. **Requirements and model sizing:** What Myntos calls
    (`POST /v1/chat/completions`, public HTTPS, Bearer API key, 16k–32k context)
    and practical model/VRAM recommendations for «Medium» and «Smart».
-3. **Option 1 — Ollama + Caddy:** Installing Ollama, pulling Medium and Smart
+3. **Option 1 (Ollama + Caddy):** Installing Ollama, pulling Medium and Smart
    models, and putting a 5-line `Caddyfile` in front for automatic HTTPS and
    Bearer token protection.
-4. **Option 2 — vLLM (Docker):** Running vLLM with `--api-key` and
+4. **Option 2 (vLLM, Docker):** Running vLLM with `--api-key` and
    `--enable-prefix-caching` for higher concurrency and fast follow-up answers.
-5. **Option 3 — Behind a firewall:** Using Cloudflare Tunnel or Tailscale Funnel
+5. **Option 3 (Behind a firewall):** Using Cloudflare Tunnel or Tailscale Funnel
    (including encrypted `CF-Access-Client-Id` / `CF-Access-Client-Secret`
    headers in Advanced settings).
 6. **Copy-paste JSON template:** Ready-to-use JSON block with «Kopier

@@ -151,4 +151,96 @@ describe('clienterrors sanitization', () => {
     setClientErrorReportingEnabled(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores third-party stack rejections, WebView globals, transient fetch/import TypeErrors, and line-1 document injections', () => {
+    const origin = 'https://myntos.no';
+
+    // Third-party / extension unhandled rejections (no event.filename) must be dropped.
+    const extRej = new TypeError('Cannot read properties of null');
+    extRej.stack = 'TypeError: x\n    at run (chrome-extension://abcdef/content.js:12:4)';
+    expect(shouldIgnoreEvent({ error: extRej, origin, page: '/funksjoner/' })).toBe(true);
+
+    const gtmRej = new TypeError('blocked');
+    gtmRej.stack = 'TypeError: blocked\n    at send (https://www.googletagmanager.com/gtag/js?id=AW-1:10:5)';
+    expect(shouldIgnoreEvent({ error: gtmRej, origin, page: '/funksjoner/' })).toBe(true);
+
+    // Mixed stack with a first-party frame is NOT ignored.
+    const mixedErr = new TypeError('real bug');
+    mixedErr.stack = [
+      'TypeError: real bug',
+      '    at handler (https://myntos.no/_astro/funksjoner.12345678.js:42:9)',
+      '    at wrap (chrome-extension://abcdef/content.js:1:1)',
+    ].join('\n');
+    expect(shouldIgnoreEvent({ error: mixedErr, origin, page: '/funksjoner/' })).toBe(false);
+
+    // Known WebView bridge ReferenceErrors.
+    expect(
+      shouldIgnoreEvent({
+        message: "ReferenceError: Can't find variable: __gCrWeb",
+        error: new ReferenceError("Can't find variable: __gCrWeb"),
+        origin,
+      }),
+    ).toBe(true);
+
+    // Transient browser fetch / dynamic-import TypeErrors are ignored, while real TypeErrors stay reported.
+    expect(shouldIgnoreEvent({ error: new TypeError('Failed to fetch'), origin })).toBe(true);
+    expect(shouldIgnoreEvent({ error: new TypeError('Load failed'), origin })).toBe(true);
+    expect(
+      shouldIgnoreEvent({
+        error: new TypeError('Failed to fetch dynamically imported module: https://myntos.no/_astro/common.js'),
+        origin,
+      }),
+    ).toBe(true);
+    expect(
+      shouldIgnoreEvent({ error: new TypeError('Importing a module script failed.'), origin }),
+    ).toBe(true);
+    expect(
+      shouldIgnoreEvent({
+        error: new TypeError("Cannot read properties of undefined (reading 'id')"),
+        origin,
+      }),
+    ).toBe(false);
+
+    // Unowned document-URL injections (WKWebView evaluateJavaScript / extension <script>,
+    // whether single-line at :1 or multi-line at :56) are dropped, while real first-party
+    // `myntosInline*` inline scripts and `/_astro/` bundles are still reported.
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://myntos.no', pathname: '/priser/' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const injectedRef = new ReferenceError("Can't find variable: foo");
+    injectedRef.stack = 'global code@https://myntos.no/priser/:1:12';
+    reportClientError('unhandled_error', injectedRef);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    const injectedMultiline = new TypeError("Cannot read properties of null (reading 'focus')");
+    injectedMultiline.stack = 'TypeError: x\n    at https://myntos.no/priser/:56:12';
+    reportClientError('unhandled_error', injectedMultiline);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    const injectedNamed = new TypeError('extension helper failed');
+    injectedNamed.stack = 'TypeError: x\n    at injectAutofill (https://myntos.no/priser/:56:12)';
+    reportClientError('unhandled_error', injectedNamed);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    reportClientError('unhandled_rejection', extRej);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    reportUnexpectedError(new TypeError('Failed to fetch'));
+    reportUnexpectedError(new TypeError('Load failed'));
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    const realBundleLine1 = new ReferenceError('real bug');
+    realBundleLine1.stack = 'ReferenceError: real bug\n    at https://myntos.no/_astro/BaseLayout.12345678.js:1:42';
+    reportClientError('unhandled_error', realBundleLine1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const realInlineBug = new TypeError('real inline bug');
+    realInlineBug.stack =
+      'TypeError: real inline bug\n    at myntosInlineHeader (https://myntos.no/priser/:115:15)';
+    reportClientError('unhandled_error', realInlineBug);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

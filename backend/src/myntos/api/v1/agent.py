@@ -21,6 +21,7 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Request, status
 from pydantic import BaseModel, Field, field_validator
 
+from myntos import ext
 from myntos.api.deps import (
     KEY_READ,
     NO_KEY_NEEDED,
@@ -30,7 +31,7 @@ from myntos.api.deps import (
     DbSession,
     OutgoingMail,
 )
-from myntos.api.v1.companies import CompanyResponse, _company_response
+from myntos.api.v1.companies import CompanyResponse, _company_response_with_counts
 from myntos.auth import agent_keys
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
@@ -52,7 +53,6 @@ from myntos.domain.identity.errors import (
     InvalidGrantError,
 )
 from myntos.domain.identity.models import AgentKey, AgentKeyKind, AgentKeyStop
-from myntos.domain.ki import backend as ki_backend
 from myntos.domain.ledger import service as ledger_service
 
 router = APIRouter(tags=["agent"])
@@ -303,9 +303,7 @@ async def who_am_i(caller: CurrentCaller, db: DbSession) -> AgentSelfResponse:
 
     await passkey_auth.assert_company_2fa_satisfied(db, company, caller.key.user)
     can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
-    has_custom_ki = (
-        await ki_backend.has_active_custom_backend(db, company.id) if can_read_books else False
-    )
+    has_custom_ki = await ext.has_custom_ki_backend(db, company.id) if can_read_books else False
     return AgentSelfResponse(
         key_id=key.id,
         name=key.name,
@@ -540,4 +538,4 @@ async def set_agent_access(
         )
     company.agent_access_enabled = payload.enabled
     await db.flush()
-    return _company_response(company, context.membership)
+    return await _company_response_with_counts(db, company, context.membership)

@@ -1,0 +1,504 @@
+---
+import Mascot from '../components/Mascot.astro';
+import {
+  gratisAlternativer,
+  kilder,
+  sjekkpunkter,
+  SJEKKET,
+  sporsmal,
+} from '../data/gratisRegnskap';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig oversiktsside for gratis regnskapsprogrammer i Norge
+ * (/gratis-regnskapsprogram/).
+ *
+ * Svarer direkte på spørsmålet «hvilke gratis regnskapsprogrammer finnes i
+ * Norge?» med en nøktern, etterprøvbar sammenligning av permanent gratis
+ * alternativer, betaversjoner, gratis fakturaprogrammer, prøveperioder og
+ * regneark. Strukturerte data (FAQPage og BreadcrumbList) bygges fra samme
+ * datakilde som den synlige teksten på siden.
+ */
+const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Gratis regnskapsprogrammer i Norge',
+        item: 'https://myntos.no/gratis-regnskapsprogram/',
+      },
+    ],
+  },
+  {
+    '@type': 'ItemList',
+    '@id': 'https://myntos.no/gratis-regnskapsprogram/#alternativer',
+    name: 'Gratis regnskapsprogrammer i Norge (2026)',
+    itemListElement: gratisAlternativer.map((alt, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: alt.navn,
+      description: `${alt.kategori}. ${alt.prismodell}`,
+    })),
+  },
+  {
+    '@type': 'FAQPage',
+    '@id': 'https://myntos.no/gratis-regnskapsprogram/#faq',
+    inLanguage: 'nb-NO',
+    mainEntity: sporsmal.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: { '@type': 'Answer', text: item.a },
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title="Gratis regnskapsprogram i Norge (2026): oversikt | Myntos"
+  description="Hvilke gratis regnskapsprogrammer finnes i Norge? Ærlig oversikt over Myntos, Kronel, Gratisregnskap.no, Regnio, gratis fakturaprogrammer og Excel i 2026."
+  width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
+>
+  <nav class="crumbs" aria-label="Brødsmuler">
+    <a href="/">Myntos</a>
+    <span aria-hidden="true">/</span>
+    <span>Gratis regnskapsprogrammer</span>
+  </nav>
+
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">Oppdatert {sjekketNorsk}</p>
+      <h1>Gratis regnskapsprogrammer i Norge (2026)</h1>
+      <p class="lead">
+        De fleste norske regnskapsprogrammer tilbyr bare en kort prøveperiode før abonnementet løper.
+        Likevel finnes det noen få alternativer som faktisk er gratis å bruke over tid. Her er en
+        ærlig oversikt over forskjellene, hva som er inkludert, og hva som mangler, også i Myntos.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skatt" width={156} />
+    </div>
+  </div>
+
+  <section class="summary-strip card">
+    <h2>Kort oppsummert</h2>
+    <p>
+      Leter du etter et <strong>helt gratis norsk regnskapsprogram uten tidsbegrensning</strong>,
+      står valget i 2026 først og fremst mellom <a href="/priser/">Myntos</a> (0 kr for alltid for
+      AS og ENK, inkludert lønn, mva, skattemelding, RF-1086, årsregnskap og offentlig kildekode),
+      søsterprogrammet <a href="https://kronel.no" target="_blank" rel="noopener noreferrer">Kronel</a>
+      (0 kr, 100 % manuelt uten KI) og <a href="/sammenlign/gratisregnskap/">Gratisregnskap.no</a>
+      (0 kr i grunnpakke for mindre foretak, men uten lønn og ENK-skattemelding). I tillegg er
+      <strong>Regnio</strong> gratis i betaperioden, mens <strong>Excel / LibreOffice</strong> er
+      lovlig for enkle ENK med under 600 bilag i året.
+    </p>
+  </section>
+
+  <h2>Alle alternativene side om side</h2>
+  <p class="muted intro-note">
+    Tabellen skiller mellom fullverdige regnskapsprogrammer som leverer til Altinn og
+    Skatteetaten, betaversjoner, rene fakturaprogrammer, betalte programmer med prøveperiode og
+    regneark.
+  </p>
+
+  <div class="card table-card">
+    <div class="table-scroll">
+      <table class="data overview-table">
+        <caption class="visually-hidden">Oversikt over gratis regnskapsprogrammer i Norge i 2026</caption>
+        <thead>
+          <tr>
+            <th scope="col">Program</th>
+            <th scope="col">Prismodell</th>
+            <th scope="col">Hva som er inkludert</th>
+            <th scope="col">Begrensninger</th>
+            <th scope="col">Passer best for</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            gratisAlternativer.map((alt) => (
+              <tr class:list={[alt.navn === 'Myntos' && 'row-highlight']}>
+                <th scope="row">
+                  <span class="prog-name">{alt.navn}</span>
+                  <span class="prog-cat">{alt.kategori}</span>
+                  {alt.internLenke && (
+                    <a class="prog-link" href={alt.internLenke.href}>
+                      {alt.internLenke.tekst} →
+                    </a>
+                  )}
+                </th>
+                <td data-label="Prismodell">{alt.prismodell}</td>
+                <td data-label="Hva som er inkludert">{alt.dekker}</td>
+                <td data-label="Begrensninger">{alt.begrensninger}</td>
+                <td data-label="Passer best for">{alt.passerFor}</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2>Velg riktig etter selskapsform</h2>
+  <div class="grid form-cards">
+    <a class="card form-card" href="/regnskapsprogram/as/">
+      <h3 class="card-title">Gratis regnskapsprogram for AS</h3>
+      <p class="card-hint">
+        Aksjeselskaper må levere skattemelding, RF-1086 og årsregnskap (RR-0002) fra et
+        sluttbrukersystem. Alt er 0 kr i Myntos, inkludert lønn og a-melding.
+      </p>
+      <span class="go" aria-hidden="true">Les om regnskap for AS →</span>
+    </a>
+    <a class="card form-card" href="/regnskapsprogram/enk/">
+      <h3 class="card-title">Gratis regnskapsprogram for ENK</h3>
+      <p class="card-hint">
+        Enkeltpersonforetak får dobbel bokføring, bilag, faktura med EHF, kjørebok, mva-melding og
+        næringsspesifikasjon rett til Skatteetaten for 0 kr.
+      </p>
+      <span class="go" aria-hidden="true">Les om regnskap for ENK →</span>
+    </a>
+    <a class="card form-card" href="/regnskapsprogram/holding/">
+      <h3 class="card-title">Gratis regnskapsprogram for holdingselskap</h3>
+      <p class="card-hint">
+        Et holdingselskap med få bilag i året burde ikke betale 4 000–6 000 kr i programvare.
+        Myntos støtter fritaksmetoden, verdipapirer, RF-1086 og RR-0002 til 0 kr.
+      </p>
+      <span class="go" aria-hidden="true">Les om regnskap for holding →</span>
+    </a>
+  </div>
+
+  <h2>Fem ting du bør sjekke før du velger</h2>
+  <div class="grid check-grid">
+    {
+      sjekkpunkter.map((punkt, idx) => (
+        <article class="card check-card">
+          <span class="check-num" aria-hidden="true">{idx + 1}</span>
+          <h3>{punkt.tittel}</h3>
+          <p class="card-hint">{punkt.tekst}</p>
+        </article>
+      ))
+    }
+  </div>
+
+  <h2>Dypere sammenligninger</h2>
+  <p class="muted intro-note">
+    Vil du se regnestykket for ditt selskap opp mot et konkret regnskapsprogram?
+  </p>
+  <div class="compare-chips">
+    <a class="chip" href="/sammenlign/fiken/">Myntos mot Fiken</a>
+    <a class="chip" href="/sammenlign/tripletex/">Myntos mot Tripletex</a>
+    <a class="chip" href="/sammenlign/conta/">Myntos mot Conta</a>
+    <a class="chip" href="/sammenlign/poweroffice-go/">Myntos mot PowerOffice Go</a>
+    <a class="chip" href="/sammenlign/visma-eaccounting/">Myntos mot Visma eAccounting</a>
+    <a class="chip" href="/sammenlign/gratisregnskap/">Myntos mot Gratisregnskap.no</a>
+  </div>
+
+  <h2>Vanlige spørsmål om gratis regnskapsprogrammer</h2>
+  <div class="faq-list">
+    {
+      sporsmal.map((item, idx) => (
+        <details class="card faq-item" open={idx === 0}>
+          <summary>{item.q}</summary>
+          <p>{item.a}</p>
+        </details>
+      ))
+    }
+  </div>
+
+  <h2>Kilder</h2>
+  <p class="muted kilde-intro">
+    Priser, lovkrav og funksjonsoversikter er kontrollert mot kildene under per {sjekketNorsk}.
+    Leverandørenes priser endrer seg over tid, så sjekk alltid deres egne prissider før du velger.
+  </p>
+  <ul class="kilder">
+    {
+      kilder.map((kilde) => (
+        <li>
+          <a href={kilde.href} rel="noopener nofollow" target="_blank">
+            {kilde.tekst}
+          </a>
+        </li>
+      ))
+    }
+  </ul>
+
+  <div class="cta cta-banner card">
+    <div class="cta-banner-lead">
+      <Mascot pose="levert" width={96} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Prøv Myntos gratis, uten kort og uten tidsfrist</h2>
+        <p class="card-hint">
+          Opprett konto på et minutt, hent eventuelle tidligere år via SAF-T, og eksporter alt ut
+          igjen når som helst.
+        </p>
+      </div>
+    </div>
+    <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang gratis</a>
+  </div>
+</BaseLayout>
+
+<style>
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--fg-strong);
+  }
+  .head {
+    padding: 1rem 0 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .head .page-banner-copy {
+    max-width: 46rem;
+  }
+  .summary-strip {
+    border-left: 3px solid var(--accent);
+    background: linear-gradient(
+      140deg,
+      color-mix(in srgb, var(--accent-soft) 55%, var(--surface)) 0%,
+      var(--surface) 55%
+    );
+  }
+  .summary-strip h2 {
+    margin: 0 0 0.45rem;
+    font-size: 1.15rem;
+  }
+  .summary-strip p {
+    margin: 0;
+    line-height: 1.65;
+  }
+  h2 {
+    margin-top: 2.6rem;
+  }
+  .intro-note {
+    max-width: 48rem;
+    margin-top: 0.35rem;
+  }
+  .table-card {
+    padding: 0.25rem 0.5rem;
+    margin-top: 1rem;
+  }
+  .overview-table th[scope='row'] {
+    font-weight: 650;
+    color: var(--fg-strong);
+    min-width: 11rem;
+    text-transform: none;
+    letter-spacing: normal;
+    vertical-align: top;
+  }
+  .overview-table td {
+    min-width: 11rem;
+    vertical-align: top;
+    font-size: 0.92rem;
+    line-height: 1.5;
+  }
+  .row-highlight {
+    background: color-mix(in srgb, var(--accent-soft) 38%, transparent);
+  }
+  .prog-name {
+    display: block;
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  .prog-cat {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .prog-link {
+    display: inline-block;
+    margin-top: 0.45rem;
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
+  @media (width < 52rem) {
+    .overview-table thead {
+      display: none;
+    }
+    .overview-table,
+    .overview-table tbody,
+    .overview-table tr,
+    .overview-table th,
+    .overview-table td {
+      display: block;
+      min-width: 0;
+    }
+    .overview-table tr {
+      padding: 0.95rem 0.6rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .overview-table tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .overview-table th[scope='row'],
+    .overview-table td {
+      padding: 0;
+      border: 0;
+    }
+    .overview-table td {
+      margin-top: 0.55rem;
+    }
+    .overview-table td::before {
+      content: attr(data-label);
+      display: block;
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 650;
+      margin-bottom: 0.1rem;
+    }
+  }
+  .form-cards {
+    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+    margin-top: 1rem;
+  }
+  .form-cards > .card {
+    margin-top: 0;
+  }
+  .form-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    color: inherit;
+    text-decoration: none;
+    transition:
+      border-color 140ms ease,
+      transform 140ms ease,
+      box-shadow 140ms ease;
+  }
+  .form-card:hover {
+    border-color: var(--accent-line);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lifted);
+  }
+  .form-card .card-title {
+    margin: 0;
+    font-size: 1.08rem;
+  }
+  .go {
+    margin-top: auto;
+    padding-top: 0.75rem;
+    color: var(--accent);
+    font-weight: 650;
+    font-size: 0.9rem;
+  }
+  .check-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+    margin-top: 1rem;
+  }
+  .check-grid > .card {
+    margin-top: 0;
+  }
+  .check-card h3 {
+    margin: 0.5rem 0 0.35rem;
+    font-size: 1.04rem;
+  }
+  .check-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 0.86rem;
+  }
+  .compare-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 1rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.45rem 0.9rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.92rem;
+    text-decoration: none;
+  }
+  .chip:hover {
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .faq-list {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 1rem;
+  }
+  .faq-item {
+    margin-top: 0;
+    padding: 1rem 1.2rem;
+  }
+  .faq-item summary {
+    cursor: pointer;
+    font-weight: 650;
+    color: var(--fg-strong);
+    list-style: none;
+  }
+  .faq-item summary::-webkit-details-marker {
+    display: none;
+  }
+  .faq-item p {
+    margin: 0.65rem 0 0;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .kilde-intro {
+    max-width: 46rem;
+  }
+  .kilder {
+    padding-left: 1.15rem;
+    margin: 0.8rem 0 0;
+  }
+  .kilder li {
+    margin-bottom: 0.4rem;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .cta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    margin-top: 3rem;
+    background: linear-gradient(140deg, var(--accent-soft), var(--surface) 60%);
+    border-color: var(--accent-line);
+  }
+  .cta-title {
+    margin: 0 0 0.2rem;
+    font-size: 1.3rem;
+  }
+</style>

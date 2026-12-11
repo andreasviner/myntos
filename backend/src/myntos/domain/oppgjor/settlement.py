@@ -37,7 +37,7 @@ from myntos.domain.ledger.chart import (
     PAYMENT_FEE_ACCOUNT,
     PAYMENT_SETTLEMENT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.models import AccountType, Company
+from myntos.domain.ledger.models import Account, AccountType, Company, TaxCode
 from myntos.domain.oppgjor.common import (
     ZERO,
     BookedOppgjorVoucher,
@@ -176,7 +176,7 @@ async def _plan_settlement(
     use_clearing_account: bool,
     description: str | None,
     for_booking: bool,
-) -> tuple[SettlementPreview, dict[str, object], dict[str, object]]:
+) -> tuple[SettlementPreview, dict[str, Account], dict[str, TaxCode]]:
     data, parser_warnings = _coerce_input(
         source,
         tax_code=tax_code,
@@ -495,7 +495,7 @@ async def _plan_settlement(
         warnings=tuple(warnings),
         will_create_accounts=tuple(will_create),
     )
-    return preview, accounts, tax_codes  # type: ignore[return-value]
+    return preview, accounts, tax_codes
 
 
 async def preview_settlement(
@@ -563,6 +563,6 @@ async def book_settlement(
         voucher_type=PAYMENT_SETTLEMENT_VOUCHER_TYPE,
         source_document_id=preview.settlement_reference or None,
         planned_lines=preview.lines,
-        accounts=accounts,  # type: ignore[arg-type]
-        tax_codes=tax_codes,  # type: ignore[arg-type]
+        accounts=accounts,
+        tax_codes=tax_codes,
     )

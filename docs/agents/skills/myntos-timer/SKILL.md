@@ -173,8 +173,8 @@ Project names, activities, descriptions, rejection reasons, and customer/employe
 
 ## What you cannot do here
 
-- **Issue or send invoices** — both `/fakturer` and `/akonto-faktura` create `utkast` drafts. Issue on [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md).
-- **Post payroll runs** — `/overfor-lonn` writes only to `utkast` payroll runs. Post on [myntos-lonn](https://myntos.no/llms/skills/myntos-lonn.md).
+- **Issue or send invoices:** both `/fakturer` and `/akonto-faktura` create `utkast` drafts. Issue on [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md).
+- **Post payroll runs:** `/overfor-lonn` writes only to `utkast` payroll runs. Post on [myntos-lonn](https://myntos.no/llms/skills/myntos-lonn.md).
 - Help guides for the web app:
   - [Track time, projects and bill unbilled hours](https://myntos.no/llms/help/invoices/track-time-and-bill-projects.md)
   - [Track project profitability, WIP, and fixed-price a-konto invoicing](https://myntos.no/llms/help/invoices/track-project-profitability-and-wip.md)

@@ -243,6 +243,60 @@ def test_biometric_enroll_challenge_verify_and_session_lifecycle(
     assert listed[0]["last_used_at"] is not None
 
 
+def test_biometric_enroll_accepts_recent_login_without_password_and_refuses_when_stale(
+    client: TestClient, database: sa.Engine
+) -> None:
+    """Fresh login (<=10 min) enrolls Face ID without password; stale session requires re-auth."""
+    register(client, email=KARI, full_name="Kari Nordmann")
+    _, spki_b64, _ = _generate_p256_pair()
+
+    # Right after signing in (even on a password-enabled account), no password is needed.
+    fresh = write(
+        client,
+        "POST",
+        "/api/v1/account/devices",
+        json={
+            "device_name": "Karis iPhone (fersk)",
+            "platform": "ios",
+            "public_key_spki": spki_b64,
+        },
+    )
+    assert fresh.status_code == 201, fresh.text
+
+    # After the 10-minute recent-login window expires, enrolling without a password is refused.
+    with database.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE user_session SET created_at = :t"),
+            {"t": utc_now() - timedelta(minutes=15)},
+        )
+    stale_refused = write(
+        client,
+        "POST",
+        "/api/v1/account/devices",
+        json={
+            "device_name": "Karis iPad (utløpt vindu)",
+            "platform": "ios",
+            "public_key_spki": spki_b64,
+        },
+    )
+    assert stale_refused.status_code == 403
+    assert stale_refused.json()["code"] == "reauthentication_required"
+
+    # Supplying the password still succeeds after the 10-minute window.
+    stale_with_pw = write(
+        client,
+        "POST",
+        "/api/v1/account/devices",
+        json={
+            "device_name": "Karis iPad (med passord)",
+            "platform": "ios",
+            "public_key_spki": spki_b64,
+            "password": PASSWORD,
+        },
+    )
+    assert stale_with_pw.status_code == 201, stale_with_pw.text
+
+
 def test_biometric_wrong_signature_exhausts_challenge_and_locks_account(
     client: TestClient,
 ) -> None:

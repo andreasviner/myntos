@@ -3,7 +3,19 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
 <AnsattLayout title="Min lønn | Myntos Ansattportal">
-  <div id="lonn-err" class="notice notice-err" hidden></div>
+  <header class="page-head">
+    <div>
+      <p id="lonn-company" class="page-eyebrow"></p>
+      <h1>Min lønn</h1>
+    </div>
+  </header>
+
+  <div id="lonn-err" class="notice notice-err" role="alert" hidden></div>
+
+  <section id="lonn-loading" class="card skeleton-card" aria-busy="true" aria-label="Laster lønnsdata">
+    <span class="skeleton-bar" style="width: 15rem; height: 1.3rem;"></span>
+    <span class="skeleton-bar" style="width: 100%; height: 4rem;"></span>
+  </section>
 
   <section id="lonn-unlinked" class="card" hidden>
     <h2>Ikke koblet til ansattprofil ennå</h2>
@@ -26,7 +38,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         <h2>Årlig sammenstillingsoppgave (PDF)</h2>
         <div id="sammenstilling-btns" class="chip-row"></div>
       </div>
-      <p class="muted-sm" style="margin:0;">
+      <p class="muted-sm no-margin">
         PDF-ene inneholder aldri ditt fødselsnummer (GDPR) og er klare for kontroll mot skattemeldingen.
       </p>
     </section>
@@ -44,7 +56,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               <th class="num">Brutto</th>
               <th class="num">Forskuddstrekk</th>
               <th class="num">Netto utbetalt</th>
-              <th style="text-align:right;">PDF</th>
+              <th class="actions-col">PDF</th>
             </tr>
           </thead>
           <tbody id="slips-body"></tbody>
@@ -83,13 +95,18 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx || !ctx.company) return;
+      if (!ctx || !ctx.company) {
+        $('lonn-loading').hidden = true;
+        return;
+      }
       const cid = ctx.company.id;
+      $('lonn-company').textContent = ctx.company.name;
 
       const [profile, slipList] = await Promise.all([
         api.getOwnProfile(cid),
         api.listOwnPayslips(cid),
       ]);
+      $('lonn-loading').hidden = true;
       $('lonn-root').hidden = false;
 
       const skattLabel =
@@ -105,7 +122,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         <div><span class="muted-sm">Navn</span><div><strong data-no-translate>${escapeHtml(profile.full_name)}</strong></div></div>
         <div><span class="muted-sm">Fødselsnummer (maskert)</span><div class="num">${escapeHtml(profile.fnr_masked)}</div></div>
         <div><span class="muted-sm">Kontonummer</span><div class="num">${escapeHtml(profile.bank_account ?? 'Ikke registrert')}</div></div>
-        <div><span class="muted-sm">Skattekort (${profile.skattekort_year ?? '—'})</span><div><strong>${escapeHtml(skattLabel)}</strong></div></div>
+        <div><span class="muted-sm">Skattekort (${profile.skattekort_year ?? '–'})</span><div><strong>${escapeHtml(skattLabel)}</strong></div></div>
       `;
 
       const sBtns = $('sammenstilling-btns');
@@ -118,7 +135,9 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           btn.className = 'btn btn-ghost btn-sm';
           btn.textContent = `Last ned ${yr} (PDF)`;
           btn.onclick = async () => {
+            const idle = btn.textContent ?? '';
             btn.disabled = true;
+            btn.textContent = t('Laster ned …', 'Downloading …');
             $('lonn-err').hidden = true;
             try {
               const blob = await api.downloadSammenstillingPdf(cid, yr);
@@ -132,6 +151,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               );
             } finally {
               btn.disabled = false;
+              btn.textContent = idle;
             }
           };
           sBtns.appendChild(btn);
@@ -146,19 +166,21 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           .map(
             (s) => `
             <tr>
-              <td class="num"><strong>${escapeHtml(s.period)}</strong>${s.halv_skatt ? ' <span class="badge">Halv skatt</span>' : ''}${s.is_june_settlement ? ' <span class="badge">Feriepenger</span>' : ''}</td>
-              <td class="num">${fmtDateNo(s.payday)}</td>
+              <td><strong class="num">${escapeHtml(s.period)}</strong>${s.halv_skatt ? ' <span class="badge">Halv skatt</span>' : ''}${s.is_june_settlement ? ' <span class="badge">Feriepenger</span>' : ''}</td>
+              <td class="mono-cell">${fmtDateNo(s.payday)}</td>
               <td class="num">${fmtNok(s.gross_salary)}</td>
               <td class="num">${fmtNok(s.forskuddstrekk)}</td>
-              <td class="num"><strong style="color:var(--accent);">${fmtNok(s.net_pay)}</strong></td>
-              <td style="text-align:right;"><button class="btn btn-primary btn-sm" type="button" data-pdf="${s.run_id}" data-period="${escapeHtml(s.period)}">Last ned PDF</button></td>
+              <td class="num"><strong class="accent-text">${fmtNok(s.net_pay)}</strong></td>
+              <td class="actions-col"><button class="btn btn-primary btn-sm" type="button" data-pdf="${s.run_id}" data-period="${escapeHtml(s.period)}">Last ned PDF</button></td>
             </tr>`,
           )
           .join('');
 
         body.querySelectorAll<HTMLButtonElement>('[data-pdf]').forEach((btn) => {
           btn.onclick = async () => {
+            const idle = btn.textContent ?? '';
             btn.disabled = true;
+            btn.textContent = t('Laster ned …', 'Downloading …');
             $('lonn-err').hidden = true;
             try {
               const blob = await api.downloadPayslipPdf(cid, Number(btn.dataset.pdf));
@@ -172,11 +194,13 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               );
             } finally {
               btn.disabled = false;
+              btn.textContent = idle;
             }
           };
         });
       }
     } catch (err) {
+      $('lonn-loading').hidden = true;
       if (err instanceof ApiError && err.status === 404) {
         $('lonn-unlinked').hidden = false;
       } else if (!(err instanceof ApiError && err.isUnauthenticated)) {
@@ -193,6 +217,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   .prof-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 0.75rem;
+    gap: 0.85rem;
   }
+  .no-margin { margin: 0; }
+  .mono-cell { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>

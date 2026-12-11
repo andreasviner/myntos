@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from myntos.core import brand
 from myntos.core.mail import Mail
 
 # A deploy that breaks every route at once makes dozens of kinds. The mail is
@@ -47,8 +48,9 @@ def failure_notice(*, to: str, failures: Sequence[Failure], open_now: int, page:
         if len(failures) == 1
         else f"{len(failures)} feil som ikke var åpne fra før"
     )
+    product = brand.brand_name()
     waiting = "Den er den eneste åpne nå." if open_now <= 1 else f"{open_now} er åpne nå."
-    text = f"""Serveren i Myntos har logget {first}:
+    text = f"""Serveren i {product} har logget {first}:
 
 {named}
 {more}
@@ -60,12 +62,12 @@ på siden har kommandoen som henter resten fra journalen på maskinen.
 
 Flere nye feil den neste timen får ingen egen e-post.
 
-Hilsen Myntos
+Hilsen {product}
 """
     subject = (
-        "Ny feil på serveren i Myntos"
+        f"Ny feil på serveren i {product}"
         if len(failures) == 1
-        else f"{len(failures)} nye feil på serveren i Myntos"
+        else f"{len(failures)} nye feil på serveren i {product}"
     )
     return Mail(to=to, subject=subject, text=text)
 

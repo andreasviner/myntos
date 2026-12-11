@@ -18,39 +18,77 @@ export const CHAT_SUGGESTIONS: readonly string[] = [
 export type InlineToken =
   | { kind: 'text'; value: string }
   | { kind: 'strong'; value: string }
+  | { kind: 'em'; value: string }
   | { kind: 'code'; value: string }
   | { kind: 'link'; label: string; href: string };
 
 /**
- * Allowlist for markdown links in AI replies: only site-relative Myntos paths
- * (for example `/frister/`, `/mva/`, `/organisasjon/#selskap`). Rejects
- * external URLs, protocol-relative URLs (`//evil.example`), `javascript:` /
- * `data:` schemes, backslashes, and control characters.
+ * Allowlist for markdown links in AI replies: only site-relative Myntos app
+ * paths (for example `/frister/`, `/mva/`, `/organisasjon/#selskap`) and
+ * same-origin `https://myntos.no/<path>` app URLs normalized to relative paths.
+ * Rejects `/llms/...` and `.md` agent doc paths, external URLs, protocol-relative
+ * URLs (`//evil.example`), `javascript:` / `data:` schemes, backslashes, and
+ * control characters.
  */
 export function safeInternalMarkdownHref(rawHref: string): string | null {
   const trimmed = rawHref.trim();
-  if (
-    trimmed === '' ||
-    !trimmed.startsWith('/') ||
-    trimmed.startsWith('//') ||
-    trimmed.includes('\\') ||
-    /[\u0000-\u001f\u007f]/.test(trimmed)
-  ) {
+  if (trimmed === '' || trimmed.includes('\\') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     return null;
   }
-  try {
-    const parsed = new URL(trimmed, 'https://myntos.invalid');
-    if (parsed.origin !== 'https://myntos.invalid') return null;
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
+  let relativePath: string | null = null;
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//')) return null;
+    try {
+      const parsed = new URL(trimmed, 'https://myntos.invalid');
+      if (parsed.origin !== 'https://myntos.invalid') return null;
+      relativePath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return null;
+    }
+  } else if (/^https?:\/\/myntos\.no(?:\/|$)/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+        parsed.hostname.toLowerCase() !== 'myntos.no' ||
+        parsed.username !== '' ||
+        parsed.password !== ''
+      ) {
+        return null;
+      }
+      relativePath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return null;
+    }
+  }
+  if (relativePath === null) return null;
+  const pathnameOnly = relativePath.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+  if (pathnameOnly.startsWith('/llms/') || pathnameOnly.endsWith('.md')) {
     return null;
   }
+  return relativePath;
+}
+
+function isUnlinkableMyntosDocHref(rawHref: string): boolean {
+  const trimmed = rawHref.trim().toLowerCase();
+  return (
+    trimmed.startsWith('/llms/') ||
+    trimmed.startsWith('https://myntos.no/llms/') ||
+    trimmed.startsWith('http://myntos.no/llms/') ||
+    ((trimmed.startsWith('/') ||
+      trimmed.startsWith('https://myntos.no/') ||
+      trimmed.startsWith('http://myntos.no/')) &&
+      (trimmed.split(/[?#]/, 1)[0] ?? '').endsWith('.md'))
+  );
 }
 
 /**
- * Parse inline **bold**, `code`, and safe internal `[label](/path/)` spans
- * without HTML parsing. Unmatched markers and external/unsafe URLs stay literal
- * plain text so streaming partial lines stay clean and untrusted text is safe.
+ * Parse inline **bold**, *italic*, `code`, and safe internal `[label](/path/)`
+ * spans without HTML parsing. Unmatched markers, arithmetic `*` surrounded by
+ * spaces, and external/unsafe URLs stay literal plain text so streaming partial
+ * lines stay clean and untrusted text is safe. Hallucinated or copied
+ * `/llms/*.md` links unwrap to clean label text so users never see raw broken
+ * markdown syntax or land on raw `.md` files.
  */
 export function parseInline(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
@@ -63,7 +101,8 @@ export function parseInline(text: string): InlineToken[] {
       tokens.push({ kind: 'text', value });
     }
   };
-  const pattern = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`|\[[^\]\n]+?\]\([^)\s\n]+?\))/g;
+  const pattern =
+    /(`[^`\n]+?`|\*\*[^*\n]+?\*\*|(?<!\*)\*(?![\s*])(?:[^*\n]|\*\*[^*\n]+?\*\*)+?(?<!\s)\*(?!\*)|\[[^\]\n]+?\]\([^)\s\n]+?\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
@@ -71,10 +110,12 @@ export function parseInline(text: string): InlineToken[] {
       pushText(text.slice(lastIndex, match.index));
     }
     const raw = match[0];
-    if (raw.startsWith('**') && raw.endsWith('**')) {
-      tokens.push({ kind: 'strong', value: raw.slice(2, -2) });
-    } else if (raw.startsWith('`') && raw.endsWith('`')) {
+    if (raw.startsWith('`') && raw.endsWith('`')) {
       tokens.push({ kind: 'code', value: raw.slice(1, -1) });
+    } else if (raw.startsWith('**') && raw.endsWith('**')) {
+      tokens.push({ kind: 'strong', value: raw.slice(2, -2) });
+    } else if (raw.startsWith('*') && raw.endsWith('*') && raw.length >= 3) {
+      tokens.push({ kind: 'em', value: raw.slice(1, -1) });
     } else if (raw.startsWith('[') && raw.endsWith(')')) {
       const split = raw.indexOf('](');
       const label = split > 1 ? raw.slice(1, split) : '';
@@ -82,6 +123,8 @@ export function parseInline(text: string): InlineToken[] {
       const href = label !== '' ? safeInternalMarkdownHref(rawHref) : null;
       if (href !== null) {
         tokens.push({ kind: 'link', label, href });
+      } else if (label !== '' && isUnlinkableMyntosDocHref(rawHref)) {
+        pushText(label);
       } else {
         pushText(raw);
       }
@@ -94,11 +137,16 @@ export function parseInline(text: string): InlineToken[] {
   return tokens;
 }
 
+export interface OrderedListItem {
+  text: string;
+  subitems?: string[];
+}
+
 export type Block =
   | { kind: 'heading'; level: 2 | 3 | 4; text: string }
   | { kind: 'paragraph'; text: string }
   | { kind: 'ul'; items: string[] }
-  | { kind: 'ol'; items: string[] }
+  | { kind: 'ol'; start: number; items: OrderedListItem[] }
   | { kind: 'table'; headers: string[]; rows: string[][] };
 
 function splitTableRow(line: string): string[] {
@@ -166,17 +214,64 @@ export function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
-    // Ordered list
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
+    // Ordered list (supports nested indented bullets, continuation lines,
+    // loose blank lines between items, and explicit starting numbers).
+    const firstOrdered = /^\s*(\d+)\.\s+(.+)$/.exec(raw);
+    if (firstOrdered !== null) {
+      const start = Math.max(1, Number.parseInt(firstOrdered[1] ?? '1', 10) || 1);
+      const items: OrderedListItem[] = [];
       while (i < lines.length) {
-        const itemLine = (lines[i] ?? '').trim();
-        const itemMatch = /^\d+\.\s+(.+)$/.exec(itemLine);
+        const lineRaw = lines[i] ?? '';
+        const itemMatch = /^\s*(\d+)\.\s+(.+)$/.exec(lineRaw);
         if (itemMatch === null) break;
-        items.push((itemMatch[1] ?? '').trim());
+        const textLines: string[] = [(itemMatch[2] ?? '').trim()];
+        const subitems: string[] = [];
         i += 1;
+
+        while (i < lines.length) {
+          const nextRaw = lines[i] ?? '';
+          const nextTrimmed = nextRaw.trim();
+          if (nextTrimmed === '') {
+            let lookahead = i + 1;
+            while (lookahead < lines.length && (lines[lookahead] ?? '').trim() === '') {
+              lookahead += 1;
+            }
+            const afterBlank = lines[lookahead] ?? '';
+            if (/^[ \t]+[-*•]\s+/.test(afterBlank)) {
+              i = lookahead;
+              continue;
+            }
+            if (/^\s*\d+\.\s+/.test(afterBlank)) {
+              i = lookahead;
+            }
+            break;
+          }
+          const subBullet = /^[ \t]+[-*•]\s+(.+)$/.exec(nextRaw);
+          if (subBullet !== null) {
+            subitems.push((subBullet[1] ?? '').trim());
+            i += 1;
+            continue;
+          }
+          if (/^\s*\d+\.\s+/.test(nextRaw)) {
+            break;
+          }
+          if (/^[ \t]+\S/.test(nextRaw) && !/^[-*•]\s+/.test(nextTrimmed)) {
+            if (subitems.length > 0) {
+              subitems[subitems.length - 1] = `${subitems[subitems.length - 1]}\n${nextTrimmed}`;
+            } else {
+              textLines.push(nextTrimmed);
+            }
+            i += 1;
+            continue;
+          }
+          break;
+        }
+
+        const item: OrderedListItem = { text: textLines.join('\n') };
+        if (subitems.length > 0) item.subitems = subitems;
+        items.push(item);
       }
-      blocks.push({ kind: 'ol', items });
+      blocks.push({ kind: 'ol', start, items });
       continue;
     }
 
@@ -204,14 +299,26 @@ export function parseBlocks(markdown: string): Block[] {
   return blocks;
 }
 
-function appendInline(parent: HTMLElement, text: string): void {
+function appendInline(parent: HTMLElement, text: string, depth = 0): void {
   const lines = text.split('\n');
   lines.forEach((line, lineIndex) => {
     if (lineIndex > 0) parent.append(document.createElement('br'));
     for (const token of parseInline(line)) {
       if (token.kind === 'strong') {
         const el = document.createElement('strong');
-        el.textContent = token.value;
+        if (depth < 2) {
+          appendInline(el, token.value, depth + 1);
+        } else {
+          el.textContent = token.value;
+        }
+        parent.append(el);
+      } else if (token.kind === 'em') {
+        const el = document.createElement('em');
+        if (depth < 2) {
+          appendInline(el, token.value, depth + 1);
+        } else {
+          el.textContent = token.value;
+        }
         parent.append(el);
       } else if (token.kind === 'code') {
         const el = document.createElement('code');
@@ -246,11 +353,29 @@ export function renderMarkdown(markdown: string): DocumentFragment {
       const p = document.createElement('p');
       appendInline(p, block.text);
       fragment.append(p);
-    } else if (block.kind === 'ul' || block.kind === 'ol') {
-      const list = document.createElement(block.kind);
+    } else if (block.kind === 'ul') {
+      const list = document.createElement('ul');
       for (const item of block.items) {
         const li = document.createElement('li');
         appendInline(li, item);
+        list.append(li);
+      }
+      fragment.append(list);
+    } else if (block.kind === 'ol') {
+      const list = document.createElement('ol');
+      if (block.start !== 1) list.start = block.start;
+      for (const item of block.items) {
+        const li = document.createElement('li');
+        appendInline(li, item.text);
+        if (item.subitems !== undefined && item.subitems.length > 0) {
+          const sub = document.createElement('ul');
+          for (const subitem of item.subitems) {
+            const subLi = document.createElement('li');
+            appendInline(subLi, subitem);
+            sub.append(subLi);
+          }
+          li.append(sub);
+        }
         list.append(li);
       }
       fragment.append(list);

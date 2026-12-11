@@ -83,12 +83,18 @@ beside «Mottatt» in the top menu).
 
 4. **Read one received EHF in full.**
    `GET /api/v1/companies/{company_id}/peppol/innkommende/{incoming_id}` returns
-   all lines, VAT subtotals (`tax_subtotals`), `payment_reference` (KID),
-   `seller_bank_account`, `buyer_reference`, `order_reference`, `note` and
-   `ehf_sha256`.
+   all lines, VAT subtotals (`tax_subtotals`), document-level discounts/charges
+   (`allowances_charges`), `credited_invoice_number`, `delivery_date`,
+   `attachments` (all validated embedded PDF/PNG/JPEG/CSV/XLSX/ODS files),
+   `payment_reference` (KID), `seller_bank_account`, `buyer_reference`,
+   `order_reference`, `note` and `ehf_sha256`.
    - `GET /api/v1/companies/{company_id}/peppol/innkommende/{incoming_id}/pdf`
-     downloads the supplier's embedded PDF when `has_embedded_pdf` is `true`,
-     or a readable A4 summary rendered by Myntos.
+     downloads the supplier's visual invoice PDF when embedded, or a readable
+     A4 summary rendered by Myntos (supporting receipt/timesheet PDFs never
+     replace the invoice summary).
+   - `GET /api/v1/companies/{company_id}/peppol/innkommende/{incoming_id}/vedlegg/{index}`
+     downloads one embedded attachment by its zero-based `index` from
+     `attachments`.
    - `GET /api/v1/companies/{company_id}/peppol/innkommende/{incoming_id}/ehf`
      downloads the frozen original UBL XML.
 
@@ -119,8 +125,13 @@ beside «Mottatt» in the top menu).
      or settled from a bank line.
    - Leave `"as_supplier_invoice": false` (default) and pass `"payment_method":
      "bank"` or `"kontant"` when the invoice has already been paid.
-   - `gross_amount` may be omitted for NOK invoices, and **must** be supplied in
-     NOK for foreign-currency invoices.
+   - `gross_amount` may be omitted for NOK invoices, and may also be omitted
+     for supported foreign-currency invoices (EUR, USD, GBP, SEK, DKK, CHF,
+     etc.) when `"as_supplier_invoice": true` to book onto account `2400` in
+     the invoice's original currency (using Norges Bank's official midkurs, or
+     optional `exchange_rate` / `exchange_rate_date`). When
+     `"as_supplier_invoice": false` (already paid), `gross_amount` **must** be
+     supplied in NOK for foreign-currency invoices.
    - `occurred_on` defaults to `issue_date`.
    - Needs `post`; may answer 202 `approval_pending`. **Irreversible.**
 

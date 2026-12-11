@@ -44,7 +44,7 @@ from myntos.domain.ledger.chart import (
     PAYMENT_CLEARING_ACCOUNT,
     Z_REPORT_VOUCHER_TYPE,
 )
-from myntos.domain.ledger.models import AccountType, Company
+from myntos.domain.ledger.models import Account, AccountType, Company, TaxCode
 from myntos.domain.oppgjor.common import (
     ZERO,
     BookedOppgjorVoucher,
@@ -203,7 +203,7 @@ async def _plan_z_report(
     payload: ZReportPayload,
     *,
     for_booking: bool,
-) -> tuple[ZReportPreview, dict[str, object], dict[str, object]]:
+) -> tuple[ZReportPreview, dict[str, Account], dict[str, TaxCode]]:
     z_number, tolerance = _validate_structure(payload)
     base_desc = _z_description(payload, z_number)
 
@@ -501,7 +501,7 @@ async def _plan_z_report(
         warnings=tuple(warnings),
         will_create_accounts=tuple(will_create),
     )
-    return preview, accounts, tax_codes  # type: ignore[return-value]
+    return preview, accounts, tax_codes
 
 
 async def preview_z_report(
@@ -531,6 +531,6 @@ async def book_z_report(
         voucher_type=Z_REPORT_VOUCHER_TYPE,
         source_document_id=preview.z_number,
         planned_lines=preview.lines,
-        accounts=accounts,  # type: ignore[arg-type]
-        tax_codes=tax_codes,  # type: ignore[arg-type]
+        accounts=accounts,
+        tax_codes=tax_codes,
     )

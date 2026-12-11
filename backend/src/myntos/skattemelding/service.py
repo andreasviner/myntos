@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -44,7 +44,9 @@ from sqlalchemy.orm import selectinload
 
 from myntos import __version__
 from myntos.core.clock import utc_now
+from myntos.domain.anlegg import register as anlegg_register
 from myntos.domain.anlegg import saldo as saldo_module
+from myntos.domain.anlegg.errors import AnleggError
 from myntos.domain.arsoppgjor import buskap, skattekort
 from myntos.domain.arsoppgjor.errors import FinancialYearNotFoundError
 from myntos.domain.arsoppgjor.findings import Finding, Severity, feil, merknad
@@ -54,6 +56,7 @@ from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import CLOSING_JOURNAL_ID, OPENING_JOURNAL_ID
 from myntos.domain.ledger.models import (
     Account,
+    AccountType,
     Company,
     FinancialYear,
     Journal,
@@ -67,6 +70,7 @@ from myntos.saft import service as saft_service
 from myntos.skattemelding import codes, personlig, schema, upersonlig, xmlwriter
 from myntos.skattemelding.envelope import FetchedMelding, Innsendingstype, Validering
 from myntos.skattemelding.errors import (
+    InvalidSkattemeldingImportError,
     SkattemeldingAttachmentNotFoundError,
     SkattemeldingFilingNotFoundError,
     SkattemeldingValidationJobNotFoundError,
@@ -76,6 +80,7 @@ from myntos.skattemelding.models import (
     SkattemeldingAttachment,
     SkattemeldingFiling,
     SkattemeldingFilingDocument,
+    SkattemeldingGrunnlag,
     SkattemeldingStatus,
     SkattemeldingValidationJob,
 )
@@ -86,10 +91,12 @@ from myntos.skattemelding.naeringsspesifikasjon import (
     Grunnlag,
     JordbrukskontoSpec,
     Naeringsspesifikasjon,
+    TemporaryDifferenceInput,
     ToemmerkontoSpec,
     build,
     document,
 )
+from myntos.skattemelding.prior_import import ImportedSkattemeldingPrior
 
 # Enhetsregisteret's rollegruppe for the revisor.
 _AUDITOR_GROUP = "REVI"
@@ -111,12 +118,36 @@ def supported_years() -> list[int]:
     )
 
 
-def require_supported(year: int) -> None:
-    if year not in supported_years():
-        years = ", ".join(str(y) for y in supported_years())
+def supported_years_for(company: Company | None = None) -> list[int]:
+    """Income years supported for ``company``, including a wound-up AS filing on year - 1's schema.
+
+    During calendar year N (before Skatteetaten publishes year N's model in late
+    autumn / early year N+1), production serves forhåndsfastsetting drafts in
+    ``fjoraaretsSkattemelding`` (year N-1's schema and code lists). Allowing a
+    wound-up AS's dissolution year when year N-1 is vendored keeps early filing
+    working across calendar year rollovers before year N's XSD exists.
+    """
+    years = supported_years()
+    if company is not None and not is_enk(company) and company.wound_up_on is not None:
+        final_year = company.wound_up_on.year
+        if final_year not in years and (final_year - 1) in years:
+            years = sorted([*years, final_year])
+    return years
+
+
+def require_supported(year: int, *, company: Company | None = None) -> None:
+    allowed = supported_years_for(company)
+    if year not in allowed:
+        years = ", ".join(str(y) for y in allowed)
         raise SkattemeldingYearNotSupportedError(
             f"Myntos lager skattemeldingen for inntektsårene {years}, ikke for {year}"
         )
+
+
+def default_schema_year(year: int, *, company: Company | None = None) -> int:
+    """The schema/code-list year to preview ``year`` with (``year - 1`` for unvendored final AS)."""
+    require_supported(year, company=company)
+    return year if year in supported_years() else year - 1
 
 
 def last_day(company: Company, year: int) -> date:
@@ -295,7 +326,13 @@ async def _private_movements(
 
 
 async def grunnlag(
-    db: AsyncSession, *, company: Company, year: int, user: User, found: Auditor
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    user: User,
+    found: Auditor,
+    schema_year: int | None = None,
 ) -> Grunnlag:
     """The year's figures from the books, as plain values."""
     financial_year = await db.scalar(
@@ -375,6 +412,13 @@ async def grunnlag(
             fritaksmetoden_summary = verdipapirer_service.summarize_fritaksmetoden(
                 securities, year=year
             )
+    saved_grunnlag = await get_grunnlag_row(db, company=company, year=year)
+    temp_diffs = _decode_temp_diffs(
+        saved_grunnlag.midlertidige_forskjeller if saved_grunnlag else []
+    )
+    opening_equity_override = (
+        saved_grunnlag.inngaaende_egenkapital_overstyring if saved_grunnlag is not None else None
+    )
     return Grunnlag(
         year=year,
         start=financial_year.start_date,
@@ -391,6 +435,9 @@ async def grunnlag(
         jordbrukskonto=jordbrukskonto_spec,
         toemmerkonto=toemmerkonto_spec,
         fritaksmetoden=fritaksmetoden_summary,
+        temporary_differences=temp_diffs,
+        opening_equity_override=opening_equity_override,
+        schema_year=schema_year,
     )
 
 
@@ -413,6 +460,10 @@ class Prepared:
     farm_tax_card: skattekort.FarmTaxCardState | None = None
     formue_valuations: tuple[FormueValuation, ...] = ()
     fritaksmetoden: FritaksmetodenSummary | None = None
+    raw: Grunnlag | None = None
+    fremfoert_underskudd: Decimal | None = None
+    opening_equity_override: Decimal | None = None
+    prior_import_source: dict[str, Any] = field(default_factory=dict)
 
     @property
     def blocked(self) -> bool:
@@ -427,11 +478,33 @@ async def prepare(
     user: User,
     auditor_answer: bool | None = None,
     enk_answers: personlig.EnkAnswers | None = None,
+    schema_year: int | None = None,
 ) -> Prepared:
-    require_supported(year)
+    target_schema_year = (
+        schema_year if schema_year is not None else default_schema_year(year, company=company)
+    )
+    if target_schema_year not in supported_years():
+        require_supported(target_schema_year)
     found = await auditor(db, company, answer=auditor_answer)
-    raw = await grunnlag(db, company=company, year=year, user=user, found=found)
+    raw = await grunnlag(
+        db,
+        company=company,
+        year=year,
+        user=user,
+        found=found,
+        schema_year=target_schema_year,
+    )
     nsp = build(raw)
+    saved_grunnlag = await get_grunnlag_row(db, company=company, year=year)
+    fremfoert_underskudd = (
+        saved_grunnlag.fremfoert_underskudd if saved_grunnlag is not None else None
+    )
+    opening_equity_override = (
+        saved_grunnlag.inngaaende_egenkapital_overstyring if saved_grunnlag is not None else None
+    )
+    prior_import_source = (
+        dict(saved_grunnlag.source_info or {}) if saved_grunnlag is not None else {}
+    )
     valuations = await verdipapirer_service.list_formue_valuations(
         db, company=company, tax_year=year
     )
@@ -494,6 +567,10 @@ async def prepare(
             farm_tax_card=farm_card,
             formue_valuations=tuple(valuations),
             fritaksmetoden=raw.fritaksmetoden,
+            raw=raw,
+            fremfoert_underskudd=fremfoert_underskudd,
+            opening_equity_override=opening_equity_override,
+            prior_import_source=prior_import_source,
         )
     formue_values, formue_findings = upersonlig.formue(nsp, valuations=formue_entries)
     return Prepared(
@@ -504,6 +581,35 @@ async def prepare(
         accounts=raw.accounts,
         formue_valuations=tuple(valuations),
         fritaksmetoden=raw.fritaksmetoden,
+        raw=raw,
+        fremfoert_underskudd=fremfoert_underskudd,
+        opening_equity_override=opening_equity_override,
+        prior_import_source=prior_import_source,
+    )
+
+
+def rebuild_for_schema_year(prepared: Prepared, *, schema_year: int) -> Prepared:
+    """Rebuild an AS ``Prepared`` against ``schema_year`` without re-querying the database.
+
+    Used when Skatteetaten serves a forhåndsfastsetting in ``fjoraaretsSkattemelding``
+    (``schema_year = year - 1``) after previewing against ``year``, and when
+    computing ``matches_books`` for a stored filing validated in an earlier
+    schema year.
+    """
+    if prepared.nsp.effective_schema_year == schema_year:
+        return prepared
+    if prepared.raw is None or prepared.nsp.is_enk:
+        raise ValueError("cannot rebuild næringsspesifikasjon for another schema year")
+    rebuilt_raw = replace(prepared.raw, schema_year=schema_year)
+    nsp = build(rebuilt_raw)
+    formue_entries = verdipapirer_service.to_formue_entries(prepared.formue_valuations)
+    formue_values, formue_findings = upersonlig.formue(nsp, valuations=formue_entries)
+    return replace(
+        prepared,
+        nsp=nsp,
+        findings=(*nsp.findings, *_auditor_findings(prepared.auditor), *formue_findings),
+        formue=formue_values,
+        raw=rebuilt_raw,
     )
 
 
@@ -512,9 +618,11 @@ def naeringsspesifikasjon_xml(
     *,
     partsnummer: int,
     enk_details: EnkDocumentDetails | None = None,
+    schema_year: int | None = None,
 ) -> bytes:
+    target_schema_year = schema_year if schema_year is not None else nsp.effective_schema_year
     return xmlwriter.write(
-        schema.naeringsspesifikasjon(nsp.year),
+        schema.naeringsspesifikasjon(target_schema_year),
         document(nsp, partsreferanse=partsnummer, enk_details=enk_details),
     )
 
@@ -564,15 +672,32 @@ async def get_filing(
     return filing
 
 
-def answers_json(answers: upersonlig.Answers, *, forhaandsfastsetting: bool) -> dict[str, Any]:
+def answers_json(
+    answers: upersonlig.Answers,
+    *,
+    forhaandsfastsetting: bool,
+    schema_year: int | None = None,
+    forhaandsfastsetting_format: str | None = None,
+) -> dict[str, Any]:
     """What the person said, and what kind of melding it went into, as the filing keeps it."""
-    return {
+    stored: dict[str, Any] = {
         "ytelser_til_aksjonaerer": answers.benefits_with_shareholders,
         "fullt_avviklet": answers.wound_up,
         "likvidasjonsvederlag": answers.liquidation_payout,
         "forhaandsfastsetting": forhaandsfastsetting,
         "innsendingstype": Innsendingstype.KOMPLETT.value,
     }
+    if schema_year is not None:
+        stored["skjema_aar"] = schema_year
+    if forhaandsfastsetting_format is not None:
+        stored["forhaandsfastsetting_format"] = forhaandsfastsetting_format
+    return stored
+
+
+def schema_year_from(stored: dict[str, Any], *, default: int) -> int:
+    """The schema year recorded on a filing's answers, or ``default`` for older rows."""
+    raw = stored.get("skjema_aar")
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) else default
 
 
 def enk_answers_json(answers: personlig.EnkAnswers) -> dict[str, Any]:
@@ -656,12 +781,19 @@ async def record_validation(
     result: Validering,
     user_id: int | None,
     forhaandsfastsetting: bool = False,
+    schema_year: int | None = None,
+    forhaandsfastsetting_format: str | None = None,
 ) -> SkattemeldingFiling:
     nsp = prepared.nsp
     stored_answers = (
         enk_answers_json(answers)
         if isinstance(answers, personlig.EnkAnswers)
-        else answers_json(answers, forhaandsfastsetting=forhaandsfastsetting)
+        else answers_json(
+            answers,
+            forhaandsfastsetting=forhaandsfastsetting,
+            schema_year=schema_year if schema_year is not None else nsp.effective_schema_year,
+            forhaandsfastsetting_format=forhaandsfastsetting_format,
+        )
     )
     filing = SkattemeldingFiling(
         company_id=company.id,
@@ -805,12 +937,19 @@ async def create_validation_job(
     status_value: str,
     user_id: int | None,
     forhaandsfastsetting: bool = False,
+    schema_year: int | None = None,
+    forhaandsfastsetting_format: str | None = None,
 ) -> SkattemeldingValidationJob:
     nsp = prepared.nsp
     stored_answers = (
         enk_answers_json(answers)
         if isinstance(answers, personlig.EnkAnswers)
-        else answers_json(answers, forhaandsfastsetting=forhaandsfastsetting)
+        else answers_json(
+            answers,
+            forhaandsfastsetting=forhaandsfastsetting,
+            schema_year=schema_year if schema_year is not None else nsp.effective_schema_year,
+            forhaandsfastsetting_format=forhaandsfastsetting_format,
+        )
     )
     job = SkattemeldingValidationJob(
         company_id=company.id,
@@ -889,3 +1028,305 @@ async def record_validation_from_job(
     job.updated_at = utc_now()
     await db.flush()
     return filing
+
+
+# --- Prior-year carry-forward values (SkattemeldingGrunnlag) ----------------------
+
+_SALDO_DEFAULT_ACCOUNTS: dict[str, tuple[str, ...]] = {
+    "a": ("1280", "1250", "1200"),
+    "b": ("1080", "1000"),
+    "c": ("1230", "1238", "1200"),
+    "c2": ("1238", "1230", "1200"),
+    "d": ("1200", "1205", "1250", "1280"),
+    "j": ("1120", "1100", "1105"),
+}
+
+
+def _opt_decimal(raw: Any) -> Decimal | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, Decimal):
+        return raw.quantize(Decimal("0.01"))
+    try:
+        return Decimal(str(raw).replace(" ", "").replace(",", ".")).quantize(Decimal("0.01"))
+    except InvalidOperation as err:
+        raise InvalidSkattemeldingImportError(f"ugyldig beløp: {raw!r}") from err
+
+
+def _decode_temp_diffs(
+    raw_items: list[dict[str, Any]] | None,
+) -> tuple[TemporaryDifferenceInput, ...]:
+    out: list[TemporaryDifferenceInput] = []
+    for entry in raw_items or ():
+        if not isinstance(entry, dict):
+            continue
+        ftype = str(entry.get("type") or "").strip()
+        if not ftype:
+            continue
+        try:
+            regn = _opt_decimal(entry.get("regnskapsmessig"))
+            skatt = _opt_decimal(entry.get("skattemessig"))
+            regn_prev = _opt_decimal(entry.get("regnskapsmessig_forrige"))
+            skatt_prev = _opt_decimal(entry.get("skattemessig_forrige"))
+        except InvalidSkattemeldingImportError:
+            continue
+        besk = str(entry.get("beskrivelse") or "").strip()[:255] or None
+        out.append(
+            TemporaryDifferenceInput(
+                type=ftype,
+                regnskapsmessig=regn,
+                skattemessig=skatt,
+                regnskapsmessig_forrige=regn_prev,
+                skattemessig_forrige=skatt_prev,
+                beskrivelse=besk,
+            )
+        )
+    return tuple(out)
+
+
+def _encode_temp_diffs(
+    items: Sequence[TemporaryDifferenceInput],
+    *,
+    code_year: int,
+) -> list[dict[str, Any]]:
+    valid_types = codes.by_code(code_year, codes.TEMPORARY_DIFFERENCE)
+    encoded: list[dict[str, Any]] = []
+    for item in items:
+        ftype = item.type.strip()
+        if ftype not in valid_types:
+            raise InvalidSkattemeldingImportError(
+                f"Ukjent midlertidig forskjellstype «{ftype}» for {code_year}."
+            )
+        encoded.append(
+            {
+                "type": ftype,
+                "regnskapsmessig": (
+                    str(item.regnskapsmessig.quantize(Decimal("0.01")))
+                    if item.regnskapsmessig is not None
+                    else None
+                ),
+                "skattemessig": (
+                    str(item.skattemessig.quantize(Decimal("0.01")))
+                    if item.skattemessig is not None
+                    else None
+                ),
+                "regnskapsmessig_forrige": (
+                    str(item.regnskapsmessig_forrige.quantize(Decimal("0.01")))
+                    if item.regnskapsmessig_forrige is not None
+                    else None
+                ),
+                "skattemessig_forrige": (
+                    str(item.skattemessig_forrige.quantize(Decimal("0.01")))
+                    if item.skattemessig_forrige is not None
+                    else None
+                ),
+                "beskrivelse": (item.beskrivelse or "").strip()[:255] or None,
+            }
+        )
+    return encoded
+
+
+async def get_grunnlag_row(
+    db: AsyncSession, *, company: Company, year: int
+) -> SkattemeldingGrunnlag | None:
+    row: SkattemeldingGrunnlag | None = await db.scalar(
+        select(SkattemeldingGrunnlag).where(
+            SkattemeldingGrunnlag.company_id == company.id,
+            SkattemeldingGrunnlag.year == year,
+        )
+    )
+    return row
+
+
+async def upsert_grunnlag(
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    user_id: int | None,
+    fremfoert_underskudd: Decimal | None = None,
+    set_fremfoert_underskudd: bool = False,
+    midlertidige_forskjeller: Sequence[TemporaryDifferenceInput] | None = None,
+    inngaaende_egenkapital_overstyring: Decimal | None = None,
+    set_inngaaende_egenkapital: bool = False,
+    source_info: dict[str, Any] | None = None,
+) -> SkattemeldingGrunnlag:
+    """Create or update prior-year carry-forward values for ``company`` and ``year``."""
+    require_supported(year, company=company)
+    code_year = default_schema_year(year, company=company)
+    row = await get_grunnlag_row(db, company=company, year=year)
+    if row is None:
+        row = SkattemeldingGrunnlag(company_id=company.id, year=year)
+        db.add(row)
+
+    if set_fremfoert_underskudd:
+        if fremfoert_underskudd is not None and fremfoert_underskudd < ZERO:
+            raise InvalidSkattemeldingImportError(
+                "Fremførbart underskudd fra tidligere år kan ikke være negativt."
+            )
+        row.fremfoert_underskudd = (
+            fremfoert_underskudd.quantize(Decimal("0.01"))
+            if fremfoert_underskudd is not None
+            else None
+        )
+
+    if midlertidige_forskjeller is not None:
+        row.midlertidige_forskjeller = _encode_temp_diffs(
+            midlertidige_forskjeller, code_year=code_year
+        )
+
+    if set_inngaaende_egenkapital:
+        row.inngaaende_egenkapital_overstyring = (
+            inngaaende_egenkapital_overstyring.quantize(Decimal("0.01"))
+            if inngaaende_egenkapital_overstyring is not None
+            else None
+        )
+
+    if source_info is not None:
+        row.source_info = dict(source_info)
+
+    row.updated_by_user_id = user_id
+    row.updated_at = utc_now()
+    await db.flush()
+    return row
+
+
+async def _pick_asset_account(db: AsyncSession, company: Company, saldogruppe: str) -> str | None:
+    preferred = _SALDO_DEFAULT_ACCOUNTS.get(saldogruppe, ())
+    accounts = list(
+        await db.scalars(
+            select(Account).where(
+                Account.company_id == company.id,
+                Account.is_active.is_(True),
+                Account.account_type == AccountType.EIENDEL,
+            )
+        )
+    )
+    by_number = {a.account_number: a for a in accounts}
+    for cand in preferred:
+        if cand in by_number:
+            return cand
+    # Fall back to any active 1000-1299 fixed-asset account in the company's chart.
+    for acc in sorted(accounts, key=lambda a: a.account_number):
+        if acc.account_number[:2] in ("10", "11", "12"):
+            return acc.account_number
+    return None
+
+
+async def apply_prior_year_import(
+    db: AsyncSession,
+    *,
+    company: Company,
+    year: int,
+    user_id: int | None,
+    imported: ImportedSkattemeldingPrior,
+) -> tuple[SkattemeldingGrunnlag, list[str], int]:
+    """Persist imported prior-year skattemelding values into SkattemeldingGrunnlag and register.
+
+    Returns ``(row, notes, saldi_imported_count)``.
+    """
+    require_supported(year, company=company)
+    code_year = default_schema_year(year, company=company)
+    valid_temp_types = codes.by_code(code_year, codes.TEMPORARY_DIFFERENCE)
+
+    notes = list(imported.notes)
+    filtered_temp: list[TemporaryDifferenceInput] = []
+    skipped_temp: list[str] = []
+    for td in imported.midlertidige_forskjeller:
+        if td.type in valid_temp_types:
+            filtered_temp.append(
+                TemporaryDifferenceInput(
+                    type=td.type,
+                    regnskapsmessig=td.regnskapsmessig,
+                    skattemessig=td.skattemessig,
+                    regnskapsmessig_forrige=td.regnskapsmessig_forrige,
+                    skattemessig_forrige=td.skattemessig_forrige,
+                    beskrivelse=td.beskrivelse,
+                )
+            )
+        else:
+            skipped_temp.append(td.type)
+    if skipped_temp:
+        notes.append(
+            "Følgende midlertidige forskjellstyper finnes ikke i kodelisten for "
+            f"{code_year} og ble hoppet over: {', '.join(skipped_temp)}."
+        )
+
+    # Try importing collective saldogrupper (a, b, c, c2, d, j) + GTK into anleggsregister.
+    opening_rows: list[anlegg_register.OpeningInput] = []
+    individual_notes: list[str] = []
+    for item in imported.saldi:
+        if item.saldogruppe in anlegg_register.OPENING_GROUPS:
+            acc_no = await _pick_asset_account(db, company, item.saldogruppe)
+            if acc_no is None:
+                notes.append(
+                    f"Saldogruppe {item.saldogruppe} ({item.opening_value} kr) kunne ikke "
+                    "legges i anleggsregisteret fordi selskapet mangler aktiv anleggskonto."
+                )
+                continue
+            opening_rows.append(
+                anlegg_register.OpeningInput(
+                    saldogruppe=item.saldogruppe,
+                    account_number=acc_no,
+                    amount=item.opening_value,
+                )
+            )
+        else:
+            individual_notes.append(
+                f"Saldogruppe {item.saldogruppe} ({item.label}: {item.opening_value} kr)"
+            )
+    if imported.gevinst_og_tapskonto is not None and imported.gevinst_og_tapskonto != ZERO:
+        opening_rows.append(
+            anlegg_register.OpeningInput(
+                saldogruppe=saldo_module.GTK,
+                account_number=None,
+                amount=imported.gevinst_og_tapskonto,
+            )
+        )
+
+    saldi_imported = 0
+    if opening_rows:
+        try:
+            await anlegg_register.set_openings(
+                db,
+                company=company,
+                year=year,
+                rows=opening_rows,
+                created_by_user_id=user_id,
+            )
+            saldi_imported = len(opening_rows)
+            notes.append(
+                f"Overførte {saldi_imported} inngående saldo(er) til anleggsregisteret for {year}."
+            )
+        except AnleggError as err:
+            notes.append(
+                f"Inngående saldogrupper kunne ikke lagres i anleggsregisteret for {year}: {err}"
+            )
+
+    if individual_notes:
+        notes.append(
+            "Enkeltdriftsmidler i gruppe e-i registreres per objekt under Anleggsmidler med "
+            "inngående verdi: " + "; ".join(individual_notes) + "."
+        )
+
+    source_info = {
+        "source": imported.source,
+        "source_year": imported.source_year,
+        "imported_at": utc_now().isoformat(),
+        "saldi_imported": saldi_imported,
+        "temp_diffs_imported": len(filtered_temp),
+    }
+
+    row = await upsert_grunnlag(
+        db,
+        company=company,
+        year=year,
+        user_id=user_id,
+        fremfoert_underskudd=imported.fremfoert_underskudd,
+        set_fremfoert_underskudd=imported.fremfoert_underskudd is not None,
+        midlertidige_forskjeller=filtered_temp if imported.midlertidige_forskjeller else None,
+        inngaaende_egenkapital_overstyring=imported.inngaaende_egenkapital,
+        set_inngaaende_egenkapital=imported.inngaaende_egenkapital is not None,
+        source_info=source_info,
+    )
+    return row, notes, saldi_imported

@@ -34,7 +34,7 @@ VAT. VAT is always calculated automatically on the discounted net amount.
 2. Under «Linjer», fill in «Beskrivelse», «Antall», «Pris eks. mva», and enter
    the discount percentage in «Rabatt %» (for example `10` for 10 % off that
    line).
-3. Check the line's «Sum eks. mva» and the VAT summary below — the discount is
+3. Check the line's «Sum eks. mva» and the VAT summary below: the discount is
    deducted before VAT is computed.
 
 ### Whole-invoice or whole-quote discount
@@ -42,10 +42,10 @@ VAT. VAT is always calculated automatically on the discounted net amount.
 1. On `/faktura/`, find «Fakturarabatt» under «Levering og betaling» (on
    `/tilbud/`, find «Dokumentrabatt» below the lines table).
 2. Choose one of the three modes:
-   - «Ingen» — no document-level discount.
-   - «Prosent (%)» — enter a percentage in «Rabatt» to discount the entire
+   - «Ingen»: no document-level discount.
+   - «Prosent (%)»: enter a percentage in «Rabatt» to discount the entire
      document net total.
-   - «Beløp eks. mva (kr)» — enter a fixed amount ex. VAT in «Rabatt» (in the
+   - «Beløp eks. mva (kr)»: enter a fixed amount ex. VAT in «Rabatt» (in the
      selected invoice currency).
 3. Review the «Fakturarabatt» row in the totals block and press «Se over
    fakturaen» (or «Lagre utkast» on `/tilbud/`) to verify the final net, VAT,
@@ -56,7 +56,7 @@ VAT. VAT is always calculated automatically on the discounted net amount.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | Need to give a discount after the invoice is already issued | Issued invoices are immutable under bokføringsforskriften | Issue a partial credit note via «Krediter» for the discount amount instead of editing the issued invoice |
-| Invoice mixes multiple VAT rates (e.g. 25 % and 15 %) with a fixed «Fakturarabatt» | Fixed document discounts are allocated proportionally across the VAT bases so the VAT return stays exact | Inspect the VAT breakdown on «Se over fakturaen» — or use per-line «Rabatt %» if the discount applies only to one VAT rate |
+| Invoice mixes multiple VAT rates (e.g. 25 % and 15 %) with a fixed «Fakturarabatt» | Fixed document discounts are allocated proportionally across the VAT bases so the VAT return stays exact | Inspect the VAT breakdown on «Se over fakturaen», or use per-line «Rabatt %» if the discount applies only to one VAT rate |
 
 ## Good to know
 

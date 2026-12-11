@@ -1,0 +1,162 @@
+---
+import Mascot from '../../components/Mascot.astro';
+import { selskapsformer } from '../../data/selskapsformer';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+/**
+ * Oversiktsside over Myntos per selskapsform (/regnskapsprogram/).
+ * Leder besøkende og søkemotorer videre til egne sider for AS, ENK og
+ * holdingselskap, bygget av data/selskapsformer.ts.
+ */
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Regnskapsprogram etter selskapsform',
+        item: 'https://myntos.no/regnskapsprogram/',
+      },
+    ],
+  },
+];
+---
+
+<BaseLayout
+  title="Gratis regnskapsprogram for AS, ENK og holding | Myntos"
+  description="Velg selskapsform og se hvordan Myntos dekker bokføring, faktura, mva, lønn, skattemelding, RF-1086 og årsregnskap til 0 kr for alltid."
+  width="wide"
+  schema={schema}
+>
+  <nav class="crumbs" aria-label="Brødsmuler">
+    <a href="/">Myntos</a>
+    <span aria-hidden="true">/</span>
+    <span>Regnskapsprogram</span>
+  </nav>
+
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">0 kr for alltid</p>
+      <h1>Gratis regnskapsprogram for norske selskaper</h1>
+      <p class="lead">
+        Kravene til regnskap, skattemelding og årsoppgjør varierer mellom aksjeselskap,
+        enkeltpersonforetak og holdingselskap. Velg selskapsformen din under for å se hvilke
+        lovpålagte oppgaver Myntos dekker til 0 kr.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="velkommen" width={156} />
+    </div>
+  </div>
+
+  <div class="grid cards">
+    {
+      selskapsformer.map((form) => (
+        <a class="card form-card" href={`/regnskapsprogram/${form.slug}/`}>
+          <h2 class="card-title">{form.kortNavn}</h2>
+          <p class="card-hint">{form.kortTekst}</p>
+          <span class="go" aria-hidden="true">
+            Les mer om {form.kortNavn} →
+          </span>
+        </a>
+      ))
+    }
+  </div>
+
+  <section class="card also-box">
+    <h2>Flere ressurser før du velger</h2>
+    <div class="also-links">
+      <a class="chip" href="/gratis-regnskapsprogram/">Oversikt: gratis regnskapsprogrammer i Norge</a>
+      <a class="chip" href="/sammenlign/">Sammenlign Myntos med andre programmer</a>
+      <a class="chip" href="/funksjoner/">Alle funksjoner i Myntos</a>
+      <a class="chip" href="/kom-i-gang/">Flytteguider fra andre programmer</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--fg-strong);
+  }
+  .head {
+    padding: 1rem 0 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .head .page-banner-copy {
+    max-width: 45rem;
+  }
+  .cards {
+    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  }
+  .cards > .card {
+    margin-top: 0;
+  }
+  .form-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    color: inherit;
+    text-decoration: none;
+    transition:
+      border-color 140ms ease,
+      transform 140ms ease,
+      box-shadow 140ms ease;
+  }
+  .form-card:hover {
+    border-color: var(--accent-line);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lifted);
+  }
+  .form-card .card-title {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .go {
+    margin-top: auto;
+    padding-top: 0.85rem;
+    color: var(--accent);
+    font-weight: 650;
+    font-size: 0.9rem;
+  }
+  .also-box {
+    margin-top: 2.5rem;
+  }
+  .also-box h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.15rem;
+  }
+  .also-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.45rem 0.9rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.92rem;
+    text-decoration: none;
+  }
+  .chip:hover {
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+</style>

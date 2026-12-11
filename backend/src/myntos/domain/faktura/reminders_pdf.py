@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from myntos.core.i18n import Language, normalize_language
 from myntos.domain.faktura.compliance import describe_markings
@@ -19,11 +20,15 @@ from myntos.domain.faktura.pdf import (
     PAGE_WIDTH,
     _build_pdf,
     _kroner,
+    _logo_box,
     _Page,
     wrap,
 )
 from myntos.domain.faktura.vat import percent
 from myntos.domain.ledger.posting import ZERO
+
+if TYPE_CHECKING:
+    from myntos.domain.faktura.logo import LogoImage
 
 # Mandatory statutory notice under inkassoloven § 9 (inkassovarsel).
 INKASSOVARSEL_STATUTORY_TEXT = (
@@ -113,6 +118,7 @@ def render_reminder(
     total_amount: Decimal,
     note: str | None = None,
     language: Language | None = None,
+    logo: LogoImage | None = None,
 ) -> bytes:
     """Render one payment reminder, purring, or inkassovarsel as A4 PDF (nb or en)."""
     lang: Language = language or normalize_language(getattr(document, "language", "nb"))
@@ -122,12 +128,19 @@ def render_reminder(
     right = PAGE_WIDTH - MARGIN
     content_width = PAGE_WIDTH - 2 * MARGIN
 
-    # Seller block (left) and document title (right).
+    # Seller block with optional company logo (left) and document title (right).
     title = (_TITLES_EN if en else _TITLES)[kind]
-    page.text(MARGIN, top - 4, document.seller_name, size=14, bold=True)
     page.right(right, top - 4, title, size=14, bold=True)
 
-    y: float = top - 22
+    seller_top = float(top - 4)
+    if logo is not None:
+        draw_w, draw_h = _logo_box(logo)
+        page.image(MARGIN, top - draw_h, draw_w, draw_h)
+        seller_top = top - draw_h - 14
+
+    page.text(MARGIN, seller_top, document.seller_name, size=14, bold=True)
+
+    y: float = seller_top - 18
     for value in (
         document.seller_address_line,
         " ".join(filter(None, (document.seller_postal_code, document.seller_city))),
@@ -337,4 +350,4 @@ def render_reminder(
     payment_parts.append(f"{due_lbl} {new_due_date.isoformat()}")
     page.text(MARGIN, y, "   ".join(payment_parts), size=9.5, bold=True)
 
-    return _build_pdf([page])
+    return _build_pdf([page], logo=logo)

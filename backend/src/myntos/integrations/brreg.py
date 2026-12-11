@@ -19,8 +19,10 @@ carry on by hand — which is why this module distinguishes "no such unit" from
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -502,7 +504,7 @@ async def search_by_name(name: str) -> list[RegisteredUnit]:
 
     A ranked search rather than a lookup: most of what comes back only shares a
     word with ``name``, and deciding which entry, if any, *is* that name belongs
-    to the caller (:func:`myntos.domain.faktura.drafting.match_register`).
+    to the caller (such as an invoice-drafting plugin matching register hits).
 
     Hovedenheter only. An invoice is to the legal entity, and its branches are
     often registered under its name, so including them would turn every company
@@ -615,3 +617,56 @@ async def fetch_roles(orgnr: str, *, parent_orgnr: str | None = None) -> list[Ro
     if payload is None:
         return []
     return _roles_from(payload)
+
+
+async def fetch_regnskap_history(orgnr: str) -> list[dict[str, Any]]:
+    """Fetch public submitted annual accounts from Brønnøysundregistrene Regnskapsregisteret.
+
+    Open data over plain HTTPS (``GET /regnskapsregisteret/regnskap/{orgnr}``),
+    returning the last submitted annual accounts (typically up to three years,
+    both ``SELSKAP`` and optional ``KONSERN``). Parses JSON numbers with
+    ``parse_float=Decimal`` so monetary amounts never touch binary floats.
+
+    Returns an empty list on HTTP 404 (no annual accounts published yet for this
+    organisasjonsnummer) and raises :class:`RegisterUnavailableError` if
+    Regnskapsregisteret cannot be reached or answers unexpectedly.
+    """
+    from urllib.parse import quote
+
+    base = get_settings().brreg_regnskap_api_base_url.rstrip("/")
+    safe_orgnr = quote(orgnr, safe="")
+    url = f"{base}/{safe_orgnr}"
+    async with _client() as http:
+        try:
+            response = await http.get(url, headers={"Accept": "application/json"})
+        except httpx.HTTPError as error:
+            logger.error(
+                "Regnskapsregisteret could not be reached: %s",
+                type(error).__name__,
+                exc_info=error,
+            )
+            raise RegisterUnavailableError(
+                "vi fikk ikke kontakt med Regnskapsregisteret hos Brønnøysundregistrene"
+            ) from error
+
+    if response.status_code == httpx.codes.NOT_FOUND:
+        return []
+    if response.is_error:
+        logger.error("Regnskapsregisteret answered with HTTP %d", response.status_code)
+        raise RegisterUnavailableError(
+            "Regnskapsregisteret hos Brønnøysundregistrene svarte ikke som forventet"
+        )
+
+    try:
+        payload = json.loads(response.text, parse_float=Decimal)
+    except ValueError as error:
+        logger.error("Regnskapsregisteret returned unreadable JSON", exc_info=error)
+        raise RegisterUnavailableError(
+            "Regnskapsregisteret hos Brønnøysundregistrene svarte med uleselige data"
+        ) from error
+    if not isinstance(payload, list):
+        logger.error("Regnskapsregisteret returned non-list JSON")
+        raise RegisterUnavailableError(
+            "Regnskapsregisteret hos Brønnøysundregistrene svarte ikke som forventet"
+        )
+    return [entry for entry in payload if isinstance(entry, dict)]

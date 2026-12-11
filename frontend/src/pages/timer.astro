@@ -1427,7 +1427,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       descTd.textContent = ms.description;
       const pctTd = document.createElement('td');
       pctTd.className = 'num';
-      pctTd.textContent = ms.percent_billed ? `${ms.percent_billed.replace('.', ',')} %` : '—';
+      pctTd.textContent = ms.percent_billed ? `${ms.percent_billed.replace('.', ',')} %` : '–';
       const amtTd = document.createElement('td');
       amtTd.className = 'num';
       amtTd.textContent = kroner(ms.amount_nok);

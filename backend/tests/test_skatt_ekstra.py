@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import io
 import zipfile
-from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -36,9 +35,9 @@ SAMPLE_PNG = (
 
 
 @pytest.fixture
-def ext_client(client: TestClient) -> Iterator[TestClient]:
+def ext_client(client: TestClient) -> TestClient:
     """Return the standard test client (skatt_ekstra router is wired in router.py)."""
-    yield client
+    return client
 
 
 def _setup_company(

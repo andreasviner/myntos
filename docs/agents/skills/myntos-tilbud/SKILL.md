@@ -63,6 +63,7 @@ All paths are on `https://api.myntos.no`.
    - Or manual buyer fields when `party_id` is omitted: `buyer_name` («Kundenavn»,
      required), `buyer_orgnr` («Org.nr.»), `buyer_address_line` («Adresse»),
      `buyer_postal_code` («Postnr.»), `buyer_city` («Poststed»),
+     `buyer_country` («Land», two-letter ISO code, default `"NO"`),
      `buyer_is_business` («Bedriftskunde», default `true`).
    - `buyer_reference` («Deres referanse»): optional contact or project ref.
    - `issue_date` («Dato»): ISO date (`YYYY-MM-DD`), defaults to today.

@@ -249,6 +249,18 @@ class AccountFigures:
 
 
 @dataclass(frozen=True)
+class TemporaryDifferenceInput:
+    """User- or prior-year-supplied midlertidigForskjell row for the næringsspesifikasjon."""
+
+    type: str
+    regnskapsmessig: Decimal | None = None
+    skattemessig: Decimal | None = None
+    regnskapsmessig_forrige: Decimal | None = None
+    skattemessig_forrige: Decimal | None = None
+    beskrivelse: str | None = None
+
+
+@dataclass(frozen=True)
 class Grunnlag:
     """Everything the næringsspesifikasjon is built from. Plain figures, no database."""
 
@@ -280,6 +292,19 @@ class Grunnlag:
     toemmerkonto: ToemmerkontoSpec | None = None
     #: AS only: fritaksmetoden permanent differences derived from owned_security.
     fritaksmetoden: FritaksmetodenSummary | None = None
+    #: Prior-year / current-year midlertidige forskjeller (fullRegnskapsplikt).
+    temporary_differences: tuple[TemporaryDifferenceInput, ...] = ()
+    #: Optional override for egenkapitalavstemming/inngaaendeEgenkapital.
+    opening_equity_override: Decimal | None = None
+    #: The income year whose code lists and XSD schema are used to build and
+    #: serialize this næringsspesifikasjon. Defaults to ``year``; set to
+    #: ``year - 1`` when Skatteetaten requests a forhåndsfastsetting in last
+    #: year's format (``fjoraaretsSkattemelding``).
+    schema_year: int | None = None
+
+    @property
+    def effective_schema_year(self) -> int:
+        return self.schema_year if self.schema_year is not None else self.year
 
 
 @dataclass(frozen=True)
@@ -414,6 +439,24 @@ class PermanentDifference:
 
 
 @dataclass(frozen=True)
+class TemporaryDifferenceLine:
+    """One resolved midlertidigForskjell row with Skatteetaten's exact change calculation."""
+
+    type: str
+    name: str
+    tilleggskategori: str | None
+    adds: bool
+    regnskapsmessig: Decimal | None
+    skattemessig: Decimal | None
+    regnskapsmessig_forrige: Decimal | None
+    skattemessig_forrige: Decimal | None
+    beskrivelse: str | None
+    forskjell: Decimal
+    forskjell_forrige: Decimal
+    endring: Decimal
+
+
+@dataclass(frozen=True)
 class EquityChange:
     type: str
     name: str
@@ -455,6 +498,14 @@ class Naeringsspesifikasjon:
     private_injections: Decimal = ZERO
     linear_assets: tuple[LinearAssetLine, ...] = ()
     non_depreciable_assets: tuple[NonDepreciableAssetLine, ...] = ()
+    temporary_differences: tuple[TemporaryDifferenceLine, ...] = ()
+    #: The schema/code-list year this næringsspesifikasjon was built against
+    #: (``year`` normally, or ``year - 1`` for ``fjoraaretsSkattemelding``).
+    schema_year: int | None = None
+
+    @property
+    def effective_schema_year(self) -> int:
+        return self.schema_year if self.schema_year is not None else self.year
 
     @property
     def is_enk(self) -> bool:
@@ -523,7 +574,8 @@ def _posts(
     business_type: Virksomhetstype,
     findings: list[Finding],
 ) -> list[Post]:
-    known = codes.posts(grunnlag.year)
+    code_year = grunnlag.effective_schema_year
+    known = codes.posts(code_year)
     sums: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
     behind: dict[tuple[str, str], list[str]] = defaultdict(list)
     for account in grunnlag.accounts:
@@ -554,11 +606,17 @@ def _posts(
             )
             continue
         if (category, code) not in known:
+            list_label = (
+                f"{code_year} (fjorårets skjema som brukes til forhåndsfastsetting for "
+                f"{grunnlag.year})"
+                if code_year != grunnlag.year
+                else str(grunnlag.year)
+            )
             findings.append(
                 feil(
                     "ukjent_post",
                     f"Konto {account.number} {account.name} står på post {code}, som ikke "
-                    f"finnes i Skatteetatens liste for {grunnlag.year}. Velg en annen post "
+                    f"finnes i Skatteetatens liste for {list_label}. Velg en annen post "
                     "under Kontoplan.",
                 )
             )
@@ -568,8 +626,8 @@ def _posts(
         behind[(category, code)].append(account.number)
 
     posts: list[Post] = []
-    for (category, code), natural in sorted(sums.items(), key=lambda item: item[0][1]):
-        natural = _money(natural)
+    for (category, code), raw_natural in sorted(sums.items(), key=lambda item: item[0][1]):
+        natural = _money(raw_natural)
         if natural == 0:
             continue
         entry = known[(category, code)]
@@ -827,10 +885,11 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
     # for exactly the amount on the posts (N_AVVIK_TILBAKEFØRT_SKATTEKOSTNAD
     # refuses more than 10 kroner off). Permanent differences only exist under
     # fullRegnskapsplikt.
+    code_year = grunnlag.effective_schema_year
     tax = sum((p.natural for p in posts if p.category == _TAX), ZERO)
     permanent: list[PermanentDifference] = []
     if regnskapsplikt is Regnskapsplikt.FULL:
-        types = codes.by_code(grunnlag.year, codes.PERMANENT_DIFFERENCE)
+        types = codes.by_code(code_year, codes.PERMANENT_DIFFERENCE)
         if tax:
             name = "positivSkattekostnad" if tax > 0 else "negativSkattekostnad"
             entry = types[name]
@@ -879,6 +938,73 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
     additions = sum((d.amount for d in permanent if d.adds), ZERO)
     deductions = sum((d.amount for d in permanent if not d.adds), ZERO)
     temporary_change = ZERO
+    temp_lines: list[TemporaryDifferenceLine] = []
+    if regnskapsplikt is Regnskapsplikt.FULL and grunnlag.temporary_differences:
+        temp_types = codes.by_code(code_year, codes.TEMPORARY_DIFFERENCE)
+        for item in grunnlag.temporary_differences:
+            td_entry = temp_types.get(item.type)
+            if td_entry is None:
+                findings.append(
+                    feil(
+                        "ukjent_midlertidig_forskjellstype",
+                        f"Ukjent midlertidig forskjellstype «{item.type}» for "
+                        f"inntektsår {code_year}.",
+                    )
+                )
+                continue
+            adds = td_entry.kategori == "tillegg"
+            tk = td_entry.tilleggskategori
+            regn_val = _money(item.regnskapsmessig) if item.regnskapsmessig is not None else None
+            skatt_val = _money(item.skattemessig) if item.skattemessig is not None else None
+            regn_prev_val = (
+                _money(item.regnskapsmessig_forrige)
+                if item.regnskapsmessig_forrige is not None
+                else None
+            )
+            skatt_prev_val = (
+                _money(item.skattemessig_forrige) if item.skattemessig_forrige is not None else None
+            )
+            r_cur = regn_val or ZERO
+            s_cur = skatt_val or ZERO
+            r_prev = regn_prev_val or ZERO
+            s_prev = skatt_prev_val or ZERO
+
+            if tk == "regnskapsmessigOgSkattemessig":
+                diff_cur = (r_cur - s_cur) if adds else (s_cur - r_cur)
+                diff_prev = (r_prev - s_prev) if adds else (s_prev - r_prev)
+                change = _money(diff_prev - diff_cur)
+            elif tk == "regnskapsmessig":
+                diff_cur = r_cur if adds else -r_cur
+                diff_prev = r_prev if adds else -r_prev
+                change = _money(diff_prev - diff_cur)
+            elif tk == "skattemessig":
+                diff_cur = s_cur if adds else -s_cur
+                diff_prev = s_prev if adds else -s_prev
+                change = _money(diff_prev - diff_cur)
+            else:
+                # One-off temporary difference (e.g. fusion/conversion codes 191-196).
+                one_off = r_cur if regn_val is not None else s_cur
+                diff_cur = ZERO
+                diff_prev = ZERO
+                change = _money(one_off if adds else -one_off)
+
+            temporary_change += change
+            temp_lines.append(
+                TemporaryDifferenceLine(
+                    type=item.type,
+                    name=td_entry.name,
+                    tilleggskategori=tk,
+                    adds=adds,
+                    regnskapsmessig=regn_val,
+                    skattemessig=skatt_val,
+                    regnskapsmessig_forrige=regn_prev_val,
+                    skattemessig_forrige=skatt_prev_val,
+                    beskrivelse=(item.beskrivelse or "").strip()[:255] or None,
+                    forskjell=_money(diff_cur),
+                    forskjell_forrige=_money(diff_prev),
+                    endring=change,
+                )
+            )
     active_jk = (
         grunnlag.jordbrukskonto if business_type is Virksomhetstype.ENKELTPERSONFORETAK else None
     )
@@ -909,10 +1035,14 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
     taxable_result = _money(result + additions - deductions + temporary_change)
 
     equity = [a for a in grunnlag.accounts if a.category == _EQUITY]
-    equity_opening = _money(-sum((a.opening for a in equity), ZERO))
+    equity_opening = (
+        _money(grunnlag.opening_equity_override)
+        if grunnlag.opening_equity_override is not None
+        else _money(-sum((a.opening for a in equity), ZERO))
+    )
     equity_closing = _money(-sum((a.closing for a in equity), ZERO))
     changes = _equity_changes(
-        grunnlag.year,
+        code_year,
         result,
         equity_opening,
         equity_closing,
@@ -967,6 +1097,8 @@ def build(grunnlag: Grunnlag) -> Naeringsspesifikasjon:
         private_injections=_money(max(ZERO, grunnlag.private_injections)),
         linear_assets=tuple(linear_assets),
         non_depreciable_assets=tuple(non_depreciable_assets),
+        temporary_differences=tuple(temp_lines),
+        schema_year=code_year,
     )
 
 
@@ -1067,7 +1199,8 @@ def _equity_changes(
                     "annen_endring_i_egenkapital",
                     f"Egenkapitalen endret seg med {other} utover årets resultat. Den står som "
                     "«andre endringer i egenkapital». Var det en kapitalforhøyelse eller et "
-                    "utbytte, kan typen rettes på skatteetaten.no etter innsendingen.",
+                    "utbytte og du ønsker en egen type på posten, må skattemeldingen leveres via "
+                    "et årsoppgjørsprogram som støtter denne spesifikasjonen.",
                 )
             )
     return changes
@@ -1335,9 +1468,10 @@ def document(
                 "samletGjeldOgFormuesobjekterTilordnetInnehaverPerKommune": [formue_item]
             }
 
-    if nsp.permanent:
-        tree["forskjellMellomRegnskapsmessigOgSkattemessigVerdi"] = {
-            "permanentForskjell": [
+    if nsp.permanent or nsp.temporary_differences:
+        forskjell_node: dict[str, object] = {}
+        if nsp.permanent:
+            forskjell_node["permanentForskjell"] = [
                 {
                     "id": difference.type,
                     "permanentForskjellstype": {"permanentForskjellstype": difference.type},
@@ -1345,7 +1479,29 @@ def document(
                 }
                 for difference in nsp.permanent
             ]
-        }
+        if nsp.temporary_differences:
+            mf_nodes: list[dict[str, object]] = []
+            for idx, td in enumerate(nsp.temporary_differences, start=1):
+                node: dict[str, object] = {
+                    "id": f"mf-{idx}-{td.type}",
+                    "midlertidigForskjellstype": {"midlertidigForskjellstype": td.type},
+                }
+                tk = td.tilleggskategori
+                if td.regnskapsmessig is not None and tk != "skattemessig":
+                    node["regnskapsmessigVerdi"] = _beloep(td.regnskapsmessig)
+                if td.skattemessig is not None and tk != "regnskapsmessig":
+                    node["skattemessigVerdi"] = _beloep(td.skattemessig)
+                if td.regnskapsmessig_forrige is not None and tk not in ("skattemessig", None):
+                    node["regnskapsmessigVerdiForrigeInntektsaar"] = _beloep(
+                        td.regnskapsmessig_forrige
+                    )
+                if td.skattemessig_forrige is not None and tk not in ("regnskapsmessig", None):
+                    node["skattemessigVerdiForrigeInntektsaar"] = _beloep(td.skattemessig_forrige)
+                if td.beskrivelse:
+                    node["beskrivelse"] = {"tekst": td.beskrivelse}
+                mf_nodes.append(node)
+            forskjell_node["midlertidigForskjell"] = mf_nodes
+        tree["forskjellMellomRegnskapsmessigOgSkattemessigVerdi"] = forskjell_node
 
     virksomhet: dict[str, object] = {
         "regnskapspliktstype": {"regnskapspliktstype": nsp.regnskapsplikt.value},

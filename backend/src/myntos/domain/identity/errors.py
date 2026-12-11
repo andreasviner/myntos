@@ -20,6 +20,14 @@ class WeakPasswordError(IdentityError):
     """The chosen password does not satisfy the password policy."""
 
 
+class InvalidEmailError(IdentityError):
+    """The supplied email address is empty or syntactically invalid."""
+
+
+class InvalidFullNameError(IdentityError):
+    """The supplied full name is blank."""
+
+
 class InvalidCredentialsError(IdentityError):
     """Unknown email, wrong password, or an account with no password set.
 

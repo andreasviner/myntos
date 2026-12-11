@@ -1334,4 +1334,35 @@ def _validate_catalogue() -> None:
             raise AssertionError(f"{entry.code}: annet tillegg enn {original.code}")
 
 
+#: Categories where Norwegian bookkeeping law does not require an external
+#: store receipt or supplier invoice (bank fees, interest, currency differences,
+#: equity deposits/withdrawals, loans, statutory tax/MVA/payroll remittances).
+#: Every other purchase, expense, or sales category requires a bilag.
+NO_DOCUMENT_ALLOWED_TYPES: frozenset[str] = frozenset(
+    {
+        "egenkapitalinnskudd",
+        "privatuttak",
+        "bankgebyr",
+        "renteinntekt",
+        "rentekostnad",
+        "valutagevinst",
+        "valutatap",
+        "laneopptak",
+        "avdrag_lan",
+        "mva_oppgjor",
+        "mva_tilgode",
+        "forskuddstrekk",
+        "arbeidsgiveravgift",
+        "lonn",
+    }
+)
+
+
+def requires_bilag(type_code: str | None) -> bool:
+    """Whether recording a payment under ``type_code`` normally requires a bilag."""
+    if not type_code:
+        return True
+    return type_code not in NO_DOCUMENT_ALLOWED_TYPES
+
+
 _validate_catalogue()

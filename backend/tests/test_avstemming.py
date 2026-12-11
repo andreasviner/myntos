@@ -1127,7 +1127,7 @@ def test_reconciliation_payroll_feriepenger_and_opt_in_skatteetaten(
         )
 
     monkeypatch.setattr(amelding_service, "is_amelding_available", lambda _cfg=None: True)
-    monkeypatch.setattr(amelding_service, "get_token_provider", lambda: _StubToken())
+    monkeypatch.setattr(amelding_service, "get_token_provider", _StubToken)
     monkeypatch.setattr(
         ske_amelding,
         "_client",

@@ -28,7 +28,7 @@ const timelisterTarget = `${TIMELISTER_BASE_URL}/`;
   </section>
 
   <script is:inline define:vars={{ timelisterTarget }}>
-    (function () {
+    (function myntosInlineRedirect() {
       var target = timelisterTarget + window.location.search + window.location.hash;
       var link = document.getElementById('go-timelister');
       if (link) link.setAttribute('href', target);

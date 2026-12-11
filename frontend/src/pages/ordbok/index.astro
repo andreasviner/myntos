@@ -1,0 +1,226 @@
+---
+import Mascot from '../../components/Mascot.astro';
+import { ordbokBegreper, ordbokKategorier } from '../../data/ordbok';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig regnskapsordbok (/ordbok/).
+ *
+ * Samler alle 41 oppslagsordene i fem temaer med lenke til en egen indekserbar
+ * side for hvert begrep (/ordbok/<slug>/). Strukturerte data (DefinedTermSet og
+ * BreadcrumbList) bygges direkte fra data/ordbok.ts.
+ */
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Regnskapsordbok', item: 'https://myntos.no/ordbok/' },
+    ],
+  },
+  {
+    '@type': 'DefinedTermSet',
+    '@id': 'https://myntos.no/ordbok/#termset',
+    name: 'Norsk regnskapsordbok',
+    inLanguage: 'nb-NO',
+    url: 'https://myntos.no/ordbok/',
+    hasDefinedTerm: ordbokBegreper.map((b) => ({
+      '@type': 'DefinedTerm',
+      name: b.begrep,
+      description: b.definisjon,
+      url: `https://myntos.no/ordbok/${b.slug}/`,
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title="Regnskapsordbok: 41 norske regnskapsbegreper | Myntos"
+  description="Norsk regnskapsordbok med klare forklaringer og praktiske eksempler på mva, debet og kredit, bilag, avskrivning, a-melding, RF-1086 og årsregnskap."
+  width="wide"
+  schema={schema}
+>
+  <nav class="crumbs" aria-label="Brødsmuler">
+    <a href="/">Myntos</a>
+    <span aria-hidden="true">/</span>
+    <span>Regnskapsordbok</span>
+  </nav>
+
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">Regnskapsordbok</p>
+      <h1>Norsk regnskapsordbok</h1>
+      <p class="lead">
+        Korte forklaringer og konkrete bokføringseksempler på de viktigste begrepene i norsk
+        regnskap, mva, lønn og årsoppgjør. Trenger du også hjelp med å finne riktig konto i NS 4102,
+        finner du søket under <a href="/kontohjelp/">Kontohjelp</a>.
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="bilag" width={152} />
+    </div>
+  </div>
+
+  <div class="jump-bar" aria-label="Hopp til tema">
+    {
+      ordbokKategorier.map((kat) => (
+        <a class="chip" href={`#${kat.id}`}>
+          {kat.tittel}
+        </a>
+      ))
+    }
+  </div>
+
+  {
+    ordbokKategorier.map((kat) => {
+      const items = ordbokBegreper.filter((b) => b.kategori === kat.id);
+      return (
+        <section class="cat-section" id={kat.id}>
+          <div class="cat-head">
+            <h2>{kat.tittel}</h2>
+            <p class="muted">{kat.ingress}</p>
+          </div>
+          <div class="grid term-grid">
+            {items.map((b) => (
+              <a class="card term-card" href={`/ordbok/${b.slug}/`}>
+                <h3 class="card-title">{b.begrep}</h3>
+                <p class="card-hint">{b.definisjon}</p>
+                <span class="go" aria-hidden="true">Les forklaring og eksempel →</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      );
+    })
+  }
+
+  <div class="cta cta-banner card">
+    <div class="cta-banner-lead">
+      <Mascot pose="velkommen" width={96} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Før regnskapet gratis i Myntos</h2>
+        <p class="card-hint">
+          Hele regnskapsprogrammet for AS og ENK er 0 kr for alltid, med Kontohjelp og innebygd KI i
+          Norge og EU.
+        </p>
+      </div>
+    </div>
+    <div class="cta-actions">
+      <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang gratis</a>
+      <a class="btn btn-ghost btn-large" href="/gratis-regnskapsprogram/">Gratis regnskapsprogrammer</a>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--fg-strong);
+  }
+  .head {
+    padding: 1rem 0 0.5rem;
+    margin-bottom: 1rem;
+  }
+  .head .page-banner-copy {
+    max-width: 46rem;
+  }
+  .jump-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0.5rem 0 1.5rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.42rem 0.88rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.9rem;
+    text-decoration: none;
+  }
+  .chip:hover {
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .cat-section {
+    margin-top: 2.6rem;
+  }
+  .cat-head h2 {
+    margin: 0 0 0.25rem;
+  }
+  .cat-head p {
+    margin: 0 0 1rem;
+  }
+  .term-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  }
+  .term-grid > .card {
+    margin-top: 0;
+  }
+  .term-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    color: inherit;
+    text-decoration: none;
+    transition:
+      border-color 140ms ease,
+      transform 140ms ease,
+      box-shadow 140ms ease;
+  }
+  .term-card:hover {
+    border-color: var(--accent-line);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lifted);
+  }
+  .term-card .card-title {
+    margin: 0;
+    font-size: 1.06rem;
+  }
+  .term-card .card-hint {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .go {
+    margin-top: auto;
+    padding-top: 0.65rem;
+    color: var(--accent);
+    font-weight: 650;
+    font-size: 0.88rem;
+  }
+  .cta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    margin-top: 3rem;
+    background: linear-gradient(140deg, var(--accent-soft), var(--surface) 60%);
+    border-color: var(--accent-line);
+  }
+  .cta-title {
+    margin: 0 0 0.2rem;
+    font-size: 1.3rem;
+  }
+  .cta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+</style>

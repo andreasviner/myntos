@@ -1,13 +1,13 @@
 /**
  * The Analyse page's small decisions: which dates a period choice means, what
  * the line under each tile says, and what the page remembers between visits.
- * docs/analyse.md, «The Analyse page», points 2 and 3.
  *
- * Every figure comes from the backend. The one thing computed here is the
- * change from the comparison under each tile, and it is computed exactly, on
- * whole øre as BigInt, with the rounding `domain/analyse/sentences.py` uses
- * (half away from zero), so «+12 %» on a tile and «12 % mer» in the sentence
- * under it can never disagree by a rounding.
+ * Every figure comes from the backend (supplied by the optional `myntos-ki`
+ * plugin). The one thing computed here is the change from the comparison under
+ * each tile, and it is computed exactly, on whole øre as BigInt, with the same
+ * half-away-from-zero rounding used by the backend sentence builder, so
+ * «+12 %» on a tile and «12 % mer» in the sentence under it can never disagree
+ * by a rounding.
  *
  * With the company's KI on, the page also watches KI read the books in the
  * background (WP5b, point 6b): what the line above the pies says, and the
@@ -464,7 +464,7 @@ export function watchReading<
 
 // --- «Dyp KI-analyse» progress, stamps and staleness (WP6) --------------------------
 
-/** How often the page polls a deep analysis run a person just started (docs/analyse.md). */
+/** How often the page polls a deep analysis run a person just started. */
 export const DEEP_POLL_MS = 1500;
 
 const OSLO_SHORT_DATE = new Intl.DateTimeFormat('nb-NO', {
@@ -560,8 +560,7 @@ export interface GroupedRevisorFindings {
 }
 
 /**
- * Splits KI-revisor findings into the four display buckets (docs/analyse.md,
- * «The Analyse page», point 9): open «Viktig», open «Se på», collapsed
+ * Splits KI-revisor findings into the four display buckets: open «Viktig», open «Se på», collapsed
  * «Trolig i orden», and collapsed «Avvist (n)». Dismissed findings from the
  * report's own `funn` and previously excluded `avviste_funn` are merged
  * without duplicates, preserving order.

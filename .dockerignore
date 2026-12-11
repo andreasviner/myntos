@@ -1,0 +1,30 @@
+# Never send local secrets, databases, caches, or build artifacts into Docker.
+.git
+.github
+.env
+.env.*
+!.env.example
+secrets/
+# Root-anchored so frontend/src/data/ is included in Docker builds.
+/data/
+dump/
+regnaskaps_tests/
+test_data/
+CLAUDE.local.md
+update.sh
+upload.bat
+
+# Python caches & virtualenvs
+**/__pycache__
+**/*.py[cod]
+**/.venv
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+
+# Node caches & build outputs
+**/node_modules
+**/dist
+**/.astro
+**/.wrangler
+**/.impeccable

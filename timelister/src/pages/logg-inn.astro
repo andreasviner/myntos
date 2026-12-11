@@ -3,17 +3,17 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 ---
 
 <PortalLayout title="Logg inn | Myntos Timelister" chrome="minimal">
-  <section class="card">
-    <h1 style="margin:0 0 0.35rem; font-size:1.45rem;">Logg inn på Timelister</h1>
-    <p class="muted-sm" style="margin:0 0 1.1rem;">
+  <section class="card auth-card">
+    <h1 class="auth-title">Logg inn på Timelister</h1>
+    <p class="muted-sm auth-lead">
       Bruk din vanlige Myntos-konto. Som ansatt ser du kun dine egne timer og tildelte prosjekter.
     </p>
 
-    <div id="login-err" class="notice notice-err" hidden></div>
-
+    <div id="login-err" class="notice notice-err" role="alert" hidden></div>
+    <div id="provider-warn" class="notice notice-warn" role="status" hidden></div>
     <div id="oauth-providers" class="oauth-stack" hidden></div>
 
-    <form id="login-form" class="form-stack">
+    <form id="login-form" class="form-stack" novalidate>
       <div class="field">
         <label for="email">E-postadresse</label>
         <input id="email" class="input" type="email" required autocomplete="email" />
@@ -22,23 +22,41 @@ import PortalLayout from '../layouts/PortalLayout.astro';
         <label for="password">Passord</label>
         <input id="password" class="input" type="password" required autocomplete="current-password" />
       </div>
-      <button id="btn-login" class="btn btn-primary" type="submit">Logg inn</button>
+      <button id="btn-login" class="btn btn-primary btn-block" type="submit">Logg inn</button>
+      <p class="auth-forgot">
+        <a id="link-forgot" href="https://myntos.no/glemt-passord/">Glemt passordet?</a>
+      </p>
     </form>
 
-    <form id="totp-form" class="form-stack" hidden>
-      <p class="muted-sm">Skriv inn 6-sifret kode fra autentiseringsappen din.</p>
+    <form id="totp-form" class="form-stack" novalidate hidden>
+      <p class="muted-sm totp-intro">
+        Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.
+      </p>
       <div class="field">
-        <label for="totp-code">Engangskode</label>
-        <input id="totp-code" class="input num" type="text" inputmode="numeric" required maxlength="16" />
+        <label for="totp-code">Engangskode eller gjenopprettingskode</label>
+        <input
+          id="totp-code"
+          class="input num"
+          type="text"
+          inputmode="text"
+          autocomplete="one-time-code"
+          autocapitalize="characters"
+          spellcheck="false"
+          required
+          maxlength="32"
+        />
       </div>
-      <button class="btn btn-primary" type="submit">Bekreft kode</button>
+      <button id="btn-totp" class="btn btn-primary btn-block" type="submit">Bekreft kode</button>
+      <button id="btn-totp-back" class="btn btn-ghost btn-block" type="button">
+        Tilbake til innlogging
+      </button>
     </form>
   </section>
 </PortalLayout>
 
 <script>
-  import { api, type AuthProviderInfo, type LoginTotpChallenge } from '../lib/api';
-  import { LANG_EVENT, t } from '../lib/i18n';
+  import { MYNTOS_BASE_URL, api, type AuthProviderInfo, type LoginTotpChallenge } from '../lib/api';
+  import { LANG_EVENT, t, withLangParam } from '../lib/i18n';
   import { safeNext as sanitizeNext } from '../lib/session';
 
   const CALLBACK_ERRORS: Record<string, [string, string]> = {
@@ -90,6 +108,11 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     el.hidden = false;
   }
 
+  function syncForgotLink() {
+    ($<HTMLAnchorElement>('link-forgot')).href = withLangParam(`${MYNTOS_BASE_URL}/glemt-passord/`);
+  }
+  syncForgotLink();
+
   const callbackError = params.get('error');
   if (callbackError) {
     const pair = Object.hasOwn(CALLBACK_ERRORS, callbackError)
@@ -111,7 +134,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
     box.innerHTML = '';
     for (const p of enabledProviders) {
       const a = document.createElement('a');
-      a.className = 'btn btn-ghost';
+      a.className = 'btn btn-ghost btn-block';
       a.href = api.providerStartUrl(p.code, returnUrl);
       a.textContent = t(`Fortsett med ${p.label}`, `Continue with ${p.label}`);
       box.appendChild(a);
@@ -125,24 +148,44 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       enabledProviders = res.providers;
       renderProviders();
     } catch {
-      // Fall back to email + password
+      const warn = $('provider-warn');
+      warn.textContent = t(
+        'Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.',
+        'Could not load external sign-in methods. Password sign-in still works.',
+      );
+      warn.hidden = false;
     }
   }
 
   document.addEventListener(LANG_EVENT, () => {
     renderProviders();
+    syncForgotLink();
   });
+
+  $('btn-totp-back').onclick = () => {
+    pendingChallenge = '';
+    $('login-err').hidden = true;
+    $<HTMLInputElement>('totp-code').value = '';
+    $('totp-form').hidden = true;
+    $('login-form').hidden = false;
+    $<HTMLInputElement>('email').focus();
+  };
 
   $('login-form').onsubmit = async (ev) => {
     ev.preventDefault();
     $('login-err').hidden = true;
+    const email = $<HTMLInputElement>('email').value.trim();
+    const password = $<HTMLInputElement>('password').value;
+    if (!email || !password) {
+      showErr(t('Fyll ut både e-postadresse og passord.', 'Enter both email address and password.'));
+      return;
+    }
     const btn = $<HTMLButtonElement>('btn-login');
+    const idleLabel = btn.textContent ?? '';
     btn.disabled = true;
+    btn.textContent = t('Logger inn …', 'Signing in …');
     try {
-      const res = await api.login(
-        $<HTMLInputElement>('email').value.trim(),
-        $<HTMLInputElement>('password').value,
-      );
+      const res = await api.login(email, password);
       if (isTotpChallenge(res)) {
         pendingChallenge = res.challenge_token;
         $('login-form').hidden = true;
@@ -155,24 +198,34 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       showErr(err instanceof Error ? err.message : t('Innlogging feilet.', 'Sign-in failed.'));
     } finally {
       btn.disabled = false;
+      btn.textContent = idleLabel;
     }
   };
 
   $('totp-form').onsubmit = async (ev) => {
     ev.preventDefault();
     $('login-err').hidden = true;
-    const submitBtn = $('totp-form').querySelector<HTMLButtonElement>('button[type="submit"]');
     const codeInput = $<HTMLInputElement>('totp-code');
-    if (submitBtn) submitBtn.disabled = true;
+    const code = codeInput.value.trim();
+    if (!code) {
+      showErr(t('Skriv inn engangskoden.', 'Enter the one-time code.'));
+      codeInput.focus();
+      return;
+    }
+    const submitBtn = $<HTMLButtonElement>('btn-totp');
+    const idleLabel = submitBtn.textContent ?? '';
+    submitBtn.disabled = true;
+    submitBtn.textContent = t('Bekrefter …', 'Verifying …');
     try {
-      await api.loginTotp(pendingChallenge, codeInput.value.trim());
+      await api.loginTotp(pendingChallenge, code);
       window.location.replace(safeNext);
     } catch (err) {
       showErr(err instanceof Error ? err.message : t('Ugyldig kode.', 'Invalid code.'));
       codeInput.value = '';
       codeInput.focus();
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = idleLabel;
     }
   };
 
@@ -180,15 +233,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
 </script>
 
 <style>
-  .form-stack,
-  .oauth-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-  .oauth-stack {
-    margin-bottom: 1rem;
-    padding-bottom: 1rem;
-    border-bottom: 1px solid var(--border);
-  }
+  .auth-card { padding: 1.6rem 1.7rem; }
+  .form-stack, .oauth-stack { display: flex; flex-direction: column; gap: 0.85rem; }
+  .oauth-stack { margin-bottom: 1.1rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border); }
+  .auth-forgot { margin: 0.25rem 0 0; text-align: center; font-size: 0.88rem; }
+  .totp-intro { margin: 0; }
 </style>

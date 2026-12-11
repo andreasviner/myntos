@@ -105,7 +105,7 @@ def test_first_login_creates_account_and_organization(
     state = _start(client)
     callback = _callback(client, code="auth-code", state=state)
     assert callback.status_code == 303
-    assert callback.headers["location"] == "https://app.example/#ny-konto=google"
+    assert callback.headers["location"] == "https://app.example/registrert/#ny-konto=google"
 
     body = client.get("/api/v1/auth/me").json()
     assert body["user"]["email"] == "kari@gmail.com"
@@ -314,6 +314,9 @@ def test_a_login_finished_in_another_browser_signs_nobody_in(
     Opened in somebody else's browser, it signed that browser into the
     starter's account, and whatever they did next was the starter's to read.
     """
+    from myntos.domain.server_errors.recorder import RECORDER
+
+    RECORDER.take()
     state = _start(client)
     victim = TestClient(client.app, base_url=TEST_ORIGIN)
 
@@ -322,6 +325,10 @@ def test_a_login_finished_in_another_browser_signs_nobody_in(
     assert response.headers["location"].endswith("error=innlogging_annen_nettleser")
     assert victim.get("/api/v1/auth/me").status_code == 401
     assert provider.exchanges == []
+    # Flow-cookie mismatches on real web attempts reach /drift/ without PII.
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert "flow cookie" in recorded[0].template
     # And the link is spent: the starter cannot use it afterwards either.
     again = _callback(client, code="auth-code", state=state)
     assert again.headers["location"].endswith("error=innlogging_utlopt")
@@ -379,7 +386,7 @@ def test_absolute_redirect_is_discarded(
     """
     state = _start(client, "google", redirect_to=hostile)
     callback = _callback(client, code="auth-code", state=state)
-    assert callback.headers["location"] == "https://app.example/#ny-konto=google"
+    assert callback.headers["location"] == "https://app.example/registrert/#ny-konto=google"
 
 
 def test_federated_signin_does_not_need_an_origin_header(

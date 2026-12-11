@@ -71,7 +71,11 @@ def _invite(client: TestClient, company_id: int, email: str, role: str) -> dict[
 def _accept(client: TestClient, invite_url: str) -> Any:
     from tests.conftest import verify_latest_email
 
-    verify_latest_email(client)
+    me = client.get("/api/v1/auth/me")
+    if me.status_code == 200:
+        user = me.json().get("user", {})
+        if not user.get("email_verified", False):
+            verify_latest_email(client, email=user.get("email"))
     token = invite_url.split("token=", maxsplit=1)[1]
     return write(client, "POST", "/api/v1/auth/invitations/accept", json={"token": token})
 

@@ -347,6 +347,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     vertical-align: top;
   }
 
+  .klient-identitet {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+  }
+  .klient-identitet-tekst {
+    min-width: 0;
+  }
+  .klient-avatar {
+    flex: none;
+    width: 2.1rem;
+    height: 2.1rem;
+    margin-top: 0.1rem;
+    border-radius: 7px;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    user-select: none;
+  }
+  .klient-avatar.has-logo {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    padding: 2px;
+  }
+  .klient-avatar.has-logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .klient-avatar.is-initials {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  }
   .klient-navn {
     font-weight: 650;
     color: var(--fg-strong);
@@ -493,6 +532,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Company,
   } from '../lib/api';
   import { loadCompanies } from '../lib/company';
+  import {
+    ensureCompanyLogos,
+    readCachedCompanyLogo,
+    renderCompanyAvatar,
+  } from '../lib/companylogo';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
   import {
@@ -535,6 +579,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   let allClients: ClientOverviewRow[] = [];
   let companiesById = new Map<number, Company>();
+  let clientLogos = new Map<number, string>();
   let activeFilter: ClientFilter = 'alle';
   let activeSort: ClientSort = 'hast';
   let canCreateCompanies = false;
@@ -619,10 +664,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(tomTekst, false);
     show(tabellWrap, true);
 
+    const showAvatars = allClients.length > 1 || allClients.some((c) => c.has_logo === true);
+
     for (const row of filtered) {
       const tr = document.createElement('tr');
 
-      // 1. Selskap + orgnr + statusmerker
+      // 1. Selskap + eventuell firmalogo + orgnr + statusmerker
       const tdSelskap = document.createElement('td');
       const navn = document.createElement('span');
       navn.className = 'klient-navn';
@@ -644,7 +691,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (row.system_user_approved) {
         meta.append(lagMerke('Systembruker klar', 'ok'));
       }
-      tdSelskap.append(navn, meta);
+      if (showAvatars) {
+        const wrap = document.createElement('div');
+        wrap.className = 'klient-identitet';
+        const avatar = document.createElement('span');
+        avatar.className = 'klient-avatar';
+        avatar.dataset.klientAvatar = String(row.company_id);
+        avatar.setAttribute('aria-hidden', 'true');
+        const dataUrl =
+          clientLogos.get(row.company_id) ??
+          (row.has_logo && row.logo_version != null
+            ? readCachedCompanyLogo(row.company_id, row.logo_version)
+            : null);
+        renderCompanyAvatar(avatar, {
+          name: row.name,
+          dataUrl,
+          showInitialsFallback: true,
+        });
+        const tekst = document.createElement('div');
+        tekst.className = 'klient-identitet-tekst';
+        tekst.append(navn, meta);
+        wrap.append(avatar, tekst);
+        tdSelskap.append(wrap);
+      } else {
+        tdSelskap.append(navn, meta);
+      }
 
       // 2. Rolle
       const tdRolle = document.createElement('td');
@@ -962,6 +1033,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       tegnTabell();
       laster.hidden = true;
       show(visning, true);
+      void ensureCompanyLogos(
+        allClients.map((row) => ({
+          id: row.company_id,
+          has_logo: row.has_logo,
+          logo_version: row.logo_version,
+        })),
+      ).then((loaded) => {
+        if (loaded.size === 0) return;
+        clientLogos = loaded;
+        for (const row of allClients) {
+          const url = loaded.get(row.company_id) ?? null;
+          if (url === null) continue;
+          const slot = raderBody.querySelector<HTMLElement>(
+            `[data-klient-avatar="${row.company_id}"]`,
+          );
+          if (slot !== null) {
+            renderCompanyAvatar(slot, {
+              name: row.name,
+              dataUrl: url,
+              showInitialsFallback: true,
+            });
+          }
+        }
+      });
       void settOppAltinnKort(autoFetchAltinn);
     } catch (error: unknown) {
       laster.hidden = true;

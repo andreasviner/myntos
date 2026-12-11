@@ -152,6 +152,7 @@ class SupplierInvoiceResponse(BaseModel):
     party_id: int
     supplier_name: str
     supplier_orgnr: str | None
+    supplier_country: str = "NO"
     invoice_number: str
     invoice_date: date
     due_date: date
@@ -227,6 +228,7 @@ def _invoice_response(
         party_id=invoice.party_id,
         supplier_name=invoice.party.name,
         supplier_orgnr=invoice.party.orgnr,
+        supplier_country=(invoice.party.country or "NO").upper(),
         invoice_number=invoice.invoice_number,
         invoice_date=invoice.invoice_date,
         due_date=invoice.due_date,

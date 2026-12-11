@@ -39,6 +39,8 @@ the wrong one, switch first:
    - «Merverdiavgift»: «Registrert» or «Ikke registrert», and, when
      registered, «Registrert fra».
    - «Foretaksregisteret»: «Registrert» or «Ikke registrert».
+   - «Første regnskapsår i Myntos»: the earliest financial year open for these
+     books.
    - «Abonnement»: the subscription for these books.
    - «Din rolle»: the person's own role in this company: «Leser», «Medlem»,
      «Administrator» or «Eier».
@@ -47,10 +49,15 @@ the wrong one, switch first:
 3. Under those, «Kontonummer» lists the company's bank accounts. The one
    marked «Hovedkonto» is where invoices are paid unless an invoice says
    otherwise.
-4. The mark next to the heading «Selskapet» says «Bekreftet» or
+4. Under «Kontonummer», «Firmalogo» shows the company's uploaded logo (both as
+   it prints on invoices and under «I selskapsvelgeren»). Members with write
+   access («Medlem», «Administrator» or «Eier») can press «Last opp firmalogo»
+   or «Bytt logo» (or drag a PNG, JPEG or WebP up to 2 MB onto the bar), or
+   press «Fjern logo».
+5. The mark next to the heading «Selskapet» says «Bekreftet» or
    «Ubekreftet»: whether someone has proved through Altinn that they may act
    for the company.
-5. Further down, «Tilgang» lists who has access to these books, and «Fra
+6. Further down, «Tilgang» lists who has access to these books, and «Fra
    Enhetsregisteret» shows what the national business register says about the
    company, including its board.
 
@@ -69,6 +76,7 @@ the wrong one, switch first:
 ## Related
 
 - [Edit the company's details](https://myntos.no/llms/help/company-and-access/edit-company-details.md)
+- [Add a company logo to invoices and the company selector](https://myntos.no/llms/help/invoices/add-a-company-logo-to-invoices.md)
 - [Add a bank account](https://myntos.no/llms/help/company-and-access/add-a-bank-account.md)
 - [Confirm the company with ID-porten](https://myntos.no/llms/help/company-and-access/confirm-the-company.md)
 - [Roles and what each may do](https://myntos.no/llms/help/company-and-access/roles-and-permissions.md)

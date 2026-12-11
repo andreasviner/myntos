@@ -483,20 +483,26 @@ export async function applyDomLanguage(lang: AppLanguage): Promise<void> {
   updateChromeLangAttributes(lang);
   updateLanguageSwitchers(lang);
 
-  if (lang === 'en') {
-    const bundle = await loadEnglishBundleForCurrentPage();
-    // Re-check in case user switched back to 'nb' while bundle was loading.
-    if (currentLanguage() !== 'en') return;
-    if (document.body) translateSubtree(document.body, bundle);
-    updateDocumentTitle('en', bundle);
-    startObserver(bundle);
-  } else {
-    stopObserver();
-    if (document.body) restoreSubtree(document.body);
-    updateDocumentTitle('nb', null);
+  try {
+    if (lang === 'en') {
+      const bundle = await loadEnglishBundleForCurrentPage();
+      // Re-check in case user switched back to 'nb' while bundle was loading.
+      if (currentLanguage() !== 'en') return;
+      if (document.body) translateSubtree(document.body, bundle);
+      updateDocumentTitle('en', bundle);
+      startObserver(bundle);
+    } else {
+      stopObserver();
+      if (document.body) restoreSubtree(document.body);
+      updateDocumentTitle('nb', null);
+    }
+  } catch (error: unknown) {
+    // Offline, aborted navigation, or stale chunk hash after a deploy: keep
+    // the page readable in Norwegian instead of raising an unhandled rejection.
+    reportUnexpectedError(error);
+  } finally {
+    document.documentElement.dataset.i18nReady = 'true';
   }
-
-  document.documentElement.dataset.i18nReady = 'true';
 }
 
 export interface SetLanguageOptions {
@@ -504,6 +510,19 @@ export interface SetLanguageOptions {
   persist?: boolean;
   /** Sync choice to `/api/v1/account/preferences` when signed in (default: true). */
   syncAccount?: boolean;
+}
+
+let accountLanguageSyncHandler: ((lang: AppLanguage) => Promise<unknown>) | null = null;
+
+/**
+ * Register the authenticated API callback used by `setLanguage` to persist the
+ * user's preferred language on the account. Registered by `api.ts` at module
+ * load so `i18n.ts` does not hold a circular dynamic import back to `api.ts`.
+ */
+export function registerAccountLanguageSync(
+  handler: ((lang: AppLanguage) => Promise<unknown>) | null,
+): void {
+  accountLanguageSyncHandler = handler;
 }
 
 /** Switch the UI language immediately, optionally persisting to localStorage and the account. */
@@ -527,12 +546,11 @@ export async function setLanguage(
 
   if (
     syncAccount &&
+    accountLanguageSyncHandler !== null &&
     typeof document !== 'undefined' &&
     document.documentElement?.dataset?.auth === 'inn'
   ) {
-    void import('./api')
-      .then(({ updateAccountPreferences }) => updateAccountPreferences({ preferred_language: lang }))
-      .catch((error: unknown) => reportUnexpectedError(error));
+    void accountLanguageSyncHandler(lang).catch((error: unknown) => reportUnexpectedError(error));
   }
 }
 
@@ -545,7 +563,9 @@ export function syncLanguageFromSession(preferredLanguage: string | null | undef
   const accountLang = normalizeLanguage(preferredLanguage);
   const localChoice = storedLanguage();
   if (localChoice === null && accountLang !== currentLanguage()) {
-    void setLanguage(accountLang, { persist: false, syncAccount: false });
+    void setLanguage(accountLang, { persist: false, syncAccount: false }).catch(
+      (error: unknown) => reportUnexpectedError(error),
+    );
   }
 }
 
@@ -577,12 +597,12 @@ export function initI18n(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-lang-toggle]')) {
     btn.addEventListener('click', () => {
       const next: AppLanguage = currentLanguage() === 'en' ? 'nb' : 'en';
-      void setLanguage(next);
+      void setLanguage(next).catch((error: unknown) => reportUnexpectedError(error));
     });
   }
 
   if (lang === 'en') {
-    void applyDomLanguage('en');
+    void applyDomLanguage('en').catch((error: unknown) => reportUnexpectedError(error));
   } else {
     document.documentElement.dataset.i18nReady = 'true';
   }

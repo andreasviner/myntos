@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from myntos.core.config import get_settings
+from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import PASSWORD, TEST_ORIGIN, register, write
 
 
@@ -324,3 +325,49 @@ def test_provider_start_is_unavailable_without_configuration(
 
 def test_an_unknown_provider_is_not_a_route(client: TestClient) -> None:
     assert client.get("/api/v1/auth/facebook/start", follow_redirects=False).status_code == 404
+
+
+def test_register_rejects_blank_name_and_invalid_email_without_server_error(
+    client: TestClient,
+) -> None:
+    """User input mistakes on /auth/register return localized domain 422s, not ERROR logs."""
+    RECORDER.take()
+
+    blank_name = write(
+        client,
+        "POST",
+        "/api/v1/auth/register",
+        json={"email": "", "password": "", "full_name": "   "},
+    )
+    assert blank_name.status_code == 422
+    assert blank_name.json()["code"] == "invalid_full_name"
+    assert "navn" in blank_name.json()["detail"].lower()
+
+    bad_email_nb = write(
+        client,
+        "POST",
+        "/api/v1/auth/register",
+        json={"email": "ikke-en-epost", "password": PASSWORD, "full_name": "Kari Nordmann"},
+    )
+    assert bad_email_nb.status_code == 422
+    assert bad_email_nb.json()["code"] == "invalid_email"
+    assert "e-post" in bad_email_nb.json()["detail"].lower()
+
+    bad_email_en = client.post(
+        "/api/v1/auth/register",
+        json={"email": "kari@invalid", "password": PASSWORD, "full_name": "Kari Nordmann"},
+        headers={"Origin": TEST_ORIGIN, "Accept-Language": "en"},
+    )
+    assert bad_email_en.status_code == 422
+    assert bad_email_en.json()["code"] == "invalid_email"
+    assert bad_email_en.json()["detail"] == "Enter a valid email address."
+
+    # Neither user form error should pollute /drift/.
+    assert RECORDER.take() == []
+
+    # True contract mismatches (missing JSON keys) still hit RequestValidationError -> /drift/.
+    broken_contract = write(client, "POST", "/api/v1/auth/register", json={})
+    assert broken_contract.status_code == 422
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].exception == "fastapi.exceptions.RequestValidationError"

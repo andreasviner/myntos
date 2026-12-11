@@ -26,7 +26,7 @@ from myntos.api.v1 import skatt as skatt_endpoints
 from myntos.auth.idporten.client import GovernmentLogin
 from myntos.core.config import get_settings
 from myntos.integrations import brreg
-from tests.conftest import agent_header, register, write
+from tests.conftest import agent_header, register, verify_latest_email, write
 
 # The ID-porten stub is shared with the tests that own the login flow, so a
 # change to what a login returns reaches both. Only the fixture wiring is
@@ -98,7 +98,7 @@ def idporten(monkeypatch: pytest.MonkeyPatch) -> Iterator[StubIdPorten]:
 
 
 @pytest.fixture
-def brreg_says(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def brreg_says(monkeypatch: pytest.MonkeyPatch) -> None:
     """A register that answers with UNIT and ROLES, and never reaches the network."""
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -111,7 +111,6 @@ def brreg_says(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "_client",
         lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
     )
-    yield
 
 
 def _with_name(login: GovernmentLogin, name: str) -> GovernmentLogin:
@@ -289,6 +288,7 @@ def test_accepting_the_invitation_turns_asked_into_a_member(
 
     colleague = TestClient(client.app, base_url=str(client.base_url))
     register(colleague, "andreas@example.no", full_name="Andreas Lindeman")
+    verify_latest_email(colleague, email="andreas@example.no")
     assert (
         write(colleague, "POST", "/api/v1/auth/invitations/accept", json={"token": token})
     ).status_code == 200

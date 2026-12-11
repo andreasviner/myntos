@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import linecache
 import logging
 import re
 import threading
@@ -83,9 +84,16 @@ QUIET = timedelta(hours=1)
 # ``extra``: the method and the route's template.
 ROUTE_ATTRIBUTE = "myntos_route"
 
-# File prefixes belonging to Myntos itself (backend Python and bundled Astro
-# frontends). Used to pick the frames that identify a kind of failure.
-_OWN_PREFIXES = ("myntos/", "/_astro/", "frontend/", "timelister/", "ansatt/")
+# File prefixes belonging to Myntos itself (backend Python, installed plugins,
+# and bundled Astro frontends). Used to pick the frames that identify a failure.
+_OWN_PREFIXES: list[str] = ["myntos/", "/_astro/", "frontend/", "timelister/", "ansatt/"]
+
+
+def register_source_prefix(prefix: str) -> None:
+    """Include a plugin's package path prefix when fingerprinting tracebacks."""
+    if prefix and prefix not in _OWN_PREFIXES:
+        _OWN_PREFIXES.append(prefix)
+
 
 # Astro/Vite appends an 8-character content hash before ``.js`` on every build
 # (``/_astro/faktura.astro_astro_type_script_index_0_lang.CPaoaM5R.js``).
@@ -221,12 +229,13 @@ def _frames(error: BaseException | None, record: logging.LogRecord) -> list[dict
             }
             for frame in summary
         ]
+    code = linecache.getline(record.pathname, record.lineno).strip() or None
     return [
         {
             "file": _short_path(record.pathname),
             "line": record.lineno,
             "function": record.funcName,
-            "code": None,
+            "code": code,
         }
     ]
 
@@ -245,7 +254,8 @@ def _fingerprint(
     causes: list[str],
     frames: list[dict[str, Any]],
 ) -> str:
-    own = [frame for frame in frames if str(frame["file"]).startswith(_OWN_PREFIXES)] or frames
+    prefixes = tuple(_OWN_PREFIXES)
+    own = [frame for frame in frames if str(frame["file"]).startswith(prefixes)] or frames
     where = [(_fingerprint_file(str(frame["file"])), frame["function"]) for frame in own]
     material = json.dumps([name, template, route, exception, causes, where])
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
@@ -373,17 +383,18 @@ class ErrorRecorder(logging.Handler):
 RECORDER = ErrorRecorder()
 
 
-def install() -> None:
-    """Put :data:`RECORDER` on the ``myntos`` logger, once however often ``create_app`` runs.
+def install(extra_loggers: tuple[str, ...] = ()) -> None:
+    """Put :data:`RECORDER` on the ``myntos`` logger (and plugin loggers), once.
 
-    On ``myntos`` and not on the root logger, so that what is recorded is
-    Myntos's own failures: a library that logs an error it then handled is
-    not one, and the request that it broke is recorded anyway, by the
-    middleware, if it failed.
+    On ``myntos`` (and explicitly registered plugin roots) rather than the root
+    logger, so that what is recorded is our own failures: a library that logs
+    an error it then handled is not one, and the request that it broke is
+    recorded anyway, by the middleware, if it failed.
     """
-    package = logging.getLogger("myntos")
-    if RECORDER not in package.handlers:
-        package.addHandler(RECORDER)
+    for logger_name in ("myntos", *extra_loggers):
+        package = logging.getLogger(logger_name)
+        if RECORDER not in package.handlers:
+            package.addHandler(RECORDER)
 
 
 def record_client_error(

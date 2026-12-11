@@ -2,11 +2,13 @@
 
 import asyncio
 from logging.config import fileConfig
+from typing import Literal
 
 from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
+from sqlalchemy.schema import SchemaItem
 
 from myntos.aarsregnskap import models as _aarsregnskap_models  # noqa: F401
 from myntos.aksjonaer import models as _aksjonaer_models  # noqa: F401
@@ -16,7 +18,6 @@ from myntos.auth import passkey_models as _passkey_models  # noqa: F401
 from myntos.core.config import get_settings
 from myntos.db.base import Base
 from myntos.domain.altinn import models as _altinn_models  # noqa: F401
-from myntos.domain.analyse import models as _analyse_models  # noqa: F401
 from myntos.domain.anlegg import models as _anlegg_models  # noqa: F401
 from myntos.domain.arsoppgjor import landbruk_models as _landbruk_models  # noqa: F401
 from myntos.domain.arsoppgjor import models as _arsoppgjor_models  # noqa: F401
@@ -41,9 +42,6 @@ from myntos.domain.fravaer import models as _fravaer_models  # noqa: F401
 from myntos.domain.frister import models as _frister_models  # noqa: F401
 from myntos.domain.hr import models as _hr_models  # noqa: F401
 from myntos.domain.identity import models as _identity_models  # noqa: F401
-from myntos.domain.ki import chat_actions as _ki_chat_action_models  # noqa: F401
-from myntos.domain.ki import models as _ki_models  # noqa: F401
-from myntos.domain.ki_questions import models as _ki_question_models  # noqa: F401
 from myntos.domain.klima import models as _klima_models  # noqa: F401
 from myntos.domain.konsern import models as _konsern_models  # noqa: F401
 from myntos.domain.laan import models as _laan_models  # noqa: F401
@@ -78,12 +76,36 @@ config.set_main_option("sqlalchemy.url", get_settings().database_url)
 target_metadata = Base.metadata
 
 
+def include_object(
+    obj: SchemaItem,
+    name: str | None,
+    type_: Literal[
+        "schema",
+        "table",
+        "column",
+        "index",
+        "unique_constraint",
+        "foreign_key_constraint",
+    ],
+    reflected: bool,
+    compare_to: SchemaItem | None,
+) -> bool:
+    """Keep core autogenerate diffs away from plugin-owned ``ki_*`` tables."""
+    del obj, reflected, compare_to
+    return not (
+        type_ == "table"
+        and name is not None
+        and (name.startswith("ki_") or name == "alembic_version_ki")
+    )
+
+
 def run_migrations_offline() -> None:
     """Emit SQL to stdout instead of connecting ('alembic upgrade --sql')."""
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -92,7 +114,11 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_object=include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

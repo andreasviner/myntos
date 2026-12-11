@@ -49,7 +49,7 @@ import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -94,6 +94,8 @@ from myntos.skattemelding import (
     forhaandsfastsetting,
     naeringsspesifikasjon,
     personlig,
+    prior_import,
+    schema,
     service,
     upersonlig,
     xmlwriter,
@@ -275,6 +277,28 @@ class CodeOptionResponse(BaseModel):
     name: str
 
 
+class TempDiffOptionResponse(BaseModel):
+    code: str
+    name: str
+    tilleggskategori: str | None
+    adds: bool
+
+
+class TemporaryDifferenceResponse(BaseModel):
+    type: str
+    name: str
+    tilleggskategori: str | None
+    adds: bool
+    regnskapsmessig: Decimal | None
+    skattemessig: Decimal | None
+    regnskapsmessig_forrige: Decimal | None
+    skattemessig_forrige: Decimal | None
+    beskrivelse: str | None
+    forskjell: Decimal
+    forskjell_forrige: Decimal
+    endring: Decimal
+
+
 class SkjermingsgrunnlagResponse(BaseModel):
     type: str
     name: str
@@ -446,6 +470,44 @@ class YearResponse(BaseModel):
     fritaksmetoden: FritaksmetodenSummaryResponse | None = None
     # Payload size limit above which validation runs asynchronously.
     async_threshold_bytes: int = 10 * 1024 * 1024
+    # Prior-year carry-forward values (fremførbart underskudd, midlertidige forskjeller, IB EK).
+    fremfoert_underskudd: Decimal | None = None
+    midlertidige_forskjeller: list[TemporaryDifferenceResponse] = Field(default_factory=list)
+    midlertidig_forskjell_endring: Decimal = Decimal("0.00")
+    inngaaende_egenkapital_overstyring: Decimal | None = None
+    midlertidig_forskjellstyper: list[TempDiffOptionResponse] = Field(default_factory=list)
+    prior_import_source: dict[str, Any] = Field(default_factory=dict)
+
+
+class TemporaryDifferencePayload(BaseModel):
+    type: str = Field(min_length=1, max_length=120)
+    regnskapsmessig: Decimal | None = None
+    skattemessig: Decimal | None = None
+    regnskapsmessig_forrige: Decimal | None = None
+    skattemessig_forrige: Decimal | None = None
+    beskrivelse: str | None = Field(default=None, max_length=255)
+
+
+class SavePriorValuesPayload(BaseModel):
+    aar: int = Field(ge=2000, le=2100)
+    fremfoert_underskudd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    inngaaende_egenkapital_overstyring: Decimal | None = None
+    midlertidige_forskjeller: list[TemporaryDifferencePayload] | None = None
+
+
+class FetchPriorSkattemeldingPayload(BaseModel):
+    aar: int = Field(ge=2000, le=2100)
+
+
+class SkattemeldingPriorImportResponse(BaseModel):
+    source: str
+    source_year: int | None
+    saldi_imported: int
+    temp_diffs_imported: int
+    fremfoert_underskudd: Decimal | None
+    inngaaende_egenkapital: Decimal | None
+    notes: list[str]
+    overview: YearResponse
 
 
 def _attachment_response(row: SkattemeldingAttachment) -> SkattemeldingAttachmentResponse:
@@ -651,7 +713,7 @@ async def _filer_name(db: DbSession, user: User) -> str:
 
 def _default_year(company: Company, today: date) -> int:
     """A wound-up company's last year; else last year when Myntos can file it, else the newest."""
-    years = service.supported_years()
+    years = service.supported_years_for(company)
     if company.wound_up_on is not None and company.wound_up_on.year in years:
         return company.wound_up_on.year
     return today.year - 1 if today.year - 1 in years else years[-1]
@@ -669,28 +731,63 @@ def _enk_details_for(
 
 
 def _current_hash_for(prepared: service.Prepared, filing: SkattemeldingFiling) -> str | None:
-    """The hash the books give now for ``filing``'s partsnummer and ENK options."""
+    """The hash the books give now for ``filing``'s partsnummer, schema year, and ENK options."""
     try:
-        enk_details = (
-            _enk_details_for(prepared, service.enk_answers_from(filing.answers or {}))
-            if prepared.nsp.is_enk
-            else None
+        stored = filing.answers or {}
+        if prepared.nsp.is_enk:
+            enk_details = _enk_details_for(prepared, service.enk_answers_from(stored))
+            return service.content_hash(
+                service.naeringsspesifikasjon_xml(
+                    prepared.nsp, partsnummer=filing.partsnummer, enk_details=enk_details
+                )
+            )
+        filing_schema_year = service.schema_year_from(stored, default=filing.year)
+        if filing_schema_year not in service.supported_years():
+            return None
+        effective = (
+            service.rebuild_for_schema_year(prepared, schema_year=filing_schema_year)
+            if filing_schema_year != prepared.nsp.effective_schema_year
+            else prepared
         )
         return service.content_hash(
             service.naeringsspesifikasjon_xml(
-                prepared.nsp, partsnummer=filing.partsnummer, enk_details=enk_details
+                effective.nsp,
+                partsnummer=filing.partsnummer,
+                schema_year=filing_schema_year,
             )
         )
-    except xmlwriter.DocumentError:
+    except (xmlwriter.DocumentError, schema.SchemaError, codes.CodeListError, ValueError):
         logger.exception("Could not compute current skattemelding content hash")
         return None
 
 
-def _current_hash(prepared: service.Prepared, filings: list[SkattemeldingFiling]) -> str | None:
-    """The hash the books give now, for the newest checked filing's partsnummer."""
-    if not filings:
-        return None
-    return _current_hash_for(prepared, filings[0])
+def _log_validation_rejected(
+    *,
+    company_id: int,
+    year: int,
+    schema_year: int,
+    forhaandsfastsetting: bool,
+    is_enk: bool,
+    result: envelope.Validering,
+) -> None:
+    """Log Skatteetaten's ``validertMedFeil`` at ERROR so filing failures reach /drift/.
+
+    Uses a static log template with enum codes only (reasons and
+    ``veiledningstype``), never taxpayer text, amounts, orgnr, or fødselsnummer
+    (docs/operator.md).
+    """
+    logger.error(
+        "Skatteetaten rejected skattemelding validation (%s) for company %s year %s "
+        "(schema_year=%s, forhaandsfastsetting=%s, enk=%s, reasons=%s, errors=%s)",
+        result.result,
+        company_id,
+        year,
+        schema_year,
+        forhaandsfastsetting,
+        is_enk,
+        ",".join(result.reasons) or "none",
+        ",".join(item.type for item in result.errors) or "none",
+    )
 
 
 def _require_pid(attempt: GovernmentLoginAttempt | None) -> str:
@@ -712,75 +809,16 @@ def _require_pid(attempt: GovernmentLoginAttempt | None) -> str:
 # --- The year ---------------------------------------------------------------------
 
 
-@router.get("/companies/{company_id}/skattemelding", openapi_extra=KEY_READ)
-async def year_overview(
-    context: CurrentCompany, user: CurrentUser, db: DbSession, aar: _Year = None
+async def _build_year_response(
+    db: DbSession,
+    *,
+    company: Company,
+    user: User,
+    year: int,
 ) -> YearResponse:
-    """An aksjeselskap's or enkeltpersonforetak's næringsspesifikasjon for one income year.
-
-    The næringsspesifikasjon is the part of the yearly tax return (the
-    skattemelding) that comes from the books: the result and the balance summed
-    per post of Skatteetaten's list (the post each account is grouped on in
-    the chart of accounts), the saldo specification from the fixed-asset
-    register, the permanent differences between book and taxable result (for
-    AS), the equity reconciliation, and (for ENK) beregnet personinntekt with
-    skjermingsgrunnlag and omløpsmiddel specifications. Read it before the
-    person checks it with Skatteetaten.
-
-    ``aar`` is the income year, last year when left out. Amounts are decimal
-    strings in kroner. ``aarsresultat``, ``tillegg``, ``fradrag`` and
-    ``skattemessig_resultat`` are computed the way Skatteetaten computes them,
-    and are shown, never sent: Skatteetaten derives them itself.
-    ``formue`` is what the skattemelding will state (for AS) or transfer (for
-    ENK) as assets (``with_discount`` the ones that get the valuation discount)
-    and debt, in whole kroner; real estate and shares are left out and named in
-    ``findings``.
-
-    For an enkeltpersonforetak (``er_enk`` true), ``personinntekt`` holds the
-    computed skjermingsgrunnlag lines, skjermingsrente, skjermingsfradrag,
-    finance adjustments and beregnet personinntekt (skatteloven § 12-10 ff.),
-    while ``naeringstyper``, ``naeringstype_forslag``, ``kommunenummer_forslag``,
-    ``naeringsbeskrivelse_forslag`` and ``antall_maaneder_forslag`` suggest the
-    check inputs.
-
-    ``findings`` say what stops the check (``severity`` ``feil``, with
-    ``blocked`` true) and what to read (``merknad``). Each ``code`` is stable;
-    the ``message`` says what to do, in Norwegian. The common ones:
-    ``aret_er_apent`` (close the year first), ``konto_uten_post`` (an account
-    with a balance and no post), ``revisor_ukjent`` (fetch the company from
-    Enhetsregisteret), ``post_ikke_tillatt`` (a post not allowed for the
-    company's organisation form and regnskapsplikt).
-
-    **A wound-up AS's last year** (the company was dissolved, oppløst,
-    and its books end on ``last_day`` instead of 31 December; set with ``POST
-    /companies/{company_id}/arsavslutning/opplosning``) has
-    ``forhaandsfastsetting`` true: its skattemelding is filed as soon as
-    ``last_day`` is past, before the ordinary assessment, as
-    skatteforvaltningsloven § 8-2 asks. ``likvidasjonsvederlag_forslag`` is
-    what the books say the shareholders were paid when it was dissolved (the
-    equity that left other than through the result), for the person to
-    confirm; the merknad ``utbetaling_ved_opplosning`` says the same.
-    ``revisor_unknown`` is true when Enhetsregisteret has deleted the company
-    and no longer lists its roles (merknad ``revisor_ukjent_slettet``): the
-    check then asks whether it had a revisor. ``filings`` are the year's checks and
-    submissions, newest first, as ``GET
-    /companies/{company_id}/skattemelding/innsendinger/{filing_id}`` describes
-    them; ``matches_books`` on a checked one says whether the books still
-    build what was checked.
-
-    Refusals: 404 ``financial_year_not_found``; 422
-    ``skattemelding_year_not_supported`` for a year Myntos has no schema for
-    (``supported_years`` in a successful answer lists them). Needs
-    ``ledger:read``; a key needs ``read``.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_READ)
-    company = context.company
     today = _today()
-    year = aar if aar is not None else _default_year(company, today)
     filings = await service.filings_for(db, company, year)
     attachments = await service.list_attachments(db, company=company, year=year)
-    # A deleted company's revisor is the person's answer at the last check; the
-    # register no longer says.
     prepared = await service.prepare(
         db,
         company=company,
@@ -789,20 +827,34 @@ async def year_overview(
         auditor_answer=filings[0].has_auditor if filings else None,
     )
     nsp = prepared.nsp
+    code_year = nsp.effective_schema_year
     payout = naeringsspesifikasjon.payout(nsp)
-    current_hash = _current_hash(prepared, filings)
     naeringstyper = (
         [
             CodeOptionResponse(code=item.code, name=item.name)
-            for item in codes.codes(year, codes.NAERINGSTYPE)
+            for item in codes.codes(code_year, codes.NAERINGSTYPE)
         ]
         if nsp.is_enk
         else []
     )
+    temp_diff_options = [
+        TempDiffOptionResponse(
+            code=item.code,
+            name=item.name,
+            tilleggskategori=item.tilleggskategori,
+            adds=item.kategori == "tillegg",
+        )
+        for item in codes.codes(code_year, codes.TEMPORARY_DIFFERENCE)
+        if not item.petroleum_only
+        and item.allows(
+            regnskapsplikt=nsp.regnskapsplikt.value,
+            business_type=nsp.business_type.value,
+        )
+    ]
     return YearResponse(
         company_id=company.id,
         year=year,
-        supported_years=service.supported_years(),
+        supported_years=service.supported_years_for(company),
         organisation_form=company.organisation_form,
         year_closed=not any(f.code == "aret_er_apent" for f in nsp.findings),
         last_day=service.last_day(company, year),
@@ -865,7 +917,16 @@ async def year_overview(
         findings=[_finding(f) for f in prepared.findings],
         blocked=prepared.blocked,
         filings=[
-            _filing_response(f, current_hash=current_hash, is_enk=nsp.is_enk) for f in filings
+            _filing_response(
+                f,
+                current_hash=(
+                    _current_hash_for(prepared, f)
+                    if f.status == SkattemeldingStatus.VALIDERT.value
+                    else None
+                ),
+                is_enk=nsp.is_enk,
+            )
+            for f in filings
         ],
         er_enk=nsp.is_enk,
         naeringstype_forslag=prepared.naeringstype_forslag,
@@ -966,6 +1027,306 @@ async def year_overview(
             else None
         ),
         async_threshold_bytes=get_settings().skattemelding_async_threshold_bytes,
+        fremfoert_underskudd=prepared.fremfoert_underskudd,
+        midlertidige_forskjeller=[
+            TemporaryDifferenceResponse(
+                type=td.type,
+                name=td.name,
+                tilleggskategori=td.tilleggskategori,
+                adds=td.adds,
+                regnskapsmessig=td.regnskapsmessig,
+                skattemessig=td.skattemessig,
+                regnskapsmessig_forrige=td.regnskapsmessig_forrige,
+                skattemessig_forrige=td.skattemessig_forrige,
+                beskrivelse=td.beskrivelse,
+                forskjell=td.forskjell,
+                forskjell_forrige=td.forskjell_forrige,
+                endring=td.endring,
+            )
+            for td in nsp.temporary_differences
+        ],
+        midlertidig_forskjell_endring=nsp.temporary_change,
+        inngaaende_egenkapital_overstyring=prepared.opening_equity_override,
+        midlertidig_forskjellstyper=temp_diff_options,
+        prior_import_source=dict(prepared.prior_import_source),
+    )
+
+
+@router.get("/companies/{company_id}/skattemelding", openapi_extra=KEY_READ)
+async def year_overview(
+    context: CurrentCompany, user: CurrentUser, db: DbSession, aar: _Year = None
+) -> YearResponse:
+    """An aksjeselskap's or enkeltpersonforetak's næringsspesifikasjon for one income year.
+
+    The næringsspesifikasjon is the part of the yearly tax return (the
+    skattemelding) that comes from the books: the result and the balance summed
+    per post of Skatteetaten's list (the post each account is grouped on in
+    the chart of accounts), the saldo specification from the fixed-asset
+    register, the permanent and temporary differences between book and taxable
+    result (for AS), the equity reconciliation, and (for ENK) beregnet
+    personinntekt with skjermingsgrunnlag and omløpsmiddel specifications. Read
+    it before the person checks it with Skatteetaten.
+
+    ``aar`` is the income year, last year when left out. Amounts are decimal
+    strings in kroner. ``aarsresultat``, ``tillegg``, ``fradrag`` and
+    ``skattemessig_resultat`` are computed the way Skatteetaten computes them,
+    and are shown, never sent: Skatteetaten derives them itself.
+    ``formue`` is what the skattemelding will state (for AS) or transfer (for
+    ENK) as assets (``with_discount`` the ones that get the valuation discount)
+    and debt, in whole kroner; real estate and shares are left out and named in
+    ``findings``.
+
+    For an enkeltpersonforetak (``er_enk`` true), ``personinntekt`` holds the
+    computed skjermingsgrunnlag lines, skjermingsrente, skjermingsfradrag,
+    finance adjustments and beregnet personinntekt (skatteloven § 12-10 ff.),
+    while ``naeringstyper``, ``naeringstype_forslag``, ``kommunenummer_forslag``,
+    ``naeringsbeskrivelse_forslag`` and ``antall_maaneder_forslag`` suggest the
+    check inputs.
+
+    ``findings`` say what stops the check (``severity`` ``feil``, with
+    ``blocked`` true) and what to read (``merknad``). Each ``code`` is stable;
+    the ``message`` says what to do, in Norwegian. The common ones:
+    ``aret_er_apent`` (close the year first), ``konto_uten_post`` (an account
+    with a balance and no post), ``revisor_ukjent`` (fetch the company from
+    Enhetsregisteret), ``post_ikke_tillatt`` (a post not allowed for the
+    company's organisation form and regnskapsplikt).
+
+    **A wound-up AS's last year** (the company was dissolved, oppløst,
+    and its books end on ``last_day`` instead of 31 December; set with ``POST
+    /companies/{company_id}/arsavslutning/opplosning``) has
+    ``forhaandsfastsetting`` true: its skattemelding is filed as soon as
+    ``last_day`` is past, before the ordinary assessment, as
+    skatteforvaltningsloven § 8-2 asks. ``likvidasjonsvederlag_forslag`` is
+    what the books say the shareholders were paid when it was dissolved (the
+    equity that left other than through the result), for the person to
+    confirm; the merknad ``utbetaling_ved_opplosning`` says the same.
+    ``revisor_unknown`` is true when Enhetsregisteret has deleted the company
+    and no longer lists its roles (merknad ``revisor_ukjent_slettet``): the
+    check then asks whether it had a revisor. ``filings`` are the year's checks and
+    submissions, newest first, as ``GET
+    /companies/{company_id}/skattemelding/innsendinger/{filing_id}`` describes
+    them; ``matches_books`` on a checked one says whether the books still
+    build what was checked.
+
+    Refusals: 404 ``financial_year_not_found``; 422
+    ``skattemelding_year_not_supported`` for a year Myntos has no schema for
+    (``supported_years`` in a successful answer lists them). Needs
+    ``ledger:read``; a key needs ``read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    company = context.company
+    year = aar if aar is not None else _default_year(company, _today())
+    return await _build_year_response(db, company=company, user=user, year=year)
+
+
+@router.put(
+    "/companies/{company_id}/skattemelding/fjoraret",
+    openapi_extra=key_write("oppdatere fjorårets verdier for skattemeldingen"),
+)
+async def save_prior_year_values(
+    payload: SavePriorValuesPayload,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> YearResponse:
+    """Save prior-year carry-forward values (underskudd, midlertidige forskjeller, IB EK).
+
+    Persists ``fremfoert_underskudd`` (sent in ``underskuddTilFremfoering`` when
+    Skatteetaten's draft has no section yet), ``midlertidige_forskjeller``
+    (emitted in ``naeringsspesifikasjon`` and included in ``skattemessig_resultat``),
+    and optional ``inngaaende_egenkapital_overstyring``.
+
+    Does not touch the general ledger or contact Skatteetaten. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    fields_set = payload.model_fields_set
+    temp_inputs = (
+        [
+            naeringsspesifikasjon.TemporaryDifferenceInput(
+                type=item.type,
+                regnskapsmessig=item.regnskapsmessig,
+                skattemessig=item.skattemessig,
+                regnskapsmessig_forrige=item.regnskapsmessig_forrige,
+                skattemessig_forrige=item.skattemessig_forrige,
+                beskrivelse=item.beskrivelse,
+            )
+            for item in payload.midlertidige_forskjeller
+        ]
+        if payload.midlertidige_forskjeller is not None
+        else None
+    )
+    await service.upsert_grunnlag(
+        db,
+        company=context.company,
+        year=payload.aar,
+        user_id=user.id,
+        fremfoert_underskudd=payload.fremfoert_underskudd,
+        set_fremfoert_underskudd="fremfoert_underskudd" in fields_set,
+        midlertidige_forskjeller=temp_inputs,
+        inngaaende_egenkapital_overstyring=payload.inngaaende_egenkapital_overstyring,
+        set_inngaaende_egenkapital="inngaaende_egenkapital_overstyring" in fields_set,
+    )
+    return await _build_year_response(db, company=context.company, user=user, year=payload.aar)
+
+
+@router.post(
+    "/companies/{company_id}/skattemelding/importer-fjoraret",
+    openapi_extra=key_write("importere fjorårets skattemelding og næringsspesifikasjon fra fil"),
+)
+async def import_prior_year_skattemelding(
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    files: Annotated[list[UploadFile], File(...)],
+    aar: Annotated[int | None, Form(ge=2000, le=2100)] = None,
+) -> SkattemeldingPriorImportResponse:
+    """Import prior-year skattemelding / næringsspesifikasjon XML or ZIP files.
+
+    Accepts standalone ``naeringsspesifikasjon`` XML, ``skattemeldingUpersonlig``
+    / ``skattemeldingPersonlig`` XML, Skatteetaten Request/Response envelopes
+    (base64 ``<dokument>``), or a ZIP archive containing them.
+
+    Carries forward:
+    - Saldogruppe closing balances (a, b, c, c2, d, j) and gevinst- og tapskonto
+      into the fixed-asset register's opening balances for ``aar`` (when open).
+    - ``midlertidigForskjell`` rows (shifting prior year's closing values into
+      ``ForrigeInntektsaar``).
+    - ``fremfoerbartUnderskuddIInntekt`` into ``fremfoert_underskudd``.
+    - Prior year's closing equity into ``inngaaende_egenkapital_overstyring``.
+
+    Does not post vouchers or contact Skatteetaten. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    company = context.company
+    year = aar if aar is not None else _default_year(company, _today())
+    service.require_supported(year, company=company)
+
+    uploads: list[tuple[str, bytes]] = []
+    for upload in files:
+        data = await upload.read()
+        uploads.append((upload.filename or "skattemelding.xml", data))
+
+    imported = prior_import.parse_prior_year_documents(
+        uploads,
+        for_year=year,
+        expected_orgnr=company.orgnr,
+        source="xml_upload",
+    )
+    row, notes, saldi_imported = await service.apply_prior_year_import(
+        db,
+        company=company,
+        year=year,
+        user_id=user.id,
+        imported=imported,
+    )
+    overview = await _build_year_response(db, company=company, user=user, year=year)
+    return SkattemeldingPriorImportResponse(
+        source=imported.source,
+        source_year=imported.source_year,
+        saldi_imported=saldi_imported,
+        temp_diffs_imported=len(row.midlertidige_forskjeller or []),
+        fremfoert_underskudd=row.fremfoert_underskudd,
+        inngaaende_egenkapital=row.inngaaende_egenkapital_overstyring,
+        notes=notes,
+        overview=overview,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/skattemelding/hent-fjoraret",
+    openapi_extra=key_send("hente fjorårets skattemelding fra Skatteetaten", id_porten=True),
+)
+async def fetch_prior_year_from_skatteetaten(
+    payload: FetchPriorSkattemeldingPayload,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> SkattemeldingPriorImportResponse:
+    """Fetch last year's assessed skattemelding from Skatteetaten and carry values forward.
+
+    **Requires an ID-porten login** (``key_send(..., id_porten=True)``): fetches
+    ``aar - 1`` (``fastsatt`` or ``gjeldende``) from Skatteetaten's API on the
+    company's orgnr (AS) or the logged-in owner's fødselsnummer (ENK). If
+    Myntos also holds a prior-year filing for ``aar - 1``, its
+    næringsspesifikasjon is merged so saldogrupper, midlertidige forskjeller,
+    fremførbart underskudd, and closing equity are all carried into ``aar``.
+
+    Does not submit anything to Skatteetaten. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    company = context.company
+    year = payload.aar
+    prior_year = year - 1
+    service.require_supported(year, company=company)
+
+    attempt, id_porten_token = await government_login_for(
+        db,
+        user,
+        missing="Logg inn med ID-porten for å hente fjorårets skattemelding fra Skatteetaten.",
+    )
+    identifier = _require_pid(attempt) if service.is_enk(company) else company.orgnr
+    client = _client()
+
+    fetched_docs: list[tuple[str, bytes]] = []
+    try:
+        try:
+            raw_xml = await client.fetch(
+                inntektsaar=prior_year,
+                identifier=identifier,
+                variant="fastsatt",
+                id_porten_token=id_porten_token,
+            )
+            fetched_docs.append((f"skattemelding-{prior_year}-fastsatt.xml", raw_xml))
+        except skattemelding_integration.SkatteetatenError as first_err:
+            if first_err.status_code in (403, 404):
+                raw_xml = await client.fetch(
+                    inntektsaar=prior_year,
+                    identifier=identifier,
+                    variant="gjeldende",
+                    id_porten_token=id_porten_token,
+                )
+                fetched_docs.append((f"skattemelding-{prior_year}-gjeldende.xml", raw_xml))
+            else:
+                raise
+    except skattemelding_integration.SkatteetatenError as err:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Klarte ikke å hente skattemelding for {prior_year} fra Skatteetaten: {err}",
+        ) from None
+
+    # Also include prior-year næringsspesifikasjon from Myntos's own filing history if present.
+    prior_filings = await service.filings_for(db, company, prior_year)
+    latest_prior = service.latest_filed(prior_filings) or (
+        prior_filings[0] if prior_filings else None
+    )
+    if latest_prior is not None and latest_prior.request_xml:
+        fetched_docs.append(
+            (f"myntos-{prior_year}-request.xml", latest_prior.request_xml.encode("utf-8"))
+        )
+
+    imported = prior_import.parse_prior_year_documents(
+        fetched_docs,
+        for_year=year,
+        expected_orgnr=company.orgnr,
+        source="skatteetaten_api",
+    )
+    row, notes, saldi_imported = await service.apply_prior_year_import(
+        db,
+        company=company,
+        year=year,
+        user_id=user.id,
+        imported=imported,
+    )
+    overview = await _build_year_response(db, company=company, user=user, year=year)
+    return SkattemeldingPriorImportResponse(
+        source=imported.source,
+        source_year=imported.source_year,
+        saldi_imported=saldi_imported,
+        temp_diffs_imported=len(row.midlertidige_forskjeller or []),
+        fremfoert_underskudd=row.fremfoert_underskudd,
+        inngaaende_egenkapital=row.inngaaende_egenkapital_overstyring,
+        notes=notes,
+        overview=overview,
     )
 
 
@@ -1056,8 +1417,20 @@ async def validate_year(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
     year = payload.aar
-    service.require_supported(year)
     today = _today()
+    try:
+        service.require_supported(year, company=company)
+    except SkattemeldingYearNotSupportedError:
+        supported = service.supported_years()
+        if supported and year > max(supported) and service.is_over(company, year, today):
+            logger.error(
+                "Skattemelding check requested for unsupported new income year %s "
+                "(supported=%s, final=%s)",
+                year,
+                supported,
+                service.is_final(company, year),
+            )
+        raise
     if not service.is_over(company, year, today):
         first = service.last_day(company, year) + timedelta(days=1)
         raise SkattemeldingYearNotSupportedError(
@@ -1162,7 +1535,7 @@ async def validate_year(
             completed, added_findings = personlig.complete(
                 fetched, prepared.nsp, jordbruksfradrag=jordbruksfradrag_xml
             )
-        except xmlwriter.DocumentError as error:
+        except (xmlwriter.DocumentError, schema.SchemaError, codes.CodeListError) as error:
             logger.exception("company %s: the ENK skattemelding could not be written", company.id)
             raise SkattemeldingNotReadyError(
                 "Myntos klarte ikke å lage skattemeldingen fra regnskapet. Det er en feil i "
@@ -1245,6 +1618,15 @@ async def validate_year(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Skatteetatens kontroll av skattemeldingen svarte ikke. Prøv igjen om litt.",
             ) from error
+        if not result.accepted:
+            _log_validation_rejected(
+                company_id=company.id,
+                year=year,
+                schema_year=prepared.nsp.effective_schema_year,
+                forhaandsfastsetting=False,
+                is_enk=True,
+                result=result,
+            )
         filing = await service.record_validation(
             db,
             company=company,
@@ -1309,24 +1691,57 @@ async def validate_year(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="skattemeldingen Skatteetaten sendte er ikke et selskaps skattemelding",
         )
-    early = forhaandsfastsetting.is_early(fetched, final=final, year=year)
+    assessment = forhaandsfastsetting.resolve_format(fetched, final=final, year=year)
+    early = assessment.early
+    schema_year = assessment.schema_year
+    if schema_year != prepared.nsp.effective_schema_year:
+        prepared = service.rebuild_for_schema_year(prepared, schema_year=schema_year)
+        if prepared.blocked:
+            logger.error(
+                "forhåndsfastsetting rebuild for company %s year %s using schema year %s "
+                "blocked (%s)",
+                company.id,
+                year,
+                schema_year,
+                ",".join(f.code for f in prepared.findings if f.severity is Severity.FEIL),
+            )
+            raise SkattemeldingNotReadyError(
+                " ".join(f.message for f in prepared.findings if f.severity is Severity.FEIL)
+            )
+    if early:
+        logger.info(
+            "forhåndsfastsetting check for company %s year %s using format %s (schema_year=%s)",
+            company.id,
+            year,
+            assessment.format_type,
+            schema_year,
+        )
     answers = upersonlig.Answers(
         benefits_with_shareholders=payload.ytelser_til_aksjonaerer,
         wound_up=final,
         liquidation_payout=payload.likvidasjonsvederlag if early else None,
     )
     try:
-        nsp_xml = service.naeringsspesifikasjon_xml(prepared.nsp, partsnummer=partsnummer)
+        nsp_xml = service.naeringsspesifikasjon_xml(
+            prepared.nsp, partsnummer=partsnummer, schema_year=schema_year
+        )
         completed, added_findings = upersonlig.complete(
             fetched,
             prepared.nsp,
             answers,
             valuations=verdipapirer_service.to_formue_entries(prepared.formue_valuations),
+            schema_year=schema_year,
+            fremfoert_underskudd=prepared.fremfoert_underskudd,
         )
-    except xmlwriter.DocumentError as error:
+    except (xmlwriter.DocumentError, schema.SchemaError, codes.CodeListError) as error:
         # A builder bug, never the person's doing: said as one, and logged
         # with the path the writer refused.
-        logger.exception("company %s: the skattemelding could not be written", company.id)
+        logger.exception(
+            "company %s: the skattemelding could not be written (year=%s, schema_year=%s)",
+            company.id,
+            year,
+            schema_year,
+        )
         raise SkattemeldingNotReadyError(
             "Myntos klarte ikke å lage skattemeldingen fra regnskapet. Det er en feil i Myntos; "
             "meld den gjerne under Meld feil eller ønsker."
@@ -1384,6 +1799,8 @@ async def validate_year(
             status_value=async_handle.status,
             user_id=user.id,
             forhaandsfastsetting=early,
+            schema_year=schema_year,
+            forhaandsfastsetting_format=assessment.format_type,
         )
         return JSONResponse(
             status_code=status.HTTP_202_ACCEPTED,
@@ -1409,6 +1826,15 @@ async def validate_year(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Skatteetatens kontroll av skattemeldingen svarte ikke. Prøv igjen om litt.",
         ) from error
+    if not result.accepted:
+        _log_validation_rejected(
+            company_id=company.id,
+            year=year,
+            schema_year=schema_year,
+            forhaandsfastsetting=early,
+            is_enk=False,
+            result=result,
+        )
     filing = await service.record_validation(
         db,
         company=company,
@@ -1422,6 +1848,8 @@ async def validate_year(
         result=result,
         user_id=user.id,
         forhaandsfastsetting=early,
+        schema_year=schema_year,
+        forhaandsfastsetting_format=assessment.format_type,
     )
     return _filing_response(filing)
 
@@ -1484,7 +1912,13 @@ async def poll_validation_job(
         ) from error
 
     if remote.status == "failed":
-        logger.error("Skatteetaten async skattemelding validation job reported failed status")
+        logger.error(
+            "Skatteetaten async skattemelding validation job failed for company %s year %s "
+            "(job=%s)",
+            company.id,
+            year,
+            job.job_id,
+        )
         job.status = "failed"
         job.error = (remote.error or "asynkron validering feilet hos Skatteetaten")[:1000]
         await db.flush()
@@ -1499,6 +1933,15 @@ async def poll_validation_job(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Skatteetaten returnerte et uleselig valideringsresultat.",
             ) from error
+        if not parsed.accepted:
+            _log_validation_rejected(
+                company_id=company.id,
+                year=job.year,
+                schema_year=service.schema_year_from(job.answers or {}, default=job.year),
+                forhaandsfastsetting=job.forhaandsfastsetting,
+                is_enk=er_enk,
+                result=parsed,
+            )
         filing = await service.record_validation_from_job(
             db, job=job, validation_xml=remote.result.content, result=parsed
         )
@@ -1530,7 +1973,7 @@ async def list_skattemelding_attachments(
     a key needs ``read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    service.require_supported(year)
+    service.require_supported(year, company=context.company)
     rows = await service.list_attachments(db, company=context.company, year=year)
     return SkattemeldingAttachmentListResponse(
         company_id=context.company.id,
@@ -1566,7 +2009,7 @@ async def add_skattemelding_attachment(
     Needs ``ledger:write``; a key needs ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    service.require_supported(year)
+    service.require_supported(year, company=context.company)
     company = context.company
     if (file is None) == (bilag_attachment_id is None):
         raise SkattemeldingAttachmentInvalidError(
@@ -1816,11 +2259,30 @@ async def submit_filing(
     # The revisor as the check had it: for a deleted company that was the
     # person's answer, which the register cannot give again.
     er_enk = service.is_enk(company)
+    filing_schema_year = (
+        filing.year
+        if er_enk
+        else service.schema_year_from(filing.answers or {}, default=filing.year)
+    )
     prepared = await service.prepare(
-        db, company=company, year=filing.year, user=user, auditor_answer=filing.has_auditor
+        db,
+        company=company,
+        year=filing.year,
+        user=user,
+        auditor_answer=filing.has_auditor,
+        schema_year=filing_schema_year,
     )
     current = _current_hash_for(prepared, filing)
     if current != filing.content_hash:
+        logger.warning(
+            "skattemelding content hash mismatch for company %s filing %s "
+            "(year=%s, schema_year=%s, computed_present=%s)",
+            company.id,
+            filing.id,
+            filing.year,
+            filing_schema_year,
+            current is not None,
+        )
         raise SkattemeldingChangedError(
             "regnskapet for året er endret etter kontrollen; kontroller skattemeldingen på nytt"
         )
@@ -1831,6 +2293,11 @@ async def submit_filing(
     try:
         altinn_token = (await exchange_id_porten_token(government_token)).value
     except AltinnError as error:
+        logger.exception(
+            "skattemelding Altinn token exchange failed for company %s filing %s",
+            company.id,
+            filing.id,
+        )
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
 
     try:
@@ -1947,6 +2414,11 @@ async def fetch_feedback(
             InstanceRef.parse(filing.altinn_instance_id), altinn_token=altinn_token
         )
     except (AltinnError, AltinnInstanceError) as error:
+        logger.exception(
+            "skattemelding feedback fetch failed for company %s filing %s",
+            context.company.id,
+            filing.id,
+        )
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
     await _store_answer(db, storage, filing, answer)
     return _filing_response(filing, is_enk=service.is_enk(context.company))

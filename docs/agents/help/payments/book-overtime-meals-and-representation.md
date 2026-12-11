@@ -24,7 +24,7 @@ must record who participated and the purpose.
 ## Before they start
 
 - Under mval. § 8-3 (1) a–e, there is **no input VAT deduction** on catering,
-  restaurant meals, or representation — always book the full gross receipt
+  restaurant meals, or representation. Always book the full gross receipt
   amount (incl. VAT) with **0 % / no VAT deduction**.
 - Under bokføringsforskriften § 5-11, write **who attended** (names and company)
   and **the business purpose** on the receipt or in the voucher description
@@ -38,7 +38,7 @@ must record who participated and the purpose.
    - **Overtime food for employees (`overtidsmat`):** Use **`5915` Overtidsmat**
      (or `5900` / `5910`) when an employee works a continuous shift of at least
      10 hours and the meal stays within Skatteetaten's tax-free limit (200 kr
-     per day — check current year's rate). Tax-deductible for the company,
+     per day; check current year's rate). Tax-deductible for the company,
      tax-free for the employee.
    - **Simple internal meeting food / office coffee (`møtemat`):** Use **`5900`
      Gave / velferd / møtemat** or **`7350` Representasjon, fradragsberettiget**
@@ -70,7 +70,7 @@ must record who participated and the purpose.
 ## Good to know
 
 - Even when a meal is booked on `7360` (non-deductible for tax), it is still a
-  legitimate company expense in the accounting result — it simply does not
+  legitimate company expense in the accounting result; it simply does not
   reduce taxable profit.
 - Alcohol served at an internal staff party (`julebord` / `velferdstiltak`) is
   separate from client representation and is normally booked under `5900`

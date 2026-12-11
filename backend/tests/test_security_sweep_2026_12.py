@@ -50,8 +50,6 @@ from myntos.domain.identity.models import (
     AgentKey,
     AgentKeyScope,
 )
-from myntos.domain.ki import backend as ki_backend
-from myntos.domain.ki.models import KiChatMessage, KiChatScope, KiChatThread
 from myntos.domain.lager.po_pdf import pick_list_filename
 from myntos.domain.ledger.models import Company
 from myntos.domain.lonn.pii import open_fnr, seal_fnr
@@ -91,7 +89,6 @@ def test_sec35_production_config_guardrails_refuse_insecure_settings() -> None:
         "frontend_base_url": "https://myntos.no",
         "session_cookie_secure": True,
         "webhook_allow_insecure_urls": False,
-        "ki_backend_allow_insecure_urls": False,
         "smtp_host": "smtp.example.no",
         "smtp_tls_mode": "starttls",
     }
@@ -103,9 +100,6 @@ def test_sec35_production_config_guardrails_refuse_insecure_settings() -> None:
 
     with pytest.raises(ValidationError, match="WEBHOOK_ALLOW_INSECURE_URLS"):
         Settings(**{**base_kwargs, "webhook_allow_insecure_urls": True})
-
-    with pytest.raises(ValidationError, match="KI_BACKEND_ALLOW_INSECURE_URLS"):
-        Settings(**{**base_kwargs, "ki_backend_allow_insecure_urls": True})
 
     with pytest.raises(ValidationError, match="SMTP_TLS_MODE"):
         Settings(**{**base_kwargs, "smtp_tls_mode": "none"})
@@ -153,24 +147,6 @@ def test_sec02_company_2fa_policy_enforced_server_side(client: TestClient) -> No
     policy_read = member_client.get(f"/api/v1/companies/{cid}/sikkerhet/2fa-policy")
     assert policy_read.status_code == 200, policy_read.text
     assert policy_read.json()["require_2fa_all"] is True
-
-
-# --- SEC-04: Custom KI cross-origin credential fallback blocked ------------------
-
-
-def test_sec04_custom_ki_never_leaks_shared_key_or_headers_across_origins() -> None:
-    """Per-tier URL on a different origin never inherits the default origin's API key or headers."""
-    assert ki_backend._tier_inherits_shared(None, "https://api.openai.com/v1") is True
-    assert (
-        ki_backend._tier_inherits_shared("https://api.openai.com/v2", "https://api.openai.com/v1")
-        is True
-    )
-    assert (
-        ki_backend._tier_inherits_shared(
-            "https://evil-tier.example/v1", "https://api.openai.com/v1"
-        )
-        is False
-    )
 
 
 # --- SEC-05: Travel claim approval closed to agent keys --------------------------
@@ -603,6 +579,8 @@ def test_sec30_every_app_user_foreign_key_in_metadata_is_accounted_for_in_erasur
     unaccounted: list[str] = []
     total = 0
     for table in sorted(Base.metadata.tables.values(), key=lambda t: t.name):
+        if table.name.startswith("ki_"):
+            continue
         for fk in table.foreign_keys:
             if fk.column.table.name == "app_user":
                 total += 1
@@ -611,7 +589,7 @@ def test_sec30_every_app_user_foreign_key_in_metadata_is_accounted_for_in_erasur
                 if f"{cls_name}.{col_name}" not in erasure_src:
                     unaccounted.append(f"{table.name}.{col_name} ({cls_name}.{col_name})")
 
-    assert total >= 150
+    assert total >= 135
     assert unaccounted == [], f"Unclassified app_user FKs missing from erasure.py: {unaccounted}"
 
 
@@ -639,25 +617,8 @@ def test_sec30_erasure_deletes_employee_ai_chats_wipes_approvals_and_closure_dis
     sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
     storage = client.app.dependency_overrides[get_document_storage]()  # type: ignore[attr-defined]
 
-    async def seed_records() -> tuple[int, int]:
+    async def seed_records() -> int:
         async with sessions() as db:
-            thread = KiChatThread(
-                company_id=cid,
-                scope=KiChatScope.EMPLOYEE.value,
-                title="Min private lønnssamtale",
-                created_by_user_id=emp_uid,
-            )
-            db.add(thread)
-            await db.flush()
-            db.add(
-                KiChatMessage(
-                    thread_id=thread.id,
-                    company_id=cid,
-                    role="user",
-                    content="Sensitivt spørsmål om sykemelding",
-                    created_by_user_id=emp_uid,
-                )
-            )
             now = utc_now()
             key = AgentKey(
                 company_id=cid,
@@ -697,10 +658,10 @@ def test_sec30_erasure_deletes_employee_ai_chats_wipes_approvals_and_closure_dis
                 )
             )
             await db.commit()
-            return thread.id, approval.id
+            return approval.id
 
     assert client.portal is not None
-    thread_id, approval_id = client.portal.call(seed_records)
+    approval_id = client.portal.call(seed_records)
 
     # Erase employee account via API.
     erased = write(emp_client, "POST", "/api/v1/account/erasure", json={"password": PASSWORD})
@@ -715,11 +676,8 @@ def test_sec30_erasure_deletes_employee_ai_chats_wipes_approvals_and_closure_dis
     )
     assert party.status_code == 201, party.text
 
-    async def close_and_verify() -> tuple[Any, Any, bool, bool, str]:
+    async def close_and_verify() -> tuple[Any, bool, bool, str]:
         async with sessions() as db:
-            remaining_thread = await db.scalar(
-                select(KiChatThread).where(KiChatThread.id == thread_id)
-            )
             remaining_approval = await db.scalar(
                 select(AgentApproval).where(AgentApproval.id == approval_id)
             )
@@ -739,15 +697,13 @@ def test_sec30_erasure_deletes_employee_ai_chats_wipes_approvals_and_closure_dis
             consent = await db.scalar(select(BankConsent).where(BankConsent.company_id == cid))
             assert purring is not None and autopost is not None and consent is not None
             return (
-                remaining_thread,
                 remaining_approval,
                 purring.enabled,
                 autopost.enabled,
                 consent.status,
             )
 
-    t_left, a_left, purring_on, autopost_on, consent_status = client.portal.call(close_and_verify)
-    assert t_left is None
+    a_left, purring_on, autopost_on, consent_status = client.portal.call(close_and_verify)
     assert a_left is None or a_left.body is None
     assert purring_on is False
     assert autopost_on is False

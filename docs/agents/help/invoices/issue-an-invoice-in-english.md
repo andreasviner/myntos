@@ -26,7 +26,7 @@ document.
 - Creating invoices or quotes requires «Medlem», «Administrator», or «Eier».
 - Remember that your own line descriptions («Beskrivelse») and free text
   («Fritekst på fakturaen» / «Innledningstekst» / «Vilkår») are not
-  auto-translated — write those in English when issuing an English PDF.
+  auto-translated; write those in English when issuing an English PDF.
 
 ## Steps
 

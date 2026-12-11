@@ -22,6 +22,7 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
 - «Hvordan sender jeg en faktura i Myntos?»
 - «Hvordan fakturerer jeg en kunde?»
 - «Hvordan lager jeg en faktura?»
+- «Kan jeg legge ved timeliste eller vedlegg på fakturaen (EHF)?»
 - "How do I bill a customer in Myntos?"
 
 ## Before they start
@@ -70,17 +71,23 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
    product dropdown next to it adds a saved item from «Produktregister», and
    «Fjern» removes a line. The sums «Fakturarabatt» (when used), «Sum eks.
    mva», «Merverdiavgift» and «Å betale» update as they type.
-6. Press «Se over fakturaen». The draft is saved and the review opens. It
+6. Optional: under «Vedlegg (valgfritt)», use «Legg til vedlegg» to attach
+   supporting files such as timesheets, receipts, or specifications (PDF, PNG,
+   JPEG, CSV, XLSX, or ODS; up to 10 MB per file, max 10 files, and 15 MB total
+   for EHF). Files attached before issuing are embedded directly in the EHF file
+   and sent over Peppol to the customer.
+7. Press «Se over fakturaen». The draft is saved and the review opens. It
    shows what the customer will receive («Kjøper», «Levert», «Forfall», «Å
-   betale», «Betales til», «KID» and the rest) and anything still missing.
+   betale», «Betales til», «KID», any «Vedlegg» included in the EHF, and the
+   rest) and anything still missing.
    Beside it (below it on a narrow screen) the draft is shown as a PDF, exactly
    as it will look, marked as a draft, with no download needed. «Last ned
    utkastet som PDF» saves the same file. On a phone that cannot show a PDF
    inside the page, that link is the way to see it.
-7. If it says «… ting må rettes først», press «Tilbake og endre», fix what is
+8. If it says «… ting må rettes først», press «Tilbake og endre», fix what is
    listed, and press «Se over fakturaen» again:
    [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md).
-8. When nothing blocks it, read it through and press the main button. This
+9. When nothing blocks it, read it through and press the main button. This
    is the step that cannot be undone; there is no extra confirmation, because
    the review is the confirmation. The button says what it will do, and the
    text under it says where the invoice goes:
@@ -96,16 +103,18 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
 
    The buttons stay grey for a moment after the review opens, while Myntos
    asks whether the customer can receive EHF.
-9. The card «Faktura … er utstedt» shows the amount, due date and KID, and the
-   issued invoice as a PDF beside them. If it was sent, the card says «Sender
-   EHF-en over Peppol …» and then «EHF-en er sendt over Peppol. Vi venter på
-   kvittering fra kundens system.» If not, press «Last ned PDF» and send the
-   file, or «Send som EHF» when it was issued with «Utsted uten å sende»:
+10. The card «Faktura … er utstedt» shows the amount, due date, KID, any
+   «Vedlegg på fakturaen» marked «Inkludert i EHF», and the issued invoice as a
+   PDF beside them. If it was sent, the card says «Sender EHF-en over Peppol …»
+   and then «EHF-en er sendt over Peppol. Vi venter på kvittering fra kundens
+   system.» If not, press «Last ned PDF» and send the file, or «Send som EHF»
+   when it was issued with «Utsted uten å sende»:
    [Send an invoice to the customer](https://myntos.no/llms/help/invoices/send-an-invoice-to-the-customer.md).
    The invoice is already in the books: issuing posted it, so there is
    nothing more to do to «legge den inn i regnskapet». «Se bilaget i
    regnskapet» opens «Bilag» on the voucher it made. «Skriv en ny faktura»
-   starts the next one.
+   starts the next one. Later, invoices with attachments show «Vedlegg (…)» on
+   their row in the list so files can be downloaded at any time.
 
 ## If something stops them
 

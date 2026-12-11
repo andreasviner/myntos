@@ -200,8 +200,7 @@ async def list_events(
     """
     if fra is not None and til is not None and fra > til:
         raise InvalidReportPeriodError("fra-dato kan ikke være etter til-dato")
-    if offset < 0:
-        offset = 0
+    offset = max(offset, 0)
     if limit is not None:
         limit = max(1, min(limit, MAX_LIMIT))
 

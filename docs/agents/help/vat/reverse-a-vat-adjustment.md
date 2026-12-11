@@ -54,6 +54,10 @@ right one.
   melding is due:
   [Correct a VAT return already sent](https://myntos.no/llms/help/vat/correct-a-vat-return-already-sent.md).
 - Payments and invoices are not reversed here; they have their own pages.
+- Paired termin transfers («Terminflyttinger») and code-6 reclassifications
+  («Omposteringer til mva-kode 6») have their own tables and «Reverser»
+  buttons further down on `/mva-justeringer/`:
+  [Move VAT between termins and report pre-registration turnover on code 6](https://myntos.no/llms/help/vat/move-vat-between-termins-and-report-code-6.md).
 
 ## Related
 

@@ -86,8 +86,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <dd id="tillegg"></dd>
         <dt>Trukket fra</dt>
         <dd id="fradrag"></dd>
+        <dt id="temp-diff-total-dt" hidden>Endring midlertidige forskjeller</dt>
+        <dd id="temp-diff-total" hidden></dd>
         <dt>Skattemessig resultat</dt>
         <dd class="grand" id="skattemessig"></dd>
+        <dt id="loss-carry-dt" hidden>Fremførbart underskudd fra tidligere år</dt>
+        <dd id="loss-carry" hidden></dd>
       </dl>
       <p class="card-hint" id="year-hint">
         Slik regner Skatteetaten ut resultatet av tallene som sendes: skattekostnaden i regnskapet
@@ -259,6 +263,106 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       <h3 class="equity-title">Egenkapital</h3>
       <dl class="totals equity" id="equity"></dl>
+    </section>
+
+    <section class="card" id="prior-card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Fjorårets verdier, underskudd og midlertidige forskjeller</h2>
+          <p class="card-hint">
+            Importer fjorårets næringsspesifikasjon og skattemelding (XML eller ZIP), hent fjoråret
+            fra Skatteetaten, eller legg inn fremførbart underskudd, inngående egenkapital og
+            midlertidige forskjeller direkte. Saldogrupper og gevinst- og tapskonto føres samtidig
+            over til anleggsregisteret når regnskapsåret er åpent.
+          </p>
+        </div>
+        <div class="card-actions" id="prior-card-actions" hidden>
+          <button type="button" class="btn btn-ghost btn-small" id="toggle-skatt-import">
+            Importer fjorårets XML/ZIP
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="fetch-skatt-prior-btn" hidden>
+            Hent fjoråret fra Skatteetaten
+          </button>
+        </div>
+      </div>
+
+      <form id="skatt-import-form" class="subform" novalidate hidden>
+        <h3>Importer fjorårets skattemelding / næringsspesifikasjon (XML eller ZIP)</h3>
+        <p class="card-hint">
+          Last opp næringsspesifikasjon XML, skattemelding XML, Skatteetaten-konvolutt eller en
+          ZIP-fil fra fjorårets årsoppgjør.
+        </p>
+        <div class="enk-grid">
+          <label class="field">
+            <span>XML- eller ZIP-filer</span>
+            <input
+              type="file"
+              id="skatt-import-files"
+              accept=".xml,.zip,application/xml,text/xml,application/zip"
+              multiple
+            />
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-small" id="skatt-import-submit">
+            Importer fra fil
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="skatt-import-cancel">Avbryt</button>
+        </div>
+      </form>
+
+      <form id="prior-values-form" novalidate>
+        <div class="enk-grid">
+          <label class="field" id="prior-loss-field">
+            <span>Fremførbart underskudd fra tidligere år (kr)</span>
+            <input type="text" id="prior-loss" inputmode="decimal" placeholder="0,00" />
+          </label>
+          <label class="field">
+            <span>Inngående egenkapital, valgfri overstyring (kr)</span>
+            <input
+              type="text"
+              id="prior-equity"
+              inputmode="decimal"
+              placeholder="Bruk regnskapet"
+            />
+          </label>
+        </div>
+
+        <div id="temp-diffs-block" hidden>
+          <div class="card-head temp-diffs-head">
+            <h3>Midlertidige forskjeller (regnskap vs. skatt)</h3>
+            <button type="button" class="btn btn-ghost btn-small" id="add-temp-diff" hidden>
+              Legg til forskjell
+            </button>
+          </div>
+          <div class="table-scroll" id="temp-diffs-table-wrap" hidden>
+            <table class="data temp-diffs-table">
+              <thead>
+                <tr>
+                  <th>Forskjellstype</th>
+                  <th class="num">Regn. fjorår</th>
+                  <th class="num">Skatt fjorår</th>
+                  <th class="num">Regn. i år</th>
+                  <th class="num">Skatt i år</th>
+                  <th class="num">Endring</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="temp-diffs-rows"></tbody>
+            </table>
+          </div>
+          <p class="card-hint" id="temp-diffs-empty">
+            Ingen midlertidige forskjeller registrert for dette inntektsåret.
+          </p>
+        </div>
+
+        <div class="form-actions" id="prior-save-actions" hidden>
+          <button type="submit" class="btn btn-primary btn-small" id="prior-save-btn">
+            Lagre fjorårsverdier
+          </button>
+        </div>
+      </form>
+      <p class="status" id="prior-status" role="status" hidden></p>
     </section>
 
     <section class="card" id="vedlegg-card">
@@ -731,6 +835,51 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.65rem;
     margin-top: 1rem;
   }
+  .subform {
+    margin: 0.75rem 0 1rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+  }
+  .subform h3 {
+    margin: 0 0 0.35rem;
+    font-size: 0.98rem;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .card-actions,
+  .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    margin-top: 0.75rem;
+  }
+  .temp-diffs-head {
+    margin-top: 1rem;
+    margin-bottom: 0.45rem;
+  }
+  .temp-diffs-head h3 {
+    margin: 0;
+  }
+  .temp-diffs-table :global(select.td-type) {
+    min-width: 14rem;
+    max-width: 18rem;
+    padding: 0.25rem 0.4rem;
+    font-size: 0.86rem;
+  }
+  .temp-diffs-table :global(input.td-num) {
+    width: 6.75rem;
+    text-align: right;
+    padding: 0.2rem 0.35rem;
+    font-variant-numeric: tabular-nums;
+  }
 </style>
 
 <script>
@@ -740,12 +889,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     checkSkattemelding,
     deleteSkattemeldingAttachment,
     fetchSkattemeldingAnswer,
+    fetchSkattemeldingPriorFromSkatteetaten,
     getGovernmentLoginStatus,
     getSkattemeldingYear,
     governmentLoginStartUrl,
+    importSkattemeldingPriorFiles,
     isSkattemeldingValidationJob,
     listFinancialYears,
     pollSkattemeldingValidationJob,
+    saveSkattemeldingPriorValues,
     skattemeldingDocumentUrl,
     submitSkattemelding,
     uploadSkattemeldingAttachment,
@@ -756,6 +908,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type SkattemeldingCheckResult,
     type SkattemeldingFinding,
     type SkattemeldingInnsendingstype,
+    type SkattemeldingTemporaryDifference,
     type SkattemeldingValidationJob,
     type SkattemeldingYear,
   } from '../lib/api';
@@ -786,6 +939,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { errorText } from '../lib/submission';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const priorStatus = el<HTMLParagraphElement>('#prior-status');
+  const skattImportForm = el<HTMLFormElement>('#skatt-import-form');
+  const skattImportFiles = el<HTMLInputElement>('#skatt-import-files');
+  const priorValuesForm = el<HTMLFormElement>('#prior-values-form');
   const actionStatus = el<HTMLParagraphElement>('#action-status');
   const submitStatus = el<HTMLParagraphElement>('#submit-status');
   const checkForm = el<HTMLFormElement>('#check-form');
@@ -962,7 +1119,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#aarsresultat').textContent = kroner(current.aarsresultat);
     el('#tillegg').textContent = kroner(current.tillegg);
     el('#fradrag').textContent = kroner(current.fradrag);
+    const tdChange = current.midlertidig_forskjell_endring ?? '0.00';
+    const hasTdChange = tdChange !== '0.00' && tdChange !== '0';
+    show(el('#temp-diff-total-dt'), hasTdChange);
+    show(el('#temp-diff-total'), hasTdChange);
+    el('#temp-diff-total').textContent = kroner(tdChange);
     el('#skattemessig').textContent = kroner(current.skattemessig_resultat);
+    const hasLoss =
+      !isEnk &&
+      current.fremfoert_underskudd !== null &&
+      current.fremfoert_underskudd !== undefined &&
+      current.fremfoert_underskudd !== '0.00';
+    show(el('#loss-carry-dt'), hasLoss);
+    show(el('#loss-carry'), hasLoss);
+    if (hasLoss && current.fremfoert_underskudd) {
+      el('#loss-carry').textContent = kroner(current.fremfoert_underskudd);
+    }
     el('#formue-rabatt').textContent = wholeKroner(current.formue.with_discount);
     el('#formue-annet').textContent = wholeKroner(current.formue.without_discount);
     el('#formue-gjeld').textContent = wholeKroner(current.formue.debt);
@@ -1652,12 +1824,271 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderFindings(current);
     renderFigures(current);
     renderPosts(current);
+    renderPriorValues(current);
     renderAttachments(current);
     renderActions(current);
     renderReview(current);
     renderHandoff(current);
     renderHistory(current);
   }
+
+  function appendTempDiffRow(
+    current: SkattemeldingYear,
+    item?: Partial<SkattemeldingTemporaryDifference>,
+  ): void {
+    const tbody = el<HTMLTableSectionElement>('#temp-diffs-rows');
+    const options = current.midlertidig_forskjellstyper ?? [];
+    const writable = mayWrite();
+    const tr = document.createElement('tr');
+
+    const typeTd = document.createElement('td');
+    const sel = document.createElement('select');
+    sel.className = 'td-type';
+    sel.disabled = !writable;
+    for (const opt of options) {
+      const o = document.createElement('option');
+      o.value = opt.code;
+      o.textContent = opt.name;
+      sel.append(o);
+    }
+    if (item?.type) sel.value = item.type;
+    typeTd.append(sel);
+    tr.append(typeTd);
+
+    const fields: [string, string | null | undefined][] = [
+      ['regnskapsmessig_forrige', item?.regnskapsmessig_forrige],
+      ['skattemessig_forrige', item?.skattemessig_forrige],
+      ['regnskapsmessig', item?.regnskapsmessig],
+      ['skattemessig', item?.skattemessig],
+    ];
+    for (const [name, val] of fields) {
+      const td = document.createElement('td');
+      td.className = 'num';
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.inputMode = 'decimal';
+      inp.className = 'td-num';
+      inp.dataset.field = name;
+      inp.disabled = !writable;
+      inp.value = val !== null && val !== undefined ? val.replace('.', ',') : '';
+      td.append(inp);
+      tr.append(td);
+    }
+
+    tr.append(cell(item?.endring !== undefined ? kroner(item.endring) : '0,00', 'num'));
+
+    const actTd = document.createElement('td');
+    if (writable) {
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn btn-ghost btn-small';
+      rm.textContent = 'Fjern';
+      rm.addEventListener('click', () => {
+        tr.remove();
+        const hasRows = tbody.children.length > 0;
+        show(el('#temp-diffs-table-wrap'), hasRows);
+        show(el('#temp-diffs-empty'), !hasRows);
+      });
+      actTd.append(rm);
+    }
+    tr.append(actTd);
+    tbody.append(tr);
+    show(el('#temp-diffs-table-wrap'), true);
+    show(el('#temp-diffs-empty'), false);
+  }
+
+  function renderPriorValues(current: SkattemeldingYear): void {
+    const writable = mayWrite();
+    const isEnk = current.er_enk === true;
+    const isFull = current.regnskapsplikt === 'fullRegnskapsplikt';
+    show(el('#prior-card-actions'), writable);
+    show(
+      el('#fetch-skatt-prior-btn'),
+      writable && government.logged_in && current.submission_available,
+    );
+    show(el('#prior-loss-field'), !isEnk);
+    const lossInput = el<HTMLInputElement>('#prior-loss');
+    lossInput.disabled = !writable;
+    lossInput.value =
+      current.fremfoert_underskudd !== null && current.fremfoert_underskudd !== undefined
+        ? current.fremfoert_underskudd.replace('.', ',')
+        : '';
+    const eqInput = el<HTMLInputElement>('#prior-equity');
+    eqInput.disabled = !writable;
+    eqInput.value =
+      current.inngaaende_egenkapital_overstyring !== null &&
+      current.inngaaende_egenkapital_overstyring !== undefined
+        ? current.inngaaende_egenkapital_overstyring.replace('.', ',')
+        : '';
+
+    show(el('#temp-diffs-block'), isFull);
+    show(el('#add-temp-diff'), writable && isFull && (current.midlertidig_forskjellstyper?.length ?? 0) > 0);
+    const tbody = el<HTMLTableSectionElement>('#temp-diffs-rows');
+    tbody.replaceChildren();
+    const rows = current.midlertidige_forskjeller ?? [];
+    for (const row of rows) appendTempDiffRow(current, row);
+    show(el('#temp-diffs-table-wrap'), rows.length > 0);
+    show(el('#temp-diffs-empty'), rows.length === 0);
+    show(el('#prior-save-actions'), writable);
+  }
+
+  function parseDecimalInput(raw: string): string | null | undefined {
+    const cleaned = raw.replace(/[\s\u00a0]/g, '').replace(',', '.').trim();
+    if (!cleaned) return null;
+    if (!/^-?\d+(?:\.\d{1,2})?$/.test(cleaned)) return undefined;
+    return cleaned;
+  }
+
+  el('#toggle-skatt-import').addEventListener('click', () => {
+    show(skattImportForm, skattImportForm.hidden);
+    if (!skattImportForm.hidden) {
+      setStatus(priorStatus, '');
+      skattImportFiles.value = '';
+    }
+  });
+  el('#skatt-import-cancel').addEventListener('click', () => {
+    show(skattImportForm, false);
+    skattImportFiles.value = '';
+  });
+
+  el('#add-temp-diff').addEventListener('click', () => {
+    if (view !== null) appendTempDiffRow(view);
+  });
+
+  skattImportForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (view === null) return;
+    const files = Array.from(skattImportFiles.files ?? []);
+    if (files.length === 0) {
+      setStatus(priorStatus, 'Velg minst en XML- eller ZIP-fil først.');
+      return;
+    }
+    const submitBtn = el<HTMLButtonElement>('#skatt-import-submit');
+    submitBtn.disabled = true;
+    setStatus(priorStatus, 'Importerer fjorårets skattemelding og næringsspesifikasjon …', 'ok');
+    void importSkattemeldingPriorFiles(company.id, view.year, files)
+      .then((res) => {
+        show(skattImportForm, false);
+        skattImportFiles.value = '';
+        render(res.overview);
+        const noteText = res.notes.length > 0 ? ` ${res.notes.join(' ')}` : '';
+        setStatus(priorStatus, `Fjorårsverdier importert.${noteText}`, 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          priorStatus,
+          error instanceof ApiError
+            ? error.message
+            : 'Klarte ikke å importere fjorårets skattemelding.',
+        );
+      })
+      .finally(() => {
+        submitBtn.disabled = false;
+      });
+  });
+
+  el('#fetch-skatt-prior-btn').addEventListener('click', () => {
+    if (view === null) return;
+    const btn = el<HTMLButtonElement>('#fetch-skatt-prior-btn');
+    btn.disabled = true;
+    setStatus(priorStatus, `Henter fjorårets skattemelding (${view.year - 1}) fra Skatteetaten …`, 'ok');
+    void fetchSkattemeldingPriorFromSkatteetaten(company.id, view.year)
+      .then((res) => {
+        render(res.overview);
+        const noteText = res.notes.length > 0 ? ` ${res.notes.join(' ')}` : '';
+        setStatus(priorStatus, `Hentet fjorårets verdier fra Skatteetaten.${noteText}`, 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          priorStatus,
+          error instanceof ApiError
+            ? error.message
+            : 'Klarte ikke å hente fjorårets skattemelding fra Skatteetaten.',
+        );
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  });
+
+  priorValuesForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (view === null || !mayWrite()) return;
+    const isEnk = view.er_enk === true;
+    const rawLoss = el<HTMLInputElement>('#prior-loss').value;
+    const rawEq = el<HTMLInputElement>('#prior-equity').value;
+    const parsedLoss = !isEnk ? parseDecimalInput(rawLoss) : null;
+    if (!isEnk && parsedLoss === undefined) {
+      setStatus(priorStatus, 'Ugyldig beløp for fremførbart underskudd (bruk f.eks. 42500,00).');
+      return;
+    }
+    const parsedEq = parseDecimalInput(rawEq);
+    if (parsedEq === undefined) {
+      setStatus(priorStatus, 'Ugyldig beløp for inngående egenkapital.');
+      return;
+    }
+
+    const tempRows: {
+      type: string;
+      regnskapsmessig: string | null;
+      skattemessig: string | null;
+      regnskapsmessig_forrige: string | null;
+      skattemessig_forrige: string | null;
+    }[] = [];
+    for (const tr of Array.from(el<HTMLTableSectionElement>('#temp-diffs-rows').children)) {
+      const sel = tr.querySelector<HTMLSelectElement>('select.td-type');
+      if (!sel?.value) continue;
+      const getVal = (field: string): string | null | undefined => {
+        const inp = tr.querySelector<HTMLInputElement>(`input[data-field="${field}"]`);
+        return parseDecimalInput(inp?.value ?? '');
+      };
+      const rPrev = getVal('regnskapsmessig_forrige');
+      const sPrev = getVal('skattemessig_forrige');
+      const rCur = getVal('regnskapsmessig');
+      const sCur = getVal('skattemessig');
+      if (
+        rPrev === undefined ||
+        sPrev === undefined ||
+        rCur === undefined ||
+        sCur === undefined
+      ) {
+        setStatus(priorStatus, 'Ugyldig beløp i en midlertidig forskjell. Bruk tall med inntil 2 desimaler.');
+        return;
+      }
+      tempRows.push({
+        type: sel.value,
+        regnskapsmessig: rCur,
+        skattemessig: sCur,
+        regnskapsmessig_forrige: rPrev,
+        skattemessig_forrige: sPrev,
+      });
+    }
+
+    const saveBtn = el<HTMLButtonElement>('#prior-save-btn');
+    saveBtn.disabled = true;
+    setStatus(priorStatus, 'Lagrer fjorårsverdier …', 'ok');
+    void saveSkattemeldingPriorValues(company.id, {
+      aar: view.year,
+      ...(!isEnk ? { fremfoert_underskudd: parsedLoss } : {}),
+      inngaaende_egenkapital_overstyring: parsedEq,
+      ...(view.regnskapsplikt === 'fullRegnskapsplikt'
+        ? { midlertidige_forskjeller: tempRows }
+        : {}),
+    })
+      .then((updated) => {
+        render(updated);
+        setStatus(priorStatus, 'Fjorårsverdier og midlertidige forskjeller er lagret.', 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          priorStatus,
+          error instanceof ApiError ? error.message : 'Klarte ikke å lagre fjorårsverdier.',
+        );
+      })
+      .finally(() => {
+        saveBtn.disabled = false;
+      });
+  });
 
   async function refresh(): Promise<void> {
     const requestedYear = year ?? defaultDisplayYear();

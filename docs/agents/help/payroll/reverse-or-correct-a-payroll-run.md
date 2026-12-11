@@ -11,7 +11,7 @@ Under Norwegian bookkeeping law (bokføringsloven), a posted payroll run (`LONN`
 
 ## They might ask
 
-- «Jeg kjørte feil lønn — hvordan retter eller sletter jeg lønnskjøringen?»
+- «Jeg kjørte feil lønn, hvordan retter eller sletter jeg lønnskjøringen?»
 - «Hvordan reverserer jeg en bokført lønnskjøring i Myntos?»
 - «Må jeg sende ny a-melding etter at jeg har reversert lønn?»
 - "How do I undo or correct a payroll run in Myntos?"
@@ -28,7 +28,7 @@ Under Norwegian bookkeeping law (bokføringsloven), a posted payroll run (`LONN`
 3. Under «Reverser lønnskjøring», write a clear explanation in «Skriftlig begrunnelse (lagres på motbilaget, minst 5 tegn)» describing what was wrong.
 4. Click «Bekreft reversering». Myntos posts a linked reversal voucher in journal `LONN` and automatically unlinks any travel claims that were attached to that run.
 5. Create a new run under «Ny lønnskjøring» with the corrected figures, click «Forhåndsvis lønnskjøring», save with «Opprett utkast», and click «Bokfør lønnskjøring».
-6. If you already submitted an A-melding for that month, open «Mer» → «A-melding» (`https://myntos.no/amelding/`), click «Forhåndsvis periode» for that month, and click «Send a-melding til Skatteetaten» — the new A-melding replaces the previous one for that period.
+6. If you already submitted an A-melding for that month, open «Mer» → «A-melding» (`https://myntos.no/amelding/`), click «Forhåndsvis periode» for that month, and click «Send a-melding til Skatteetaten». The new A-melding replaces the previous one for that period.
 
 ## Good to know
 

@@ -25,8 +25,10 @@ from alembic.script import ScriptDirectory
 from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401
 from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401
 from myntos.amelding import models as amelding_models  # noqa: F401
-from myntos.auth import oauth_models as oauth_models
-from myntos.auth import passkey_models as passkey_models
+from myntos.auth import (
+    oauth_models,  # noqa: F401
+    passkey_models,  # noqa: F401
+)
 from myntos.db.base import Base
 
 # Both imported for the side effect of registering their tables on
@@ -34,7 +36,6 @@ from myntos.db.base import Base
 # registered, so a new model module that is not imported here would silently
 # drop out of the check.
 from myntos.domain.altinn import models as altinn_models  # noqa: F401
-from myntos.domain.analyse import models as analyse_models  # noqa: F401
 from myntos.domain.anlegg import models as anlegg_models  # noqa: F401
 from myntos.domain.arsoppgjor import landbruk_models  # noqa: F401
 from myntos.domain.arsoppgjor import models as arsoppgjor_models  # noqa: F401
@@ -56,9 +57,6 @@ from myntos.domain.fravaer import models as fravaer_models  # noqa: F401
 from myntos.domain.frister import models as frister_models  # noqa: F401
 from myntos.domain.hr import models as hr_models  # noqa: F401
 from myntos.domain.identity import models as identity_models  # noqa: F401
-from myntos.domain.ki import chat_actions as ki_chat_action_models  # noqa: F401
-from myntos.domain.ki import models as ki_models  # noqa: F401
-from myntos.domain.ki_questions import models as ki_question_models  # noqa: F401
 from myntos.domain.klima import models as klima_models  # noqa: F401
 from myntos.domain.konsern import models as konsern_models  # noqa: F401
 from myntos.domain.laan import models as laan_models  # noqa: F401
@@ -66,7 +64,7 @@ from myntos.domain.lager import models as lager_models  # noqa: F401
 from myntos.domain.ledger import models  # noqa: F401
 from myntos.domain.leverandor import models as leverandor_models  # noqa: F401
 from myntos.domain.lonn import models as lonn_models  # noqa: F401
-from myntos.domain.mottak import autopost_models as autopost_models
+from myntos.domain.mottak import autopost_models  # noqa: F401
 from myntos.domain.mottak import models as mottak_models  # noqa: F401
 from myntos.domain.mva import models as mva_models  # noqa: F401
 from myntos.domain.peppol import models as peppol_models  # noqa: F401
@@ -118,7 +116,7 @@ def _reflect(connection: sa.Connection) -> dict[str, TableShape]:
     inspector = sa.inspect(connection)
     shapes: dict[str, TableShape] = {}
     for table in inspector.get_table_names():
-        if table == "alembic_version":
+        if table in {"alembic_version", "alembic_version_ki"} or table.startswith("ki_"):
             continue
         constraints: set[str] = set()
         primary_key = inspector.get_pk_constraint(table)

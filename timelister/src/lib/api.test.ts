@@ -81,12 +81,19 @@ describe('timelister api client', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/api/v1/klientfeil')) return new Response(null, { status: 204 });
+      if (url.includes('null-json')) {
+        return new Response('null', {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       if (url.includes('not-json')) return new Response('<!doctype html>', { status: 200 });
       if (url.includes('server-500')) return new Response('crash', { status: 500 });
       return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
     });
     vi.stubGlobal('fetch', fetchMock);
 
+    await expect(request('/api/v1/auth/me?null-json=1')).resolves.toBeNull();
     await expect(request('/api/v1/auth/me?not-json=1')).rejects.toMatchObject({
       name: 'ApiError',
       code: 'invalid_json',

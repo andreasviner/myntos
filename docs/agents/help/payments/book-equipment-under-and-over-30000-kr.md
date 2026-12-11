@@ -34,9 +34,9 @@ useful life.
 
 ## Steps
 
-### Equipment under 30 000 kr (or useful life under 3 years) — expense directly
+### Equipment under 30 000 kr (or useful life under 3 years): expense directly
 
-1. Open «Betaling» (`https://myntos.no/kontantstrom/`) — or
+1. Open «Betaling» (`https://myntos.no/kontantstrom/`), or
    «Leverandørfakturaer» (`/leverandorfaktura/`) if unpaid.
 2. Upload the receipt/invoice.
 3. Choose an expense account under `65xx`:
@@ -48,16 +48,16 @@ useful life.
 4. Select the matching VAT code (typically 25 % domestic purchase) and book the
    voucher. The full cost is expensed in the current year.
 
-### Equipment at 30 000 kr or more AND useful life ≥ 3 years — capitalize
+### Equipment at 30 000 kr or more AND useful life ≥ 3 years: capitalize
 
 1. Book the purchase on «Betaling» (`/kontantstrom/`) or «Leverandørfakturaer»
    (`/leverandorfaktura/`) using a **balance-sheet asset account** (`12xx`)
    instead of `65xx`:
-   - **`1280` Kontormaskiner** (computers, servers, printers — tax saldogruppe
+   - **`1280` Kontormaskiner** (computers, servers, printers; tax saldogruppe
      `a`, 30 %)
-   - **`1250` Inventar** (office furniture, fittings — saldogruppe `d`, 20 %)
-   - **`1200` Maskiner og anlegg** (production machinery — saldogruppe `d`, 20 %)
-   - **`1230` Biler / varebiler** (vehicles — saldogruppe `c` or `d`)
+   - **`1250` Inventar** (office furniture, fittings; saldogruppe `d`, 20 %)
+   - **`1200` Maskiner og anlegg** (production machinery; saldogruppe `d`, 20 %)
+   - **`1230` Biler / varebiler** (vehicles; saldogruppe `c` or `d`)
 2. Open «Anleggsregister» (`https://myntos.no/anlegg/`), press «Registrer
    driftsmiddel», and register the same asset with its «Saldogruppe», «Konto»,
    «Levert» date, and «Kostpris» (ex. VAT if deductible).

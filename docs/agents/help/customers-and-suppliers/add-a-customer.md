@@ -34,18 +34,21 @@ On the customer page:
    med».
 2. Look in the list on the right that the customer is not there already.
 3. In «Legg til», choose «Kunde».
-4. Fill in «Navn», and «Organisasjonsnummer (valgfritt)» if it is a business.
-   Fill in «Postnummer» and «Poststed».
+4. Fill in «Navn», and «Organisasjonsnummer (valgfritt)» if it is a Norwegian
+   business. Optionally fill in «Gateadresse (valgfritt)», «Postnummer»,
+   «Poststed», «Land» (defaults to «Norge (NO)») and «Standard fakturaspråk
+   (valgfritt)» («Norsk (bokmål)» or «Engelsk»).
 5. Press «Lagre». The form says «… er lagret som nr. …», and the customer
    appears in the list.
 
-Or from the invoice form, which fetches the details from Enhetsregisteret and
-also stores the street address:
+Or from the invoice form, which fetches Norwegian business details from
+Enhetsregisteret:
 
 1. Open «Faktura» (`https://myntos.no/faktura/`). Under «Kjøper», leave
    «Kunde» at «Skriv inn kjøperen selv».
 2. Type the «Organisasjonsnummer»; «Navn», «Adresse», «Postnummer» and
-   «Poststed» fill in from the register. For a private person, type them.
+   «Poststed» fill in from the register. For a private person or foreign
+   customer, type them and choose «Land».
 3. Tick «Lagre som kunde, så står den i listen neste gang». The customer is
    registered when the invoice is saved with «Se over fakturaen».
 
@@ -60,12 +63,11 @@ also stores the street address:
 ## Good to know
 
 - To be invoiced, a customer needs an organisation number or an address;
-  a name alone does not satisfy the rules for invoices. A business customer
-  needs the organisation number, because electronic invoices are addressed by
-  it.
-- The «Kunder og leverandører» page has no field for the street address, and
-  does not look anything up in Enhetsregisteret. The invoice form does both.
-- The page's own form changes only the name afterwards; see
+  a name alone does not satisfy the rules for invoices. A Norwegian business
+  customer needs the organisation number, because electronic invoices are
+  addressed by it.
+- Name, organisation number, street address, postcode, town, country and
+  default invoice language can all be edited later with «Rediger»; see
   [Correct a customer's or supplier's orgnr or address](https://myntos.no/llms/help/customers-and-suppliers/correct-an-orgnr-or-address.md).
 
 ## Related

@@ -49,7 +49,7 @@ access immediately if a device is lost, sold, or replaced.
 ## Good to know
 
 - Removing a biometric device does not delete your Myntos account or any
-  company data — it only requires a fresh sign-in on that phone.
+  company data; it only requires a fresh sign-in on that phone.
 - If you delete your Myntos account, all registered mobile biometric devices are
   removed automatically.
 

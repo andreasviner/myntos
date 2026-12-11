@@ -57,9 +57,7 @@ role, and not anything a person or a company has:
   the sender and deleting is for good, so both stay in the shell
   (`python -m myntos.domain.feedback.triage`). A route that does either must
   not go under `/drift`. Feedback is never shown publicly.
-- **Never for agents.** All six routes are in `_NOT_FOR_AGENTS`
-  (tests/test_agent_surface.py) and the page in `_PAGES_WITHOUT_HELP`. An agent
-  in the operator's terminal can use the triage command like the operator.
+- **Never for agents.** Core `/api/v1/drift/*` routes (`feil`, `tilbakemeldinger`, `statistikk`, in `api/v1/operator.py` + `domain/operator/stats.py`) are in `_NOT_FOR_AGENTS`, and the optional KI plugin's `GET /api/v1/drift/ki-sporsmal` is in `_PLUGIN_NOT_FOR_AGENTS` (`tests/test_agent_surface.py`), with `/drift/` in `_PAGES_WITHOUT_HELP`. On self-hosted installations without `myntos-ki`, `/drift/` serves errors, feedback, and core deployment statistics standalone (with all companies under `free` and KI cards hidden). An agent in the operator's terminal can use the triage command like the operator.
 - The key stays in the tab's `sessionStorage` until the tab closes or «Lås» is
   pressed, never `localStorage`. Everything a stranger wrote is put on the page
   with `textContent`.
@@ -84,8 +82,20 @@ operator's overview questions across the deployment:
 - **KI tiers:** every open company grouped across `free` («Gratis») and the
   active KI plans (`start`, `pluss`, `pro`, plus any retired code still active),
   summing to `companies.active`. An active monthly `KiSubscription` outranks a
-  running legacy `KiPeriod` (reusing `domain/ki/service.py`), and subscriptions
+  running legacy `KiPeriod` (supplied by the optional `myntos-ki` plugin via
+  `myntos.ext.operator_tier_counts`), and subscriptions
   set to end at period end are counted under `canceling`.
+- **Login methods (`login_methods`):** active user accounts
+  (`deleted_at IS NULL AND is_active IS TRUE`, reconciling with
+  `companies.users`) grouped by sign-in method (`email` for accounts with a
+  password, `google`, `microsoft`, and `bankid`) and split by Altinn
+  confirmation: `confirmed` counts users who hold a `CompanyMembership` on at
+  least one open Altinn-confirmed company (`closed_at IS NULL AND verified_at
+  IS NOT NULL`), and `unconfirmed` counts the rest (users with only unconfirmed
+  companies or no company yet). A BankID account counts under `bankid` alone; a
+  user holding multiple methods (e.g. both password and Google) is counted under
+  each method while `total`, `confirmed`, `unconfirmed` and `multi_method`
+  report distinct active users.
 - **Invoices and EHF:** issued invoices, credit notes, drafts and 30-day
   issuance; outbound Peppol EHF transmissions (`sent = delivered + pending`,
   plus `failed` and 30-day count), received EHF documents, and open companies
@@ -142,7 +152,9 @@ What the row keeps:
   so orphaned `asyncio.Task` crashes also reach `/drift/`. External integration
   failures that degrade gracefully (Løynd, Vertex AI EU, failed KI analysis runs,
   Brreg, Mollie, Ademico, Norges Bank, Peppol SMP, Open Banking, Altinn,
-  Skatteetaten, Maskinporten, ID-porten, OIDC, outgoing mail, and missing R2
+  Skatteetaten, Maskinporten, ID-porten, OIDC (including web flow-cookie
+  mismatches, verified provider refusals on both web and mobile, and profile
+  processing failures), outgoing mail, and missing R2
   archive blobs) are logged at ERROR with tracebacks and zero customer content,
   prompts, or secrets. Handled 4xx refusals and customer-owned custom KI backend
   / outbound webhook failures stay at WARNING so they remain traceable in the
@@ -183,6 +195,13 @@ triggers, and unexpected non-`ApiError` runtime exceptions inside guarded
   query strings, URL hashes, numeric/UUID/token path segments, and all
   extension/third-party stack frames before sending, with `credentials: 'omit'`
   so session cookies never leave the browser.
+- **First-party inline-script ownership (`myntosInline*`):** browser extensions
+  and iOS WKWebView user scripts inject inline scripts whose stack URL is the
+  page URL (`<page>`) at arbitrary line numbers (not only `:1`). Every
+  executable `<script is:inline>` IIFE and timer callback in Myntos therefore
+  uses a `myntosInline*` function name, and `clienterrors.ts` drops unhandled
+  errors/rejections whose frames only point at `<page>` without any
+  `myntosInline*` frame (while keeping all `/_astro/` and `myntosInline*` errors).
 - **Strict server allowlisting & anti-amplification:** `api/v1/client_errors.py`
   checks `Origin` against `settings.all_cors_origins`, reads the body manually
   with a 16 KiB ceiling (so malformed bot traffic never trips
@@ -246,42 +265,54 @@ again** after being marked resolved. A kind already open does not mail again.
   stored and on the page either way. A mail that fails to go is a WARNING,
   never an ERROR, for the reason the recorder's own complaints are.
 
-Mail to any `@myntos.no` address reaches the owner on the hosted deployment,
-so `drift@myntos.no` needs no setup there.
+The hosted deployment's `*@myntos.no` catch-all routes to the inbound invoice
+Email Worker (`myntos-inbound-email`), not to the owner, so `drift@myntos.no`
+is **not** forwarded automatically (only `kontakt@myntos.no`,
+`conduct@myntos.no`, `no-reply@myntos.no`, and `andreas@myntos.no` have
+explicit routing rules). Set `DEVELOPER_MAIL` or `SERVER_ERROR_NOTIFY_TO` to a
+routed address or directly to the operator's mailbox.
 
 ## Anonymous AI questions (`GET /api/v1/drift/ki-sporsmal`)
 
 To understand what users actually ask Myntos's AIs and where answers or
-workflows fall short, `ki_question_log` (`domain/ki_questions/`, migration
-`a7b8c9d0e107`) records user prompts centrally inside `KiRequest.finish()` in
-`api/v1/ki.py` (plus the deterministic no-model fallback in the same route).
-Every interactive AI surface (`frontpage`, `chat`, `help`, `faktura`, `bilag`,
-`timelister`, `ansatt`) attaches a lightweight `KiQuestionMeta` to `ki_request()`
-so logging lives in one place alongside weekly quota accounting; automated
-background `analyse` jobs do not use `ki_request()` and are never logged here.
+workflows fall short, `ki_question_log` (in the optional `myntos-ki` plugin,
+migrations `a7b8c9d0e107` and `d0e1f2a3b410`) records user prompts, redacted AI
+replies, allowlisted `skills_used`, and redacted prior turns (`previous_messages`,
+up to 12 turns) centrally inside `KiRequest.finish()` in `myntos-ki`'s KI router
+(plus the deterministic no-model fallback in the same route). Every interactive AI
+surface (`frontpage`, `chat`, `help`, `faktura`, `bilag`, `timelister`,
+`ansatt`) attaches a lightweight `KiQuestionMeta` to `ki_request()` so logging
+lives in one place alongside weekly quota accounting; automated background
+`analyse` jobs do not use `ki_request()` and are never logged here.
 
 - **Strict anonymity & PII redaction:** `ki_question_log` has **no**
   `company_id`, `user_id`, `ip`, `thread_id`, or foreign key
   (`test_the_table_has_no_column_that_could_name_anybody`). Before insert,
-  `domain/ki_questions/redact.py` deterministically scrubs company names, user
-  names, party names, email addresses, external URLs, IBANs, Norwegian VAT/bare
-  orgnrs, 11-digit bank accounts and fødselsnumre, long digit strings, phone
-  numbers, monetary amounts, and unknown `<Name> AS/ASA/NUF/ANS/DA` strings,
-  while keeping 4-digit NS 4102 accounts, calendar years/dates, and internal
-  `/frister/`-style routes readable.
+  `myntos_ki.ki_questions.redact` deterministically scrubs `question`, `answer`,
+  and every entry in `previous_messages` of company names, user names, party
+  names, email addresses, external URLs, IBANs, Norwegian VAT/bare orgnrs,
+  11-digit bank accounts and fødselsnumre, long digit strings, phone numbers,
+  monetary amounts, and unknown `<Name> AS/ASA/NUF/ANS/DA` strings, while
+  keeping 4-digit NS 4102 accounts, calendar years/dates, and internal
+  `/frister/`-style routes readable. `skills_used` keeps only short lowercase
+  allowlist-shaped skill names.
 - **Best-effort savepoint:** `ki_question_log.record()` runs inside
   `db.begin_nested()` and logs any storage error at WARNING only, so logging can
   never fail or roll back a user's AI response.
 - **30-day retention:** rows older than `KI_QUESTION_LOG_RETENTION_DAYS` (30 by
   default) are purged automatically by the daily purge loop in `main.py`.
 - **Read-only on `/drift/`:** `GET /api/v1/drift/ki-sporsmal` accepts optional
-  `surface`, `outcome`, `q`, and `limit` query parameters and returns 7d/30d
-  counts plus matching redacted rows, rendered strictly with `textContent` on
-  `/drift/`.
+  `surface`, `outcome`, `q` (matching `question` or `answer`), and `limit` query
+  parameters and returns 7d/30d counts plus matching redacted rows (including
+  collapsible prior conversation turns, skill badges, and the redacted AI reply),
+  rendered strictly with `textContent` on `/drift/`.
 
 What goes wrong in the filings is logged at ERROR since 2026-11-02 (a check
 or a submission that failed at Skatteetaten or Altinn, for both the
-MVA-melding and the skattemelding), so it lands here and in the mail.
+MVA-melding and the skattemelding, plus unsupported/unknown forhåndsfastsetting
+formats, unexpected `klargjoerforhaandsfastsetting` refusals, and Skatteetaten
+`validertMedFeil` rejections — logged with static templates and enum codes
+only, zero customer data), so it lands here and in the mail.
 
 ## Tests
 

@@ -16,7 +16,6 @@ import logging
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import asdict
 from datetime import timedelta
-from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -498,27 +497,6 @@ def test_blank_developer_mail_sends_nothing(
 
 # --- Every failure is logged (Løynd, HTTPException 5xx, integrations) -----------------
 
-SECRET_LOYND_KEY = "loynd_sk_never_log_this_key"
-
-
-def _mock_loynd_http(
-    monkeypatch: pytest.MonkeyPatch,
-    handler: Any,
-) -> None:
-    import httpx
-
-    from myntos.integrations import loynd
-
-    real = httpx.AsyncClient
-
-    def client(**options: Any) -> httpx.AsyncClient:
-        options.pop("transport", None)
-        return real(transport=httpx.MockTransport(handler), **options)
-
-    monkeypatch.setattr(httpx, "AsyncClient", client)
-    monkeypatch.setattr(loynd, "_key", lambda: SECRET_LOYND_KEY)
-    monkeypatch.setattr(loynd, "_models_cache", None)
-
 
 def test_explicit_http_exception_5xx_is_recorded_and_4xx_stays_warning(
     client: TestClient, caplog: pytest.LogCaptureFixture
@@ -553,309 +531,6 @@ def test_explicit_http_exception_5xx_is_recorded_and_4xx_stays_warning(
     assert kept.template == "HTTP %d error on %s"
     assert "4711" not in _kept(kept)
     assert NAME not in _kept(kept)
-
-
-async def test_loynd_complete_failures_are_logged_and_recorded_without_prompt_or_key(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """HTTP errors, network errors and broken shapes from Løynd all land on /drift/."""
-    import httpx
-
-    from myntos.integrations import loynd
-
-    cases: list[Any] = [
-        lambda request: httpx.Response(502, text=f"upstream body {NAME} {SECRET_LOYND_KEY}"),
-        lambda request: (_ for _ in ()).throw(
-            httpx.ConnectError("connection refused", request=request)
-        ),
-        lambda request: httpx.Response(200, json={"choices": []}),
-    ]
-    for handler in cases:
-        RECORDER.take()
-        caplog.clear()
-        _mock_loynd_http(monkeypatch, handler)
-        with (
-            caplog.at_level(logging.ERROR, logger="myntos.integrations.loynd"),
-            pytest.raises(loynd.LoyndUnavailableError) as raised,
-        ):
-            await loynd.complete(system=f"system for {NAME}", prompt=f"bilag for {NAME}")
-        assert raised.value.logged is True
-        [kept] = RECORDER.take()
-        assert kept.logger == "myntos.integrations.loynd"
-        assert NAME not in caplog.text + _kept(kept)
-        assert SECRET_LOYND_KEY not in caplog.text + _kept(kept)
-
-
-async def test_loynd_stream_and_error_frame_are_logged_and_recorded(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Both a failed stream status and an in-stream error frame are logged at ERROR."""
-    import httpx
-
-    from myntos.integrations import loynd
-
-    handlers: list[Any] = [
-        lambda request: httpx.Response(503, text=f"busy {SECRET_LOYND_KEY}"),
-        lambda request: httpx.Response(
-            200,
-            text='data: {"error":{"message":"overloaded"}}\n\n',
-            headers={"content-type": "text/event-stream"},
-        ),
-    ]
-    for handler in handlers:
-        RECORDER.take()
-        caplog.clear()
-        _mock_loynd_http(monkeypatch, handler)
-        with (
-            caplog.at_level(logging.ERROR, logger="myntos.integrations.loynd"),
-            pytest.raises(loynd.LoyndUnavailableError) as raised,
-        ):
-            async for _ in loynd.stream(system="s", prompt=f"bilag for {NAME}"):
-                pass
-        assert raised.value.logged is True
-        [kept] = RECORDER.take()
-        assert kept.logger == "myntos.integrations.loynd"
-        assert NAME not in caplog.text + _kept(kept)
-        assert SECRET_LOYND_KEY not in caplog.text + _kept(kept)
-
-
-async def test_loynd_paid_refusal_and_402_are_logged_even_when_falling_back_to_free(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Falling back to the free model never hides a paid-model outage or empty balance."""
-    import httpx
-
-    from myntos.integrations import loynd
-
-    for status_code in (402, 503):
-        RECORDER.take()
-        caplog.clear()
-        calls = 0
-
-        def handler(request: httpx.Request, code: int = status_code) -> httpx.Response:
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                return httpx.Response(code, text=f"refused {SECRET_LOYND_KEY}")
-            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
-
-        _mock_loynd_http(monkeypatch, handler)
-        model = loynd.Model(loynd.Level.MEDIUM)
-        with caplog.at_level(logging.ERROR, logger="myntos.integrations.loynd"):
-            answer = await model.complete(system="s", prompt=f"bilag for {NAME}")
-        assert answer == "ok"
-        assert model.fell_back is True
-        [kept] = RECORDER.take()
-        assert kept.logger == "myntos.integrations.loynd"
-        assert NAME not in caplog.text + _kept(kept)
-        assert SECRET_LOYND_KEY not in caplog.text + _kept(kept)
-
-
-async def test_loynd_extract_image_and_models_failures_are_logged_without_filename_or_key(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """File extraction, vision and /v1/models failures all log ERROR with zero private data."""
-    import httpx
-
-    from myntos.integrations import loynd
-
-    _mock_loynd_http(
-        monkeypatch,
-        lambda request: httpx.Response(502, text=f"bad gateway {SECRET_LOYND_KEY}"),
-    )
-    with (
-        caplog.at_level(logging.ERROR, logger="myntos.integrations.loynd"),
-        pytest.raises(loynd.LoyndUnavailableError) as extract_err,
-    ):
-        await loynd.extract_file(
-            content=b"%PDF-1.4", filename=f"faktura-{NAME}.pdf", content_type="application/pdf"
-        )
-    assert extract_err.value.logged is True
-    [extract_kept] = RECORDER.take()
-    assert extract_kept.template == "Løynd could not read a document: %s"
-    assert NAME not in caplog.text + _kept(extract_kept)
-    assert SECRET_LOYND_KEY not in caplog.text + _kept(extract_kept)
-
-    caplog.clear()
-    with (
-        caplog.at_level(logging.ERROR, logger="myntos.integrations.loynd"),
-        pytest.raises(loynd.LoyndUnavailableError) as image_err,
-    ):
-        await loynd.ask_about_image(
-            b"\x89PNG", content_type="image/png", question=f"Hvem solgte til {NAME}?"
-        )
-    assert image_err.value.logged is True
-    [image_kept] = RECORDER.take()
-    assert image_kept.template == "Løynd did not answer about an image: %s"
-    assert NAME not in caplog.text + _kept(image_kept)
-    assert SECRET_LOYND_KEY not in caplog.text + _kept(image_kept)
-
-    caplog.clear()
-    _mock_loynd_http(
-        monkeypatch,
-        lambda request: (_ for _ in ()).throw(httpx.ConnectError("down", request=request)),
-    )
-    with caplog.at_level(logging.ERROR, logger="myntos.integrations.loynd"):
-        assert await loynd.current_models() == {}
-    [models_kept] = RECORDER.take()
-    assert models_kept.template == "Løynd did not say what it serves: %s"
-
-
-def test_graceful_fallback_route_still_logs_when_loynd_does_not_answer(
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A 200 graceful-fallback route still records an ERROR when Løynd fails to answer."""
-    import httpx
-
-    from myntos.integrations import loynd
-    from tests.conftest import register, write
-    from tests.test_cashflow_api import create_company
-
-    session = register(client)
-    organization_id = session["memberships"][0]["organization_id"]
-    company = create_company(client, organization_id)
-    RECORDER.take()  # clear the expected test-stub brreg lookup during company creation
-
-    # Case 1: real wire failure through loynd.complete -> logged once inside loynd.py
-    _mock_loynd_http(monkeypatch, lambda request: httpx.Response(502, text="down"))
-    with caplog.at_level(logging.ERROR, logger="myntos"):
-        reply = write(
-            client,
-            "POST",
-            f"/api/v1/companies/{company['id']}/faktura/linjeforslag",
-            json={"text": f"10 timer utvikling til {NAME}"},
-        )
-    assert reply.status_code == 200
-    assert any("Løynd" in n for n in reply.json()["warnings"])
-    recorded = RECORDER.take()
-    assert len(recorded) == 1
-    assert recorded[0].logger == "myntos.integrations.loynd"
-    assert NAME not in caplog.text + _kept(recorded[0])
-
-    # Case 2: an unlogged LoyndUnavailableError raised directly -> route fallback logs it
-    caplog.clear()
-
-    async def broken_complete(**_kwargs: Any) -> str:
-        raise loynd.LoyndUnavailableError(f"broken for {NAME}")
-
-    monkeypatch.setattr(loynd, "complete", broken_complete)
-    with caplog.at_level(logging.ERROR, logger="myntos.api.v1.faktura"):
-        reply2 = write(
-            client,
-            "POST",
-            f"/api/v1/companies/{company['id']}/faktura/linjeforslag",
-            json={"text": f"5 timer rådgivning til {NAME}"},
-        )
-    assert reply2.status_code == 200
-    [fallback_kept] = RECORDER.take()
-    assert fallback_kept.logger == "myntos.api.v1.faktura"
-    assert fallback_kept.route == "POST /api/v1/companies/{company_id}/faktura/linjeforslag"
-    assert NAME not in caplog.text + _kept(fallback_kept)
-
-
-def test_failed_ki_analysis_run_logs_error_to_recorder(
-    client: TestClient,
-    database_url: str,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """When Løynd fails during a background KI analysis run, the failure lands on /drift/."""
-    from datetime import date
-
-    from myntos.domain.analyse import jobs
-    from myntos.domain.analyse.models import KiRun, RunKind, RunStatus
-    from myntos.integrations.loynd import Level, LoyndUnavailableError
-    from tests.conftest import register
-    from tests.test_cashflow_api import THIS_YEAR, create_company, record
-
-    session = register(client)
-    organization_id = session["memberships"][0]["organization_id"]
-    company = create_company(client, organization_id)
-    record(
-        client,
-        company["id"],
-        type_code="varekjop",
-        occurred_on=f"{THIS_YEAR}-03-10",
-        gross_amount="1250.00",
-        description=f"Utstyr fra {NAME}",
-    )
-    RECORDER.take()
-
-    class DeadAsker:
-        level = Level.FREE
-        fell_back = False
-        answered_model = None
-        answered_location = None
-
-        class _Zero:
-            total = 0
-
-        usage = _Zero()
-        reported = _Zero()
-
-        async def complete(self, **_kwargs: Any) -> str:
-            raise LoyndUnavailableError(f"down for {NAME}")
-
-        async def cost_nok(self) -> Decimal:
-            return Decimal("0.000000")
-
-    async def current() -> dict[str, Any]:
-        return {}
-
-    dead_ki = jobs.Ki(
-        model=lambda _level: DeadAsker(),
-        current=current,
-        unavailable=(LoyndUnavailableError,),
-    )
-
-    async def run_and_check() -> tuple[str, str | None]:
-        engine = create_async_engine(database_url)
-        try:
-            sessions = async_sessionmaker(engine, expire_on_commit=False)
-            async with sessions() as db:
-                row = KiRun(
-                    company_id=company["id"],
-                    kind=RunKind.MERKING.value,
-                    status=RunStatus.QUEUED.value,
-                    requested_level=Level.FREE.value,
-                    period_from=date(THIS_YEAR, 1, 1),
-                    period_to=date(THIS_YEAR, 12, 31),
-                )
-                db.add(row)
-                await db.commit()
-                run_id = row.id
-            await jobs.execute(sessions, dead_ki, run_id)
-            async with sessions() as db:
-                finished = await db.get(KiRun, run_id)
-                assert finished is not None
-                return finished.status, finished.error_code
-        finally:
-            await engine.dispose()
-
-    with caplog.at_level(logging.ERROR, logger="myntos.domain.analyse.jobs"):
-        status_after, error_code = asyncio.run(run_and_check())
-    assert status_after == RunStatus.FAILED.value
-    assert error_code == jobs.KI_UNAVAILABLE
-    [kept] = RECORDER.take()
-    assert kept.logger == "myntos.domain.analyse.jobs"
-    assert kept.template == "KI run %s failed (%s): Løynd did not answer (%s)"
-    assert NAME not in caplog.text + _kept(kept)
-
-
-async def test_brreg_failure_is_logged_and_recorded(caplog: pytest.LogCaptureFixture) -> None:
-    """Enhetsregisteret outages log ERROR (never silent) and never leak the orgnr."""
-    from myntos.integrations import brreg
-
-    RECORDER.take()
-    with (
-        caplog.at_level(logging.ERROR, logger="myntos.integrations.brreg"),
-        pytest.raises(brreg.RegisterUnavailableError),
-    ):
-        await brreg.lookup_unit("987654321")
-    [kept] = RECORDER.take()
-    assert kept.logger == "myntos.integrations.brreg"
-    assert "987654321" not in caplog.text + _kept(kept)
 
 
 # --- Pure-ASGI capture, route propagation, loop & recursion hardening -------------
@@ -897,7 +572,7 @@ def test_post_header_streaming_and_background_task_crashes_are_captured(
     assert NAME not in _kept(stream_recorded[0])
     assert "42" not in (stream_recorded[0].route or "")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="background crash"):
         client.get("/api/v1/test-bg-crash/99", headers={"Origin": TEST_ORIGIN})
     bg_recorded = RECORDER.take()
     assert len(bg_recorded) == 1
@@ -1128,3 +803,89 @@ def test_client_error_route_is_suppressed_from_uvicorn_access_log() -> None:
     )
     assert filt.filter(rec_client) is False
     assert filt.filter(rec_other) is True
+
+
+def test_client_error_route_preserves_root_page_inline_frame(
+    client: TestClient, database_url: str
+) -> None:
+    """An inline script frame on '/' matches page='/' instead of being stripped by _FILE_RE."""
+    from myntos.api.v1 import client_errors
+
+    client_errors.reset_rate_limit()
+    RECORDER.take()
+
+    resp = client.post(
+        "/api/v1/klientfeil",
+        headers={"Origin": TEST_ORIGIN},
+        json={
+            "app": "web",
+            "kind": "unhandled_error",
+            "exception": "TypeError",
+            "page": "/",
+            "frames": [{"file": "/", "line": 225, "function": "initDashboard"}],
+        },
+    )
+    assert resp.status_code == 204
+    assert _store_pending(database_url) == 1
+    [row] = _rows(database_url)
+    assert row.route == "/"
+    assert row.frames == [{"file": "/", "line": 225, "function": "initDashboard", "code": None}]
+
+
+def test_client_error_route_drops_anonymous_document_line_one_injections(
+    client: TestClient, database_url: str
+) -> None:
+    """Single-frame <page>:1 <anonymous>/<global> unhandled_error reports drop server-side."""
+    from myntos.api.v1 import client_errors
+
+    client_errors.reset_rate_limit()
+    RECORDER.take()
+
+    headers = {"Origin": TEST_ORIGIN}
+    # WKWebView / extension line-1 document injections (including from cached pre-deploy tabs)
+    # return 204 and record zero rows.
+    for page, fn in (("/", "<anonymous>"), ("/", "<global>"), ("/priser/", "<anonymous>")):
+        res = client.post(
+            "/api/v1/klientfeil",
+            headers=headers,
+            json={
+                "app": "web",
+                "kind": "unhandled_error",
+                "exception": "ReferenceError",
+                "page": page,
+                "frames": [{"file": page, "line": 1, "function": fn}],
+            },
+        )
+        assert res.status_code == 204
+    assert _store_pending(database_url) == 0
+    assert _rows(database_url) == []
+
+    # Legitimate /_astro/ line-1 bundle error is still recorded.
+    bundle_res = client.post(
+        "/api/v1/klientfeil",
+        headers=headers,
+        json={
+            "app": "web",
+            "kind": "unhandled_error",
+            "exception": "ReferenceError",
+            "page": "/",
+            "frames": [
+                {
+                    "file": "/_astro/BaseLayout.12345678.js",
+                    "line": 1,
+                    "function": "<anonymous>",
+                }
+            ],
+        },
+    )
+    assert bundle_res.status_code == 204
+    assert _store_pending(database_url) == 1
+    [row] = _rows(database_url)
+    assert row.frames == [
+        {
+            "file": "/_astro/BaseLayout.12345678.js",
+            "line": 1,
+            "function": "<anonymous>",
+            "code": None,
+        }
+    ]

@@ -3,15 +3,21 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
 <AnsattLayout title="Konto & tilgang | Myntos Ansattportal">
-  <div id="acc-banner" class="notice" hidden></div>
+  <header class="page-head">
+    <div>
+      <h1>Konto &amp; tilgang</h1>
+    </div>
+  </header>
+
+  <div id="acc-banner" class="notice" role="status" aria-live="polite" hidden></div>
 
   <section class="card">
     <div class="card-head"><h2>Min konto og tilgang</h2></div>
     <dl class="acc-dl">
-      <dt>Navn</dt><dd id="acc-name">—</dd>
-      <dt>E-post</dt><dd id="acc-email">—</dd>
-      <dt>Aktivt selskap</dt><dd id="acc-company">—</dd>
-      <dt>Rolle</dt><dd id="acc-role">—</dd>
+      <dt>Navn</dt><dd id="acc-name">–</dd>
+      <dt>E-post</dt><dd id="acc-email">–</dd>
+      <dt>Aktivt selskap</dt><dd id="acc-company">–</dd>
+      <dt>Rolle</dt><dd id="acc-role">–</dd>
     </dl>
     <p class="muted-sm" style="margin-top:0.85rem;">
       Passord, passnøkler og tofaktor-innstillinger administreres på
@@ -40,19 +46,19 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   <section id="agent-card" class="card" hidden>
     <div class="card-head"><h2>Mine KI-agent- og MCP-nøkler</h2></div>
     <p class="muted-sm" style="margin-top:0;">
-      Nøkler du oppretter her er strengt avgrenset til dine egne ansattdata og timelister — aldri
+      Nøkler du oppretter her er strengt avgrenset til dine egne ansattdata og timelister, aldri
       selskapets regnskap eller kollegers opplysninger.
     </p>
-    <form id="key-form" class="key-form">
-      <input id="key-name" class="input" type="text" required maxlength="64" placeholder="Navn (f.eks. Min Claude MCP)" />
-      <select id="key-scope" class="input" style="max-width:230px;">
+    <form id="key-form" class="key-form" novalidate>
+      <input id="key-name" class="input" type="text" required maxlength="64" placeholder="Navn (f.eks. Min Claude MCP)" aria-label="Navn på nøkkel" />
+      <select id="key-scope" class="input" style="max-width:230px;" aria-label="Tilganger">
         <option value="read">Kun lese (mine vakter, ferie, lønn)</option>
         <option value="read,write" selected>Lese og registrere egne timer/utlegg</option>
       </select>
       <button class="btn btn-primary btn-sm" type="submit">Opprett nøkkel</button>
     </form>
     <div id="new-key-box" class="notice notice-ok" hidden style="margin-top:0.75rem;">
-      <strong>Lagre tilkoblingsnøkkelen nå (vises bare én gang):</strong>
+      <strong>Lagre tilkoblingsnøkkelen nå (vises bare en gang):</strong>
       <div style="margin-top:0.4rem;"><code id="new-key-secret" class="num" style="word-break:break-all;"></code></div>
     </div>
     <div id="keys-list" class="muted-sm" style="margin-top:0.75rem;">Laster …</div>
@@ -154,7 +160,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       $('acc-name').textContent = ctx.session.user.full_name;
       $('acc-email').textContent = ctx.session.user.email;
       $('acc-company').textContent = company ? company.name : t('Ingen', 'None');
-      $('acc-role').textContent = company ? (ROLE_LABELS[company.role] ?? company.role) : '—';
+      $('acc-role').textContent = company ? (ROLE_LABELS[company.role] ?? company.role) : '–';
       ($<HTMLAnchorElement>('link-full-account')).href = withLangParam(`${MYNTOS_BASE_URL}/konto/`);
 
       if (company && company.agent_access_enabled && canInCompany(company, 'agent_key:create')) {

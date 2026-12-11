@@ -1,24 +1,25 @@
 ---
 title: Correct a customer's or supplier's orgnr or address
-description: What a person can do when a registered customer or supplier in Myntos has a wrong or missing organisation number or address, which the «Kunder og leverandører» page cannot edit. Use when someone asks how to change a customer's address or orgnr, or when the invoice form says a customer has neither.
+description: How a person edits a registered customer's or supplier's organisation number, street address, postcode, town, country or default invoice language on the «Kunder og leverandører» page in Myntos. Use when someone asks how to change a customer's or supplier's address, country, invoice language or orgnr, or when the invoice form says a customer lacks an orgnr or address.
 pages: /parter/ /faktura/
 skill: myntos-parter
 ---
 
 # Correct a customer's or supplier's orgnr or address
 
-The «Kunder og leverandører» page can change a name, but not the
-organisation number or the address. That matters most when the invoice form
-says a customer has neither, because an invoice needs one of them. There are
-two ways round it today: type the buyer onto the invoice by hand, or let an AI
-agent with a key correct the customer.
+A registered customer's or supplier's name, organisation number, street
+address, postcode, town, country and default invoice language can all be edited
+directly on the «Kunder og leverandører» page. Only the type («Kunde» or
+«Leverandør») and the party number stay fixed, because posted vouchers and
+SAF-T exports refer to them.
 
 ## They might ask
 
 - «Hvordan endrer jeg adressen til en kunde?»
+- «Hvordan legger jeg til land eller fakturaspråk på en kunde?»
 - «Det står at kunden verken har organisasjonsnummer eller adresse»
 - «Kunden har feil organisasjonsnummer»
-- "How do I change a customer's address in Myntos?"
+- "How do I change a customer's address or country in Myntos?"
 
 ## Before they start
 
@@ -26,40 +27,31 @@ agent with a key correct the customer.
 
 ## Steps
 
-For the invoice in front of them:
-
-1. Open «Faktura» (`https://myntos.no/faktura/`). Under «Kjøper», set «Kunde»
-   to «Skriv inn kjøperen selv».
-2. Type the «Organisasjonsnummer» (name and address fill in from
-   Enhetsregisteret), or type «Navn», «Adresse», «Postnummer» and
-   «Poststed».
-3. Carry on with «Se over fakturaen». The invoice is then not linked to the
-   registered customer.
-
-To correct the customer itself:
-
-1. Invite an AI agent to the books and ask it to correct the customer; an
-   agent with a key that may write can change the organisation number and
-   address: [Invite an AI](https://myntos.no/llms/help/ai/invite-an-ai.md).
-2. Afterwards, open any draft invoice to that customer with «Endre» and save
-   it again with «Se over fakturaen», so it picks up the new details.
+1. Open «Faktura» in the top menu and press «Kunder og leverandører» at the
+   top right (`https://myntos.no/parter/`).
+2. Find the customer or supplier in «Registrerte parter» and press «Rediger» on
+   its row.
+3. In the form on the left, update «Navn», «Organisasjonsnummer (valgfritt)»,
+   «Gateadresse (valgfritt)», «Postnummer», «Poststed», «Land» or «Standard
+   fakturaspråk (valgfritt)».
+4. Press «Lagre endringer» («Avbryt» discards unsaved edits).
+5. If there is already a draft invoice to that customer, open it on «Faktura»
+   with «Endre» and save it again with «Se over fakturaen» so the draft picks
+   up the updated details.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «… har verken organisasjonsnummer eller adresse. § 5-1-2 krever ett av dem. Fyll det inn under Kunder og leverandører før du utsteder.» | The customer has neither, and the page it points to can only change the name | Type the buyer in by hand as above |
-| Only «Endre navn» on the row | That is all the page offers | Use one of the ways above |
+| No «Rediger» button | Their role is «Leser» | Ask an «Administrator» or «Eier» for a role that may write |
+| «… har verken organisasjonsnummer eller adresse. § 5-1-2 krever ett av dem. Fyll det inn under Kunder og leverandører før du utsteder.» | The customer has neither orgnr nor address | Open «Kunder og leverandører», press «Rediger» on the customer, add orgnr or address and save |
+| «organisasjonsnummeret har feil kontrollsiffer» | The 9-digit Norwegian orgnr is mistyped | Check it with «Sjekk i Brreg» or leave it empty for a private person or foreign company |
 
 ## Good to know
 
-- Ticking «Lagre som kunde» while typing the buyer in registers a **new**
-  customer with a new number; the old one stays in the list, because
-  customers cannot be deleted.
-- A postcode alone is enough address for the invoice check, so a customer
-  with «Postnummer» filled in can be invoiced even though the form's note may
-  still appear.
+- Type («Kunde» / «Leverandør») and party number cannot be changed once created.
 - Invoices already issued keep the details they were issued with.
+- An AI agent with a key that may write can also update these fields through the API.
 
 ## Related
 

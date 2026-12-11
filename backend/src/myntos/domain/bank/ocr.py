@@ -264,7 +264,7 @@ def parse_nets_ocr(content: bytes) -> ParsedOcrFile:
                     f"linje {line_no}: beløpet i beløpspost 1 (NY09{tx_type}30) må være over null"
                 )
             kid_raw = line[49:74].strip()
-            kid_val = kid_raw if kid_raw else None
+            kid_val = kid_raw or None
             is_reversal = sign_char == "-" or tx_type in _NETS_REVERSAL_TX_TYPES
             direction = CashFlowDirection.UT if is_reversal else CashFlowDirection.INN
 

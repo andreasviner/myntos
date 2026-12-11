@@ -97,7 +97,7 @@ _ALLOWED_EXCEPTIONS = frozenset(
 )
 
 _PAGE_CHAR_RE = re.compile(r"^/[A-Za-z0-9/_.{}\-]*$")
-_FILE_RE = re.compile(r"^(/_astro/|frontend/|timelister/|ansatt/|/)[A-Za-z0-9/_.\-]{1,199}$")
+_FILE_RE = re.compile(r"^(?:/|(/_astro/|frontend/|timelister/|ansatt/|/)[A-Za-z0-9/_.\-]{1,199})$")
 _FUNC_RE = re.compile(r"^[A-Za-z0-9_$.<>/@\-]{1,120}$")
 _NUMERIC_SEGMENT_RE = re.compile(r"/\d+(?=/|$)")
 _UUID_SEGMENT_RE = re.compile(
@@ -227,6 +227,27 @@ def _sanitize_frames(raw: object, *, page: str) -> list[dict[str, Any]]:
     return frames
 
 
+def _is_anonymous_document_line_one_injection(
+    *, kind: str, frames: list[dict[str, Any]], page: str
+) -> bool:
+    """Drop WKWebView / extension line-1 document-URL injections even from cached tabs.
+
+    Mirrors ``isAnonymousDocumentLineOneInjection`` in ``frontend/src/lib/clienterrors.ts``:
+    Astro renders all post-listener inline scripts starting on line 2+, so an
+    ``unhandled_error`` whose sole frame is ``<page>:1`` in ``<anonymous>`` or
+    ``<global>`` comes from host WebView ``evaluateJavaScript`` bridges or browser
+    extensions rather than first-party code.
+    """
+    if kind != "unhandled_error" or len(frames) != 1:
+        return False
+    frame = frames[0]
+    return (
+        frame["file"] == page
+        and frame["line"] <= 1
+        and frame["function"] in ("<anonymous>", "<global>")
+    )
+
+
 @router.post(
     PATH,
     status_code=status.HTTP_204_NO_CONTENT,
@@ -274,6 +295,9 @@ async def report_client_error(request: Request) -> Response:
 
     exception_name = _sanitize_exception(payload.get("exception"))
     frames = _sanitize_frames(payload.get("frames"), page=page)
+
+    if _is_anonymous_document_line_one_injection(kind=kind, frames=frames, page=page):
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     if not _allow_rate():
         return Response(status_code=status.HTTP_204_NO_CONTENT)

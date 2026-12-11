@@ -57,7 +57,12 @@ from myntos.domain.ledger.bankkonto import (
     validate_bic,
     validate_iban,
 )
-from myntos.domain.ledger.errors import BankAccountNotFoundError, InvalidBankAccountError
+from myntos.domain.ledger.country import validate_country_code
+from myntos.domain.ledger.errors import (
+    BankAccountNotFoundError,
+    InvalidBankAccountError,
+    InvalidCountryCodeError,
+)
 from myntos.domain.ledger.models import Company, CompanyBankAccount
 from myntos.domain.ledger.posting import ORE, ZERO
 from myntos.domain.leverandor import service as leverandor_service
@@ -88,6 +93,8 @@ class SupplierItemInput:
     supplier_invoice_id: int
     amount: Decimal | None = None
     creditor_account: str | None = None
+    creditor_bic: str | None = None
+    creditor_country: str | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +181,24 @@ def _clean_text(value: str | None, *, max_len: int) -> str | None:
         return None
     collapsed = " ".join(value.split())
     return collapsed[:max_len] if collapsed else None
+
+
+def _clean_country(raw_country: str | None) -> str:
+    if raw_country is None or not raw_country.strip():
+        return "NO"
+    try:
+        return validate_country_code(raw_country)
+    except InvalidCountryCodeError as error:
+        raise InvalidPaymentBatchError(str(error)) from error
+
+
+def _clean_bic(raw_bic: str | None) -> str | None:
+    if raw_bic is None or not raw_bic.strip():
+        return None
+    try:
+        return validate_bic(raw_bic)
+    except InvalidBankAccountError as error:
+        raise InvalidPaymentBatchError(str(error)) from error
 
 
 def _is_iban(account: str) -> bool:
@@ -392,7 +417,7 @@ def parse_pain002(content: bytes) -> ParsedPain002Report:
     original_message_id = camt._text(org_grp, "OrgnlMsgId")
     group_status = camt._text(org_grp, "GrpSts")
     grp_code, grp_addtl = _extract_reason(org_grp)
-    group_reason = " — ".join(p for p in (grp_code, grp_addtl) if p) or None
+    group_reason = ": ".join(p for p in (grp_code, grp_addtl) if p) or None
 
     tx_statuses: list[ParsedPain002TxStatus] = []
     for pmt_sts in camt._children(body, "OrgnlPmtInfAndSts"):
@@ -401,7 +426,7 @@ def parse_pain002(content: bytes) -> ParsedPain002Report:
             group_status = pmt_status
         if group_reason is None:
             p_code, p_addtl = _extract_reason(pmt_sts)
-            group_reason = " — ".join(p for p in (p_code, p_addtl) if p) or None
+            group_reason = ": ".join(p for p in (p_code, p_addtl) if p) or None
 
         for tx_inf in camt._children(pmt_sts, "TxInfAndSts"):
             e2e = camt._text(tx_inf, "OrgnlEndToEndId")
@@ -529,7 +554,9 @@ async def create_payment_batch(
                     f"leverandørfaktura {inv.invoice_number} ({inv.party.name}) mangler "
                     "leverandørens kontonummer"
                 )
-            norm_acct, _ = validate_creditor_account(raw_acct, country=inv.party.country or "NO")
+            country = _clean_country(s_in.creditor_country or inv.party.country)
+            norm_acct, _ = validate_creditor_account(raw_acct, country=country)
+            bic_val = _clean_bic(s_in.creditor_bic)
             kid_val: str | None = None
             remit: str | None = None
             if inv.payment_reference and kid_module.is_valid(inv.payment_reference):
@@ -546,7 +573,8 @@ async def create_payment_batch(
                     item_kind=PaymentItemKind.LEVERANDORFAKTURA.value,
                     creditor_name=inv.party.name[:140],
                     creditor_account=norm_acct,
-                    creditor_country=(inv.party.country or "NO").upper()[:2],
+                    creditor_bic=bic_val,
+                    creditor_country=country,
                     amount=pay_amount,
                     currency=(inv.currency or camt.NOK).upper(),
                     kid=kid_val,
@@ -641,14 +669,9 @@ async def create_payment_batch(
             ccy = m_item.currency.strip().upper()
             if ccy not in camt.SUPPORTED_STATEMENT_CURRENCIES:
                 raise InvalidPaymentBatchError(f"valutaen {ccy} støttes ikke i remitteringsbunt")
-            country = (m_item.creditor_country or "NO").strip().upper()[:2]
+            country = _clean_country(m_item.creditor_country)
             norm_acct, _ = validate_creditor_account(m_item.creditor_account, country=country)
-            bic_val: str | None = None
-            if m_item.creditor_bic:
-                try:
-                    bic_val = validate_bic(m_item.creditor_bic)
-                except InvalidBankAccountError as error:
-                    raise InvalidPaymentBatchError(str(error)) from error
+            bic_val = _clean_bic(m_item.creditor_bic)
             kid_val = _clean_kid(m_item.kid)
             remit_val = (
                 None if kid_val is not None else _clean_text(m_item.remittance_info, max_len=140)
@@ -921,7 +944,7 @@ async def apply_pain002_status_report(
         item.status = _item_status_from_code(tx_sts.status_code).value
         item.bank_status_code = tx_sts.status_code[:16]
         reason_parts = [p for p in (tx_sts.reason_code, tx_sts.additional_info) if p]
-        item.bank_status_reason = (" — ".join(reason_parts))[:500] if reason_parts else None
+        item.bank_status_reason = (": ".join(reason_parts))[:500] if reason_parts else None
 
     if not matched_any_tx and report.group_status is not None:
         # Group-level status report (no individual TxInfAndSts): apply uniformly.

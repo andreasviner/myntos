@@ -43,6 +43,10 @@ from collections.abc import AsyncIterable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from _typeshed import WriteableBuffer
 from typing import BinaryIO, Protocol
 from xml.etree import ElementTree as ET
 
@@ -418,7 +422,7 @@ class R2WorkingStore:
                 modified = item.findtext(f"{_S3}LastModified") or ""
                 if KEY_PATTERN.match(key) and modified:
                     try:
-                        parsed_mod = datetime.fromisoformat(modified.replace("Z", "+00:00"))
+                        parsed_mod = datetime.fromisoformat(modified)
                     except ValueError:
                         continue
                     found.append(Listed(key=key, modified=parsed_mod))
@@ -445,7 +449,8 @@ class _Download(io.RawIOBase):
     def readable(self) -> bool:
         return True
 
-    def readinto(self, buffer: memoryview) -> int:  # type: ignore[override]
+    def readinto(self, buffer: WriteableBuffer) -> int:
+        view = memoryview(buffer).cast("B")
         while not self._pending:
             try:
                 self._pending = memoryview(next(self._chunks))
@@ -453,8 +458,8 @@ class _Download(io.RawIOBase):
                 return 0
             except httpx.HTTPError as error:
                 raise StorageError(f"nedlastingen av arbeidskopien brøt: {error}") from error
-        count = min(len(buffer), len(self._pending))
-        buffer[:count] = self._pending[:count]
+        count = min(len(view), len(self._pending))
+        view[:count] = self._pending[:count]
         self._pending = self._pending[count:]
         return count
 
@@ -503,8 +508,9 @@ class _Ranges(io.RawIOBase):
         self._position = base + offset
         return self._position
 
-    def readinto(self, buffer: memoryview) -> int:  # type: ignore[override]
-        wanted = min(len(buffer), self._size - self._position)
+    def readinto(self, buffer: WriteableBuffer) -> int:
+        view = memoryview(buffer).cast("B")
+        wanted = min(len(view), self._size - self._position)
         if wanted <= 0:
             return 0
         url, headers = self._signed()
@@ -522,7 +528,7 @@ class _Ranges(io.RawIOBase):
             raise StorageError(
                 f"R2 svarte ikke med bitene det ble bedt om (HTTP {response.status_code})"
             )
-        buffer[:wanted] = response.content
+        view[:wanted] = response.content
         self._position += wanted
         return wanted
 

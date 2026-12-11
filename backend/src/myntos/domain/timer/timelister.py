@@ -651,8 +651,7 @@ async def stop_clock(
     resolved_billable = billable if billable is not None else clock.billable
     resolved_kind = entry_kind if entry_kind is not None else clock.entry_kind
     effective_break = checked_break + int(total_paused_seconds // Decimal("60"))
-    if effective_break > 1440:
-        effective_break = 1440
+    effective_break = min(effective_break, 1440)
 
     entry = await timer_service.create_time_entry(
         db,

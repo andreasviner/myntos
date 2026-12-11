@@ -405,7 +405,7 @@ def parse_tabular_journal(
         col_map = detected_map
         version_label = "CSV-Journal"
 
-    prefer_day_first = col_map.vendor_hint not in {"QuickBooks"}
+    prefer_day_first = col_map.vendor_hint != "QuickBooks"
     resolved_software = software or col_map.vendor_hint or "Regneark"
 
     by_year_vouchers: dict[int, dict[str, list[_PendingLine]]] = defaultdict(

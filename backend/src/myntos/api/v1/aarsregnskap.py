@@ -29,17 +29,24 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, File, Form, Query, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from myntos.aarsregnskap import pdf as aarsregnskap_pdf
+from myntos.aarsregnskap import prior_import, xmlwriter
 from myntos.aarsregnskap import service as aarsregnskap_service
-from myntos.aarsregnskap import xmlwriter
-from myntos.aarsregnskap.compute import ComputedAarsregnskap, StatementLine
+from myntos.aarsregnskap.compute import (
+    BALANCE_LEAF_KEYS,
+    BALANCE_LINE_LABELS,
+    RESULT_LEAF_KEYS,
+    RESULT_LINE_LABELS,
+    ComputedAarsregnskap,
+    StatementLine,
+)
 from myntos.aarsregnskap.errors import (
     AarsregnskapChangedError,
     AarsregnskapConfirmationRequiredError,
@@ -75,6 +82,7 @@ from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.integrations import brreg as brreg_client
 from myntos.integrations.aarsregnskap import (
     AarsregnskapClient,
     AarsregnskapClientError,
@@ -122,6 +130,22 @@ class StatementLineResponse(BaseModel):
     prior: int | None
     note_ref: str | None
     editable_prior: bool
+    accounts: list[str]
+
+
+class AccountMappingAssignmentResponse(BaseModel):
+    account_number: str
+    description: str
+    statement: str
+    default_key: str
+    mapped_key: str
+    is_custom: bool
+    amount: int
+
+
+class LineOptionResponse(BaseModel):
+    key: str
+    label: str
 
 
 class ShareholderSummaryResponse(BaseModel):
@@ -218,6 +242,7 @@ class DraftSettingsResponse(BaseModel):
     general_meeting_cosigner: str | None
     dividend_proposed: Decimal
     prior_year_overrides: dict[str, int]
+    account_mapping: dict[str, str]
 
 
 class FilingDocumentResponse(BaseModel):
@@ -291,6 +316,9 @@ class AarsregnskapOverviewResponse(BaseModel):
     balance_asset_lines: list[StatementLineResponse]
     balance_equity_liability_lines: list[StatementLineResponse]
     off_balance_lines: list[StatementLineResponse]
+    account_assignments: list[AccountMappingAssignmentResponse]
+    available_result_lines: list[LineOptionResponse]
+    available_balance_lines: list[LineOptionResponse]
     draft: DraftSettingsResponse
     notes: ResolvedNotesResponse
     findings: list[FindingResponse]
@@ -332,7 +360,20 @@ class SaveDraftPayload(BaseModel):
     general_meeting_cosigner: str | None = Field(default=None, max_length=120)
     dividend_proposed: Decimal | None = Field(default=None, ge=Decimal("0"))
     prior_year_overrides: dict[str, int | None] | None = None
+    account_mapping: dict[str, str | None] | None = None
     notes: dict[str, Any] | None = None
+
+
+class FetchBrregPayload(BaseModel):
+    aar: int = Field(ge=1980, le=2100)
+
+
+class AarsregnskapImportResponse(BaseModel):
+    source: str
+    source_year: int | None
+    lines_imported: int
+    notes: list[str]
+    overview: AarsregnskapOverviewResponse
 
 
 class PreparePayload(BaseModel):
@@ -374,6 +415,7 @@ def _line_resp(line: StatementLine) -> StatementLineResponse:
         prior=line.prior,
         note_ref=line.note_ref,
         editable_prior=line.editable_prior,
+        accounts=list(line.accounts),
     )
 
 
@@ -486,6 +528,24 @@ async def _overview_response(
             _line_resp(r) for r in computed.balance_equity_liability_lines
         ],
         off_balance_lines=[_line_resp(r) for r in computed.off_balance_lines],
+        account_assignments=[
+            AccountMappingAssignmentResponse(
+                account_number=a.account_number,
+                description=a.description,
+                statement=a.statement,
+                default_key=a.default_key,
+                mapped_key=a.mapped_key,
+                is_custom=a.is_custom,
+                amount=a.amount,
+            )
+            for a in computed.account_assignments
+        ],
+        available_result_lines=[
+            LineOptionResponse(key=k, label=RESULT_LINE_LABELS[k]) for k in RESULT_LEAF_KEYS
+        ],
+        available_balance_lines=[
+            LineOptionResponse(key=k, label=BALANCE_LINE_LABELS[k]) for k in BALANCE_LEAF_KEYS
+        ],
         draft=DraftSettingsResponse(
             small_company=d.small_company,
             is_parent=d.is_parent,
@@ -506,6 +566,7 @@ async def _overview_response(
             general_meeting_cosigner=d.general_meeting_cosigner,
             dividend_proposed=d.dividend_proposed,
             prior_year_overrides=dict(d.prior_year_overrides),
+            account_mapping=dict(d.account_mapping),
         ),
         notes=ResolvedNotesResponse(
             regnskapsprinsipper=n.regnskapsprinsipper,
@@ -631,6 +692,11 @@ def _client_for(app_url: str) -> AarsregnskapClient:
     return AarsregnskapClient(app_url)
 
 
+async def _fetch_brreg_regnskap(orgnr: str) -> list[dict[str, Any]]:
+    """Seam for tests to stub Brønnøysundregistrene's open Regnskapsregisteret API."""
+    return await brreg_client.fetch_regnskap_history(orgnr)
+
+
 # --- Routes -----------------------------------------------------------------
 
 
@@ -700,6 +766,116 @@ async def save_aarsregnskap_draft(
         db, context.company, year, today=_today_norway()
     )
     return await _overview_response(db, context, user, computed)
+
+
+@router.post(
+    "/companies/{company_id}/aarsregnskap/hent-brreg",
+    openapi_extra=key_write("hente fjorårets årsregnskap fra Brønnøysundregistrene"),
+)
+async def fetch_aarsregnskap_from_brreg(
+    payload: FetchBrregPayload,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> AarsregnskapImportResponse:
+    """Fetch prior-year annual accounts from Brønnøysundregistrene's open Regnskapsregisteret API.
+
+    Queries ``data.brreg.no/regnskapsregisteret/regnskap/{orgnr}`` (public,
+    no authentication required), maps the latest prior-year company statement
+    into RR-0002-U comparative lines (``prior_year_overrides``), and saves
+    them on the company's draft for ``aar``.
+
+    Does not touch the general ledger or Altinn. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    records = await _fetch_brreg_regnskap(context.company.orgnr)
+    before = await aarsregnskap_service.build_computed(
+        db, context.company, payload.aar, today=_today_norway()
+    )
+    known_cap = before.current_values.get("selskapskapital") or None
+    imported = prior_import.parse_brreg_regnskap_json(
+        records,
+        for_year=payload.aar,
+        known_share_capital=known_cap,
+    )
+    await aarsregnskap_service.apply_prior_year_import(
+        db,
+        context.company,
+        payload.aar,
+        user_id=user.id,
+        imported=imported,
+    )
+    computed = await aarsregnskap_service.build_computed(
+        db, context.company, payload.aar, today=_today_norway()
+    )
+    return AarsregnskapImportResponse(
+        source=imported.source,
+        source_year=imported.source_year,
+        lines_imported=imported.lines_imported,
+        notes=list(imported.notes),
+        overview=await _overview_response(db, context, user, computed),
+    )
+
+
+@router.post(
+    "/companies/{company_id}/aarsregnskap/importer-fjoraret",
+    openapi_extra=key_write("importere fjorårstall for årsregnskapet fra fil"),
+)
+async def import_aarsregnskap_prior_files(
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    files: Annotated[list[UploadFile], File(...)],
+    aar: Annotated[int | None, Form(ge=1980, le=2100)] = None,
+) -> AarsregnskapImportResponse:
+    """Import prior-year comparative annual accounts from XML, ZIP, or CSV files.
+
+    Auto-detects and parses:
+
+    - Brønnøysund **RR-0002 / RR-0002-U XML** (or a ZIP archive of both),
+      reading exact line-by-line figures by ORID.
+    - Skatteetaten **Næringsspesifikasjon XML** (standalone, envelope, or ZIP),
+      mapping NS 4102 næringsposter through the company's Brønnøysund account
+      mapping.
+    - **Saldobalanse CSV/TSV** exported from another accounting system,
+      classified through the same Brønnøysund account mapping.
+
+    Saves imported figures as ``prior_year_overrides`` on the company's draft
+    for ``aar``. Does not post vouchers or contact Altinn. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    year = aar if aar is not None else _default_year()
+    uploads: list[tuple[str, bytes]] = []
+    for upload in files:
+        data = await upload.read()
+        uploads.append((upload.filename or "fil", data))
+
+    current_computed = await aarsregnskap_service.build_computed(
+        db, context.company, year, today=_today_norway()
+    )
+    imported = prior_import.parse_prior_year_uploads(
+        uploads,
+        for_year=year,
+        expected_orgnr=context.company.orgnr,
+        account_mapping=current_computed.draft.account_mapping or None,
+    )
+    await aarsregnskap_service.apply_prior_year_import(
+        db,
+        context.company,
+        year,
+        user_id=user.id,
+        imported=imported,
+    )
+    computed = await aarsregnskap_service.build_computed(
+        db, context.company, year, today=_today_norway()
+    )
+    return AarsregnskapImportResponse(
+        source=imported.source,
+        source_year=imported.source_year,
+        lines_imported=imported.lines_imported,
+        notes=list(imported.notes),
+        overview=await _overview_response(db, context, user, computed),
+    )
 
 
 @router.get(

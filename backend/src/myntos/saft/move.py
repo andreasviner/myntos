@@ -529,14 +529,16 @@ def _moved(
         token = (line.description or "").split(" ", 1)[0]
         target = moves.get(token)
         if line.party_pk is None and target is not None and target_account(token) != target:
-            line = opening.OpeningLineInput(
+            adjusted = opening.OpeningLineInput(
                 account_number=target,
                 debit=line.debit,
                 credit=line.credit,
                 party_pk=line.party_pk,
                 description=line.description,
             )
-        moved.append(line)
+            moved.append(adjusted)
+        else:
+            moved.append(line)
     return moved
 
 

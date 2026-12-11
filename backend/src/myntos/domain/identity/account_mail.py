@@ -28,7 +28,7 @@ from __future__ import annotations
 import html
 from datetime import datetime
 
-from myntos.core.brand import INK, LOGO_CID, LOGO_WIDTH, logo_png
+from myntos.core import brand
 from myntos.core.i18n import Language
 from myntos.core.mail import InlineImage, Mail
 from myntos.domain.identity.invitation_mail import _first_name, _format_date
@@ -45,7 +45,8 @@ def _greeting(full_name: str | None, *, language: Language = "nb") -> str:
 
 
 def _sign_off(language: Language = "nb") -> str:
-    return "Best regards,\nMyntos" if language == "en" else "Hilsen Myntos"
+    product = brand.brand_name()
+    return f"Best regards,\n{product}" if language == "en" else f"Hilsen {product}"
 
 
 def _html(
@@ -73,6 +74,11 @@ def _html(
         else "Virker ikke knappen, kopier denne lenken inn i nettleseren:"
     )
     html_lang = "en" if language == "en" else "nb"
+    product = brand.brand_name()
+    ink = brand.ink_color()
+    cid = brand.logo_cid()
+    width = brand.logo_width()
+    btn = brand.button_color()
     return f"""<!doctype html>
 <html lang="{html_lang}">
   <head>
@@ -82,26 +88,26 @@ def _html(
   </head>
   <body style="margin:0;padding:24px;background:#f6f6f4;
                font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
-               color:{INK};line-height:1.55;">
+               color:{ink};line-height:1.55;">
     <div style="max-width:34rem;margin:0 auto;background:#fff;border:1px solid #e4e4df;
                 border-radius:12px;padding:28px;">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0"
              style="margin:0 0 24px;border-collapse:collapse;">
         <tr>
           <td style="padding:0 10px 0 0;vertical-align:middle;">
-            <img src="cid:{LOGO_CID}" alt="Myntos" width="{LOGO_WIDTH}" height="{LOGO_WIDTH}"
-                 style="display:block;width:{LOGO_WIDTH}px;height:{LOGO_WIDTH}px;border:0;" />
+            <img src="cid:{cid}" alt="{html.escape(product)}" width="{width}" height="{width}"
+                 style="display:block;width:{width}px;height:{width}px;border:0;" />
           </td>
           <td style="vertical-align:middle;font-size:1.35rem;font-weight:700;
-                     letter-spacing:-0.01em;color:{INK};">Myntos</td>
+                     letter-spacing:-0.01em;color:{ink};">{html.escape(product)}</td>
         </tr>
       </table>
       <p style="margin:0 0 8px;font-size:0.95rem;color:{_QUIET};">{html.escape(greeting)}</p>
       <p style="margin:0 0 22px;font-size:1.05rem;font-weight:600;line-height:1.4;
-                color:{INK};">{html.escape(lead)}</p>
+                color:{ink};">{html.escape(lead)}</p>
       <p style="margin:0 0 22px;">
         <a href="{safe_url}"
-           style="display:inline-block;background:#1b6b4a;color:#fff;text-decoration:none;
+           style="display:inline-block;background:{btn};color:#fff;text-decoration:none;
                   padding:13px 22px;border-radius:8px;font-weight:600;font-size:1rem;"
            >{html.escape(button)}</a>
       </p>
@@ -125,7 +131,7 @@ def _mail(*, to: str, subject: str, text: str, html_body: str) -> Mail:
         subject=subject,
         text=text,
         html=html_body,
-        images=(InlineImage(cid=LOGO_CID, data=logo_png()),),
+        images=(InlineImage(cid=brand.logo_cid(), data=brand.logo_png()),),
     )
 
 
@@ -139,25 +145,26 @@ def verification_mail(
 ) -> Mail:
     """Ask the owner of ``to`` to confirm that it is theirs."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     deadline = _format_date(expires_at, language=language)
     if en:
         lead = "Confirm that this email address is yours so we know where to reach you."
         notes = (
             f"The link is valid until {deadline}, and can only be used once.",
-            "If you did not create a Myntos account with this address, you can ignore "
+            f"If you did not create a {product} account with this address, you can ignore "
             "this email. Nothing happens until someone follows the link.",
         )
-        subject = "Confirm your email address for Myntos"
+        subject = f"Confirm your email address for {product}"
         button = "Confirm email address"
     else:
         lead = "Bekreft at denne e-postadressen er din, så vet vi hvor vi kan nå deg."
         notes = (
             f"Lenken virker til {deadline}, og bare én gang.",
-            "Har du ikke laget en Myntos-konto med denne adressen, kan du se bort fra "
+            f"Har du ikke laget en {product}-konto med denne adressen, kan du se bort fra "
             "denne e-posten. Ingenting skjer før noen følger lenken.",
         )
-        subject = "Bekreft e-postadressen din for Myntos"
+        subject = f"Bekreft e-postadressen din for {product}"
         button = "Bekreft e-postadressen"
     text = f"""{greeting}
 
@@ -196,10 +203,11 @@ def password_reset_mail(
 ) -> Mail:
     """Send the owner of ``to`` a link that sets a new password."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     if en:
         lead = (
-            "Someone requested a new password for your Myntos account. "
+            f"Someone requested a new password for your {product} account. "
             "If that was you, choose one here."
         )
         notes = (
@@ -208,17 +216,19 @@ def password_reset_mail(
             "If you did not request this, you do not need to do anything. Your password stays "
             "the same unless someone follows the link, and the link expires automatically.",
         )
-        subject = "Reset your Myntos password"
+        subject = f"Reset your {product} password"
         button = "Choose new password"
     else:
-        lead = "Noen ba om et nytt passord til Myntos-kontoen din. Var det deg, velger du det her."
+        lead = (
+            f"Noen ba om et nytt passord til {product}-kontoen din. Var det deg, velger du det her."
+        )
         notes = (
             f"Lenken virker i {minutes} minutter, og bare én gang. Når du har valgt et nytt "
             "passord, blir alle som er logget inn på kontoen logget ut.",
             "Ba du ikke om dette, trenger du ikke gjøre noe. Passordet ditt er det samme "
             "til noen følger lenken, og lenken går ut av seg selv.",
         )
-        subject = "Nytt passord til Myntos"
+        subject = f"Nytt passord til {product}"
         button = "Velg nytt passord"
     text = f"""{greeting}
 
@@ -252,10 +262,11 @@ def bankid_sign_in_mail(
 ) -> Mail:
     """Answer a reset request for an account that signs in with BankID."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     if en:
         lead = (
-            "Someone requested a new password for your Myntos account. This account signs in "
+            f"Someone requested a new password for your {product} account. This account signs in "
             "with BankID and has no password, so there is nothing to reset."
         )
         notes = (
@@ -264,12 +275,12 @@ def bankid_sign_in_mail(
             "If you did not request this, you do not need to do anything. Nothing has changed.",
         )
         login_line = f"Sign in with BankID here: {url}"
-        subject = "You sign in to Myntos with BankID"
+        subject = f"You sign in to {product} with BankID"
         button = "Sign in with BankID"
     else:
         lead = (
-            "Noen ba om et nytt passord til Myntos-kontoen din. Kontoen logger inn med BankID og "
-            "har ikke passord, så det er ingenting å tilbakestille."
+            f"Noen ba om et nytt passord til {product}-kontoen din. Kontoen logger inn med "
+            "BankID og har ikke passord, så det er ingenting å tilbakestille."
         )
         notes = (
             "Vil du heller logge inn med e-post og passord, logg inn med BankID og velg «Bytt til "
@@ -277,7 +288,7 @@ def bankid_sign_in_mail(
             "Ba du ikke om dette, trenger du ikke gjøre noe. Ingenting er endret på kontoen.",
         )
         login_line = f"Logg inn med BankID her: {url}"
-        subject = "Du logger inn på Myntos med BankID"
+        subject = f"Du logger inn på {product} med BankID"
         button = "Logg inn med BankID"
     text = f"""{greeting}
 
@@ -316,10 +327,11 @@ def switch_to_email_mail(
 ) -> Mail:
     """Send a BankID account the link that moves it to e-mail and password."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     if en:
         lead = (
-            "You requested to sign in to Myntos with email and password instead of BankID. "
+            f"You requested to sign in to {product} with email and password instead of BankID. "
             "Choose your password here to complete the switch."
         )
         notes = (
@@ -330,11 +342,11 @@ def switch_to_email_mail(
             "on your account: sign in with BankID and sign out all other devices under "
             "'Your account'.",
         )
-        subject = "Switch to email sign-in in Myntos"
+        subject = f"Switch to email sign-in in {product}"
         button = "Choose password"
     else:
         lead = (
-            "Du ba om å logge inn på Myntos med e-post og passord i stedet for BankID. Velg "
+            f"Du ba om å logge inn på {product} med e-post og passord i stedet for BankID. Velg "
             "passordet her, så er byttet gjort."
         )
         notes = (
@@ -344,7 +356,7 @@ def switch_to_email_mail(
             "Ba du ikke om dette, ikke følg lenken. Da har noen hatt tilgang til en innlogging på "
             "kontoen din: logg inn med BankID og logg ut alle andre enheter under «Din konto».",
         )
-        subject = "Bytt til innlogging med e-post i Myntos"
+        subject = f"Bytt til innlogging med e-post i {product}"
         button = "Velg passord"
     text = f"""{greeting}
 
@@ -378,6 +390,7 @@ def switched_to_bankid_mail(
 ) -> Mail:
     """Tell the account's address that it now signs in with BankID, and only so."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     if en:
         lead = "Your account now signs in with BankID, and only with BankID."
@@ -388,7 +401,7 @@ def switched_to_bankid_mail(
             "If this was not you, someone was signed in to your account and linked BankID. "
             "Contact us immediately.",
         )
-        subject = "You now sign in to Myntos with BankID"
+        subject = f"You now sign in to {product} with BankID"
         button = "View your account"
     else:
         lead = "Kontoen din logger nå inn med BankID, og bare med BankID."
@@ -399,7 +412,7 @@ def switched_to_bankid_mail(
             "Var det ikke deg, har noen vært logget inn på kontoen din og koblet til en BankID. Ta "
             "kontakt med oss med en gang.",
         )
-        subject = "Du logger nå inn på Myntos med BankID"
+        subject = f"Du logger nå inn på {product} med BankID"
         button = "Se kontoen din"
     text = f"""{greeting}
 
@@ -439,24 +452,25 @@ def security_event_mail(
 ) -> Mail:
     """Alert the account owner immediately whenever an authentication factor changes (SEC-06)."""
     en = language == "en"
+    product = brand.brand_name()
     greeting = _greeting(full_name, language=language)
     if en:
-        lead = f"Security change on your Myntos account: {event_en}."
+        lead = f"Security change on your {product} account: {event_en}."
         notes = (
             "If this was you, you do not need to do anything.",
             "If you did not make this change, open 'Your account' immediately, revoke the "
             "factor, sign out all other devices, and change your password.",
         )
-        subject = f"Security notice: {event_en} in Myntos"
+        subject = f"Security notice: {event_en} in {product}"
         button = "Open your account"
     else:
-        lead = f"Sikkerhetsendring på Myntos-kontoen din: {event_nb}."
+        lead = f"Sikkerhetsendring på {product}-kontoen din: {event_nb}."
         notes = (
             "Var dette deg, trenger du ikke å gjøre noe.",
             "Var dette ikke deg, gå til «Din konto» med en gang, fjern endringen, logg ut alle "
             "andre enheter og bytt passord.",
         )
-        subject = f"Sikkerhetsvarsel: {event_nb} i Myntos"
+        subject = f"Sikkerhetsvarsel: {event_nb} i {product}"
         button = "Åpne kontoen din"
     text = f"""{greeting}
 

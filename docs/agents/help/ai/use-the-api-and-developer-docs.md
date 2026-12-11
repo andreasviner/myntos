@@ -38,7 +38,7 @@ documented in the live OpenAPI 3.1 schema
 
 ## Steps
 
-1. Open «API og utviklere» (`https://myntos.no/api/`) — also linked from the
+1. Open «API og utviklere» (`https://myntos.no/api/`), also linked from the
    footer («API og utviklere») and from «Utviklerinnstillinger»
    (`https://myntos.no/utvikler/`).
 2. Under «Hurtigstart på 5 minutter», choose one of the four language tabs

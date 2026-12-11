@@ -8,7 +8,7 @@ skill: myntos-mva
 # Set VAT registration start and end dates (mva-registrert fra / til og med)
 
 When a company crosses the 50 000 kr turnover threshold and registers in
-Merverdiavgiftsregisteret mid-year — or deregisters (`utmelding`) later —
+Merverdiavgiftsregisteret mid-year, or deregisters (`utmelding`) later,
 setting «Mva-registrert fra» and «Mva-registrert til og med» on `/mva/` ensures
 Myntos skips termins before registration and preserves historical VAT codes on
 corrections made for dates while the company was registered.
@@ -25,7 +25,7 @@ corrections made for dates while the company was registered.
 
 - Updating VAT settings requires «Medlem», «Administrator», or «Eier».
 - Make sure the company's overall VAT registration toggle is accurate under
-  «Innstillinger for selskapet» (`/organisasjon/#selskap`) — if it is turned
+  «Innstillinger for selskapet» (`/organisasjon/#selskap`). If it is turned
   off, `/mva/` shows a red notice at the top.
 
 ## Steps
@@ -49,7 +49,7 @@ corrections made for dates while the company was registered.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| Red notice «Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret» | VAT registration is currently off on company settings | Open «Selskapet» (`/organisasjon/#selskap`) and turn on VAT registration — or choose «Omvendt avgiftsplikt» on `/mva/` if you only file quarterly reverse-charge VAT |
+| Red notice «Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret» | VAT registration is currently off on company settings | Open «Selskapet» (`/organisasjon/#selskap`) and turn on VAT registration, or choose «Omvendt avgiftsplikt» on `/mva/` if you only file quarterly reverse-charge VAT |
 | First VAT termin starts in the middle of the year, but earlier months still appear | «Mva-registrert fra» is empty | Set «Mva-registrert fra» to the official registration date; earlier termins disappear automatically |
 | Need to book a credit note or correction for a date before deregistration | Without «Mva-registrert til og med», turning off VAT globally would hide VAT codes on historical dates | Keep «Mva-registrert til og med» set to the final registered date instead of wiping VAT history |
 
@@ -60,10 +60,16 @@ corrections made for dates while the company was registered.
   registration is approved (retroactive VAT invoicing / `etterfakturering av
   mva`), and you may be eligible for retroactive input VAT deduction
   (`tilbakegående avgiftsoppgjør`) on qualifying pre-registration purchases.
+- For sales dated before «Mva-registrert fra» inside the **first registered
+  termin**, Myntos allows **MVA-kode 6** directly on new entries. If those
+  invoices were already booked on `3100` without a VAT code, or if you need to
+  move retroactively invoiced VAT between termins, use `/mva-justeringer/`
+  (see [Move VAT between termins and report pre-registration turnover on code 6](https://myntos.no/llms/help/vat/move-vat-between-termins-and-report-code-6.md)).
 
 ## Related
 
 - [Change the VAT period or category](https://myntos.no/llms/help/vat/change-the-vat-period-or-category.md)
+- [Move VAT between termins and report pre-registration turnover on code 6](https://myntos.no/llms/help/vat/move-vat-between-termins-and-report-code-6.md)
 - [Find the VAT deadline](https://myntos.no/llms/help/vat/find-the-vat-deadline.md)
 - [Send the VAT return](https://myntos.no/llms/help/vat/send-the-vat-return.md)
 - An agent with a key can inspect VAT settings and returns through the API:

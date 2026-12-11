@@ -226,7 +226,7 @@ class Naeringer:
 
     def get(self, category: str | None) -> Naering:
         """The melding named by its category; the main one when none is named."""
-        if category is None or category == "" or category == self.main.category.value:
+        if category is None or category in ("", self.main.category.value):
             return self.main
         if self.second is not None and category == self.second.category.value:
             return self.second

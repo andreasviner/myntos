@@ -18,12 +18,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  * hvordan KI-en og personvernet virker. Prisene kommer fra data/kiplaner.ts, som
  * en backend-test holder lik plans.py.
  */
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'KI-planer', item: 'https://myntos.no/planer/' },
+    ],
+  },
+  {
+    '@type': 'OfferCatalog',
+    '@id': 'https://myntos.no/planer/#offers',
+    name: 'Valgfrie KI-planer i Myntos',
+    itemListElement: [
+      {
+        '@type': 'Offer',
+        name: 'Gratis (KI Lite)',
+        description: `Hele regnskapsprogrammet og KI-nivå «Lite» til 0 kr for alltid, med inntil ${formatPlanCount(FREE_EHF_MONTHLY_LIMIT)} Peppol EHF/mnd.`,
+        price: '0',
+        priceCurrency: 'NOK',
+        availability: 'https://schema.org/InStock',
+        url: 'https://myntos.no/priser/',
+      },
+      ...KI_PLANS.map((plan) => ({
+        '@type': 'Offer',
+        name: plan.name,
+        description: `${plan.summary} ${plan.quotaLabel}, inntil ${formatPlanCount(plan.ehfMonthlyLimit)} Peppol EHF/mnd.`,
+        price: plan.priceExclVat,
+        priceCurrency: 'NOK',
+        availability: 'https://schema.org/InStock',
+        url: 'https://myntos.no/planer/',
+        priceSpecification: {
+          '@type': 'UnitPriceSpecification',
+          price: plan.priceExclVat,
+          priceCurrency: 'NOK',
+          unitCode: 'MON',
+          valueAddedTaxIncluded: false,
+        },
+      })),
+    ],
+  },
+];
 ---
 
 <BaseLayout
   title="KI-planer: Start, Pluss, Pro og Ekspert | Myntos"
   description={`Velg valgfri KI-plan i Myntos fra ${KI_PLANS_FROM}/md eks. mva. Fokus på personvern og sikker KI i Norge og EU/EØS, uten modelltrening og uten bindingstid.`}
   width="wide"
+  schema={schema}
 >
   <header class="page-banner planer-hero">
     <div class="page-banner-copy">
@@ -252,9 +294,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="clarity-tag">Full funksjonalitet uten plan</p>
       <h2>Hele regnskapsprogrammet virker uten plan</h2>
       <p>
-        Ingen regnskapsfunksjoner, innleveringer eller KI-verktøy er låst bak en plan. Alt i Myntos
-        — inkludert KI-chat, bilagslesing, Analyse, KI-revisor, fullt API og inntil
-        {formatPlanCount(FREE_EHF_MONTHLY_LIMIT)} EHF/md — virker på nivået «Lite» i Norge.
+        Ingen regnskapsfunksjoner, innleveringer eller KI-verktøy er låst bak en plan. Alt i Myntos,
+        inkludert KI-chat, bilagslesing, Analyse, KI-revisor, fullt API og inntil
+        {formatPlanCount(FREE_EHF_MONTHLY_LIMIT)} EHF/md, virker på nivået «Lite» i Norge.
       </p>
     </article>
 
@@ -262,7 +304,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="clarity-tag">Slik beregnes ukekvoten</p>
       <h2>Kvoten dekker løpende driftskostnader</h2>
       <p>
-        Ukekvoten reflekterer løpende kostnader for selskapet — først og fremst betalt KI-bruk
+        Ukekvoten reflekterer løpende kostnader for selskapet, først og fremst betalt KI-bruk
         (inkludert «Ultra» i EU på <strong>KI Pro</strong> og <strong>KI Ekspert</strong>), samt
         direkte integrasjoner som bank og EHF over Peppol.
       </p>
@@ -355,19 +397,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /* Eksklusivt løft for «KI Pro» og «KI Ekspert» som inkluderer toppnivået Ultra. */
   .plan[data-ultra='true'] {
     border-color: var(--ultra-line);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ultra) 18%, transparent), var(--shadow);
     background: linear-gradient(
       175deg,
       color-mix(in srgb, var(--ultra-soft) 68%, var(--surface)) 0%,
       var(--surface) 44%
     );
-  }
-
-  .plan[data-ultra='true']::before {
-    content: '';
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 3px;
-    background: var(--ultra);
   }
 
   .plan[data-active='true'] {
@@ -994,6 +1029,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
+  import { isKiAvailable } from '../lib/features';
   import { formatDay } from '../lib/kiinput';
   import { safeExternalHttpsUrl } from '../lib/links';
   import {
@@ -1208,6 +1244,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function refreshPlans(company: Company): Promise<void> {
+    if (!isKiAvailable()) {
+      show(el('#plan-company'), false);
+      return;
+    }
     try {
       const [ki, invoices] = await Promise.all([
         getKiStatus(company.id),

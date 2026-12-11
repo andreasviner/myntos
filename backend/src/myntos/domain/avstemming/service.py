@@ -1087,44 +1087,43 @@ async def _check_tax(
                 "Enkeltpersonforetak fører ikke selskapsskatt på 2500/2540. Privat "
                 "forskuddsskatt og restskatt føres mot 2060 Privatkonto."
             )
-    else:
-        if bal_2540 < ZERO:
+    elif bal_2540 < ZERO:
+        status = "avvik"
+        issue = (
+            f"Konto 2540 Forskuddsskatt har negativ saldo ({_fmt_nok(bal_2540)}). "
+            "Kontroller om forskuddsskatt er avregnet dobbelt."
+        )
+        issues.insert(0, issue)
+        summary = issue
+    elif krav is not None and not krav.tilgjengelig:
+        status = "mangler_grunnlag"
+        summary = (
+            krav.status_melding or "Klarte ikke å hente åpne krav fra Skatteetaten akkurat nå."
+        )
+    elif krav is not None and krav.tilgjengelig:
+        reference_balance = krav.netto_saldo
+        diff = (net_tax_gl - krav.netto_saldo).quantize(ORE)
+        if krav.sum_forfalt > ZERO:
             status = "avvik"
             issue = (
-                f"Konto 2540 Forskuddsskatt har negativ saldo ({_fmt_nok(bal_2540)}). "
-                "Kontroller om forskuddsskatt er avregnet dobbelt."
+                f"Skatteetaten viser forfalte krav på {_fmt_nok(krav.sum_forfalt)} "
+                f"(utestående totalt {_fmt_nok(krav.sum_utestaaende)})."
             )
-            issues.insert(0, issue)
+            issues.append(issue)
             summary = issue
-        elif krav is not None and not krav.tilgjengelig:
-            status = "mangler_grunnlag"
-            summary = (
-                krav.status_melding or "Klarte ikke å hente åpne krav fra Skatteetaten akkurat nå."
-            )
-        elif krav is not None and krav.tilgjengelig:
-            reference_balance = krav.netto_saldo
-            diff = (net_tax_gl - krav.netto_saldo).quantize(ORE)
-            if krav.sum_forfalt > ZERO:
-                status = "avvik"
-                issue = (
-                    f"Skatteetaten viser forfalte krav på {_fmt_nok(krav.sum_forfalt)} "
-                    f"(utestående totalt {_fmt_nok(krav.sum_utestaaende)})."
-                )
-                issues.append(issue)
-                summary = issue
-            else:
-                status = "avstemt"
-                summary = (
-                    f"Hovedbok viser 2500: {_fmt_nok(bal_2500)}, 2540: {_fmt_nok(bal_2540)}. "
-                    f"Skatteetaten viser {_fmt_nok(krav.netto_saldo)} netto uten forfalte krav."
-                )
         else:
             status = "avstemt"
             summary = (
-                f"Saldo per {as_of:%d.%m.%Y}: 2500 {_fmt_nok(bal_2500)}, 2540 "
-                f"{_fmt_nok(bal_2540)} (netto {_fmt_nok(net_tax_gl)}). "
-                "Aktiver oppslag mot Skatteetaten eller føring av skatteoppgjør ved behov."
+                f"Hovedbok viser 2500: {_fmt_nok(bal_2500)}, 2540: {_fmt_nok(bal_2540)}. "
+                f"Skatteetaten viser {_fmt_nok(krav.netto_saldo)} netto uten forfalte krav."
             )
+    else:
+        status = "avstemt"
+        summary = (
+            f"Saldo per {as_of:%d.%m.%Y}: 2500 {_fmt_nok(bal_2500)}, 2540 "
+            f"{_fmt_nok(bal_2540)} (netto {_fmt_nok(net_tax_gl)}). "
+            "Aktiver oppslag mot Skatteetaten eller føring av skatteoppgjør ved behov."
+        )
 
     details = TaxCheckDetails(
         organisation_form=form,

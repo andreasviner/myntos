@@ -44,9 +44,17 @@ one of them fire is a document a Peppol access point will refuse.
 
 from __future__ import annotations
 
+import base64
+import io
+import re
 import xml.etree.ElementTree as ET
+import zipfile
+from collections.abc import Sequence
+from dataclasses import dataclass
 from decimal import Decimal
+from typing import Final
 
+from myntos.domain.bilag.models import sniff_content_type
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DocumentType,
@@ -108,6 +116,130 @@ NO_BUYER_REFERENCE = "Ikke oppgitt"
 # PEPPOL-EN16931-R002 allows a single document-level note (BT-22) outside
 # Germany. The markings and the free text are joined into it, one per line.
 NOTE_SEPARATOR = "\n"
+
+# PEPPOL-EN16931-CL001: the exact subset of IANA MIME types allowed inside
+# ``cac:AdditionalDocumentReference/cac:Attachment/cbc:EmbeddedDocumentBinaryObject``.
+# Any other MIME code (such as image/webp) is a fatal Schematron error at the
+# access point, so the generator refuses anything outside this set.
+CSV_CONTENT_TYPE: Final = "text/csv"
+XLSX_CONTENT_TYPE: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+ODS_CONTENT_TYPE: Final = "application/vnd.oasis.opendocument.spreadsheet"
+_ZIP_MAGIC: Final = b"PK\x03\x04"
+_CSV_DISALLOWED_PREFIXES: Final[tuple[bytes, ...]] = (
+    b"pk",
+    b"mz",
+    b"\x7felf",
+    b"%pdf-",
+    b"\x89png",
+    b"\xff\xd8\xff",
+    b"\xff\xfe",
+    b"\xfe\xff",
+    b"<html",
+    b"<!doctype",
+    b"<svg",
+    b"<script",
+    b"<?xml",
+)
+
+EHF_ALLOWED_MIME_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+        CSV_CONTENT_TYPE,
+        XLSX_CONTENT_TYPE,
+        ODS_CONTENT_TYPE,
+    }
+)
+
+
+def sniff_ehf_attachment_type(
+    content: bytes,
+    filename: str = "",
+    *,
+    allow_webp: bool = False,
+) -> str | None:
+    """Sniff invoice/EHF attachment MIME type from bytes without trusting headers.
+
+    Supports PDF, PNG, JPEG (and optionally WebP) via header magic bytes,
+    XLSX/ODS via ZIP central-directory inspection without inflating arbitrary
+    payloads, and CSV via strict plain-text checks when ``filename`` ends with
+    ``.csv`` (refusing binary, HTML/SVG/XML, or NUL bytes).
+    """
+    if not content:
+        return None
+    allowed = EHF_ALLOWED_MIME_TYPES | ({"image/webp"} if allow_webp else set())
+    detected = sniff_content_type(content)
+    if detected in allowed:
+        return detected
+    if content.startswith(_ZIP_MAGIC):
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                names = set(archive.namelist())
+                if "mimetype" in names:
+                    info = archive.getinfo("mimetype")
+                    if info.file_size <= 128:
+                        raw_mime = archive.read("mimetype").strip()
+                        if raw_mime == ODS_CONTENT_TYPE.encode("ascii"):
+                            return ODS_CONTENT_TYPE
+                if "[Content_Types].xml" in names and "xl/workbook.xml" in names:
+                    return XLSX_CONTENT_TYPE
+        except zipfile.BadZipFile:
+            return None
+        return None
+    if filename.strip().lower().endswith(".csv"):
+        if b"\x00" in content:
+            return None
+        sample = content[:64].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+        if any(sample.startswith(prefix) for prefix in _CSV_DISALLOWED_PREFIXES):
+            return None
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                text = content.decode("cp1252")
+            except UnicodeDecodeError:
+                return None
+        if any(ord(ch) < 32 and ch not in "\r\n\t" for ch in text[:4096]):
+            return None
+        return CSV_CONTENT_TYPE
+    return None
+
+
+# Practical cap on total raw binary bytes embedded in one EHF document (15 MB
+# raw -> ~20 MB base64 XML). EN 16931 does not specify a byte limit, but base64
+# expands payloads by ~33 % and receiving ERPs/access points routinely reject or
+# time out on oversized packages. Staying well below 35 MiB also keeps Myntos's
+# own incoming UBL cap (``ubl_reader.MAX_UBL_XML_BYTES``) symmetrical.
+MAX_EHF_ATTACHMENTS_TOTAL_BYTES: Final = 15 * 1024 * 1024
+
+_MIME_DEFAULT_EXT: Final[dict[str, str]] = {
+    "application/pdf": ".pdf",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "text/csv": ".csv",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.oasis.opendocument.spreadsheet": ".ods",
+}
+
+# Strip control characters and path separators from UBL @filename values.
+_UNSAFE_FILENAME_CHARS = re.compile(r"[\x00-\x1f\x7f/\\]+")
+
+
+@dataclass(frozen=True)
+class EhfAttachment:
+    """One binary supporting document embedded in ``cac:AdditionalDocumentReference``.
+
+    ``mime_type`` must belong to :data:`EHF_ALLOWED_MIME_TYPES`
+    (``PEPPOL-EN16931-CL001``) and ``content`` must be non-empty.
+    """
+
+    id: str
+    filename: str
+    mime_type: str
+    content: bytes
+    description: str | None = None
+
 
 # Registered once, at import. ElementTree keeps the prefix table globally, and
 # the alternative is prefixes named ns0/ns1 in a document a human has to read.
@@ -494,6 +626,76 @@ def _billing_reference(parent: ET.Element, credited: SalesDocument) -> None:
         _sub(reference, _cbc("IssueDate"), credited.issue_date.isoformat())
 
 
+def _sanitise_attachment_filename(raw: str, mime_type: str) -> str:
+    """Normalise an attachment filename so ``@filename`` is always safe and non-empty."""
+    base = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    cleaned = _UNSAFE_FILENAME_CHARS.sub("_", base).strip().strip(".")
+    if not cleaned:
+        ext = _MIME_DEFAULT_EXT.get(mime_type, ".bin")
+        return f"vedlegg{ext}"
+    return cleaned[:200]
+
+
+def _deduplicate_filename(filename: str, seen_lower: set[str]) -> str:
+    """Ensure every embedded attachment carries a case-insensitively unique filename.
+
+    Preventing duplicate filenames avoids overwrites in receiving accounting
+    systems and satisfies strict Peppol rules such as DE-R-022.
+    """
+    if filename.lower() not in seen_lower:
+        seen_lower.add(filename.lower())
+        return filename
+    stem, dot, ext = filename.rpartition(".")
+    if not stem or not dot:
+        stem, suffix = filename, ""
+    else:
+        suffix = f".{ext}"
+    counter = 2
+    while True:
+        candidate = f"{stem[:190]}-{counter}{suffix}"
+        if candidate.lower() not in seen_lower:
+            seen_lower.add(candidate.lower())
+            return candidate
+        counter += 1
+
+
+def _additional_document_references(
+    parent: ET.Element, attachments: Sequence[EhfAttachment]
+) -> None:
+    """Emit ``cac:AdditionalDocumentReference`` entries (BG-24 / BT-122..125).
+
+    Placed immediately after ``cac:BillingReference`` and before
+    ``cac:AccountingSupplierParty``, matching the OASIS UBL 2.1 ``xsd:sequence``
+    for both ``Invoice`` and ``CreditNote``.
+    """
+    seen_filenames: set[str] = set()
+    for index, item in enumerate(attachments, start=1):
+        if item.mime_type not in EHF_ALLOWED_MIME_TYPES:
+            raise ValueError(
+                f"Unsupported EHF attachment MIME type {item.mime_type!r} (PEPPOL-EN16931-CL001)"
+            )
+        if not item.content:
+            raise ValueError("EHF attachment content cannot be empty")
+        doc_id = (item.id or f"VEDLEGG-{index}").strip() or f"VEDLEGG-{index}"
+        filename = _deduplicate_filename(
+            _sanitise_attachment_filename(item.filename, item.mime_type),
+            seen_filenames,
+        )
+        reference = _sub(parent, _cac("AdditionalDocumentReference"))
+        _sub(reference, _cbc("ID"), doc_id)
+        description = (item.description or "").strip()
+        if description:
+            _sub(reference, _cbc("DocumentDescription"), description[:255])
+        attachment_el = _sub(reference, _cac("Attachment"))
+        _sub(
+            attachment_el,
+            _cbc("EmbeddedDocumentBinaryObject"),
+            base64.b64encode(item.content).decode("ascii"),
+            mimeCode=item.mime_type,
+            filename=filename,
+        )
+
+
 def _notes(document: SalesDocument) -> list[str]:
     """Free text plus the markings the document is required to carry.
 
@@ -509,7 +711,12 @@ def _notes(document: SalesDocument) -> list[str]:
     return notes
 
 
-def build(document: SalesDocument, credited: SalesDocument | None = None) -> ET.Element:
+def build(
+    document: SalesDocument,
+    credited: SalesDocument | None = None,
+    *,
+    attachments: Sequence[EhfAttachment] = (),
+) -> ET.Element:
     """The UBL tree for ``document``.
 
     ``credited`` is the faktura a kreditnota reverses; it is required for one and
@@ -566,6 +773,8 @@ def build(document: SalesDocument, credited: SalesDocument | None = None) -> ET.
         _sub(order, _cbc("ID"), document.order_reference)
     if credited is not None:
         _billing_reference(root, credited)
+    if attachments:
+        _additional_document_references(root, attachments)
 
     _supplier(root, document)
     _customer(root, document)
@@ -581,7 +790,12 @@ def build(document: SalesDocument, credited: SalesDocument | None = None) -> ET.
     return root
 
 
-def render(document: SalesDocument, credited: SalesDocument | None = None) -> str:
+def render(
+    document: SalesDocument,
+    credited: SalesDocument | None = None,
+    *,
+    attachments: Sequence[EhfAttachment] = (),
+) -> str:
     """``document`` as an EHF XML string, indented and declared UTF-8.
 
     Indented on purpose: this is the artefact an auditor, a support case and a
@@ -589,7 +803,7 @@ def render(document: SalesDocument, credited: SalesDocument | None = None) -> st
     helps none of them. Whitespace between elements is insignificant to every
     UBL consumer.
     """
-    root = build(document, credited)
+    root = build(document, credited, attachments=attachments)
     tree = ET.ElementTree(root)
     ET.indent(tree, space="  ")
     body = ET.tostring(root, encoding="unicode")

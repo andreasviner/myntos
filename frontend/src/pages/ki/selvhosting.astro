@@ -41,12 +41,23 @@ const sampleJson = `{
   "medium_model": "qwen2.5:14b",
   "smart_model": "qwen3:32b"
 }`;
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Om KI i Myntos', item: 'https://myntos.no/ki/about/' },
+      { '@type': 'ListItem', position: 3, name: 'Selvhosting av KI', item: 'https://myntos.no/ki/selvhosting/' },
+    ],
+  },
+];
 ---
 
 <BaseLayout
   title="Selvhosting av egen KI-modell med Myntos"
   description="Slik kjører du din egen KI-modell (Løynd on-prem, Ollama, vLLM eller annet OpenAI-kompatibelt API) og kobler den enkelt til Medium og Smart i Myntos."
   width="wide"
+  schema={schema}
 >
   <header class="page-banner head">
     <div class="page-banner-copy">
@@ -71,6 +82,7 @@ const sampleJson = `{
         >
           Løynd on-prem (ferdig selvhosting) ↗
         </a>
+        <a class="btn btn-ghost" href="/selvhosting/">Selvhoste hele Myntos?</a>
       </div>
     </div>
     <div class="page-banner-art">
@@ -304,7 +316,7 @@ const sampleJson = `{
     <ul class="ticks krav-ticks">
       <li>
         <strong>Bilder og kvitteringer (OCR):</strong> Gjøres fortsatt om til tekst av innebygd
-        Løynd i Norge — serveren din får kun teksten og trenger ikke vision-støtte.
+        Løynd i Norge. Serveren din får kun teksten og trenger ikke vision-støtte.
       </li>
       <li>
         <strong>Hva som sendes:</strong> Bilagstekst, offentlig Brreg-info, spørsmål i KI-chat og

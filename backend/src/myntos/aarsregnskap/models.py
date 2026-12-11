@@ -104,6 +104,12 @@ class AarsregnskapDraft(Base):
         default=dict,
     )
 
+    # Optional per-account Brønnøysund line overrides (account_number -> RR-0002-U leaf key).
+    account_mapping: Mapped[dict[str, str]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        default=dict,
+    )
+
     # Structured small-company notes (regnskapsloven § 7-35 ff.) and custom notes.
     notes: Mapped[dict[str, Any]] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"),

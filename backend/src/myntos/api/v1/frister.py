@@ -48,9 +48,11 @@ def _today() -> date:
 
 
 def _feed_url(request: Request, raw_token: str) -> str:
+    from myntos import ext
+
     settings = get_settings()
     base = (
-        _PUBLIC_API_URL
+        ext.brand().public_api_url
         if settings.environment == "production"
         else str(request.base_url).rstrip("/")
     )
@@ -72,6 +74,7 @@ class FristResponse(BaseModel):
     naering: str | None
     kilde: str
     opprinnelig_frist: date | None
+    flyttet_grunn: str | None = None
 
 
 class FristerResponse(BaseModel):
@@ -131,14 +134,17 @@ async def frister(
       (an additional company-specific deadline reported by Skatteetaten's
       Frister API).
     - ``label``: how a person reads it, in Norwegian. ``deadline``: the last
-      day. Statutory deadlines falling on a weekend or an official Norwegian
-      public holiday (bevegelige og faste helligdager, lov om helligdager og
-      helligdagsfred) are automatically moved to the next Norwegian business
-      day.
+      day. Statutory Skatteetaten deadlines falling on a weekend or an official
+      Norwegian public holiday (bevegelige og faste helligdager, lov om
+      helligdager og helligdagsfred) are automatically moved to the next
+      Norwegian business day (skatteforvaltningsloven § 5-5 / domstolloven
+      § 149); ``arsregnskap`` to Regnskapsregisteret stays fixed on 31 July.
     - ``kilde``: ``"beregnet"`` (computed from Norwegian law) or
       ``"skatteetaten"`` (confirmed or supplied by Skatteetaten's Frister API).
-      ``opprinnelig_frist`` holds the original date when Skatteetaten moved or
-      extended the deadline.
+      ``opprinnelig_frist`` holds the original statutory date whenever the
+      deadline shifted off a weekend/holiday (with ``flyttet_grunn`` naming the
+      weekend day or public holiday, e.g. ``"søndag"`` or ``"Langfredag"``) or
+      when Skatteetaten moved/extended the deadline (``flyttet_grunn=null``).
     - ``year``: the year the duty is about (the income year, or the VAT /
       A-melding period's year), not the year the date falls in. ``termin`` is
       the VAT period's number (or month 1-12 for ``a_melding``); and for a
@@ -157,10 +163,11 @@ async def frister(
       ``regnskapsregisteret`` (Brønnøysund lists the accounts as received), or
       ``skatteetaten`` (Skatteetaten's Frister API reported it delivered).
       ``false`` when Myntos knows it is not: a VAT period or A-melding month
-      inside the books with nothing filed, or accounts Brønnøysund had not
-      received when it was last asked after the deadline. ``null`` when Myntos
-      cannot know, which is most of them: a payment, or something filed from
-      another program. Never treat ``null`` as missed.
+      inside the books with nothing filed (and, for past-deadline VAT periods,
+      no later VAT return already delivered for the same melding), or accounts
+      Brønnøysund had not received when it was last asked after the deadline.
+      ``null`` when Myntos cannot know, which is most of them: a payment, or
+      something filed from another program. Never treat ``null`` as missed.
     - ``is_overdue``: ``done`` is false and the deadline has passed.
 
     ``skatteetaten_systembruker_klar`` is true when this deployment has Frister
@@ -213,6 +220,7 @@ async def frister(
                 naering=frist.naering,
                 kilde=frist.kilde,
                 opprinnelig_frist=frist.opprinnelig_frist,
+                flyttet_grunn=frist.flyttet_grunn,
             )
             for frist in found.frister
         ],

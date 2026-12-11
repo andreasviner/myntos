@@ -14,8 +14,9 @@ interface ImportMetaEnv {
    *
    * Unset by default so local development and self-hosted installations never
    * load Google scripts or render a cookie consent banner. Only loaded on
-   * public marketing and onboarding pages, and only after explicit visitor
-   * consent (Basic Consent Mode v2).
+   * public marketing and onboarding pages in Advanced Consent Mode v2
+   * (cookieless `denied` with `ads_data_redaction: true` until the visitor
+   * clicks «Godta»); never loaded on signed-in accounting pages.
    */
   readonly PUBLIC_GOOGLE_ADS_ID?: string;
   /**

@@ -23,7 +23,7 @@ organisasjonsnummer directly against Brønnøysundregistrene.
 
 ## Before they start
 
-- Anyone with access to the company — including «Leser» and «Revisor» — can run
+- Anyone with access to the company, including «Leser» and «Revisor», can run
   «Registerkontroll (Brreg / MVA)» on `/parter/`.
 - A party must have a valid 9-digit Norwegian organisasjonsnummer (`Orgnr`) to
   be checked against Brønnøysundregistrene.
@@ -63,7 +63,7 @@ organisasjonsnummer directly against Brønnøysundregistrene.
 ## Good to know
 
 - Under Norwegian VAT rules, deducting input VAT from an invoice issued by an
-  unregistered supplier can be disallowed in an audit — running
+  unregistered supplier can be disallowed in an audit, so running
   «Registerkontroll (Brreg / MVA)» before paying new suppliers protects you.
 - Foreign suppliers do not have a Norwegian 9-digit org.nr. and are skipped by
   Brreg checks.

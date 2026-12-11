@@ -176,11 +176,32 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   type="text"
                   id="manual-account"
                   maxlength="34"
-                  placeholder="7694.05.24802"
+                  placeholder="7694.05.24802 eller DE89370400440532013000"
                 />
               </label>
               <label class="field">
-                <span>Beløp (kr)</span>
+                <span>BIC/SWIFT (valgfritt)</span>
+                <input
+                  type="text"
+                  id="manual-bic"
+                  maxlength="16"
+                  placeholder="F.eks. DNBANOKK eller COBADEFFXXX"
+                />
+              </label>
+              <label class="field">
+                <span>Valuta</span>
+                <select id="manual-currency">
+                  <option value="NOK">NOK</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Mottakerland</span>
+                <select id="manual-country">
+                  <option value="NO">Norge (NO)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Beløp</span>
                 <input type="text" id="manual-amount" inputmode="decimal" placeholder="0,00" />
               </label>
               <label class="field">
@@ -432,8 +453,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type OpenBankingProviderCode,
     type OpenBankingStatusResponse,
     type PaymentBatch,
+    type SupplierPaymentItemInput,
   } from '../lib/api_bank_payments';
   import {
+    SUPPORTED_PAYMENT_CURRENCIES,
     batchItemStatusBadge,
     batchKindLabel,
     batchStatusBadge,
@@ -441,6 +464,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     canUploadPain002,
     consentStatusBadge,
     evaluateBatchApproval,
+    isValidBic,
+    isValidIban,
     isValidKid,
     isValidNorwegianAccount,
     itemKindLabel,
@@ -450,6 +475,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     sumDecimalStrings,
   } from '../lib/bank_payments';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { populateCountrySelect } from '../lib/countries';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -504,14 +530,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Remittering (pain.001) --------------------------------------------------
 
+  function formatBatchAmount(amount: string, currency = 'NOK'): string {
+    const ccy = currency.toUpperCase();
+    return ccy === 'NOK' ? kroner(amount) : `${ccy} ${amount}`;
+  }
+
+  function populateManualSelectors(): void {
+    const ccySelect = el<HTMLSelectElement>('#manual-currency');
+    if (ccySelect.options.length <= 1) {
+      ccySelect.replaceChildren();
+      for (const ccy of SUPPORTED_PAYMENT_CURRENCIES) {
+        const opt = document.createElement('option');
+        opt.value = ccy;
+        opt.textContent = ccy;
+        ccySelect.append(opt);
+      }
+      ccySelect.value = 'NOK';
+    }
+    const countrySelect = el<HTMLSelectElement>('#manual-country');
+    if (countrySelect.options.length <= 1) {
+      populateCountrySelect(countrySelect, 'NO');
+    }
+  }
+
   function populateBatchSelectors(): void {
     if (company === null) return;
+    populateManualSelectors();
     const sourceSelect = el<HTMLSelectElement>('#batch-source-account');
     sourceSelect.replaceChildren();
     for (const acct of company.bank_accounts) {
       const opt = document.createElement('option');
       opt.value = String(acct.id);
-      const label = acct.label ? ` — ${acct.label}` : '';
+      const label = acct.label ? ` · ${acct.label}` : '';
       const primary = acct.is_primary ? ' (Hovedkonto)' : '';
       opt.textContent = `${kontonummer(acct.account)}${label}${primary}`;
       sourceSelect.append(opt);
@@ -530,6 +580,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
     show(el<HTMLElement>('#open-bills-empty'), payableBills.length === 0);
     for (const bill of payableBills) {
+      const wrap = document.createElement('div');
+      wrap.className = 'pick-bill';
+      wrap.dataset.billId = String(bill.id);
+
       const row = document.createElement('label');
       row.className = 'pick-row';
       const cb = document.createElement('input');
@@ -537,21 +591,71 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       cb.name = 'bill_id';
       cb.value = String(bill.id);
       cb.dataset.amount = bill.outstanding;
-      cb.addEventListener('change', updateBillsTally);
+      cb.dataset.currency = bill.currency || 'NOK';
 
       const text = document.createElement('span');
       text.className = 'pick-text';
       const acctInfo = bill.supplier_bank_account
         ? kontonummer(bill.supplier_bank_account)
         : 'mangler kontonummer';
-      text.textContent = `${bill.supplier_name} · Faktura ${bill.invoice_number} · Forfall ${isoDate(bill.due_date)} · Konto ${acctInfo}`;
+      const countryCode = (bill.supplier_country || 'NO').toUpperCase();
+      const countryTag = countryCode !== 'NO' ? ` (${countryCode})` : '';
+      text.textContent = `${bill.supplier_name}${countryTag} · Faktura ${bill.invoice_number} · Forfall ${isoDate(bill.due_date)} · Konto ${acctInfo}`;
 
       const amt = document.createElement('span');
       amt.className = 'pick-amount';
-      amt.textContent = kroner(bill.outstanding);
+      amt.textContent = formatBatchAmount(bill.outstanding, bill.currency || 'NOK');
 
       row.append(cb, text, amt);
-      billsBox.append(row);
+
+      // Valgfrie betalingsdetaljer for denne leverandørfakturaen (IBAN, BIC/SWIFT, mottakerland).
+      const extra = document.createElement('div');
+      extra.className = 'bill-payment-extra';
+      extra.hidden = true;
+
+      const acctField = document.createElement('label');
+      acctField.className = 'field';
+      const acctLabel = document.createElement('span');
+      acctLabel.textContent = 'Kontonummer eller IBAN (valgfritt)';
+      const acctInput = document.createElement('input');
+      acctInput.type = 'text';
+      acctInput.maxLength = 34;
+      acctInput.dataset.billAccount = String(bill.id);
+      acctInput.placeholder = bill.supplier_bank_account
+        ? `Standard: ${kontonummer(bill.supplier_bank_account)}`
+        : 'Oppgi kontonummer eller IBAN';
+      acctField.append(acctLabel, acctInput);
+
+      const bicField = document.createElement('label');
+      bicField.className = 'field';
+      const bicLabel = document.createElement('span');
+      bicLabel.textContent = 'BIC/SWIFT (valgfritt)';
+      const bicInput = document.createElement('input');
+      bicInput.type = 'text';
+      bicInput.maxLength = 16;
+      bicInput.dataset.billBic = String(bill.id);
+      bicInput.placeholder = 'F.eks. COBADEFFXXX';
+      bicField.append(bicLabel, bicInput);
+
+      const countryField = document.createElement('label');
+      countryField.className = 'field';
+      const countryLabel = document.createElement('span');
+      countryLabel.textContent = 'Mottakerland';
+      const billCountrySelect = document.createElement('select');
+      billCountrySelect.dataset.billCountry = String(bill.id);
+      billCountrySelect.dataset.defaultCountry = countryCode;
+      populateCountrySelect(billCountrySelect, countryCode);
+      countryField.append(countryLabel, billCountrySelect);
+
+      extra.append(acctField, bicField, countryField);
+
+      cb.addEventListener('change', () => {
+        show(extra, cb.checked);
+        updateBillsTally();
+      });
+
+      wrap.append(row, extra);
+      billsBox.append(wrap);
     }
     updateBillsTally();
 
@@ -564,7 +668,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     for (const run of postedRuns) {
       const opt = document.createElement('option');
       opt.value = String(run.id);
-      opt.textContent = `${run.period} — Nettolønn ${kroner(run.total_net)} + skattetrekk ${kroner(run.total_forskuddstrekk)}`;
+      opt.textContent = `${run.period}: Nettolønn ${kroner(run.total_net)} + skattetrekk ${kroner(run.total_forskuddstrekk)}`;
       payrollSelect.append(opt);
     }
   }
@@ -578,8 +682,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(tally, false);
       return;
     }
-    const total = sumDecimalStrings(checked.map((c) => c.dataset.amount ?? '0.00'));
-    tally.textContent = `${checked.length} valgte leverandørfakturaer: ${kroner(total)}`;
+    const byCurrency = new Map<string, string[]>();
+    for (const cb of checked) {
+      const ccy = (cb.dataset.currency || 'NOK').toUpperCase();
+      const bucket = byCurrency.get(ccy) ?? [];
+      bucket.push(cb.dataset.amount ?? '0.00');
+      byCurrency.set(ccy, bucket);
+    }
+    const parts = Array.from(byCurrency.entries()).map(([ccy, amounts]) =>
+      formatBatchAmount(sumDecimalStrings(amounts), ccy),
+    );
+    tally.textContent = `${checked.length} valgte leverandørfakturaer: ${parts.join(' · ')}`;
     show(tally, true);
   }
 
@@ -591,7 +704,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       li.className = 'staged-item';
       const info = document.createElement('span');
       const refText = item.kid ? `KID ${item.kid}` : (item.remittance_info ?? 'uten melding');
-      info.textContent = `${itemKindLabel(item.item_kind)} til ${item.creditor_name} (${kontonummer(item.creditor_account)}) · ${kroner(item.amount)} · ${refText}`;
+      const ccy = (item.currency ?? 'NOK').toUpperCase();
+      const country = (item.creditor_country ?? 'NO').toUpperCase();
+      const intlBits = [
+        item.creditor_bic ? `BIC ${item.creditor_bic.toUpperCase()}` : null,
+        country !== 'NO' ? country : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const acctDisplay = intlBits
+        ? `${kontonummer(item.creditor_account)} · ${intlBits}`
+        : kontonummer(item.creditor_account);
+      info.textContent = `${itemKindLabel(item.item_kind)} til ${item.creditor_name} (${acctDisplay}) · ${formatBatchAmount(item.amount, ccy)} · ${refText}`;
 
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
@@ -612,6 +736,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const kind = el<HTMLSelectElement>('#manual-kind').value as ManualPaymentItemInput['item_kind'];
     const name = el<HTMLInputElement>('#manual-name').value.trim();
     const account = el<HTMLInputElement>('#manual-account').value.trim();
+    const bic = el<HTMLInputElement>('#manual-bic').value.trim();
+    const currency = el<HTMLSelectElement>('#manual-currency').value || 'NOK';
+    const country = (el<HTMLSelectElement>('#manual-country').value || 'NO').toUpperCase();
     const rawAmount = el<HTMLInputElement>('#manual-amount').value.trim();
     const kid = el<HTMLInputElement>('#manual-kid').value.trim();
     const remittance = el<HTMLInputElement>('#manual-remittance').value.trim();
@@ -625,9 +752,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(statusNode, 'Beløpet må være et gyldig tall større enn null.');
       return;
     }
-    const digitsOnly = account.replace(/[\s.-]+/g, '');
-    if (/^\d{11}$/.test(digitsOnly) && !isValidNorwegianAccount(digitsOnly)) {
+    const compactAcct = account.replace(/[\s.-]+/g, '').toUpperCase();
+    if (/^\d{11}$/.test(compactAcct) && country === 'NO' && !isValidNorwegianAccount(compactAcct)) {
       setStatus(statusNode, 'Kontonummeret har ugyldig mod-11 kontrollsiffer.');
+      return;
+    }
+    if (/^[A-Z]{2}/.test(compactAcct) && !compactAcct.startsWith('NO') && !isValidIban(compactAcct)) {
+      setStatus(statusNode, 'IBAN-nummeret har ugyldig format eller kontrollsiffer (mod-97).');
+      return;
+    }
+    if (bic && !isValidBic(bic)) {
+      setStatus(statusNode, 'BIC/SWIFT-koden må være 8 eller 11 tegn (f.eks. DNBANOKK).');
       return;
     }
     if (kid && !isValidKid(kid)) {
@@ -639,12 +774,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       item_kind: kind,
       creditor_name: name,
       creditor_account: account,
+      creditor_bic: bic ? bic.replace(/[\s.-]+/g, '').toUpperCase() : null,
+      creditor_country: country,
       amount: normAmt,
+      currency,
       kid: kid || null,
       remittance_info: kid ? null : remittance || null,
     });
     el<HTMLInputElement>('#manual-name').value = '';
     el<HTMLInputElement>('#manual-account').value = '';
+    el<HTMLInputElement>('#manual-bic').value = '';
+    el<HTMLSelectElement>('#manual-currency').value = 'NOK';
+    el<HTMLSelectElement>('#manual-country').value = 'NO';
     el<HTMLInputElement>('#manual-amount').value = '';
     el<HTMLInputElement>('#manual-kid').value = '';
     el<HTMLInputElement>('#manual-remittance').value = '';
@@ -665,9 +806,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const payrollVal = el<HTMLSelectElement>('#batch-payroll-run').value;
     const includeTax = el<HTMLInputElement>('#batch-include-tax').checked;
     const taxKid = el<HTMLInputElement>('#batch-tax-kid').value.trim() || null;
-    const billIds = Array.from(
+    const checkedBillBoxes = Array.from(
       document.querySelectorAll<HTMLInputElement>('#open-bills-list input[type="checkbox"]:checked'),
-    ).map((c) => Number(c.value));
+    );
+    const billIds: number[] = [];
+    const supplierItems: SupplierPaymentItemInput[] = [];
+    for (const cb of checkedBillBoxes) {
+      const billId = Number(cb.value);
+      const wrap = cb.closest<HTMLElement>('.pick-bill');
+      const acctInput = wrap?.querySelector<HTMLInputElement>(`[data-bill-account="${billId}"]`);
+      const bicInput = wrap?.querySelector<HTMLInputElement>(`[data-bill-bic="${billId}"]`);
+      const countrySelect = wrap?.querySelector<HTMLSelectElement>(
+        `[data-bill-country="${billId}"]`,
+      );
+      const acctVal = acctInput?.value.trim() ?? '';
+      const bicVal = bicInput?.value.trim() ?? '';
+      const countryVal = (countrySelect?.value ?? 'NO').toUpperCase();
+      const defaultCountry = (countrySelect?.dataset.defaultCountry ?? 'NO').toUpperCase();
+
+      if (bicVal && !isValidBic(bicVal)) {
+        setStatus(statusNode, 'BIC/SWIFT-koden må være 8 eller 11 tegn (f.eks. COBADEFFXXX).');
+        bicInput?.focus();
+        return;
+      }
+      const hasOverride = acctVal !== '' || bicVal !== '' || countryVal !== defaultCountry;
+      if (hasOverride) {
+        supplierItems.push({
+          supplier_invoice_id: billId,
+          creditor_account: acctVal || null,
+          creditor_bic: bicVal ? bicVal.replace(/[\s.-]+/g, '').toUpperCase() : null,
+          creditor_country: countryVal !== defaultCountry ? countryVal : null,
+        });
+      } else {
+        billIds.push(billId);
+      }
+    }
 
     if (!execDate) {
       setStatus(statusNode, 'Velg utførelsesdato for betalingsbunten.');
@@ -683,6 +856,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         require_two_person_approval: twoPerson,
         note,
         supplier_invoice_ids: billIds,
+        supplier_items: supplierItems,
         payroll_run_id: payrollVal ? Number(payrollVal) : null,
         include_forskuddstrekk: includeTax,
         forskuddstrekk_kid: taxKid,
@@ -696,11 +870,22 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         '#open-bills-list input[type="checkbox"]',
       )) {
         cb.checked = false;
+        const wrap = cb.closest<HTMLElement>('.pick-bill');
+        const extra = wrap?.querySelector<HTMLElement>('.bill-payment-extra');
+        if (extra) show(extra, false);
+        const acctInput = wrap?.querySelector<HTMLInputElement>('[data-bill-account]');
+        if (acctInput) acctInput.value = '';
+        const bicInput = wrap?.querySelector<HTMLInputElement>('[data-bill-bic]');
+        if (bicInput) bicInput.value = '';
+        const countrySelect = wrap?.querySelector<HTMLSelectElement>('[data-bill-country]');
+        if (countrySelect && countrySelect.dataset.defaultCountry) {
+          countrySelect.value = countrySelect.dataset.defaultCountry;
+        }
       }
       updateBillsTally();
       setStatus(
         statusNode,
-        `Betalingsbunt ${created.batch_reference} opprettet med ${created.item_count} betalinger (${kroner(created.total_amount)}).`,
+        `Betalingsbunt ${created.batch_reference} opprettet med ${created.item_count} betalinger (${formatBatchAmount(created.total_amount, created.currency)}).`,
         'ok',
       );
       await reloadBatches();
@@ -730,7 +915,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       title.textContent = `${batch.batch_reference} · ${batchKindLabel(batch.batch_kind)}`;
       const meta = document.createElement('p');
       meta.className = 'muted item-meta';
-      meta.textContent = `Fra konto ${kontonummer(batch.source_account)} · Forfall ${isoDate(batch.execution_date)} · ${batch.item_count} linjer · Sum ${kroner(batch.total_amount)}`;
+      meta.textContent = `Fra konto ${kontonummer(batch.source_account)} · Forfall ${isoDate(batch.execution_date)} · ${batch.item_count} linjer · Sum ${formatBatchAmount(batch.total_amount, batch.currency)}`;
       titleWrap.append(title, meta);
 
       const badge = batchStatusBadge(batch.status);
@@ -853,7 +1038,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const table = document.createElement('table');
       table.className = 'data';
       table.innerHTML =
-        '<thead><tr><th>Type</th><th>Mottaker</th><th>Konto</th><th>KID / Melding</th><th class="num">Beløp</th><th>Status</th></tr></thead>';
+        '<thead><tr><th>Type</th><th>Mottaker</th><th>Konto / IBAN</th><th>BIC / Land</th><th>KID / Melding</th><th class="num">Beløp</th><th>Status</th></tr></thead>';
       const tbody = document.createElement('tbody');
       for (const item of batch.items) {
         const tr = document.createElement('tr');
@@ -864,12 +1049,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const tdAcct = document.createElement('td');
         tdAcct.className = 'mono';
         tdAcct.textContent = kontonummer(item.creditor_account);
+        const tdBicCountry = document.createElement('td');
+        tdBicCountry.className = 'mono';
+        const bicCountryParts = [
+          item.creditor_bic,
+          item.creditor_country && item.creditor_country !== 'NO' ? item.creditor_country : null,
+        ].filter(Boolean);
+        tdBicCountry.textContent = bicCountryParts.length > 0 ? bicCountryParts.join(' · ') : '–';
         const tdRef = document.createElement('td');
-        tdRef.textContent = item.kid ? `KID ${item.kid}` : (item.remittance_info ?? '—');
+        tdRef.textContent = item.kid ? `KID ${item.kid}` : (item.remittance_info ?? '–');
         const tdAmt = document.createElement('td');
         tdAmt.className = 'num';
-        tdAmt.textContent =
-          item.currency === 'NOK' ? kroner(item.amount) : `${item.currency} ${item.amount}`;
+        tdAmt.textContent = formatBatchAmount(item.amount, item.currency);
         const tdSt = document.createElement('td');
         const ib = batchItemStatusBadge(item.status);
         tdSt.append(makeBadge(ib.label, ib.tone));
@@ -879,7 +1070,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           r.textContent = item.bank_status_reason;
           tdSt.append(r);
         }
-        tr.append(tdKind, tdName, tdAcct, tdRef, tdAmt, tdSt);
+        tr.append(tdKind, tdName, tdAcct, tdBicCountry, tdRef, tdAmt, tdSt);
         tbody.append(tr);
       }
       table.append(tbody);
@@ -1002,10 +1193,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tdDate.textContent = isoDate(item.payment_date);
         const tdKid = document.createElement('td');
         tdKid.className = 'mono';
-        tdKid.textContent = item.kid ?? '—';
+        tdKid.textContent = item.kid ?? '–';
         const tdPayer = document.createElement('td');
         tdPayer.textContent =
-          item.payer_name ?? (item.payer_account ? kontonummer(item.payer_account) : '—');
+          item.payer_name ?? (item.payer_account ? kontonummer(item.payer_account) : '–');
         const tdAmt = document.createElement('td');
         tdAmt.className = 'num';
         tdAmt.textContent = kroner(item.amount);
@@ -1014,7 +1205,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           const rest = item.invoice_outstanding ? ` (gjenstår ${kroner(item.invoice_outstanding)})` : '';
           tdDoc.textContent = `Faktura ${item.document_number} · ${item.buyer_name ?? ''}${rest}`;
         } else {
-          tdDoc.textContent = '—';
+          tdDoc.textContent = '–';
         }
         const tdStatus = document.createElement('td');
         const badge = ocrMatchBadge(item.match_status);
@@ -1093,12 +1284,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           tdBankBal.append(d);
         }
       } else {
-        tdBankBal.textContent = '—';
+        tdBankBal.textContent = '–';
       }
 
       const tdDiff = document.createElement('td');
       tdDiff.className = 'num';
-      tdDiff.textContent = row.difference !== null ? kroner(row.difference) : '—';
+      tdDiff.textContent = row.difference !== null ? kroner(row.difference) : '–';
 
       const tdUnmatched = document.createElement('td');
       tdUnmatched.className = 'num';
@@ -1172,7 +1363,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         wrap.append(glSelect, ccySelect, saveBtn);
         tdMap.append(wrap);
       } else {
-        tdMap.textContent = '—';
+        tdMap.textContent = '–';
       }
 
       tr.append(tdAcct, tdCcy, tdGl, tdGlBal, tdBankBal, tdDiff, tdUnmatched, tdStatus, tdMap);
@@ -1326,7 +1517,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       for (const acct of company.bank_accounts) {
         const opt = document.createElement('option');
         opt.value = String(acct.id);
-        opt.textContent = `${kontonummer(acct.account)}${acct.label ? ` — ${acct.label}` : ''}`;
+        opt.textContent = `${kontonummer(acct.account)}${acct.label ? ` · ${acct.label}` : ''}`;
         acctSelect.append(opt);
       }
     }
@@ -1646,6 +1837,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
+  }
+
+  #betalinger-workspace :global(.pick-bill) {
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  #betalinger-workspace :global(.bill-payment-extra) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.65rem;
+    padding: 0.65rem 0.75rem;
+    margin-left: 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+
+  #betalinger-workspace :global(.bill-payment-extra .field) {
+    margin: 0;
   }
 
   #betalinger-workspace :global(.pick-row) {

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from myntos.domain.faktura.models import DEFAULT_LANGUAGE
 from myntos.domain.faktura.totals import DocumentTotals
 from myntos.domain.faktura.vat import VatCategory, percent
+from myntos.domain.ledger.country import country_name
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.tilbud.models import Quote, QuoteKind, QuoteLine, QuoteStatus
@@ -506,9 +507,16 @@ def _header(
     buyer_y = y
     page.text(MARGIN, y, quote.buyer_name, size=10, bold=True)
     y -= 12
+    buyer_country_code = (getattr(quote, "buyer_country", None) or "NO").strip().upper()
+    buyer_country_line = (
+        country_name(buyer_country_code, language=quote.language or DEFAULT_LANGUAGE)
+        if buyer_country_code and buyer_country_code != "NO"
+        else None
+    )
     for value in (
         quote.buyer_address_line,
         " ".join(filter(None, (quote.buyer_postal_code, quote.buyer_city))),
+        buyer_country_line,
         f"Org.nr. {quote.buyer_orgnr}" if quote.buyer_orgnr else None,
     ):
         if value:

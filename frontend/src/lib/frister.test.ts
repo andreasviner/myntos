@@ -8,7 +8,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Frist } from './api';
-import { distance, nextUp, placeFor, sourceLabel, statusText, toneOf } from './frister';
+import {
+  distance,
+  nextUp,
+  placeFor,
+  shiftText,
+  sourceLabel,
+  statusText,
+  toneOf,
+} from './frister';
 
 function frist(extra: Partial<Frist> = {}): Frist {
   return {
@@ -26,6 +34,7 @@ function frist(extra: Partial<Frist> = {}): Frist {
     naering: null,
     kilde: 'beregnet',
     opprinnelig_frist: null,
+    flyttet_grunn: null,
     ...extra,
   };
 }
@@ -58,6 +67,46 @@ describe('statusText and toneOf', () => {
   it('distinguishes Skatteetaten dates from calculated dates', () => {
     expect(sourceLabel(frist({ kilde: 'beregnet' }))).toBe('Beregnet');
     expect(sourceLabel(frist({ kilde: 'skatteetaten' }))).toBe('Skatteetaten');
+  });
+});
+
+describe('shiftText', () => {
+  it('explains weekend and public holiday shifts clearly', () => {
+    expect(
+      shiftText(
+        frist({
+          kind: 'aksjonaerregisteroppgave',
+          deadline: '2027-02-01',
+          opprinnelig_frist: '2027-01-31',
+          flyttet_grunn: 'søndag',
+        }),
+      ),
+    ).toBe('Flyttet fra 31. jan. 2027 (søndag)');
+    expect(
+      shiftText(
+        frist({
+          kind: 'a_melding',
+          deadline: '2026-04-07',
+          opprinnelig_frist: '2026-04-05',
+          flyttet_grunn: 'Første påskedag',
+        }),
+      ),
+    ).toBe('Flyttet fra 05. apr. 2026 (Første påskedag)');
+  });
+
+  it('shows original date for Skatteetaten extensions and null when unshifted', () => {
+    expect(
+      shiftText(
+        frist({
+          kind: 'skattemelding',
+          deadline: '2027-06-30',
+          kilde: 'skatteetaten',
+          opprinnelig_frist: '2027-05-31',
+          flyttet_grunn: null,
+        }),
+      ),
+    ).toBe('Opprinnelig 31. mai 2027');
+    expect(shiftText(frist())).toBeNull();
   });
 });
 

@@ -569,3 +569,118 @@ def test_timer_permissions_and_agent_approval_target(client: TestClient) -> None
     assert approved.status_code == 200, approved.text
     assert approved.json()["status"] == "done"
     assert approved.json()["result_status"] == 201
+
+
+def test_bill_project_to_draft_carries_over_outlay_receipt_attachments(
+    client: TestClient,
+) -> None:
+    """Finding 4: billing project outlays copies EHF-compatible voucher receipts onto the draft."""
+    _, company = _setup_company(client, email="outlay-att@example.no")
+    cid = company["id"]
+    customer = _create_customer(client, cid)
+
+    proj = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/timer/prosjekter",
+        json={
+            "code": "OUT-1",
+            "name": "Reiseprosjekt",
+            "party_id": customer["id"],
+            "default_hourly_rate": "1200.00",
+        },
+    ).json()
+    pid = proj["id"]
+
+    # Post an expense voucher and attach a PDF receipt, a PNG receipt, a duplicate PDF, and a WebP.
+    voucher = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/cashflow",
+        json={
+            "type_code": "datakostnad",
+            "occurred_on": f"{THIS_YEAR}-05-10",
+            "gross_amount": "850.00",
+            "description": "Togbillett Oslo-Bergen",
+            "payment_method": "bank",
+        },
+    )
+    assert voucher.status_code == 201, voucher.text
+    tx_pk = voucher.json()["id"]
+
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+    webp_bytes = b"RIFF\x10\x00\x00\x00WEBP" + b"\x00" * 12
+
+    for fname, raw, mime in [
+        ("togbillett.pdf", pdf_bytes, "application/pdf"),
+        ("kvittering.png", png_bytes, "image/png"),
+        ("togbillett-kopi.pdf", pdf_bytes, "application/pdf"),  # same sha256 -> deduped
+        ("bilde.webp", webp_bytes, "image/webp"),  # not EHF-compatible -> skipped
+    ]:
+        up = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/cashflow/{tx_pk}/dokument",
+            files={"file": (fname, raw, mime)},
+        )
+        assert up.status_code == 201, up.text
+
+    exp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/timer/viderefakturering",
+        json={
+            "project_id": pid,
+            "transaction_pk": tx_pk,
+            "description": "Togbillett Oslo-Bergen",
+            "cost_amount": "850.00",
+            "markup_percent": "0.00",
+            "tax_code": "3",
+        },
+    )
+    assert exp.status_code == 201, exp.text
+
+    billed = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/timer/prosjekter/{pid}/fakturer",
+        json={"include_expenses": True, "include_outlay_attachments": True},
+    )
+    assert billed.status_code == 201, billed.text
+    body = billed.json()
+    assert body["billed_expense_count"] == 1
+    assert body["attached_receipt_count"] == 2
+
+    extra_atts = client.get(
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{body['document_id']}/vedlegg"
+    ).json()
+    assert [att["filename"] for att in extra_atts] == ["togbillett.pdf", "kvittering.png"]
+    assert all((att["description"] or "").startswith("Utlegg:") for att in extra_atts)
+
+    # Also verify include_outlay_attachments=False skips copying receipts.
+    exp2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/timer/viderefakturering",
+        json={
+            "project_id": pid,
+            "transaction_pk": tx_pk,
+            "description": "Ekstra utlegg",
+            "cost_amount": "200.00",
+            "tax_code": "3",
+        },
+    )
+    assert exp2.status_code == 201, exp2.text
+    billed_no_att = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/timer/prosjekter/{pid}/fakturer",
+        json={"include_expenses": True, "include_outlay_attachments": False},
+    )
+    assert billed_no_att.status_code == 201, billed_no_att.text
+    assert billed_no_att.json()["attached_receipt_count"] == 0
+    extra_atts_2 = client.get(
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{billed_no_att.json()['document_id']}/vedlegg"
+    ).json()
+    assert extra_atts_2 == []

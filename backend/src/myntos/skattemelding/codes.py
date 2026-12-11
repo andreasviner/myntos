@@ -76,6 +76,11 @@ class Code:
     transfers_to_sme: bool = False
     #: Rate value from ``satserIFormuesOgInntektsskatt`` (``satsverdi``).
     rate_value: str | None = None
+    #: Value-field rule on ``midlertidigForskjellstype``:
+    #: ``regnskapsmessigOgSkattemessig``, ``regnskapsmessig``, ``skattemessig``, or None.
+    tilleggskategori: str | None = None
+    #: True when ``forskjellstypeGjelderPetroleum`` restricts the code to petroleum companies.
+    petroleum_only: bool = False
 
     def allows(self, *, regnskapsplikt: str, business_type: str) -> bool:
         """Whether a business of this kind and regnskapsplikt may use the code."""
@@ -115,6 +120,8 @@ def _code(list_name: str, kode: ET.Element) -> Code:
         gives_discount=values.get("BalansekontoGirVerdsettingsrabatt") == ["true"],
         transfers_to_sme=values.get("overfoeresTilSME") == ["true"],
         rate_value=next(iter(values.get("satsverdi", ())), None),
+        tilleggskategori=next(iter(values.get("tilleggskategori", ())), None),
+        petroleum_only=values.get("forskjellstypeGjelderPetroleum") == ["kunPetroleum"],
     )
 
 

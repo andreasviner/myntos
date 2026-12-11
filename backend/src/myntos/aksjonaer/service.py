@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -22,9 +22,11 @@ from myntos.aksjonaer.codes import (
     EventType,
     ShareholderKind,
     validate_country_code,
+    validate_event_time,
     validate_foreign_id,
     validate_isin,
     validate_national_id,
+    validate_no_isin,
     validate_share_class_code,
     validate_shareholder_orgnr,
 )
@@ -274,9 +276,8 @@ def _validate_shareholder_fields(
     elif valid_kind == ShareholderKind.SELSKAP.value:
         if orgnr and orgnr.strip():
             clean_org = validate_shareholder_orgnr(orgnr)
-    else:
-        if foreign_id and foreign_id.strip():
-            clean_utl = validate_foreign_id(foreign_id)
+    elif foreign_id and foreign_id.strip():
+        clean_utl = validate_foreign_id(foreign_id)
     return valid_kind, cleaned_name, clean_fnr, clean_org, clean_utl, valid_country
 
 
@@ -453,6 +454,72 @@ async def delete_shareholder(db: AsyncSession, *, company: Company, shareholder_
     await db.flush()
 
 
+_ALLOWED_DETAIL_KEYS = frozenset(
+    {
+        "counterparty_orgnr",
+        "counterparty_isin",
+        "counterparty_share_class",
+        "counterparty_shares",
+        "counterparty_par_value",
+        "parent_orgnr",
+        "parent_isin",
+        "parent_share_class",
+        "parent_shares",
+        "parent_par_value",
+        "paid_in_capital_change",
+        "paid_in_premium_change",
+        "own_shares_transferred",
+        "deleted_avg_premium",
+        "event_time",
+    }
+)
+
+
+def _clean_event_details(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Validate and normalise optional restructuring/ordering metadata on a ShareEvent."""
+    if not raw:
+        return None
+    cleaned: dict[str, Any] = {}
+    for key, val in raw.items():
+        if key not in _ALLOWED_DETAIL_KEYS or val is None or val == "":
+            continue
+        if key in ("counterparty_orgnr", "parent_orgnr"):
+            cleaned[key] = validate_shareholder_orgnr(str(val))
+        elif key in ("counterparty_isin", "parent_isin"):
+            isin = validate_no_isin(str(val))
+            if isin:
+                cleaned[key] = isin
+        elif key in ("counterparty_share_class", "parent_share_class"):
+            cleaned[key] = validate_share_class_code(str(val))
+        elif key in ("counterparty_shares", "parent_shares", "own_shares_transferred"):
+            try:
+                ival = int(val)
+            except (TypeError, ValueError) as err:
+                raise InvalidAksjonaerDataError(f"ugyldig heltallsverdi for {key}") from err
+            if ival < 0:
+                raise InvalidAksjonaerDataError(f"{key} kan ikke være negativt")
+            cleaned[key] = ival
+        elif key in (
+            "counterparty_par_value",
+            "parent_par_value",
+            "paid_in_capital_change",
+            "paid_in_premium_change",
+            "deleted_avg_premium",
+        ):
+            try:
+                dval = Decimal(str(val).strip().replace(",", "."))
+            except InvalidOperation as err:
+                raise InvalidAksjonaerDataError(f"ugyldig beløp for {key}") from err
+            if not dval.is_finite() or dval < 0:
+                raise InvalidAksjonaerDataError(f"{key} må være et ikke-negativt beløp")
+            cleaned[key] = format(dval, "f")
+        elif key == "event_time":
+            tval = validate_event_time(str(val))
+            if tval:
+                cleaned[key] = tval
+    return cleaned or None
+
+
 async def create_event(
     db: AsyncSession,
     *,
@@ -467,6 +534,7 @@ async def create_event(
     total_amount: Decimal | None = None,
     premium_amount: Decimal | None = None,
     amount_per_share: Decimal | None = None,
+    details: dict[str, Any] | None = None,
     lines: list[EventLineInput],
     created_by_user_id: int | None = None,
 ) -> ShareEvent:
@@ -475,6 +543,7 @@ async def create_event(
     except ValueError as err:
         raise InvalidAksjonaerDataError("ukjent hendelsestype for aksjeeierboken") from err
     sc = await get_share_class(db, company, share_class_id)
+    cleaned_details = _clean_event_details(details)
 
     # Verify every referenced shareholder belongs to this company.
     for item in lines:
@@ -508,6 +577,7 @@ async def create_event(
         total_amount=total_amount,
         premium_amount=premium_amount,
         amount_per_share=amount_per_share,
+        details=cleaned_details,
         created_by_user_id=created_by_user_id,
     )
     db.add(event)
@@ -592,6 +662,7 @@ async def import_prefill(
     by_fnr = {h.national_id: h for h in existing_holders if h.national_id}
     by_org = {h.orgnr: h for h in existing_holders if h.orgnr}
     by_utl = {h.foreign_id: h for h in existing_holders if h.foreign_id}
+    by_name = {(h.name.strip().casefold(), h.country_code.upper()): h for h in existing_holders}
 
     holder_count = 0
     for ph in parsed.shareholders:
@@ -602,6 +673,8 @@ async def import_prefill(
             holder = by_org[ph.orgnr]
         elif ph.foreign_id and ph.foreign_id in by_utl:
             holder = by_utl[ph.foreign_id]
+        elif not ph.national_id and not ph.orgnr and not ph.foreign_id:
+            holder = by_name.get((ph.name.strip().casefold(), ph.country_code.upper()))
 
         if holder is None:
             holder = Shareholder(
@@ -624,6 +697,7 @@ async def import_prefill(
                 by_org[holder.orgnr] = holder
             if holder.foreign_id:
                 by_utl[holder.foreign_id] = holder
+            by_name[(holder.name.strip().casefold(), holder.country_code.upper())] = holder
         holder_count += 1
 
         sc = existing_classes.get(ph.share_class_code)
@@ -744,6 +818,8 @@ async def store_filing_document(
     external_document_id: str | None = None,
 ) -> AksjonaerFilingDocument:
     """Archive one submitted XML or Skatteetaten document into append-only storage."""
+    if filing.company_id != company.id:
+        raise AksjonaerFilingNotFoundError("finner ikke innsendingen for aksjonærregisteroppgaven")
     key = await storage.save(content=content, filename=filename, content_type=content_type)
     doc = AksjonaerFilingDocument(
         filing=filing,

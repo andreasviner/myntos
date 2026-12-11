@@ -63,6 +63,7 @@ function customer(id: number, name: string, orgnr: string | null = null): Party 
     address_line: null,
     postal_code: null,
     city: null,
+    country: 'NO',
     balance_account_id: 1,
   };
 }

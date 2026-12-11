@@ -1,16 +1,14 @@
 """Resilience tests for background loops, supervision, outbox delivery, and purges.
 
 Verifies that long-lived lifespan workers isolate per-item failures, never die
-silently, cap poison-pill retries, commit financial side-effects before external
-delivery, and honor retention windows cleanly.
+silently, cap poison-pill retries, and honor retention windows cleanly.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,28 +19,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from myntos.auth import idempotency
-from myntos.core.clock import as_utc, utc_now
-from myntos.core.config import get_settings
+from myntos.core.clock import utc_now
 from myntos.core.mail import NullMailer
 from myntos.db.base import Base
 from myntos.domain.feedback import service as feedback_service
 from myntos.domain.feedback.models import Feedback, FeedbackKind, FeedbackSource, FeedbackStatus
-from myntos.domain.identity.models import IdempotencyRecord, Organization
-from myntos.domain.ki import invoicing as ki_invoicing
-from myntos.domain.ki.models import (
-    KiBillingInvoice,
-    KiInvoiceDeliveryStatus,
-    KiSubscription,
-    KiSubscriptionStatus,
-)
-from myntos.domain.ledger.models import Company
+from myntos.domain.identity.models import IdempotencyRecord
 from myntos.domain.server_errors import recorder
 from myntos.domain.server_errors import service as error_service
 from myntos.domain.server_errors.models import ServerError
 from myntos.domain.server_errors.recorder import Occurrence
 from myntos.integrations import ademico, peppol_sync
 from myntos.main import _supervise_task
-from myntos.storage.local import LocalDocumentStorage
 
 
 def _session_factory(tmp_path: Path, name: str = "workers.db") -> async_sessionmaker[AsyncSession]:
@@ -160,157 +148,7 @@ async def test_error_recorder_store_regularly_survives_transient_fault(
     assert calls == 2
 
 
-# --- 3. KI billing outbox commit-before-deliver & per-subscription isolation ------------
-
-
-@pytest.mark.asyncio
-async def test_ki_billing_commits_invoice_before_delivery_and_isolates_failures(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sessions = _session_factory(tmp_path, "ki_billing.db")
-    storage = LocalDocumentStorage(tmp_path / "bilag")
-    outbox = NullMailer()
-
-    now = datetime(2026, 6, 15, 10, 0, tzinfo=UTC)
-    past_start = now - timedelta(days=32)
-    past_end = now - timedelta(days=1)
-
-    async with sessions() as db:
-        org = Organization(name="Billing Org", slug="billing-org")
-        db.add(org)
-        await db.flush()
-
-        seller = Company(
-            organization_id=org.id,
-            orgnr="910000004",
-            name="Myntos AS",
-            vat_registered=True,
-            verified_at=now,
-        )
-        buyer_ok = Company(
-            organization_id=org.id,
-            orgnr="915933149",
-            name="Kunde Aktiv AS",
-            vat_registered=True,
-            verified_at=now,
-            ki_enabled=True,
-        )
-        buyer_cancel = Company(
-            organization_id=org.id,
-            orgnr="923609016",
-            name="Kunde Avsluttet AS",
-            vat_registered=True,
-            verified_at=now,
-            ki_enabled=True,
-        )
-        db.add_all([seller, buyer_ok, buyer_cancel])
-        await db.flush()
-
-        sub_ok = KiSubscription(
-            company_id=buyer_ok.id,
-            plan="basis",
-            status=KiSubscriptionStatus.ACTIVE.value,
-            weekly_value_nok=Decimal("50.00"),
-            price_excl_vat=Decimal("199.00"),
-            vat_amount=Decimal("49.75"),
-            price_incl_vat=Decimal("248.75"),
-            currency="NOK",
-            started_at=past_start,
-            current_period_start=past_start,
-            current_period_end=past_end,
-            billing_email="ok@kunde.no",
-        )
-        sub_cancel = KiSubscription(
-            company_id=buyer_cancel.id,
-            plan="basis",
-            status=KiSubscriptionStatus.CANCELING.value,
-            cancel_at_period_end=True,
-            weekly_value_nok=Decimal("50.00"),
-            price_excl_vat=Decimal("199.00"),
-            vat_amount=Decimal("49.75"),
-            price_incl_vat=Decimal("248.75"),
-            currency="NOK",
-            started_at=past_start,
-            current_period_start=past_start,
-            current_period_end=past_end,
-            billing_email="cancel@kunde.no",
-        )
-        db.add_all([sub_ok, sub_cancel])
-        await db.commit()
-        seller_id = seller.id
-        sub_ok_id = sub_ok.id
-        sub_cancel_id = sub_cancel.id
-
-    monkeypatch.setenv("KI_BILLING_COMPANY_ID", str(seller_id))
-    get_settings.cache_clear()
-
-    async def fake_issue_invoice(
-        db: AsyncSession,
-        _storage: Any,
-        _mailer: Any,
-        *,
-        buyer: Company,
-        subscription: KiSubscription,
-        now: datetime,
-        deliver: bool = True,
-    ) -> KiBillingInvoice:
-        assert deliver is False  # process_due_subscriptions must commit BEFORE delivery
-        inv = KiBillingInvoice(
-            company_id=buyer.id,
-            subscription_id=subscription.id,
-            plan=subscription.plan,
-            period_start=subscription.current_period_start.date(),
-            period_end=subscription.current_period_end.date(),
-            seller_company_id=seller_id,
-            seller_document_id=None,
-            invoice_number="90001",
-            amount_excl_vat=Decimal("199.00"),
-            vat_amount=Decimal("49.75"),
-            amount_incl_vat=Decimal("248.75"),
-            currency="NOK",
-            issued_on=now.date(),
-            due_date=now.date() + timedelta(days=14),
-            delivery_method="portal",
-            delivery_status=KiInvoiceDeliveryStatus.PENDING.value,
-            recipient_email=subscription.billing_email,
-        )
-        db.add(inv)
-        await db.flush()
-        return inv
-
-    delivery_attempts: list[int] = []
-
-    async def failing_deliver(_db: AsyncSession, *, mailer: Any, invoice_id: int) -> None:
-        delivery_attempts.append(invoice_id)
-        raise RuntimeError("SMTP relay exploded")
-
-    monkeypatch.setattr(ki_invoicing, "issue_subscription_invoice", fake_issue_invoice)
-    monkeypatch.setattr(ki_invoicing, "deliver_billing_invoice", failing_deliver)
-
-    renewed, ended = await ki_invoicing.process_due_subscriptions(
-        sessions, storage, outbox, now=now
-    )
-    assert renewed == 1
-    assert ended == 1
-    assert len(delivery_attempts) == 1
-
-    # Despite delivery crashing, the renewed period + pending invoice stayed committed.
-    async with sessions() as db:
-        reloaded_ok = await db.get(KiSubscription, sub_ok_id)
-        reloaded_cancel = await db.get(KiSubscription, sub_cancel_id)
-        invoices = list(await db.scalars(select(KiBillingInvoice)))
-
-    assert reloaded_ok is not None
-    assert as_utc(reloaded_ok.current_period_end) > now
-    assert reloaded_cancel is not None
-    assert reloaded_cancel.status == KiSubscriptionStatus.CANCELED.value
-    assert len(invoices) == 1
-    assert invoices[0].invoice_number == "90001"
-    assert invoices[0].delivery_status == KiInvoiceDeliveryStatus.PENDING.value
-
-
-# --- 4. Peppol sweep per-document isolation & cooldown ----------------------------------
+# --- 3. Peppol sweep per-document isolation & cooldown ----------------------------------
 
 
 @pytest.mark.asyncio
@@ -393,7 +231,7 @@ async def test_peppol_sync_once_respects_cooldown(
     assert sweeps == 6
 
 
-# --- 5. Feedback retention purge & idempotency pruning ----------------------------------
+# --- 4. Feedback retention purge & idempotency pruning ----------------------------------
 
 
 @pytest.mark.asyncio

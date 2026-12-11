@@ -29,16 +29,21 @@ export const PUBLIC_PAGES: readonly string[] = [
   '/about/',
   '/api/',
   '/funksjoner/',
+  '/gratis-regnskapsprogram/',
   '/priser/',
   '/planer/',
   '/bankpriser/',
   '/ki/about/',
   '/ki/selvhosting/',
+  '/selvhosting/',
   '/datadeling/',
   '/kom-i-gang/',
   '/kontohjelp/',
+  '/ordbok/',
+  '/regnskapsprogram/',
   '/sammenlign/',
   '/personvern/',
+  '/databehandleravtale/',
   '/vilkar/',
   '/ansvar/',
   '/tilbakemelding/',
@@ -51,11 +56,17 @@ export const PUBLIC_PAGES: readonly string[] = [
 
 /**
  * Sections where every page is public. The moving guides are built from
- * data/flytting.ts and the comparisons from data/sammenligning.ts, one per
- * program, so naming each one here would be a second list to keep in step with
- * the first.
+ * data/flytting.ts, the comparisons from data/sammenligning.ts, legal-form
+ * landing pages from data/selskapsformer.ts, and glossary entries from
+ * data/ordbok.ts, so naming each one here would be a second list to keep in
+ * step with the first.
  */
-const PUBLIC_SECTIONS: readonly string[] = ['/kom-i-gang/', '/sammenlign/'];
+const PUBLIC_SECTIONS: readonly string[] = [
+  '/kom-i-gang/',
+  '/ordbok/',
+  '/regnskapsprogram/',
+  '/sammenlign/',
+];
 
 /** Whether the page at this path belongs in the sitemap and the index. */
 export function isIndexable(pathname: string): boolean {

@@ -222,6 +222,7 @@ _PORTAL_COMMON_PATH_RE = re.compile(
     r"|auth(?:/|$)"
     r"|account(?:/|$)"
     r"|companies$"
+    r"|companies/logos$"
     r"|klientfeil$"
     r"|tilbakemeldinger(?:/|$)"
     r"|companies/\d+/(?:agent-keys(?:/|$)|ansatt/ki(?:/|$))"

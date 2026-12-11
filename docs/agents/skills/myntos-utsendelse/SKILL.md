@@ -27,7 +27,7 @@ reminders ([myntos-purring](https://myntos.no/llms/skills/myntos-purring.md)):
 3. **Pakkseddel / følgeseddel**: printable A4 PDF generated from any sales invoice or quote,
    showing seller, delivery address, delivery date, references, quantities, units, warehouse
    check boxes, and a receiver signature block. Prices are omitted by default (`vis_priser=false`).
-4. **Ekstra fakturavedlegg**: supplementary files (timesheets, specifications, contracts —
+4. **Ekstra fakturavedlegg**: supplementary files (timesheets, specifications, contracts;
    PDF, PNG, JPEG, or WebP, max 10 MB, max 10 per invoice) attached for customer download
    and EEA email delivery. Separate from statutory ledger bilag.
 5. **Kundegrupper og massefakturering**: group customers (`party_type: "kunde"`) with a
@@ -66,7 +66,7 @@ All paths are on `https://api.myntos.no`.
   - `post`: running due auto-purring notices (may post fee/interest vouchers to the ledger;
     may return **202 `approval_pending`**).
   - `send`: emailing a document via EEA mail (always waits for human approval on
-    «Godkjenning» — **202 `approval_pending`** — because sent emails cannot be recalled).
+    «Godkjenning», **202 `approval_pending`**, because sent emails cannot be recalled).
 - Send `Myntos-Note: <one sentence for the person>` (percent-encoded UTF-8) on every write,
   post, or send.
 - Amounts and quantities are decimal strings (`"1250.00"`, `"1"`), never floats.
@@ -87,8 +87,8 @@ All paths are on `https://api.myntos.no`.
    ```
    Or for a quote: `{"document_kind": "tilbud", "quote_id": 12, "expires_in_days": 30}`.
    Draft invoices cannot be shared until issued.
-   The 201 response includes `token` and `portal_url` (`.../vis-dokument/#token=...`) **once**
-   — give `portal_url` to the person immediately; it cannot be retrieved later.
+   The 201 response includes `token` and `portal_url` (`.../vis-dokument/#token=...`) **once**:
+   give `portal_url` to the person immediately, as it cannot be retrieved later.
 
 2. **Check read receipts and quote acceptance status**:
    `GET /api/v1/companies/{company_id}/utsendelse/delingslenker`
@@ -143,12 +143,20 @@ All paths are on `https://api.myntos.no`.
   Optional `?vis_priser=true`.
 - **List extra attachments on an invoice**:
   `GET /api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg`
-- **Upload an extra PDF or image attachment** (multipart form field `file`; magic-byte
-  checked for PDF, PNG, JPEG, or WebP, max 10 MB, max 10 per invoice):
+  Each item reports `ehf_compatible` and `included_in_ehf` alongside `description`.
+- **Upload an extra attachment** (multipart form field `file`, optional form field
+  `description`; content-verified for PDF, PNG, JPEG, CSV, XLSX, ODS, or WebP;
+  max 10 MB per file, max 10 files per invoice, max 15 MB total for EHF on drafts):
   `POST /api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg`
+  Files in Peppol-allowed formats (PDF, PNG, JPEG, CSV, XLSX, ODS) uploaded while
+  the invoice is still a draft are automatically embedded in the frozen EHF XML
+  (`cac:AdditionalDocumentReference`) at issue time and sent over Peppol.
+  Files uploaded after issue (or WebP) are available on `/vis-dokument/` and in
+  EEA email only.
 - **Download one extra attachment**:
   `GET /api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg/{attachment_id}`
-- **Delete an extra attachment** (never touches ledger bilag):
+- **Delete an extra attachment** (never touches ledger bilag; refused with 409
+  `locked_ehf_attachment` once embedded in an issued invoice's EHF XML):
   `DELETE /api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg/{attachment_id}`
 
 ## Steps: customer groups and batch draft mass invoicing
@@ -243,7 +251,7 @@ Find customer `party_id` values via [myntos-parter](https://myntos.no/llms/skill
    `POST /api/v1/companies/{company_id}/utsendelse/inkasso/eksport`
    Optional body: `{"document_ids": [42]}` (omit or pass `null` to include all overdue open
    invoices). Read-only (`read` scope). Check `ready_for_inkasso` and `warnings` on each
-   case before handing it to an agency — Norwegian inkassoloven §§ 9–10 requires an
+   case before handing it to an agency: Norwegian inkassoloven §§ 9–10 requires an
    `inkassovarsel` whose 14-day payment deadline has elapsed.
 
 ## Refusals, and what to do about each

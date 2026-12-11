@@ -249,10 +249,8 @@ const bundle: TranslationBundle = {
     'Henter registreringen …': 'Loading registration …',
     'Vi sender en lenke hit for å bekrefte at adressen er din. BankID gir oss ingen adresse.':
       'We will send a link here to confirm the address is yours. BankID does not provide an email address.',
-    'Navn på organisasjonen': 'Organisation name',
-    'Du kan endre dette senere.': 'You can change this later.',
     'Kontoen logger bare inn med BankID, ikke med passord, Google eller Microsoft. Vil du heller bruke e-post og passord senere, kan du bytte under «Din konto».':
-      'This account signs in only with BankID — not with a password, Google, or Microsoft. If you prefer email and password later, you can switch under "Your account".',
+      'This account signs in only with BankID, not with a password, Google, or Microsoft. If you prefer email and password later, you can switch under "Your account".',
     'Er det din konto?': 'Is this your account?',
     'som vanlig, og bytt til BankID under «Din konto». Da blir BankID den eneste måten du logger inn på den. Eller skriv inn en annen adresse.':
       'as usual, and switch to BankID under "Your account". BankID will then become the only way to sign in to it. Or enter a different address.',
@@ -400,6 +398,13 @@ const bundle: TranslationBundle = {
     'Manuell nøkkel (Base32)': 'Manual key (Base32)',
     'Kopier nøkkel': 'Copy key',
     'Engangskode fra appen': 'One-time code from app',
+    'Bekreft kobling': 'Confirm connection',
+    'Engangskode (2FA)': 'One-time code (2FA)',
+    '6 siffer': '6 digits',
+    'Engangskode fra appen eller gjenopprettingskode':
+      'One-time code from app or recovery code',
+    '6 siffer eller gjenopprettingskode': '6 digits or recovery code',
+    'Bekreft passordet ditt': 'Confirm your password',
     'Bekreft og slå på': 'Confirm and enable',
     'Lagre disse åtte gjenopprettingskodene nå.': 'Save these eight recovery codes now.',
     'De vises bare denne gangen. Hver kode kan brukes en gang hvis du mister tilgangen til autentiseringsappen.':
@@ -449,7 +454,7 @@ const bundle: TranslationBundle = {
     'Fjern alle mobilenheter': 'Remove all mobile devices',
     'Slettede selskaper': 'Deleted companies',
     'Regnskapet til et slettet selskap oppbevares låst så lenge bokføringsloven krever, og slettes for godt dagen etter datoen som står ved det. Til da kan du åpne det igjen, for eksempel for å hente et bilag eller laste ned SAF-T på nytt.':
-      'The accounts of a deleted company are kept locked for as long as the Norwegian Bookkeeping Act requires, and permanently deleted the day after the listed date. Until then, you can reopen it—for example, to retrieve a voucher or download SAF-T again.',
+      'The accounts of a deleted company are kept locked for as long as the Norwegian Bookkeeping Act requires, and permanently deleted the day after the listed date. Until then, you can reopen it, for example to retrieve a voucher or download SAF-T again.',
     'Slett kontoen': 'Delete account',
     'Dette slettes': 'What gets deleted',
     'E-postadressen og passordet ditt': 'Your email address and password',
@@ -645,6 +650,13 @@ const bundle: TranslationBundle = {
     'En konto du oppretter med BankID, logger bare inn med BankID. Du kan bytte til e-post og passord senere, under «Din konto».':
       'An account created with BankID signs in only with BankID. You can switch to email and password later under "Your account".',
     'Vi fikk ikke opprettet kontoen.': 'We could not create the account.',
+    'Fyll inn navn, e-postadresse og passord.': 'Enter your name, email address, and password.',
+
+    // --- /registrert/ ---
+    'Konto opprettet | Myntos': 'Account created | Myntos',
+    'Kontoen din er opprettet': 'Your account has been created',
+    'Sender deg videre til Myntos …': 'Redirecting you to Myntos …',
+    'Gå til Myntos': 'Go to Myntos',
   },
   patterns: PATTERNS,
 };

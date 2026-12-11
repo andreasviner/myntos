@@ -203,9 +203,9 @@ def test_candidate_local_parts_norwegian_names_and_reserved_words() -> None:
     ]
     assert nordic == ["asodegard", "asodegardenk", "asodegardenk2"]
 
-    # Reserved word "kontakt" must be skipped -> "kontaktas"
-    reserved = next(candidate_local_parts("Kontakt AS", ORG_C))
-    assert reserved == "kontaktas"
+    # Reserved words ("kontakt", "andreas") must be skipped
+    assert next(candidate_local_parts("Kontakt AS", ORG_C)) == "kontaktas"
+    assert next(candidate_local_parts("Andreas AS", ORG_C)) == "andreasas"
 
     # Subaddressing extracts base local-part cleanly
     assert extract_local_part("test+faktura@myntos.no", "myntos.no") == "test"

@@ -14,9 +14,86 @@ import {
 } from './tenant';
 
 const THEME_KEY = 'myntos.theme';
+const KI_HINT_KEY = 'myntos.features.ki';
+const LOGO_CACHE_PREFIX = 'myntos.logo.';
+const SAFE_LOGO_DATA_URL_RE = /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 const NEXT_BASE = 'https://myntos.invalid';
 let portalLinksListener: (() => void) | null = null;
 let storageListenerBound = false;
+
+function readPortalLogoCache(companyId: number, version: string): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(`${LOGO_CACHE_PREFIX}${companyId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { v?: unknown; d?: unknown };
+    if (parsed.v !== version || typeof parsed.d !== 'string') return null;
+    return SAFE_LOGO_DATA_URL_RE.test(parsed.d) ? parsed.d : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePortalLogoCache(companyId: number, version: string, dataUrl: string): void {
+  if (!SAFE_LOGO_DATA_URL_RE.test(dataUrl)) return;
+  try {
+    window.sessionStorage.setItem(
+      `${LOGO_CACHE_PREFIX}${companyId}`,
+      JSON.stringify({ v: version, d: dataUrl }),
+    );
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function clearPortalLogoCache(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const k = window.sessionStorage.key(i);
+      if (k !== null && k.startsWith(LOGO_CACHE_PREFIX)) keys.push(k);
+    }
+    for (const k of keys) window.sessionStorage.removeItem(k);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function paintPortalCompanyLogo(company: Company | null): void {
+  const slot = document.getElementById('chrome-company-logo');
+  if (!slot) return;
+  const setImg = (dataUrl: string | null) => {
+    if (dataUrl && SAFE_LOGO_DATA_URL_RE.test(dataUrl)) {
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = '';
+      img.decoding = 'async';
+      slot.replaceChildren(img);
+      slot.hidden = false;
+    } else {
+      slot.replaceChildren();
+      slot.hidden = true;
+    }
+  };
+  if (!company || !company.has_logo || !company.logo_version) {
+    setImg(null);
+    return;
+  }
+  const cached = readPortalLogoCache(company.id, company.logo_version);
+  if (cached) {
+    setImg(cached);
+    return;
+  }
+  setImg(null);
+  void api
+    .getCompanyLogos([company.id])
+    .then((res) => {
+      const item = res.logos.find((entry) => entry.company_id === company.id);
+      if (!item || !SAFE_LOGO_DATA_URL_RE.test(item.data_url)) return;
+      writePortalLogoCache(item.company_id, item.logo_version, item.data_url);
+      if (activeCompany()?.id === company.id) setImg(item.data_url);
+    })
+    .catch(() => undefined);
+}
 
 /**
  * Validate a relative `?neste=` redirect target or internal link path.
@@ -41,25 +118,80 @@ export function canInCompany(company: Company | null | undefined, perm: string):
   return Boolean(company && Array.isArray(company.permissions) && company.permissions.includes(perm));
 }
 
+export function isKiAvailable(session?: Session | null): boolean {
+  if (session?.features !== undefined) return session.features.ki === true;
+  if (typeof document !== 'undefined' && document.documentElement.dataset.ki === 'off') {
+    return false;
+  }
+  try {
+    if (window.sessionStorage.getItem(KI_HINT_KEY) === '0') return false;
+  } catch {
+    // Ignore storage errors.
+  }
+  return true;
+}
+
+export function applyPortalFeatures(features?: Record<string, boolean>): boolean {
+  if (features === undefined) return isKiAvailable();
+  const available = features.ki === true;
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.ki = available ? 'on' : 'off';
+  }
+  try {
+    window.sessionStorage.setItem(KI_HINT_KEY, available ? '1' : '0');
+  } catch {
+    // Ignore storage errors.
+  }
+  return available;
+}
+
+function syncThemeChrome(dark: boolean): void {
+  const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.content = dark ? '#0a100f' : '#ffffff';
+  const btn = document.getElementById('btn-theme');
+  if (btn) {
+    const isEn = document.documentElement.dataset.lang === 'en';
+    const label = isEn
+      ? dark
+        ? 'Switch to light theme'
+        : 'Switch to dark theme'
+      : `Bytt til ${dark ? 'lyst' : 'mørkt'} tema`;
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+  }
+}
+
 export function initTheme(): void {
   try {
     const saved = window.localStorage.getItem(THEME_KEY);
-    if (saved === 'dark' || saved === 'light') {
-      document.documentElement.dataset.theme = saved;
+    if (saved === 'dark') {
+      document.documentElement.dataset.theme = 'dark';
+    } else {
+      delete document.documentElement.dataset.theme;
     }
   } catch {
     // Ignore storage access errors.
   }
+  syncThemeChrome(document.documentElement.dataset.theme === 'dark');
+  document.addEventListener(LANG_EVENT, () => {
+    syncThemeChrome(document.documentElement.dataset.theme === 'dark');
+  });
 }
 
 export function toggleTheme(): string {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  if (dark) {
+    document.documentElement.dataset.theme = 'dark';
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  const next = dark ? 'dark' : 'light';
   try {
     window.localStorage.setItem(THEME_KEY, next);
   } catch {
     // Ignore.
   }
+  syncThemeChrome(dark);
   return next;
 }
 
@@ -110,6 +242,7 @@ export function paintChrome(ctx: PortalContext): void {
   if (typeof document !== 'undefined') {
     document.documentElement.dataset.auth = 'inn';
   }
+  applyPortalFeatures(ctx.session.features);
   syncLanguageFromSession(ctx.session.user.preferred_language);
 
   const userEl = document.getElementById('chrome-user');
@@ -142,6 +275,7 @@ export function paintChrome(ctx: PortalContext): void {
       picker.hidden = true;
     }
   }
+  paintPortalCompanyLogo(ctx.company);
 
   const mgrNav = document.getElementById('nav-godkjenning');
   if (mgrNav) {
@@ -179,6 +313,7 @@ export function paintChrome(ctx: PortalContext): void {
         await api.logout();
       } finally {
         clearActiveCompany();
+        clearPortalLogoCache();
         setClientErrorReportingEnabled(false);
         delete document.documentElement.dataset.auth;
         try {

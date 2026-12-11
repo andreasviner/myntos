@@ -45,7 +45,7 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 
 Multipart `multipart/form-data` fields:
 
-- `file` (required): CSV export from Vipps MobilePay, Stripe, Klarna, Zettle (PayPal), SumUp, or Shopify Payments (UTF-8 with or without BOM, or Windows-1252; `,`, `;`, or tab delimiters; Norwegian `1 234,50` or English `1234.50` decimals; max 5 MB; NOK settlement currency only — Shopify exports with a foreign `Presentment Currency` settled in NOK `Currency` are accepted automatically).
+- `file` (required): CSV export from Vipps MobilePay, Stripe, Klarna, Zettle (PayPal), SumUp, or Shopify Payments (UTF-8 with or without BOM, or Windows-1252; `,`, `;`, or tab delimiters; Norwegian `1 234,50` or English `1234.50` decimals; max 5 MB; NOK settlement currency only; Shopify exports with a foreign `Presentment Currency` settled in NOK `Currency` are accepted automatically).
 - `provider` (optional, default `"auto"`): `"auto"`, `"vipps"`, `"stripe"`, `"klarna"`, `"zettle"`, `"sumup"`, or `"shopify"`.
 - `tax_code` (optional): SAF-T sales VAT code (`"3"` 25 %, `"31"` 15 %, `"33"` 12 %, `"5"` 0 % exempt, `"6"` 0 % outside MVA law, or `"0"` for non-VAT companies). Defaults to `"3"` for VAT-registered companies and `"0"` otherwise.
 - `income_account` (optional): revenue account, defaults to `"3000"` for VAT-taxable codes and `"3100"` for `"5"`, `"6"`, `"0"`.

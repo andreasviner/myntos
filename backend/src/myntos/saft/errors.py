@@ -13,7 +13,6 @@ from myntos.domain.ledger.errors import LedgerError
 
 if TYPE_CHECKING:
     from myntos.domain.arsoppgjor.findings import Finding as ImportFinding
-    from myntos.saft.check import Finding
 
 
 class SaftError(LedgerError):
@@ -26,18 +25,6 @@ class SaftYearNotFoundError(SaftError):
 
 class UnsupportedSaftVersionError(SaftError):
     """A version the year may not be exported in, such as v1.30 for 2027."""
-
-
-class SaftNotExportableError(SaftError):
-    """The cross-reference check found something that would fail at the auditor.
-
-    Carries the findings so the route can say what they are; the message alone
-    only says that there are some.
-    """
-
-    def __init__(self, message: str, findings: list[Finding]) -> None:
-        super().__init__(message)
-        self.findings = findings
 
 
 class SaftImportError(SaftError):

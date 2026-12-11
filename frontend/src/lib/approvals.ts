@@ -213,6 +213,46 @@ export function outcomeText(approval: Pick<Approval, 'status' | 'result' | 'atta
   return approvalStateLabel(approval.status);
 }
 
+/**
+ * Whether a finished approval outcome box reads as green (`ok`) or red (`error`).
+ *
+ * Anything other than `done` (a refusal by Myntos or a run that did not report
+ * completion) needs the person's attention and stays red.
+ */
+export function outcomeTone(approval: Pick<Approval, 'status'>): 'ok' | 'error' {
+  return approval.status === 'done' ? 'ok' : 'error';
+}
+
+export interface OutcomeBanner {
+  tone: 'ok' | 'error';
+  heading: string;
+  message: string;
+  link: { href: string; label: string } | null;
+}
+
+/**
+ * Content for the persistent outcome box on /godkjenning/ after an approval runs.
+ *
+ * Shown outside the waiting list so refreshing the list does not remove the
+ * green or red confirmation right after «Godkjenn». A refused request changed
+ * nothing in the books and therefore carries no link to the target page.
+ */
+export function outcomeBanner(
+  approval: Pick<
+    Approval,
+    'kind' | 'key_name' | 'label' | 'status' | 'result' | 'attachments' | 'path'
+  >,
+): OutcomeBanner {
+  const page =
+    approval.status === 'done' || approval.status === 'running' ? pageFor(approval.path) : null;
+  return {
+    tone: outcomeTone(approval),
+    heading: approvalHeading(approval),
+    message: outcomeText(approval),
+    link: page === null ? null : { href: page.href, label: `Se ${page.label}` },
+  };
+}
+
 /** «2 venter», for the menu. Empty when nothing waits, so the badge hides. */
 export function waitingBadge(count: number): string {
   return count > 0 ? String(count) : '';

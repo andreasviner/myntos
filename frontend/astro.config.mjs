@@ -5,7 +5,26 @@ import cloudflare from '@astrojs/cloudflare';
 import sitemap from '@astrojs/sitemap';
 import { defineConfig } from 'astro/config';
 
+import { SJEKKET as BANKPRISER_SJEKKET } from './src/data/bankpriser.ts';
+import { SJEKKET as FLYTTING_SJEKKET } from './src/data/flytting.ts';
+import { SJEKKET as GRATIS_SJEKKET } from './src/data/gratisRegnskap.ts';
+import { SJEKKET as SAMMENLIGN_SJEKKET } from './src/data/sammenligning.ts';
 import { isIndexable } from './src/lib/indexing.ts';
+
+/**
+ * Verifiable `lastmod` dates for pages backed by a dated primary-source table.
+ * Unlisted pages intentionally omit `lastmod` rather than stamping build time:
+ * Google and Bing ignore `lastmod` when every unchanged URL moves on each deploy.
+ *
+ * @param {string} pathname
+ */
+function verifiedLastmod(pathname) {
+  if (pathname === '/gratis-regnskapsprogram/') return GRATIS_SJEKKET;
+  if (pathname.startsWith('/sammenlign/')) return SAMMENLIGN_SJEKKET;
+  if (pathname.startsWith('/kom-i-gang/')) return FLYTTING_SJEKKET;
+  if (pathname === '/bankpriser/') return BANKPRISER_SJEKKET;
+  return undefined;
+}
 
 /**
  * `site` is what makes the sitemap emit absolute URLs, so it has to match the
@@ -13,7 +32,7 @@ import { isIndexable } from './src/lib/indexing.ts';
  * and rejected by Search Console.
  */
 export default defineConfig({
-  site: 'https://myntos.no',
+  site: process.env.PUBLIC_SITE_URL || 'https://myntos.no',
   output: 'static',
   /**
    * Astro 7 made `'jsx'` the default, which applies React's whitespace rules:
@@ -52,6 +71,10 @@ export default defineConfig({
       // the hand list that used to stand here named five pages and let every
       // later one into the sitemap.
       filter: (page) => isIndexable(new URL(page).pathname),
+      serialize: (item) => {
+        const lastmod = verifiedLastmod(new URL(item.url).pathname);
+        return lastmod ? { ...item, lastmod } : item;
+      },
     }),
   ],
 });

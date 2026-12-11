@@ -43,9 +43,7 @@ password later, which ends BankID sign-in for the account.
    er …» with their name, and asks «Hvilken e-postadresse skal kontoen ha?»
 5. «E-postadresse»: an address they read. Myntos sends a confirmation link
    there.
-6. «Navn på organisasjonen (valgfritt)»: leave it empty unless they want
-   something there; Myntos never shows it.
-7. Press «Opprett konto». They are signed in and land where they started,
+6. Press «Opprett konto». They are signed in and land where they started,
    usually the front page.
 
 Finish within half an hour of the BankID login; after that the held signup is

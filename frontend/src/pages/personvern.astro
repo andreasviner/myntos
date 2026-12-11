@@ -1,6 +1,7 @@
 ---
 import KronelBanner from '../components/KronelBanner.astro';
 import Mascot from '../components/Mascot.astro';
+import { UNDERLEVERANDORER } from '../data/underdatabehandlere';
 import BaseLayout from '../layouts/BaseLayout.astro';
 
 /**
@@ -24,23 +25,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
  * docs/data-sharing.md, og avsnittet om e-faktura (3f2), som er skrevet ut fra
  * docs/integrations/peppol.md og Ademico Softwares dokumentasjon (lest 25. november 2026).
  * Det samme gjelder KI-nivåene i 3d2 og KI-planene i 3d4 (25. november 2026),
- * skrevet ut fra backend/src/myntos/integrations/loynd.py og mollie.py og
+ * skrevet ut fra integrasjonene mot Løynd og Mollie i `myntos-ki`-utvidelsen og
  * Løynds egen liste over underdatabehandlere på loynd.no/trust. OVHcloud
  * nevnes her og ikke på /ki/ eller /priser/, fordi det er her en
  * underdatabehandler skal stå. Det samme gjelder tilleggene i
  * underleverandørtabellen, 3d2 og avsnitt 8 om lesing av bilag og «Dyp
  * KI-analyse» på «Analyse» (WP5b/WP6, 27. november 2026), skrevet ut fra
- * backend/src/myntos/domain/analyse/ og docs/analyse.md; ordlyden må gjennomgås
+ * Analyse-modulen i `myntos-ki`; ordlyden må gjennomgås
  * av eieren før publisering. Det samme gjelder oppdateringen av avsnitt 5 om
  * lokal lagring (`myntos.ki-niva` og `myntos.analyse.<company_id>`, 28. november
  * 2026), skrevet ut fra frontend/src/lib/kiinput.ts og frontend/src/lib/analyse.ts;
  * ordlyden må gjennomgås av eieren før publisering. Det samme gjelder
- * oppdateringene av avsnitt 2, 4, 5, 6 og 7 om valgfri annonsemåling med
- * Google-tagg (`AW-847451431`, Basic Consent Mode v2, 30. november 2026),
- * skrevet ut fra frontend/src/lib/siteprefs.ts; ordlyden må gjennomgås av
- * eieren før publisering.
+ * oppdateringene av avsnitt 2, 4, 5, 6 og 7 om annonsemåling med
+ * Google-tagg (`AW-847451431`, Google Consent Mode v2 i Advanced-modus,
+ * oppdatert 6. desember 2026), skrevet ut fra frontend/src/lib/siteprefs.ts;
+ * ordlyden må gjennomgås av eieren før publisering.
  */
-const oppdatert = '2. desember 2026';
+const oppdatert = '10. desember 2026';
 
 const grunnlag = [
   {
@@ -94,9 +95,9 @@ const grunnlag = [
     basis: 'Avtalen om KI-planen, GDPR art. 6(1)(b). Se avsnitt 3d4',
   },
   {
-    formal: 'Måle effekt av annonser som leder til myntos.no (kun når du selv godtar)',
-    data: 'Sidevisning på offentlige sider, annonseklikk-identifikator (f.eks. gclid), opprettelsesmetode (e-post, BankID, Google eller Microsoft) ved ny konto og om første selskap er satt opp. Aldri regnskapsdata, navn, e-post eller organisasjonsnummer',
-    basis: 'Samtykke, ekomloven § 3-15 og GDPR art. 6(1)(a). Kan trekkes tilbake når som helst',
+    formal: 'Måle effekt av annonser som leder til myntos.no på offentlige sider',
+    data: 'Anonyme, kapselløse signaler på offentlige sider og ved opprettelse av konto (uten informasjonskapsler og med ads_data_redaction) før samtykke; førsteparts annonsekapsler og annonseklikk-identifikator (f.eks. gclid) kun når du aktivt trykker «Godta». Aldri regnskapsdata, navn, e-post eller organisasjonsnummer',
+    basis: 'Samtykke for informasjonskapsler og annonsemåling etter ekomloven § 3-15 og GDPR art. 6(1)(a); berettiget interesse i aggregert, kapselløs annonsemåling (GDPR art. 6(1)(f)). Kan endres eller trekkes tilbake når som helst',
   },
   {
     formal: 'Behandle regnskapsdataene du legger inn',
@@ -105,84 +106,7 @@ const grunnlag = [
   },
 ];
 
-const underleverandorer = [
-  {
-    // API-et er ikke her: det kjører på vår egen server i Norge (avsnitt 7,
-    // docs/ARCHITECTURE.md, «Deployment»). Raden sa «Workers-container» til
-    // 2026-10-22, to måneder etter at containeren var lagt ned.
-    navn: 'Cloudflare',
-    rolle: 'Levering av nettstedet myntos.no, og dokumentlageret (R2) der bilagene ligger',
-    sted: 'Dokumentlageret i EØS, i en R2-bøtte opprettet med jurisdiksjon «eu». Nettstedet leveres fra Cloudflares globale nett',
-  },
-  {
-    // Egen rad, fordi stedet er et annet: Cloudflare lover ikke at e-post
-    // behandles i EØS, slik R2-bøtta gjør. Utgående e-post inneholder ingen
-    // regnskapsdata; for innkommende bilag på @myntos.no er det avsenderen som
-    // sender e-post over vanlig internett-SMTP via Cloudflare Email Routing.
-    // Se docs/ARCHITECTURE.md og docs/integrations/mottak.md.
-    navn: 'Cloudflare Email Sending og Email Routing',
-    rolle: 'Utgående e-post (invitasjoner, verifisering, passordlenker; aldri regnskapsdata) og innkommende e-post til selskapets egen @myntos.no-adresse for bilagsmottak (videresendes direkte til Myntos i Norge og lagres i EØS)',
-    sted: 'Cloudflares globale nett i transit; ikke bundet til EØS. Lagrede vedlegg og metadata ligger utelukkende i EØS (Norge/EU)',
-  },
-  {
-    navn: 'Løynd',
-    rolle: 'KI-forslag, «Analyse», «KI-revisor» og KI-chat: bilag du laster opp (selve filene: PDF-er til tekstuthenting, bilder leses av modellen), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp KI-analyse» eller «KI-revisor» (for «KI-revisor» også funn fra våre faste regnskapskontroller), og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/',
-    // 29. november 2026: Oppdatert med «KI-revisor» (WP7). Ordlyden gjennomgås av eieren før publisering.
-    sted: 'EØS, uten lagring. Nivået «Lite», alle bilder og bakgrunnslesing av bilag for «Analyse» på Løynds egne servere i Norge; «Medium» og «Smart» (også for «Dyp KI-analyse», «KI-revisor» og KI-chat når det velges) der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler',
-  },
-  {
-    // Kun når noen i et selskap med «KI Pro» eller «KI Ekspert» velger nivået «Ultra».
-    // Bilder og rå PDF-er sendes aldri hit (kun uthentet tekst). Ordlyden må gjennomgås
-    // av eieren før publisering.
-    navn: 'Google Cloud (Vertex AI)',
-    rolle: 'Kun når en bruker i et selskap med «KI Pro» eller «KI Ekspert» aktivt velger nivået «Ultra» i KI-chat, bilagsforslag, fakturaforslag, «Dyp KI-analyse» eller «KI-revisor». Mottar bare uthentet tekst (aldri bilder eller rå PDF-er) og ingen data for «Lite», «Medium», «Smart» eller bakgrunnslesing på «Analyse»',
-    sted: 'EU (Vertex AI EU-multiregion `eu`), uten modelltrening og med kun kortvarig minnebuffer i RAM (`EPHEMERAL`, aldri lagret på disk). Google lagrer ikke forespørslene dine til vanlig, men automatiske sikkerhetsfiltre kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for misbrukskontroll',
-  },
-  {
-    // Bare når en eier kjøper en KI-plan. Se avsnitt 3d4 og
-    // backend/src/myntos/integrations/mollie.py.
-    navn: 'Mollie (Mollie B.V.)',
-    rolle: 'Tar imot betalingen for en KI-plan, bare når en eier kjøper en. Får beløpet, planens navn og en tilfeldig referanse fra oss, ikke selskapets navn eller noe fra regnskapet. Kort- eller kontoopplysningene gir du til Mollie selv, og for dem er Mollie selv behandlingsansvarlig',
-    sted: 'EØS. Selskapet er i Nederland',
-  },
-  {
-    navn: 'Databaseleverandør i EØS',
-    rolle: 'PostgreSQL-databasen med konto- og regnskapsdata',
-    sted: 'EØS-region',
-  },
-  {
-    navn: 'Google, Microsoft',
-    rolle: 'Kun hvis du velger å logge inn med dem',
-    sted: 'Se leverandørens egen personvernerklæring',
-  },
-  {
-    // Kun for utloggede besøkende på offentlige sider som aktivt trykker «Godta»
-    // i samtykkebanneret (Basic Consent Mode v2). Se frontend/src/lib/siteprefs.ts.
-    // Ordlyden må gjennomgås av eieren før publisering.
-    navn: 'Google Ireland Limited (Google Ads / Google-tagg)',
-    rolle: 'Annonsemåling på offentlige sider samt registrering av opprettet konto og første selskap, kun hvis du aktivt godtar det i samtykkebanneret. Lastes aldri på innloggede regnskapssider eller /tilbakemelding/, og mottar aldri e-postadresse, navn, organisasjonsnummer eller regnskapsdata',
-    sted: 'EØS (Irland), men Google kan overføre måledata til USA (Google LLC) etter EUs standardkontraktsvilkår og EU–US Data Privacy Framework. Ingenting sendes dit uten ditt samtykke',
-  },
-  {
-    // Databehandler, ikke en leverandør du selv har konto hos: Idura formidler
-    // BankID-innloggingen til oss. Se avsnitt 3b2.
-    navn: 'Idura (Idura ApS, del av Stø AS, som driver BankID)',
-    rolle: 'Innlogging med BankID, kun hvis du velger det. Ser at du logger inn hos Myntos med BankID, og gir oss en fast brukeridentifikator og navnet ditt. Vi ber ikke om fødselsnummeret ditt',
-    sted: 'EU. Selskapet er i Danmark, og lover i sin databehandleravtale å ikke overføre personopplysninger ut av EU',
-  },
-  {
-    // Bare for selskaper som registrerer seg for e-faktura. Se avsnitt 3f2 og
-    // docs/integrations/peppol.md.
-    navn: 'Ademico Software',
-    rolle: 'Tilgangspunkt for e-faktura over Peppol, bare for selskaper som registrerer seg for det. Får selskapets navn, organisasjonsnummer og forretningsadresse, hver faktura som sendes, og leverandørfakturaer som sendes til selskapet dersom mottak er slått på',
-    sted: 'EØS. Selskapet er i Belgia og driver tilgangspunktet i EØS',
-  },
-  {
-    navn: 'Skatteetaten, Altinn, Digitaliseringsdirektoratet',
-    rolle: 'Mottakere av innleveringer du selv sender inn',
-    sted: 'Norge, og de er selvstendig behandlingsansvarlige for det du sender',
-  },
-];
+const underleverandorer = UNDERLEVERANDORER;
 
 const toc = [
   { id: 'behandlingsansvarlig', label: '1. Behandlingsansvarlig' },
@@ -249,7 +173,8 @@ const toc = [
       <li>Vi selger, leier ut eller deler aldri dataene dine, heller ikke anonymisert eller aggregert.</li>
       <li>
         Ingen annonser i Myntos, og ingen sporing på innloggede regnskapssider. På offentlige sider
-        lastes Google-tagg for annonsemåling bare hvis du selv trykker «Godta».
+        bruker vi Google Consent Mode v2 (Advanced-modus): ingen annonsekapsler settes uten ditt
+        samtykke.
       </li>
       <li>Regnskapstallene dine trener ingen modeller, verken våre eller andres.</li>
       <li>
@@ -290,30 +215,33 @@ const toc = [
     det du gjør i programmet, og regnskapsdata brukes aldri til annonsering.
   </p>
   <p>
-    <strong>Valgfri annonsemåling på offentlige sider:</strong> På de offentlige
-    markedsføringssidene på myntos.no (for eksempel forsiden for utloggede, funksjoner, priser,
-    sammenligninger og flytteguider) spør vi om samtykke til å bruke Google-tagg
-    (<code>AW-847451431</code>, Google Consent Mode v2 i Basic-modus). Formålet er utelukkende å
-    måle om annonser som leder til myntos.no fører til opprettet konto (<code>sign_up</code>) og
-    oppsett av første selskap (<code>company_created</code>).
+    <strong>Annonsemåling på offentlige sider:</strong> På de offentlige markedsføringssidene på
+    myntos.no (for eksempel forsiden for utloggede, funksjoner, priser, sammenligninger og
+    flytteguider) bruker vi Google-tagg (<code>AW-847451431</code>) i Google Consent Mode v2
+    (Advanced-modus). Formålet er utelukkende å måle om søkeannonser som leder til myntos.no fører
+    til opprettet konto (<code>sign_up</code>).
   </p>
   <ul>
     <li>
-      <strong>Ingenting lastes før du sier ja.</strong> Frem til du aktivt trykker «Godta» i
-      samtykkebanneret, lastes ikke Google-skriptet i det hele tatt, og nettleseren sender ingen
-      forespørsler til Google. Trykker du «Avvis», eller lar være å svare, skjer det ingen måling.
+      <strong>Ingen annonsekapsler før du sier ja.</strong> Frem til du aktivt trykker «Godta» i
+      samtykkebanneret, står alle samtykkekategorier på <code>denied</code> med
+      <code>ads_data_redaction</code> slått på. Google setter da ingen informasjonskapsler og leser
+      ikke lagrede annonseidentifikatorer på enheten din, men mottar kun anonyme, kapselløse
+      signaler (blant annet sideadresse, tidspunkt, nettlesertype og IP-adresse ved oppslaget) for
+      aggregert konverteringsmodellering. Trykker du «Avvis», forblir annonsekapsler avslått.
     </li>
     <li>
       <strong>Ingen person- eller regnskapsdata sendes.</strong> Hendelsene inneholder bare
       opprettelsesmetode (<code>email</code>, <code>bankid</code>, <code>google</code> eller
-      <code>microsoft</code>) ved ny konto og et enkelt signal når første selskap er satt opp — aldri
-      navn, e-postadresse, organisasjonsnummer, selskapsnavn eller beløp. Skriptet lastes heller
-      aldri på lenker som inneholder invitasjons- eller innloggingstokener.
+      <code>microsoft</code>) ved ny konto, aldri navn, e-postadresse, organisasjonsnummer,
+      selskapsnavn eller beløp. Automatisk innsamling av brukeropplysninger er slått av i
+      Google-taggen, og skriptet lastes aldri på innloggede regnskapssider eller på lenker som
+      inneholder invitasjons- eller innloggingstokener.
     </li>
     <li>
-      <strong>Enkelt å trekke tilbake.</strong> Du kan endre eller trekke tilbake samtykket når som
-      helst i avsnitt 5 under, eller via «Informasjonskapsler» i bunnteksten. Kjører du Myntos på
-      egen infrastruktur, er annonsemåling avslått som standard.
+      <strong>Enkelt å trekke tilbake.</strong> Du kan endre eller trekke tilbake samtykket til
+      annonsekapsler når som helst i avsnitt 5 under, eller via «Informasjonskapsler» i
+      bunnteksten. Kjører du Myntos på egen infrastruktur, er annonsemåling avslått som standard.
     </li>
   </ul>
 
@@ -395,7 +323,7 @@ const toc = [
   <details>
     <summary>
       <span class="acc-title">3b2. Innlogging med BankID (via Idura)</span>
-      <span class="acc-hint">Pseudonym bruker-ID og navn — aldri fødselsnummer</span>
+      <span class="acc-hint">Pseudonym bruker-ID og navn, aldri fødselsnummer</span>
     </summary>
     <div class="acc-body">
   <p>
@@ -466,6 +394,10 @@ const toc = [
     leser vi dem ikke, med ett unntak: hvis du ber om hjelp med en konkret sak, eller det er strengt
     nødvendig for å rette en feil eller stanse misbruk.
   </p>
+  <p>
+    Vilkårene for vår rolle som databehandler står i
+    <a href="/databehandleravtale/">databehandleravtalen (GDPR art. 28)</a>.
+  </p>
     </div>
   </details>
 
@@ -506,6 +438,18 @@ const toc = [
     Myntos sine KI-planer. Bilder (OCR) leses fortsatt på Løynds egne servere i Norge. Nøkler og
     ekstra headere lagres kryptert hos Myntos, og selskapet er selv behandlingsansvarlig for
     endepunktet det kobler til (inkludert eventuell behandling utenfor EØS).
+  </p>
+  <p>
+    <strong>Tilkoblet selskapse-post for KI (valgfritt):</strong> En eier eller administrator kan
+    under <a href="/organisasjon/#ki">Innstillinger for selskapet → KI</a> koble til en delt
+    selskapse-postboks via Microsoft 365 / Outlook (<code>Mail.Read</code>) eller kryptert IMAP
+    (port 993 eller STARTTLS på port 143). Myntos synkroniserer eller lagrer ikke e-postmeldinger
+    eller vedlegg i databasen: ved spørsmål i KI-chat søker Myntos direkte i postboksen med ren
+    lesetilgang og sender kun avkortede tekstutdrag fra matchende e-poster til selskapets valgte
+    KI-modell (Løynd / Vertex AI i EØS som standard). Påloggingsdata (OAuth-tokens eller
+    IMAP-passord) lagres Fernet-kryptert hos Myntos og slettes umiddelbart ved frakobling eller
+    sletting av selskapet. E-postleverandøren du selv bruker (for eksempel Microsoft, Google eller
+    domeneforhandler) behandler e-posten din etter sin egen avtale og lagringsregion.
   </p>
   <ul>
     <li>
@@ -753,7 +697,7 @@ const toc = [
   <details>
     <summary>
       <span class="acc-title">3e2. Nøkler for KI-agenter og API</span>
-      <span class="acc-hint">Din egen assistent henter data selv — nøkler lagres kun som hash</span>
+      <span class="acc-hint">Din egen assistent henter data selv; nøkler lagres kun som hash</span>
     </summary>
     <div class="acc-body">
   <p>
@@ -789,7 +733,7 @@ const toc = [
   <details id="tilbakemelding">
     <summary>
       <span class="acc-title">3e3. Tilbakemeldinger</span>
-      <span class="acc-hint">Anonyme som standard — ingen konto, IP eller nettleser lagres</span>
+      <span class="acc-hint">Anonyme som standard; ingen konto, IP eller nettleser lagres</span>
     </summary>
     <div class="acc-body">
   <p>
@@ -804,7 +748,7 @@ const toc = [
   <p>
     Uten e-postadresse kan vi ikke finne en tilbakemelding igjen for deg. Når du sender den, får du
     en lenke med en referanse, og med den kan du se svaret vårt og trekke tilbakemeldingen tilbake,
-    som sletter den — inkludert eventuell e-postadresse du oppga. Referansen lagres bare som hash.
+    som sletter den, inkludert eventuell e-postadresse du oppga. Referansen lagres bare som hash.
     Bare den som drifter Myntos leser teksten og eventuell e-postadresse, e-postadressen sendes
     ikke videre i varsler, og tilbakemeldinger vises aldri offentlig.
   </p>
@@ -923,18 +867,22 @@ const toc = [
     SameSite). Den inneholder en tilfeldig verdi uten opplysninger om deg.
   </p>
   <p>
-    <strong>Valgfri annonsemåling (kun etter samtykke):</strong> Dersom du aktivt trykker «Godta» i
-    samtykkebanneret på offentlige sider, laster Myntos Google-taggen
-    (<code>gtm.js?id=AW-847451431</code>) i Google Consent Mode v2 (Basic-modus). Da setter Google
-    førstepartskapsler (blant annet <code>_gcl_aw</code> og beslektede <code>_gcl_*</code>-kapsler)
-    for å koble et annonseklikk til om det ble opprettet konto og satt opp første selskap. Trykker
-    du «Avvis», eller ikke svarer, lastes ikke Google-taggen og ingen slike kapsler settes.
+    <strong>Annonsemåling og valgfrie annonsekapsler:</strong> På offentlige markedsføringssider
+    laster Myntos Google-taggen (<code>gtag/js?id=AW-847451431</code>) i Google Consent Mode v2
+    (Advanced-modus) med alle samtykker satt til <code>denied</code> som standard. Trykker du
+    «Avvis», eller ikke svarer, settes ingen annonsekapsler, og Google mottar bare anonyme,
+    kapselløse signaler med <code>ads_data_redaction</code> slått på. Dersom du aktivt trykker
+    «Godta», oppdateres samtykket til <code>granted</code>, og Google setter førstepartskapsler
+    (blant annet <code>_gcl_aw</code> og beslektede <code>_gcl_*</code>-kapsler) for å koble et
+    annonseklikk til om det ble opprettet konto. Trekker du tilbake samtykket, slettes disse
+    kapslene uten å berøre <code>myntos_session</code>.
   </p>
   <section class="card consent-panel" data-ads-consent-panel hidden aria-labelledby="samtykke-valg-tittel">
     <h3 id="samtykke-valg-tittel" class="consent-panel-title">Ditt valg for annonsemåling</h3>
     <p class="consent-panel-status" data-ads-consent-status>
-      Du har ikke tatt stilling til annonsemåling ennå. Frem til du eventuelt trykker «Godta»,
-      lastes ingen Google-skript.
+      Du har ikke tatt stilling til annonsekapsler ennå. Ingen annonsekapsler settes før du
+      eventuelt trykker «Godta»; inntil da sendes bare anonyme, kapselløse signaler på offentlige
+      sider.
     </p>
     <div class="consent-panel-actions">
       <button type="button" class="btn consent-banner-btn" data-ads-consent-reject>Avvis</button>
@@ -951,10 +899,11 @@ const toc = [
     lys/mørk visning, ditt eventuelle valg for annonsemåling (<code>myntos.ads-consent</code>), et
     hint om at du er innlogget, navnet ditt og antall selskaper på kontoen, hvilket selskap du sist
     jobbet i, valgt KI-nivå (<code>myntos.ki-niva</code>), og valgt periode og sammenligningsvalg på
-    «Analyse» per selskap (<code>myntos.analyse.&lt;company_id&gt;</code>). Hvis du har godtatt
-    annonsemåling og fullfører registrering med BankID, legges en kortvarig engangsmarkør
-    (<code>myntos.pending-signup</code>) i <code>sessionStorage</code> til forsiden lastes, slik at
-    Google-skriptet aldri lastes på en side som inneholder innloggingstoken. Hintet, navnet og
+    «Analyse» per selskap (<code>myntos.analyse.&lt;company_id&gt;</code>). Når du fullfører
+    registrering med BankID på myntos.no, legges en kortvarig engangsmarkør
+    (<code>myntos.pending-signup</code>) i <code>sessionStorage</code> til mellomlandingssiden
+    <code>/registrert/</code> lastes, slik at Google-skriptet aldri lastes på en side som inneholder
+    innloggingstoken eller regnskapsdata. Hintet, navnet og
     selskapsvalget er kopier av det som allerede sto på skjermen, og finnes bare for at riktig meny
     og riktig selskapsnavn skal vises før siden er ferdig lastet; de øvrige husker bare valgene dine
     i denne nettleseren. Verdiene i <code>localStorage</code> sendes aldri til oss, og du kan tømme
@@ -1001,8 +950,8 @@ const toc = [
     og behandler det du gjør i Myntos, kjører på vår egen server i Norge. Dette er valgt fordi
     norske bokføringsregler stiller krav til hvor
     regnskapsmateriale kan oppbevares, ikke som en preferanse. Regnskaps- og kontodata overføres
-    ikke ut av EØS for egne formål. Det eneste unntaket for trafikk utenfor EØS er valgfri
-    annonsemåling på offentlige sider via Google dersom du selv samtykker (se avsnitt 2 og 6).
+    ikke ut av EØS for egne formål. Det eneste unntaket for trafikk utenfor EØS er annonsemåling på
+    offentlige sider via Google Consent Mode v2 (se avsnitt 2 og 6).
   </p>
   <p>
     En faktura du sender som EHF, går gjennom tilgangspunktet vårt i EØS til kundens tilgangspunkt.
@@ -1134,7 +1083,8 @@ const toc = [
   </p>
 
   <p class="note">
-    Se også <a href="/vilkar/">bruksvilkårene</a> og
+    Se også <a href="/databehandleravtale/">databehandleravtalen</a>,
+    <a href="/vilkar/">bruksvilkårene</a> og
     <a href="/ansvar/">ansvarsfraskrivelsen</a>. Programmet leveres uten garanti.
   </p>
 

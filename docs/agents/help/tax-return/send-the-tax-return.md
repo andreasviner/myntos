@@ -71,9 +71,16 @@ year after.
   næringsspesifikasjonen i Skatteetatens løsning etter at du har sendt.» The
   revisor confirms in Skatteetaten's own viewer («Åpne hos Skatteetaten» on
   the filing), and Skatteetaten processes the return only after that.
-- Real estate and shares are not in the formue Myntos sends; add them on
-  skatteetaten.no afterwards:
+- Real estate and shares are not included at book value; register their tax
+  formue values under «Verdipapirer og formue» before sending (for an AS,
+  changes cannot be submitted on skatteetaten.no):
   [What the tax return from Myntos leaves out](https://myntos.no/llms/help/tax-return/what-the-tax-return-leaves-out.md).
+- If the previous year was filed outside Myntos, open «Fjorårets verdier,
+  underskudd og midlertidige forskjeller» on `/skattemelding/` to import last
+  year's næringsspesifikasjon / skattemelding XML or ZIP («Importer fjorårets
+  XML/ZIP»), fetch last year's return from Skatteetaten («Hent fjoråret fra
+  Skatteetaten»), or enter fremførbart underskudd, inngående egenkapital, and
+  midlertidige forskjeller directly before checking.
 - Paying the tax is separate, after Skatteetaten's tax settlement.
 
 ## Related

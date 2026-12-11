@@ -312,6 +312,8 @@ class OverviewResponse(BaseModel):
     # every company; two for a farm with other business beside it.
     naeringer: list[NaeringResponse]
     periods: list[PeriodRowResponse]
+    register_lookup_available: bool = False
+    status_lookup_available: bool = False
 
 
 class ReconciliationResponse(BaseModel):
@@ -950,6 +952,7 @@ async def overview(
                 elsewhere_proposal=_proposal_response(proposal),
             )
         )
+    settings = get_settings()
     return OverviewResponse(
         company_id=company.id,
         year=year,
@@ -958,6 +961,8 @@ async def overview(
         naering=chosen.category.value,
         naeringer=_naeringer_response(setup),
         periods=rows,
+        register_lookup_available=mva_lookup.is_register_configured(settings),
+        status_lookup_available=mva_lookup.is_status_configured(settings),
     )
 
 

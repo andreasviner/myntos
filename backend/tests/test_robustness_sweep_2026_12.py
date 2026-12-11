@@ -77,13 +77,6 @@ def test_body_size_limit_caps_public_multipart_and_small_webhooks(client: TestCl
     )
     assert oversized_public.status_code == 413, oversized_public.text
 
-    oversized_mollie = client.post(
-        "/api/v1/webhooks/mollie",
-        content=b"a" * (2 * 1024 * 1024),
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-    )
-    assert oversized_mollie.status_code == 413, oversized_mollie.text
-
     oversized_ademico = client.post(
         "/api/v1/webhooks/ademico",
         content=b"a" * (2 * 1024 * 1024),

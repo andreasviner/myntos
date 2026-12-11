@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import join_company, register, write
 from tests.test_cashflow_api import OTHER_ORGNR, THIS_YEAR, record
 from tests.test_saft_api import NS, _accounts, _parse, _validate
@@ -166,6 +167,8 @@ def test_the_review_balances_and_names_every_line(client: TestClient) -> None:
         ([_line("1920", debit="100.00"), _line("3000", credit="100.00")], "resultatkonto"),
         ([_line("1920", debit="100.00"), _line("2700", credit="100.00")], "mva_konto"),
         ([_line("1920", debit="100.00"), _line("2999", credit="100.00")], "ukjent_konto"),
+        ([_line("", debit="100.00"), _line("2050", credit="100.00")], "mangler_konto"),
+        ([_line("   ", debit="100.00"), _line("2050", credit="100.00")], "mangler_konto"),
         (
             [_line("1920", debit="100.00", credit="1.00"), _line("2050", credit="99.00")],
             "ugyldig_belop",
@@ -178,6 +181,7 @@ def test_the_review_refuses_what_is_not_an_opening_balance(
     client: TestClient, lines: list[dict[str, Any]], code: str
 ) -> None:
     company = _books(client)
+    RECORDER.take()
     response = write(
         client,
         "POST",
@@ -193,6 +197,32 @@ def test_the_review_refuses_what_is_not_an_opening_balance(
     assert posted.status_code == 422
     assert posted.json()["code"] == "invalid_opening_balance"
     assert code in {f["code"] for f in posted.json()["findings"]}
+    assert RECORDER.take() == []
+
+
+def test_blank_opening_lines_do_not_trigger_reskontro_finding(client: TestClient) -> None:
+    company = _books(client)
+    customer = _party(client, company["id"], "kunde", "Kunde AS")
+    RECORDER.take()
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/inngaende-balanse/kontroll",
+        json={
+            "lines": [
+                _line("", debit="50.00", party_id=customer),
+                _line("", debit="50.00"),
+                _line("2050", credit="100.00"),
+            ]
+        },
+    )
+    assert response.status_code == 200, response.text
+    findings = response.json()["findings"]
+    codes = {f["code"] for f in findings}
+    assert "mangler_konto" in codes
+    assert "reskontro_ufullstendig" not in codes
+    assert all("(konto )" not in f["message"] for f in findings)
+    assert RECORDER.take() == []
 
 
 def test_a_reskontro_is_all_or_nothing_and_on_the_partys_own_account(client: TestClient) -> None:
@@ -712,3 +742,23 @@ def test_another_companys_party_and_books_stay_on_their_side(client: TestClient)
     assert all(not y["closed"] and y["events"] == [] for y in years)
     plan = client.get(f"/api/v1/companies/{mine['id']}/arsavslutning?aar={LAST_YEAR}").json()
     assert Decimal(plan["result"]) == 0
+
+
+def test_closing_plan_defaults_year_when_aar_omitted(client: TestClient) -> None:
+    """GET /arsavslutning without ?aar= defaults to the earliest open year with no 422 ERROR."""
+    company = _books(client)
+    RECORDER.take()
+
+    # Before closing LAST_YEAR, omitting aar returns LAST_YEAR (earliest open financial year).
+    default_plan = client.get(f"/api/v1/companies/{company['id']}/arsavslutning")
+    assert default_plan.status_code == 200, default_plan.text
+    assert default_plan.json()["year"] == LAST_YEAR
+    assert RECORDER.take() == []
+
+    # After closing LAST_YEAR (which opens THIS_YEAR), omitting aar advances to THIS_YEAR.
+    _a_profitable_year(client, company["id"])
+    assert _close(client, company["id"]).status_code == 201
+    next_plan = client.get(f"/api/v1/companies/{company['id']}/arsavslutning")
+    assert next_plan.status_code == 200, next_plan.text
+    assert next_plan.json()["year"] == THIS_YEAR
+    assert RECORDER.take() == []

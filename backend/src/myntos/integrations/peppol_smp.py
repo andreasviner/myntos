@@ -292,6 +292,7 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
         return False
     participant = quote(f"{NORWEGIAN_SCHEME}:{orgnr}", safe="")
     url = f"{smp_base}/{META_SCHEME}::{participant}"
+    smp_host = urlparse(smp_base).hostname or "unknown"
     await _validate_smp_target(url)
     chunks: list[bytes] = []
     total_bytes = 0
@@ -308,7 +309,7 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
             if response.status_code == httpx.codes.NOT_FOUND:
                 return False
             if response.status_code != httpx.codes.OK:
-                logger.error("Peppol SMP answered with %d", response.status_code)
+                logger.error("Peppol SMP %s answered with HTTP %d", smp_host, response.status_code)
                 raise SmpLookupError("uventet svar fra mottakerens SMP")
 
             content_length = response.headers.get("content-length")
@@ -317,11 +318,17 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
                     declared = int(content_length.strip())
                 except ValueError as error:
                     logger.error(
-                        "Peppol SMP returned invalid Content-Length header", exc_info=error
+                        "Peppol SMP %s returned invalid Content-Length header",
+                        smp_host,
+                        exc_info=error,
                     )
                     raise SmpLookupError("ugyldig Content-Length fra SMP") from error
                 if declared > MAX_SMP_XML_BYTES:
-                    logger.error("Peppol SMP declared oversized response (%d bytes)", declared)
+                    logger.error(
+                        "Peppol SMP %s declared oversized response (%d bytes)",
+                        smp_host,
+                        declared,
+                    )
                     raise SmpLookupError("svaret fra mottakerens SMP er for stort")
 
             async for chunk in response.aiter_bytes():
@@ -329,17 +336,26 @@ async def can_receive(orgnr: str, *, credit_note: bool) -> bool:
                     continue
                 total_bytes += len(chunk)
                 if total_bytes > MAX_SMP_XML_BYTES:
-                    logger.error("Peppol SMP response exceeded %d bytes", MAX_SMP_XML_BYTES)
+                    logger.error(
+                        "Peppol SMP %s response exceeded %d bytes",
+                        smp_host,
+                        MAX_SMP_XML_BYTES,
+                    )
                     raise SmpLookupError("svaret fra mottakerens SMP er for stort")
                 chunks.append(chunk)
     except (httpx.HTTPError, httpx.InvalidURL) as error:
-        logger.error("Peppol SMP lookup failed: %s", type(error).__name__, exc_info=error)
+        logger.error(
+            "Peppol SMP %s lookup failed: %s",
+            smp_host,
+            type(error).__name__,
+            exc_info=error,
+        )
         raise SmpLookupError("fikk ikke svar fra mottakerens SMP") from error
     except Exception as error:
         from myntos.domain.webhooks.errors import InvalidWebhookUrlError
 
         if isinstance(error, InvalidWebhookUrlError):
-            logger.warning("Refused non-global Peppol SMP target host at connect time")
+            logger.warning("Refused non-global Peppol SMP target host %s at connect time", smp_host)
             raise SmpLookupError("SMP-adressen peker til et ikke-offentlig nettverk") from error
         raise
 

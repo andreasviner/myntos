@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -55,9 +55,9 @@ SUPPLIER_ORGNR = "915933149"
 
 
 @pytest.fixture
-def payments_client(client: TestClient) -> Iterator[TestClient]:
+def payments_client(client: TestClient) -> TestClient:
     """Return the standard test client (bank_payments router is wired in router.py)."""
-    yield client
+    return client
 
 
 def _create_company(

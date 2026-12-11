@@ -90,8 +90,8 @@ export const EN_EXACT: Record<string, string> = {
   'Logg ut': 'Sign out',
   'Du byttet selskap i en annen fane.': 'You switched companies in another tab.',
   'Last siden på nytt': 'Reload page',
-  'Myntos Timelister — helt adskilt fra selskapets regnskap · © 2026 Lindeman Technologies':
-    'Myntos Timesheets — completely separate from company accounting · © 2026 Lindeman Technologies',
+  'Myntos Timelister · helt adskilt fra selskapets regnskap · © 2026 Lindeman Technologies':
+    'Myntos Timesheets · completely separate from company accounting · © 2026 Lindeman Technologies',
   'Gi tilbakemelding': 'Send feedback',
   'Konto & tilgang': 'Account & access',
   Personvern: 'Privacy policy',
@@ -102,7 +102,7 @@ export const EN_EXACT: Record<string, string> = {
   Invitasjon: 'Invitation',
 
   // --- 404 page ---
-  '404 — Fant ikke siden': '404 — Page not found',
+  '404: Fant ikke siden': '404: Page not found',
   'Adressen finnes ikke på timelister.myntos.no.': 'This address does not exist on timelister.myntos.no.',
   'Tilbake til Min uke': 'Back to My week',
 
@@ -138,7 +138,7 @@ export const EN_EXACT: Record<string, string> = {
   'Kopier lenken': 'Copy link',
   'Send en til': 'Send another',
   'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.':
-    'Please write a bit more — at least 10 characters — so we understand what this is about.',
+    'Please write a bit more, at least 10 characters, so we understand what this is about.',
   'Sender …': 'Sending …',
   'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.':
     'We could not send your feedback. Please try again.',
@@ -253,8 +253,8 @@ export const EN_EXACT: Record<string, string> = {
   'Ikke fakturerbar': 'Non-billable',
   '· Ikke fakturerbar': '· Non-billable',
   'Låst (godkjent eller fakturert)': 'Locked (approved or invoiced)',
-  'Flere registreringer denne dagen — rediger i listen under':
-    'Multiple entries on this day — edit in the list below',
+  'Flere registreringer denne dagen. Rediger i listen under':
+    'Multiple entries on this day. Edit in the list below',
   'Ugyldig timetall. Skriv et tall mellom 0 og 24 (f.eks. 7,5).':
     'Invalid hours. Enter a number between 0 and 24 (e.g. 7.5).',
   'Kunne ikke lagre timer.': 'Could not save hours.',
@@ -338,15 +338,15 @@ export const EN_EXACT: Record<string, string> = {
   'Personer invitert med rollen': 'People invited with the role',
   Ansatt: 'Employee',
   'får kun tilgang til': 'only get access to',
-  '— null innsyn i regnskap, bank, fakturaer, timesatser, kolleger eller regnskaps-KI.':
-    '— zero access to accounting, banking, invoices, hourly rates, colleagues, or accounting AI.',
+  ', med null innsyn i regnskap, bank, fakturaer, timesatser, kolleger eller regnskaps-KI.':
+    ', with zero access to accounting, banking, invoices, hourly rates, colleagues, or accounting AI.',
   'kari@bedrift.no': 'name@company.com',
   'Fullt navn (valgfri)': 'Full name (optional)',
   'Kari Nordmann': 'Jane Doe',
-  'Ansatt — kun timelister & ansattportal (anbefalt)':
-    'Employee — timesheets & employee portal only (recommended)',
-  'Medlem — også bokføring': 'Member — also bookkeeping',
-  'Administrator — full tilgang & godkjenning': 'Administrator — full access & approval',
+  'Ansatt: kun timelister & ansattportal (anbefalt)':
+    'Employee: timesheets & employee portal only (recommended)',
+  'Medlem: også bokføring': 'Member: also bookkeeping',
+  'Administrator: full tilgang & godkjenning': 'Administrator: full access & approval',
   'Startportal i invitasjonslenken': 'Landing portal in invitation link',
   'timelister.myntos.no (Timelister)': 'timelister.myntos.no (Timesheets)',
   'ansatt.myntos.no (Ansattportal)': 'ansatt.myntos.no (Employee portal)',
@@ -405,13 +405,13 @@ export const EN_EXACT: Record<string, string> = {
   'Mine KI-agent- og MCP-nøkler': 'My AI agent & MCP keys',
   'Selskapet har skrudd på API-tilgang for KI-agenter. Nøkler du oppretter her er strengt bundet til din rolle og kan':
     'The company has enabled API access for AI agents. Keys you create here are strictly bound to your role and can',
-  'lese eller registrere dine egne timer og ansattdata — aldri selskapets regnskap eller kollegers data.':
-    'read or log your own hours and employee data — never company accounting or colleagues’ data.',
+  'lese eller registrere dine egne timer og ansattdata, aldri selskapets regnskap eller kollegers data.':
+    'read or log your own hours and employee data, never company accounting or colleagues’ data.',
   'Navn (f.eks. Min Claude MCP)': 'Name (e.g. My Claude MCP)',
   'Kun lese (mine prosjekter & uke)': 'Read only (my projects & week)',
   'Lese og registrere egne timer': 'Read and log own hours',
   'Opprett nøkkel': 'Create key',
-  'Lagre tilkoblingsnøkkelen nå (vises bare én gang):':
+  'Lagre tilkoblingsnøkkelen nå (vises bare en gang):':
     'Save the connection key now (shown only once):',
   'Du har ingen aktive agentnøkler for dette selskapet.':
     'You have no active agent keys for this company.',
@@ -426,6 +426,17 @@ export const EN_EXACT: Record<string, string> = {
     'Use your regular Myntos account. As an employee, you only see your own hours and assigned projects.',
   'Skriv inn 6-sifret kode fra autentiseringsappen din.':
     'Enter the 6-digit code from your authenticator app.',
+  'Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.':
+    'Enter the one-time code from your authenticator app, or one of your recovery codes.',
+  'Engangskode eller gjenopprettingskode': 'One-time code or recovery code',
+  'Glemt passordet?': 'Forgot password?',
+  'Tilbake til innlogging': 'Back to sign in',
+  'Godkjenning & uke': 'Approvals & week',
+  Invitasjoner: 'Invitations',
+  'Prosjekter & maler': 'Projects & presets',
+  'Avvis timeliste': 'Reject timesheet',
+  'Bekreft overføring til lønn': 'Confirm transfer to payroll',
+  'Send inn timeliste': 'Submit timesheet',
   Engangskode: 'One-time code',
   'Bekreft kode': 'Verify code',
   'Innlogging feilet.': 'Sign-in failed.',
@@ -439,14 +450,14 @@ export const EN_EXACT: Record<string, string> = {
   Velkommen: 'Welcome',
   'Sendt til': 'Sent to',
   'Gyldig til': 'Valid until',
-  'Som ansatt i Timelister får du føre egne timer og bruke timeliste-KI på dine egne data — uten innsyn i selskapets regnskap, fakturaer eller kollegers lønn.':
-    'As an employee in Timesheets, you can log your own hours and use the timesheet AI on your own data — with no access to company accounting, invoices, or colleagues’ payroll.',
+  'Som ansatt i Timelister får du føre egne timer og bruke timeliste-KI på dine egne data, uten innsyn i selskapets regnskap, fakturaer eller kollegers lønn.':
+    'As an employee in Timesheets, you can log your own hours and use the timesheet AI on your own data, with no access to company accounting, invoices, or colleagues’ payroll.',
   'Godta invitasjonen': 'Accept invitation',
   'Opprett konto og godta': 'Create account and accept',
   'Fullt navn': 'Full name',
   'Velg passord (minst 12 tegn)': 'Choose password (at least 12 characters)',
   'Opprett konto og bli med': 'Create account and join',
-  'Jeg har allerede en Myntos-konto — logg inn': 'I already have a Myntos account — sign in',
+  'Jeg har allerede en Myntos-konto. Logg inn': 'I already have a Myntos account. Sign in',
   'Invitasjonslenken mangler en kode. Be den som inviterte deg sende en ny lenke.':
     'The invitation link is missing a token. Ask the person who invited you to send a new link.',
   'Invitasjonen er utløpt, allerede brukt eller ugyldig.':
@@ -1100,6 +1111,19 @@ export interface SetLanguageOptions {
   syncAccount?: boolean;
 }
 
+let accountLanguageSyncHandler: ((lang: AppLanguage) => Promise<unknown>) | null = null;
+
+/**
+ * Register the authenticated API callback used by `setLanguage` to persist the
+ * user's preferred language on the account. Registered by `api.ts` at module
+ * load so `i18n.ts` does not hold a circular dynamic import back to `api.ts`.
+ */
+export function registerAccountLanguageSync(
+  handler: ((lang: AppLanguage) => Promise<unknown>) | null,
+): void {
+  accountLanguageSyncHandler = handler;
+}
+
 /** Switch the UI language immediately, optionally persisting to localStorage and the account. */
 export async function setLanguage(
   lang: AppLanguage,
@@ -1121,12 +1145,11 @@ export async function setLanguage(
 
   if (
     syncAccount &&
+    accountLanguageSyncHandler !== null &&
     typeof document !== 'undefined' &&
     document.documentElement?.dataset?.auth === 'inn'
   ) {
-    void import('./api')
-      .then(({ api }) => api.updateAccountPreferences(lang))
-      .catch((error: unknown) => reportUnexpectedError(error));
+    void accountLanguageSyncHandler(lang).catch((error: unknown) => reportUnexpectedError(error));
   }
 }
 

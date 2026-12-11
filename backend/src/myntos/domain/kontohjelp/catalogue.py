@@ -2058,6 +2058,23 @@ GLOSSARY_TERMS: tuple[GlossaryTerm, ...] = (
         related_path="/mva/",
     ),
     GlossaryTerm(
+        id="mva-grense",
+        term="MVA-grense og mva-registrering (50 000 kr)",
+        short_definition=(
+            "Ordinær registreringsgrense i Merverdiavgiftsregisteret er 50 000 kr i "
+            "avgiftspliktig omsetning (eks. mva) i løpet av en rullerende 12-månedersperiode "
+            "(140 000 kr for veldedige og allmennyttige organisasjoner). Beløpsgrensen på "
+            "250 000 kr (inkl. mva) gjelder kun forhåndsregistrering ved betydelige anskaffelser "
+            "før 50 000 kr er nådd, ikke den ordinære mva-grensen."
+        ),
+        example=(
+            "Når omsetningen passerer 50 000 kr innen 12 måneder, registrerer du virksomheten "
+            "hos Skatteetaten, etterfakturerer mva på fakturaen som krysset grensen og setter "
+            "«Mva-registrert fra» på /mva/."
+        ),
+        related_path="/mva/",
+    ),
+    GlossaryTerm(
         id="utgaende-mva",
         term="Utgående mva",
         short_definition=(
@@ -2520,6 +2537,9 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
             HelpArticleRef("invoices/issue-an-invoice", "Utsted en faktura"),
             HelpArticleRef("invoices/send-an-invoice-to-the-customer", "Send faktura (EHF og PDF)"),
             HelpArticleRef(
+                "invoices/attach-files-to-an-invoice", "Legg ved vedlegg på faktura (EHF)"
+            ),
+            HelpArticleRef(
                 "invoices/register-a-payment-on-an-invoice", "Registrer innbetaling på faktura"
             ),
             HelpArticleRef("invoices/credit-an-invoice", "Lag kreditnota"),
@@ -2725,6 +2745,7 @@ ROUTE_HELP_SPECS: tuple[RouteHelpSpec, ...] = (
         ),
         glossary_ids=(
             "mva",
+            "mva-grense",
             "mva-melding",
             "utgaende-mva",
             "inngaende-mva",

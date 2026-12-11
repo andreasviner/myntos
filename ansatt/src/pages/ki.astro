@@ -79,7 +79,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   } from '../lib/api';
   import { escapeHtml, renderMarkdownSimple } from '../lib/format';
   import { t, withLangParam } from '../lib/i18n';
-  import { requirePortalContext, safeNext } from '../lib/session';
+  import { isKiAvailable, requirePortalContext, safeNext } from '../lib/session';
 
   let company: Company | null = null;
   let kiStatus: EmployeeKiStatus | null = null;
@@ -279,6 +279,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       box.scrollTop = box.scrollHeight;
 
       let streamed = '';
+      let userPersisted = false;
       const controller = new AbortController();
       activeStreamController = controller;
       try {
@@ -287,6 +288,9 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           tid,
           { content, level: selectedLevel, surface: 'ansatt' },
           {
+            onStart: () => {
+              userPersisted = true;
+            },
             onDelta: (piece) => {
               if (controller.signal.aborted) return;
               streamed += piece;
@@ -310,6 +314,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           controller.signal,
         );
       } catch (streamErr) {
+        if (!userPersisted) uDiv.remove();
         if (streamed === '') aDiv.remove();
         throw streamErr;
       } finally {
@@ -337,6 +342,26 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       const ctx = await requirePortalContext();
       if (!ctx || !ctx.company) return;
       company = ctx.company;
+
+      if (!isKiAvailable(ctx.session)) {
+        const card = $('ki-off');
+        const heading = card.querySelector('h2');
+        const text = card.querySelector('p');
+        if (heading) {
+          heading.textContent = t(
+            'KI-assistent er ikke aktivert på denne installasjonen',
+            'AI assistant is not enabled on this installation',
+          );
+        }
+        if (text) {
+          text.textContent = t(
+            'Denne selvhostede installasjonen kjører Myntos uten KI-tillegg. Alle andre sider i ansattportalen fungerer som vanlig.',
+            'This self-hosted installation runs Myntos without the AI plugin. All other pages in the employee portal work as normal.',
+          );
+        }
+        card.hidden = false;
+        return;
+      }
 
       kiStatus = await api.getEmployeeKiStatus(company.id);
       if (!kiStatus.ki_enabled) {

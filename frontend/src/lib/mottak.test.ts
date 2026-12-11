@@ -37,6 +37,7 @@ function makeEhf(id: number, receivedAt: string): IncomingEhfSummary {
     voucher_id: null,
     supplier_invoice_id: null,
     has_embedded_pdf: false,
+    attachment_count: 0,
     received_at: receivedAt,
     booked_at: null,
     dismissed_at: null,

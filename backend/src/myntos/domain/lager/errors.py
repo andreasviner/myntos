@@ -20,10 +20,6 @@ class PurchaseOrderNotFoundError(ProductNotFoundError):
     """No purchase order with this id belongs to the company."""
 
 
-class StockMovementNotFoundError(ProductNotFoundError):
-    """No stock movement with this id belongs to the company."""
-
-
 class DuplicateWarehouseError(DuplicateProductError):
     """The company already has a warehouse with this code."""
 

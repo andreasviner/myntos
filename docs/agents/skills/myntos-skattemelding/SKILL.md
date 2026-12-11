@@ -87,12 +87,18 @@ January). The answer:
 - `er_enk`: true for an enkeltpersonforetak (ENK), false for an aksjeselskap
   (AS). `regnskapsplikt` is `ingenRegnskapsplikt` for most ENKs (or
   `fullRegnskapsplikt` above 20M NOK assets) and `fullRegnskapsplikt` for AS.
-- `aarsresultat`, `tillegg`, `fradrag`, `skattemessig_resultat`: the result
-  as Skatteetaten computes it from what is sent. For an AS, the tax cost
-  booked at the close is not deductible, so it is added back
-  (`permanent_differences`, type `positivSkattekostnad`). Say the
-  `skattemessig_resultat` to the person: it is the figure they confirm when
-  they send.
+- `aarsresultat`, `tillegg`, `fradrag`, `midlertidig_forskjell_endring`,
+  `skattemessig_resultat`: the result as Skatteetaten computes it from what is
+  sent. For an AS, the tax cost booked at the close is not deductible, so it is
+  added back (`permanent_differences`, type `positivSkattekostnad`), and any
+  configured `midlertidige_forskjeller` adjust `skattemessig_resultat` using
+  Skatteetaten's exact prior-year vs. current-year formula.
+- `fremfoert_underskudd`, `midlertidige_forskjeller`,
+  `inngaaende_egenkapital_overstyring`, `midlertidig_forskjellstyper`,
+  `prior_import_source`: prior-year tax carry-forward values stored for `year`
+  (tax loss carryforward, temporary differences, and optional opening equity
+  override). Say the `skattemessig_resultat` to the person: it is the figure
+  they confirm when they send.
 - `personinntekt` (ENK only, null for AS): beregnet personinntekt
   (skatteloven § 12-10 ff.), with `skjermingsgrunnlag` (lines with `type`,
   `name`, `opening`, `closing`, `average`, `is_debt`), `sum_foer_gjeld`,
@@ -143,8 +149,10 @@ January). The answer:
   on the owner's personal return by the banks and are not transferred here.
   Real estate and shares use tax-wealth values registered under
   `/verdipapirer/` (`myntos-verdipapirer`); if unregistered, their book value
-  is left out, `findings` names them, and the person either registers the tax
-  formue value in Myntos or adds them on skatteetaten.no after filing.
+  is left out and `findings` names them (for an AS, register the tax formue
+  value under `/verdipapirer/` before filing since AS returns cannot be edited
+  on skatteetaten.no; for an ENK, real estate and shares belong on the personal
+  return on skatteetaten.no).
 - `has_auditor`, `auditor_name`: whether Enhetsregisteret names a revisor.
   `null` means Myntos has no answer from the register for the company.
 - `findings`: what stops the check (`severity` `feil`, and then `blocked` is
@@ -181,7 +189,8 @@ business, the formue, and every finding, in their words.
 
 The merknader worth saying out loud: `formue_eiendom_utelatt` and
 `formue_aksjer_utelatt` (register tax formue values via `myntos-verdipapirer`
-or add on skatteetaten.no after filing),
+before filing for AS; ENK owners handle real estate and shares on their
+personal return on skatteetaten.no),
 `formue_fra_regnskapet` (the formue is the book values), `revisor_bekrefter`
 (the revisor confirms after the person sends), `annen_endring_i_egenkapital`
 (a capital increase, dividend or private movement not booked separately),
@@ -267,6 +276,30 @@ which can take a minute: the request may come back `failed` with
 and asking for the check again a minute later works. A filed
 forhåndsfastsetting shows `forhaandsfastsetting: true` and the
 `likvidasjonsvederlag` that was sent.
+
+### Prior-year values, loss carryforward, and temporary differences
+
+When migrating from another program or carrying forward tax balances not visible
+in the general ledger:
+
+- `PUT /api/v1/companies/{company_id}/skattemelding/fjoraret`: save
+  `fremfoert_underskudd` (emitted in `underskuddTilFremfoering` when
+  Skatteetaten's draft has no section yet), `midlertidige_forskjeller` (emitted
+  in `naeringsspesifikasjon` and reflected in `skattemessig_resultat`), and
+  optional `inngaaende_egenkapital_overstyring` for `aar`. Needs `write`.
+- `POST /api/v1/companies/{company_id}/skattemelding/importer-fjoraret`
+  (`multipart/form-data`, `files` + optional `aar`): import last year's
+  `naeringsspesifikasjon` XML, `skattemeldingUpersonlig` /
+  `skattemeldingPersonlig` XML, Skatteetaten envelope, or ZIP archive. Carries
+  saldogrupper (`a`–`d`, `c2`, `j`) and gevinst- og tapskonto into the
+  fixed-asset register's opening balances when the year is open, shifts prior
+  `midlertidigForskjell` closing values into `ForrigeInntektsaar`, and imports
+  `fremfoerbartUnderskuddIInntekt` and closing equity. Needs `write`.
+- `POST /api/v1/companies/{company_id}/skattemelding/hent-fjoraret` with
+  `{"aar": 2025}`: fetches `aar - 1` (`fastsatt` or `gjeldende`) from
+  Skatteetaten using the person's ID-porten login (merged with any prior
+  Myntos filing) and carries values into `aar`. Always returns 202
+  `approval_pending` for a key (`key_send`, `id_porten=True`).
 
 ### PDF attachments (`skattemelding-vedlegg`)
 

@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -33,14 +32,16 @@ from fastapi.testclient import TestClient
 from lxml import etree
 
 from myntos.api.v1 import approvals as approvals_api
+from myntos.api.v1 import arsoppgjor as arsoppgjor_api
 from myntos.api.v1 import skattemelding as skattemelding_api
 from myntos.core.clock import utc_now
+from myntos.domain.server_errors.recorder import RECORDER
 from myntos.integrations.altinn import instances as instances_module
 from myntos.integrations.altinn.instances import AppInstanceClient
 from myntos.integrations.altinn.tokens import AltinnToken
 from myntos.integrations.skatteetaten import client as client_module
 from myntos.integrations.skatteetaten.client import SkattemeldingClient
-from myntos.skattemelding import forhaandsfastsetting, schema, service
+from myntos.skattemelding import codes, forhaandsfastsetting, schema, service
 from tests import test_winding_up as winding_up_tests
 from tests.conftest import agent_header, register, write
 from tests.test_arsoppgjor_api import _company, _line, _post_opening
@@ -82,12 +83,21 @@ def _refused() -> bytes:
 
 
 def _utkast(year: int, *, forhaandsfastsetting: str | None = None) -> bytes:
-    """The fetch's answer: an AS's empty utkast for ``year``, as TT02 serves one.
+    """The fetch's answer: an AS's empty utkast for ``year``, as Skatteetaten serves one.
 
-    With ``forhaandsfastsetting``, the one TT02 served after
-    ``klargjoerforhaandsfastsetting`` on 2026-10-22, which carries the format.
+    With ``forhaandsfastsetting="fjoraaretsSkattemelding"``, Skatteetaten serves
+    the draft in ``year - 1``'s namespace while keeping ``<inntektsaar>year</inntektsaar>``.
     """
-    namespace = schema.skattemelding_upersonlig(year).namespace
+    if (
+        forhaandsfastsetting == "fjoraaretsSkattemelding"
+        and (year - 1) in schema.SKATTEMELDING_UPERSONLIG
+    ):
+        namespace = schema.skattemelding_upersonlig(year - 1).namespace
+    elif year in schema.SKATTEMELDING_UPERSONLIG:
+        namespace = schema.skattemelding_upersonlig(year).namespace
+    else:
+        latest = max(schema.SKATTEMELDING_UPERSONLIG)
+        namespace = schema.skattemelding_upersonlig(latest).namespace
     marker = (
         "<gjelderForhaandsfastsetting><innsendingsformat><forhaandsfastsettingsformattype>"
         f"{forhaandsfastsetting}</forhaandsfastsettingsformattype></innsendingsformat>"
@@ -246,7 +256,7 @@ class Skatteetaten:
 
 
 @pytest.fixture
-def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Iterator[Skatteetaten]:
+def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Skatteetaten:
     stub = Skatteetaten()
 
     def stub_client() -> httpx.AsyncClient:
@@ -280,7 +290,7 @@ def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Iterator[Skatteetaten]:
     monkeypatch.setattr(skattemelding_api, "exchange_id_porten_token", exchanged)
     # Skatteetaten prepares a melding in the stub at once; no test waits.
     monkeypatch.setattr(forhaandsfastsetting, "WAITS", (0.0, 0.0))
-    yield stub
+    return stub
 
 
 # --- Books to file from -------------------------------------------------------------
@@ -1161,19 +1171,339 @@ def test_a_melding_still_being_prepared_is_asked_for_again(
     assert "igjen om litt" in waiting.json()["detail"]
 
 
-def test_last_years_format_is_not_written(
+def test_last_years_format_without_prior_schema_is_refused_and_recorded(
     client: TestClient,
     database_url: str,
     skatteetaten: Skatteetaten,
     before_the_assessment: date,
 ) -> None:
+    # LAST_YEAR (2025) asking for fjoraaretsSkattemelding requires 2024 schemas,
+    # which Myntos does not vendor: refused with accurate non-skatteetaten.no copy
+    # AND logged at ERROR so /drift/ captures it.
     skatteetaten.prepare_answer = "OK"
     skatteetaten.prepare_format = "fjoraaretsSkattemelding"
     company = wound_up(client, database_url)
+    RECORDER.take()
     refused = check_final(client, company["id"], likvidasjonsvederlag=29500)
     assert refused.status_code == 422
     assert refused.json()["code"] == "skattemelding_year_not_supported"
+    detail = refused.json()["detail"]
+    assert "skatteetaten.no" not in detail.lower()
+    assert "årsoppgjørsprogram" in detail
     assert skatteetaten.validated == []
+
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].route == "POST /companies/{company_id}/skattemelding/kontroll"
+    assert "unsupported schema year" in recorded[0].template
+    assert ORGNR not in recorded[0].template
+
+
+def _wound_up_in_year(
+    client: TestClient,
+    database_url: str,
+    *,
+    year: int,
+    last_day: date,
+    deleted: bool = True,
+) -> dict[str, Any]:
+    """An AS wound up and closed on ``last_day`` in ``year`` (e.g. 2026 or 2027)."""
+    from tests.test_manuelt_bilag import _post as _post_manual
+    from tests.test_manuelt_bilag import _voucher
+
+    session = register(client)
+    created = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": session["memberships"][0]["organization_id"],
+            "name": "Oppløst AS",
+            "orgnr": ORGNR,
+            "organisation_form": "AS",
+            "first_financial_year": year,
+        },
+    )
+    assert created.status_code == 201, created.text
+    company: dict[str, Any] = created.json()
+    opened = _post_opening(
+        client,
+        company["id"],
+        [_line("1920", debit="30000.00"), _line("2000", credit="30000.00")],
+    )
+    assert opened.status_code == 201, opened.text
+    spent = _post_manual(
+        client,
+        company["id"],
+        _voucher(
+            [_line("6800", debit="500.00"), _line("1920", credit="500.00")],
+            on=date(year, 3, 14),
+            description="Gebyrer",
+        ),
+    )
+    assert spent.status_code == 201, spent.text
+    paid = _post_manual(
+        client,
+        company["id"],
+        _voucher(
+            [_line("2000", debit="29500.00"), _line("1920", credit="29500.00")],
+            on=last_day,
+            description="Utbetaling til aksjonærene ved oppløsning",
+        ),
+    )
+    assert paid.status_code == 201, paid.text
+    ended = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/arsavslutning/opplosning",
+        json={"siste_dag": last_day.isoformat(), "bekreftet": True},
+    )
+    assert ended.status_code == 200, ended.text
+    closed = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/arsavslutning",
+        json={"aar": year, "bekreftet": True},
+    )
+    assert closed.status_code == 201, closed.text
+    _register_snapshot(
+        database_url,
+        company["id"],
+        auditor=None,
+        unit={"orgnr": ORGNR, "deleted_on": f"{year}-08-15"} if deleted else None,
+    )
+    return company
+
+
+def test_a_wound_up_company_files_2026_in_fjoraarets_skattemelding_format(
+    client: TestClient,
+    database_url: str,
+    skatteetaten: Skatteetaten,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Production 2026 forhåndsfastsetting: fjoraaretsSkattemelding on v5/v6 XSDs, end to end."""
+    # Exact production scenario: dissolved July 2026, filing December 2026 while
+    # Skatteetaten serves 2026 drafts in fjoraaretsSkattemelding (2025 v5/v6).
+    monkeypatch.setattr(skattemelding_api, "_today", lambda: date(2026, 12, 7))
+    skatteetaten.prepare_answer = "OK"
+    skatteetaten.prepare_format = "fjoraaretsSkattemelding"
+    last_day = date(2026, 7, 21)
+    company = _wound_up_in_year(client, database_url, year=2026, last_day=last_day, deleted=True)
+
+    overview_resp = client.get(
+        f"/api/v1/companies/{company['id']}/skattemelding", params={"aar": 2026}
+    )
+    assert overview_resp.status_code == 200, overview_resp.text
+    body = overview_resp.json()
+    assert body["forhaandsfastsetting"] is True
+    assert body["is_over"] is True
+    assert body["blocked"] is False, body["findings"]
+    assert body["revisor_unknown"] is True
+
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/skattemelding/kontroll",
+        json={
+            "aar": 2026,
+            "ytelser_til_aksjonaerer": False,
+            "likvidasjonsvederlag": 29500,
+            "revisor": False,
+        },
+    )
+    assert response.status_code == 200, response.text
+    filing = response.json()
+    assert filing["status"] == "validert"
+    assert filing["forhaandsfastsetting"] is True
+    assert filing["likvidasjonsvederlag"] == 29500
+    assert skatteetaten.prepared == 1
+
+    [sent] = skatteetaten.validated
+    root = etree.fromstring(sent, _PARSER)
+    assert root.findtext("{*}inntektsaar") == "2026"
+    xsd = Path(schema.__file__).parent / "xsd"
+    etree.XMLSchema(etree.parse(str(xsd / schema.REQUEST))).assertValid(root)
+
+    navnerom = [
+        doc.findtext("{*}navneromVedForhaandsfastsetting") for doc in root.iter("{*}dokument")
+    ]
+    assert navnerom == [
+        schema.skattemelding_upersonlig(2025).namespace,
+        schema.naeringsspesifikasjon(2025).namespace,
+    ]
+    documents = _envelope_documents(sent)
+    melding = documents["skattemeldingUpersonlig"]
+    etree.XMLSchema(etree.parse(str(xsd / schema.SKATTEMELDING_UPERSONLIG[2025]))).assertValid(
+        etree.fromstring(melding, _PARSER)
+    )
+    assert b"<inntektsaar>2026</inntektsaar>" in melding
+    assert b"<forhaandsfastsettingsformattype>fjoraaretsSkattemelding<" in melding
+    assert b"<erFulltAvvikletIInntektsaaret><boolsk>true</boolsk>" in melding
+    assert b"<likvidasjonsvederlagVedForhaandsfastsetting><beloepSomHeltall>29500<" in melding
+
+    nsp = documents["naeringsspesifikasjon"]
+    etree.XMLSchema(etree.parse(str(xsd / schema.NAERINGSSPESIFIKASJON[2025]))).assertValid(
+        etree.fromstring(nsp, _PARSER)
+    )
+    nsp_root = etree.fromstring(nsp, _PARSER)
+    assert nsp_root.findtext("{*}inntektsaar") == "2026"
+    period = nsp_root.find(".//{*}regnskapsperiode")
+    assert period is not None
+    assert period.findtext("{*}slutt/{*}dato") == last_day.isoformat()
+
+    # matches_books must hash against the stored schema_year (2025), not 2026!
+    listed = client.get(
+        f"/api/v1/companies/{company['id']}/skattemelding", params={"aar": 2026}
+    ).json()
+    assert [(f["id"], f["matches_books"]) for f in listed["filings"]] == [(filing["id"], True)]
+
+    # Submission must succeed (not 409 skattemelding_changed) and upload exact bytes.
+    sent_back = send(client, company["id"], filing)
+    assert sent_back.status_code == 200, sent_back.text
+    assert sent_back.json()["status"] == "mottatt"
+    assert skatteetaten.created is not None
+    assert skatteetaten.created["dataValues"]["inntektsaar"] == "2026"
+    assert skatteetaten.uploads[0][2] == sent
+
+
+def test_a_wound_up_company_in_unvendored_next_year_files_on_previous_schema(
+    client: TestClient,
+    database_url: str,
+    skatteetaten: Skatteetaten,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In early year N+1 (e.g. 2027) before year N+1's XSD exists, dissolved AS files on year N."""
+    next_year = max(service.supported_years()) + 1
+    prev_year = next_year - 1
+    last_day = date(next_year, 6, 30)
+    monkeypatch.setattr(arsoppgjor_api, "_today", lambda: date(next_year, 9, 15))
+    monkeypatch.setattr(skattemelding_api, "_today", lambda: date(next_year, 9, 15))
+    skatteetaten.prepare_answer = "OK"
+    skatteetaten.prepare_format = "fjoraaretsSkattemelding"
+    company = _wound_up_in_year(
+        client, database_url, year=next_year, last_day=last_day, deleted=False
+    )
+
+    # Default overview opens directly on the dissolution year and lists it as supported.
+    overview_resp = client.get(f"/api/v1/companies/{company['id']}/skattemelding")
+    assert overview_resp.status_code == 200, overview_resp.text
+    body = overview_resp.json()
+    assert body["year"] == next_year
+    assert next_year in body["supported_years"]
+    assert body["forhaandsfastsetting"] is True
+    assert body["blocked"] is False, body["findings"]
+
+    # Check validates against prev_year XSDs while keeping inntektsaar = next_year.
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/skattemelding/kontroll",
+        json={
+            "aar": next_year,
+            "ytelser_til_aksjonaerer": False,
+            "likvidasjonsvederlag": 29500,
+        },
+    )
+    assert response.status_code == 200, response.text
+    filing = response.json()
+    assert filing["status"] == "validert"
+    [sent] = skatteetaten.validated
+    xsd = Path(schema.__file__).parent / "xsd"
+    documents = _envelope_documents(sent)
+    etree.XMLSchema(etree.parse(str(xsd / schema.SKATTEMELDING_UPERSONLIG[prev_year]))).assertValid(
+        etree.fromstring(documents["skattemeldingUpersonlig"], _PARSER)
+    )
+    etree.XMLSchema(etree.parse(str(xsd / schema.NAERINGSSPESIFIKASJON[prev_year]))).assertValid(
+        etree.fromstring(documents["naeringsspesifikasjon"], _PARSER)
+    )
+
+    sent_back = send(client, company["id"], filing)
+    assert sent_back.status_code == 200, sent_back.text
+    assert skatteetaten.created is not None
+    assert skatteetaten.created["dataValues"]["inntektsaar"] == str(next_year)
+
+    # If Skatteetaten had already switched to aaretsSkattemelding for next_year,
+    # Myntos refuses cleanly AND records an ERROR in RECORDER.
+    skatteetaten.prepare_format = "aaretsSkattemelding"
+    RECORDER.take()
+    refused = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/skattemelding/kontroll",
+        json={
+            "aar": next_year,
+            "ytelser_til_aksjonaerer": False,
+            "likvidasjonsvederlag": 29500,
+        },
+    )
+    assert refused.status_code == 422
+    assert refused.json()["code"] == "skattemelding_year_not_supported"
+    assert "skatteetaten.no" not in refused.json()["detail"].lower()
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert "unsupported schema year" in recorded[0].template
+
+
+def test_forhaandsfastsetting_rebuild_blocked_by_last_years_code_list_records_error(
+    client: TestClient,
+    database_url: str,
+    skatteetaten: Skatteetaten,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 2026-only post stops fjoraaretsSkattemelding cleanly and logs ERROR."""
+    monkeypatch.setattr(skattemelding_api, "_today", lambda: date(2026, 12, 7))
+    skatteetaten.prepare_answer = "OK"
+    skatteetaten.prepare_format = "fjoraaretsSkattemelding"
+    company = _wound_up_in_year(
+        client, database_url, year=2026, last_day=date(2026, 7, 21), deleted=False
+    )
+    real_posts = codes.posts
+    # Account 6800 maps to annenDriftskostnad/6995 in Myntos's default chart.
+    posts_2025_missing = {
+        k: v for k, v in real_posts(2025).items() if k != ("annenDriftskostnad", "6995")
+    }
+    monkeypatch.setattr(
+        codes,
+        "posts",
+        lambda year: posts_2025_missing if year == 2025 else real_posts(year),
+    )
+    RECORDER.take()
+    refused = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/skattemelding/kontroll",
+        json={
+            "aar": 2026,
+            "ytelser_til_aksjonaerer": False,
+            "likvidasjonsvederlag": 29500,
+        },
+    )
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "skattemelding_not_ready"
+    assert "2025" in refused.json()["detail"]
+    assert skatteetaten.validated == []
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert "forhåndsfastsetting rebuild" in recorded[0].template
+
+
+def test_validation_rejection_records_server_error_without_pii(
+    client: TestClient, database_url: str, skatteetaten: Skatteetaten
+) -> None:
+    """Skatteetaten validertMedFeil lands in RECORDER with static template and zero PII."""
+    skatteetaten.validation_answer = _refused()
+    company = books(client, database_url)
+    RECORDER.take()
+    response = check(client, company["id"])
+    assert response.status_code == 200
+    assert response.json()["status"] == "avvist"
+
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].route == "POST /companies/{company_id}/skattemelding/kontroll"
+    assert recorded[0].template.startswith("Skatteetaten rejected skattemelding validation")
+    assert ORGNR not in recorded[0].template
+    assert "Noe stemmer ikke" not in recorded[0].template
 
 
 def test_a_deleted_company_is_asked_about_its_revisor(

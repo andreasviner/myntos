@@ -270,6 +270,8 @@ export interface SupplierPaymentItemInput {
   supplier_invoice_id: number;
   amount?: string | null;
   creditor_account?: string | null;
+  creditor_bic?: string | null;
+  creditor_country?: string | null;
 }
 
 export interface ManualPaymentItemInput {

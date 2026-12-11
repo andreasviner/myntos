@@ -19,19 +19,24 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
   if (
     path === '/' ||
     path === '/funksjoner/' ||
+    path === '/gratis-regnskapsprogram/' ||
     path === '/priser/' ||
     path === '/planer/' ||
     path === '/bankpriser/' ||
     path === '/ki/about/' ||
     path === '/ki/selvhosting/' ||
+    path === '/selvhosting/' ||
     path === '/datadeling/' ||
     path === '/personvern/' ||
+    path === '/databehandleravtale/' ||
     path === '/vilkar/' ||
     path === '/ansvar/' ||
     path === '/tilbakemelding/' ||
     path === '/404/' ||
     path === '/404.html/' ||
     path.startsWith('/kom-i-gang/') ||
+    path.startsWith('/ordbok/') ||
+    path.startsWith('/regnskapsprogram/') ||
     path.startsWith('/sammenlign/')
   ) {
     const mod = await import('./pages/public');
@@ -41,6 +46,7 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
   if (
     path === '/logg-inn/' ||
     path === '/registrer/' ||
+    path === '/registrert/' ||
     path === '/glemt-passord/' ||
     path === '/nytt-passord/' ||
     path === '/bekreft-epost/' ||

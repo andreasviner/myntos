@@ -40,7 +40,7 @@ describe('timelister pure helpers', () => {
     expect(formatSignedHours('0.00')).toBe('0,00 t');
 
     expect(formatMarginPercent('42.50')).toBe('42,5 %');
-    expect(formatMarginPercent(null)).toBe('—');
+    expect(formatMarginPercent(null)).toBe('–');
   });
 
   it('shifts ISO dates by whole weeks without DST drift', () => {

@@ -30,7 +30,7 @@ Every Norwegian aksjeselskap (AS) with a calendar financial year must have its a
 ## Good to know
 
 - If Regnskapsregisteret does not receive complete annual accounts by **31 July**, it charges a weekly late fee (**forsinkelsesgebyr**, regnskapsloven § 8-3) for up to 26 weeks. Prolonged failure to file can eventually lead to forced dissolution (tvangsoppløsning).
-- Sending a draft to Altinn without signing does **not** stop the deadline clock — the filing must be signed with ID-porten (either directly via «Send og signer med ID-porten» or on altinn.no).
+- Sending a draft to Altinn without signing does **not** stop the deadline clock: the filing must be signed with ID-porten (either directly via «Send og signer med ID-porten» or on altinn.no).
 
 ## Related
 

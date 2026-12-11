@@ -15,7 +15,7 @@ from pypdf import PdfReader
 
 from myntos.domain.faktura.models import RecurringInterval
 from myntos.domain.faktura.recurring import advance_date
-from tests.conftest import join_company, register, write
+from tests.conftest import agent_header, join_company, register, write
 from tests.test_faktura_api import create_draft, issue, make_company, signed_in_company
 from tests.test_faktura_ehf_validation import assert_valid, ehf_of
 
@@ -33,6 +33,15 @@ def _make_jpeg_bytes(width: int = 160, height: int = 60) -> bytes:
     image = Image.new("RGB", (width, height), (30, 110, 70))
     buf = io.BytesIO()
     image.save(buf, format="JPEG", quality=85)
+    return buf.getvalue()
+
+
+def _make_webp_bytes(width: int = 140, height: int = 70, *, rgba: bool = True) -> bytes:
+    mode = "RGBA" if rgba else "RGB"
+    color: tuple[int, ...] = (15, 138, 104, 210) if rgba else (15, 138, 104)
+    image = Image.new(mode, (width, height), color)
+    buf = io.BytesIO()
+    image.save(buf, format="WEBP")
     return buf.getvalue()
 
 
@@ -447,9 +456,11 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
 
     # Initially no logo -> 404.
     assert client.get(f"/api/v1/companies/{cid}/faktura/logo").status_code == 404
-    assert client.get("/api/v1/companies").json()[0]["has_logo"] is False
+    initial_co = client.get("/api/v1/companies").json()[0]
+    assert initial_co["has_logo"] is False
+    assert initial_co["logo_version"] is None
 
-    # Reject non-image bytes and oversized uploads (> 512 KB).
+    # Reject non-image bytes and oversized uploads (> 2 MB).
     bad_file = write(
         client,
         "PUT",
@@ -463,7 +474,9 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
         client,
         "PUT",
         f"/api/v1/companies/{cid}/faktura/logo",
-        files={"file": ("big.png", b"\x89PNG\r\n\x1a\n" + b"0" * (513 * 1024), "image/png")},
+        files={
+            "file": ("big.png", b"\x89PNG\r\n\x1a\n" + b"0" * (2 * 1024 * 1024 + 1024), "image/png")
+        },
     )
     assert too_big.status_code == 422
     assert too_big.json()["code"] == "invalid_logo"
@@ -478,6 +491,8 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
     )
     assert uploaded.status_code == 200, uploaded.text
     assert uploaded.json()["has_logo"] is True
+    v1 = uploaded.json()["logo_version"]
+    assert isinstance(v1, str) and len(v1) == 12
     assert uploaded.json()["content_type"] == "image/jpeg"
     assert uploaded.json()["width_px"] == 180
     assert uploaded.json()["height_px"] == 60
@@ -485,7 +500,9 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
     fetched = client.get(f"/api/v1/companies/{cid}/faktura/logo")
     assert fetched.status_code == 200
     assert fetched.content.startswith(b"\xff\xd8\xff")
-    assert client.get("/api/v1/companies").json()[0]["has_logo"] is True
+    co_after_v1 = client.get("/api/v1/companies").json()[0]
+    assert co_after_v1["has_logo"] is True
+    assert co_after_v1["logo_version"] == v1
 
     # Draft & issued PDFs embed the logo Image XObject cleanly and parse in pypdf.
     draft = create_draft(client, cid)
@@ -498,6 +515,50 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
     assert len(reader.pages) == 1
     assert len(reader.pages[0].images) == 1
 
+    # Payment reminder (purring) PDF also embeds the uploaded company logo.
+    today = date.today()
+    overdue_draft = create_draft(
+        client,
+        cid,
+        issue_date=(today - timedelta(days=30)).isoformat(),
+        delivery_date=(today - timedelta(days=30)).isoformat(),
+        due_date=(today - timedelta(days=16)).isoformat(),
+    )
+    overdue_inv = issue(client, cid, overdue_draft["id"]).json()
+    reminder = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{overdue_inv['id']}/purringer",
+        json={
+            "kind": "betalingspaminnelse",
+            "sent_date": today.isoformat(),
+            "new_due_date": (today + timedelta(days=14)).isoformat(),
+            "fee_amount": "0.00",
+            "include_interest": False,
+        },
+    )
+    assert reminder.status_code == 201, reminder.text
+    reminder_id = reminder.json()["id"]
+    rem_pdf = client.get(
+        f"/api/v1/companies/{cid}/faktura/{overdue_inv['id']}/purringer/{reminder_id}/pdf"
+    )
+    assert rem_pdf.status_code == 200
+    assert b"/Subtype /Image" in rem_pdf.content
+    assert len(PdfReader(io.BytesIO(rem_pdf.content)).pages[0].images) == 1
+
+    # Replace with transparent WebP -> updates logo_version.
+    replaced_webp = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{cid}/faktura/logo",
+        files={"file": ("logo.webp", _make_webp_bytes(140, 70, rgba=True), "image/webp")},
+    )
+    assert replaced_webp.status_code == 200, replaced_webp.text
+    v2 = replaced_webp.json()["logo_version"]
+    assert isinstance(v2, str) and v2 != v1
+    assert replaced_webp.json()["width_px"] == 140
+    assert replaced_webp.json()["height_px"] == 70
+
     # Replace with JPEG and then delete.
     replaced = write(
         client,
@@ -507,11 +568,92 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
     )
     assert replaced.status_code == 200
     assert replaced.json()["width_px"] == 200
+    v3 = replaced.json()["logo_version"]
+    assert isinstance(v3, str) and v3 != v2
 
     deleted = write(client, "DELETE", f"/api/v1/companies/{cid}/faktura/logo")
     assert deleted.status_code == 204
     assert client.get(f"/api/v1/companies/{cid}/faktura/logo").status_code == 404
-    assert client.get("/api/v1/companies").json()[0]["has_logo"] is False
+    co_after_del = client.get("/api/v1/companies").json()[0]
+    assert co_after_del["has_logo"] is False
+    assert co_after_del["logo_version"] is None
+
+
+def test_multi_company_selector_logos_endpoint_and_isolation(client: TestClient) -> None:
+    """``GET /api/v1/companies/logos`` serves only the caller's open companies with logos."""
+    # Another user's company with a logo — must NEVER be visible to our user.
+    stranger_session = register(client, "stranger@example.no", full_name="Fremmed Eier")
+    stranger_org = stranger_session["memberships"][0]["organization_id"]
+    stranger_company = make_company(client, stranger_org, orgnr="915933149", name="Hemmelig AS")
+    assert (
+        write(
+            client,
+            "PUT",
+            f"/api/v1/companies/{stranger_company['id']}/faktura/logo",
+            files={"file": ("s.png", _make_png_bytes(100, 50), "image/png")},
+        ).status_code
+        == 200
+    )
+
+    # Our multi-company owner: 3 companies (2 with logos, 1 without).
+    owner_session = register(client, "multi@example.no", full_name="Flerselskap Eier")
+    org_id = owner_session["memberships"][0]["organization_id"]
+    c1 = make_company(client, org_id, orgnr="910000004", name="Alfa AS")
+    c2 = make_company(client, org_id, orgnr="910000012", name="Beta AS")
+    c3 = make_company(client, org_id, orgnr="910000020", name="Gamma AS")
+
+    u1 = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{c1['id']}/faktura/logo",
+        files={"file": ("alfa.png", _make_png_bytes(120, 60), "image/png")},
+    )
+    assert u1.status_code == 200
+    u2 = write(
+        client,
+        "PUT",
+        f"/api/v1/companies/{c2['id']}/faktura/logo",
+        files={"file": ("beta.webp", _make_webp_bytes(100, 100), "image/webp")},
+    )
+    assert u2.status_code == 200
+
+    # Unfiltered batch fetch returns c1 and c2 only (c3 has no logo, stranger omitted).
+    batch = client.get("/api/v1/companies/logos")
+    assert batch.status_code == 200, batch.text
+    logos_by_id = {item["company_id"]: item for item in batch.json()["logos"]}
+    assert set(logos_by_id) == {c1["id"], c2["id"]}
+    assert logos_by_id[c1["id"]]["logo_version"] == u1.json()["logo_version"]
+    assert logos_by_id[c1["id"]]["data_url"].startswith("data:image/jpeg;base64,")
+    assert logos_by_id[c2["id"]]["logo_version"] == u2.json()["logo_version"]
+    assert logos_by_id[c2["id"]]["data_url"].startswith("data:image/jpeg;base64,")
+
+    # Filtered request including stranger's ID and non-existent ID silently omits them.
+    filtered = client.get(
+        f"/api/v1/companies/logos?company_ids={c2['id']},{c3['id']},{stranger_company['id']},999999"
+    )
+    assert filtered.status_code == 200
+    assert [item["company_id"] for item in filtered.json()["logos"]] == [c2["id"]]
+
+    # /klienter carries has_logo + logo_version for each company.
+    klienter_resp = client.get("/api/v1/klienter")
+    assert klienter_resp.status_code == 200
+    klienter_by_id = {row["company_id"]: row for row in klienter_resp.json()["clients"]}
+    assert klienter_by_id[c1["id"]]["has_logo"] is True
+    assert klienter_by_id[c1["id"]]["logo_version"] == u1.json()["logo_version"]
+    assert klienter_by_id[c3["id"]]["has_logo"] is False
+    assert klienter_by_id[c3["id"]]["logo_version"] is None
+
+    # Agent keys are single-company only and must be refused on /companies/logos.
+    headers = agent_header(client, c1["id"])
+    refused = client.get("/api/v1/companies/logos", headers=headers)
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "not_for_agent_keys"
+
+    # An employee (`ansatt`) may read their employer's logo via /companies/logos.
+    join_company(client, c1["id"], email="ansatt-logo@example.no", role="ansatt")
+    emp_logos = client.get("/api/v1/companies/logos")
+    assert emp_logos.status_code == 200
+    assert [item["company_id"] for item in emp_logos.json()["logos"]] == [c1["id"]]
 
 
 # --- Recurring Invoice Templates (faste fakturaer) ------------------------------------

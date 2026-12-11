@@ -21,7 +21,7 @@ The «Firmakort og kortavstemming» page keeps track of company credit and expen
 
 - Anyone with access to the company can read the card overview, missing-receipt counts, and transactions.
 - Registering cards, importing CSV statements, matching, booking, reversing, and posting monthly settlements require role «Medlem», «Administrator», or «Eier».
-- Never enter a full 16-digit card number or CVC — Myntos only asks for the last four digits («Siste 4 siffer»).
+- Never enter a full 16-digit card number or CVC. Myntos only asks for the last four digits («Siste 4 siffer»).
 
 ## Steps
 

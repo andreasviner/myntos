@@ -212,7 +212,7 @@ def rule_matches(
     """Pure, regex-free check whether ``rule`` matches ``line`` and can book it."""
     if not rule.active:
         return False
-    if rule.direction != RuleDirection.BEGGE.value and rule.direction != line.direction.value:
+    if rule.direction not in {RuleDirection.BEGGE.value, line.direction.value}:
         return False
     entry_type = CASH_FLOW_TYPES.get(rule.type_code)
     if entry_type is None or entry_type.direction is not line.direction:

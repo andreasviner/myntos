@@ -10,6 +10,7 @@
  */
 
 import type { Frist } from './api';
+import { isoDate } from './format';
 
 /** How a row is coloured: missed, met, still to do, or not Myntos's to know. */
 export type FristTone = 'over' | 'done' | 'open' | 'unknown';
@@ -37,6 +38,20 @@ export function statusText(frist: Frist): string {
 /** Label showing whether the deadline date came from Skatteetaten or statutory calculation. */
 export function sourceLabel(frist: Frist): string {
   return frist.kilde === 'skatteetaten' ? 'Skatteetaten' : 'Beregnet';
+}
+
+/**
+ * Explanation shown when a deadline moved off its ordinary statutory date —
+ * either because the statutory date fell on a weekend/public holiday, or
+ * because Skatteetaten granted an extension.
+ */
+export function shiftText(frist: Frist): string | null {
+  if (frist.opprinnelig_frist === null) return null;
+  const original = isoDate(frist.opprinnelig_frist);
+  if (frist.flyttet_grunn) {
+    return `Flyttet fra ${original} (${frist.flyttet_grunn})`;
+  }
+  return `Opprinnelig ${original}`;
 }
 
 function utcDay(iso: string): number {

@@ -749,7 +749,7 @@ to every feature from now on, not only to this phase.
 Started 2026-11-26. How the business is going, as figures and charts read off
 the books, with KI reading every voucher in the background for the company
 that has it on, and two reviews a person starts. The plan, the contract between
-the work packages and what each left out are in [analyse.md](analyse.md).
+the work packages and what each left out live in the private `myntos-ki` plugin (`myntos-ki/docs/analyse.md`).
 
 - [x] WP1: `/ki/` linked from where KI is used, the company menu, the
       «Funksjoner» dropdown and the footer (2026-11-26)
@@ -983,7 +983,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       coding rules, confidence & amount ceilings, deterministic accounting checks,
       and full audit log
 - [x] **Actionable AI assistant inside `/ki/` chat** (`FEATURES.md #51`, built
-      2026-11-30, `domain/ki/chat_actions.py`, `/ki/`): prepare invoice, quote,
+      2026-11-30, optional `myntos-ki` plugin `chat_actions`, `/ki/`): prepare invoice, quote,
       cashflow and manual-voucher drafts from KI chat with human confirm-before-
       execute cards and logged execution history
 - [x] **Accounting firm / bureau workspace (`byråfunksjonalitet`) & passkeys**

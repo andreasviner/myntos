@@ -8,7 +8,14 @@
  */
 
 import { reportClientError } from './clienterrors';
-import { applyLanguageHeader, currentLanguage, isEnglish, t, type AppLanguage } from './i18n';
+import {
+  applyLanguageHeader,
+  currentLanguage,
+  isEnglish,
+  registerAccountLanguageSync,
+  t,
+  type AppLanguage,
+} from './i18n';
 import { activeCompanyId } from './tenant';
 
 export const API_BASE_URL = (
@@ -140,11 +147,13 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 
   const text = await response.text();
   let body: unknown = null;
+  let invalidJson = false;
   if (text) {
     try {
       body = JSON.parse(text);
     } catch {
       body = null;
+      invalidJson = true;
     }
   }
 
@@ -159,7 +168,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     }
     throw err;
   }
-  if (text && body === null) {
+  if (text && invalidJson) {
     const err = new ApiError(
       response.status,
       t('Uventet svar fra serveren. Prøv igjen om litt.', 'Unexpected server response. Please try again.'),
@@ -241,6 +250,7 @@ export interface User {
 export interface Session {
   user: User;
   memberships: { organization_id: number; organization_name: string; role: string }[];
+  features?: Record<string, boolean>;
 }
 
 export interface LoginTotpChallenge {
@@ -258,8 +268,21 @@ export interface Company {
   ki_enabled: boolean;
   agent_access_enabled: boolean;
   data_sharing?: string;
+  has_logo?: boolean;
+  logo_version?: string | null;
   role: string;
   permissions: string[];
+}
+
+export interface CompanyLogoItem {
+  company_id: number;
+  logo_version: string;
+  content_type: string;
+  data_url: string;
+}
+
+export interface CompanyLogosResponse {
+  logos: CompanyLogoItem[];
 }
 
 export interface AuthProviderInfo {
@@ -645,8 +668,8 @@ export const api = {
         : payload,
     ),
   logout: () => request<void>('/api/v1/auth/logout', { method: 'POST' }),
-  updateAccountPreferences: (preferred_language: 'nb' | 'en') =>
-    json<{ preferred_language: 'nb' | 'en' }>('/api/v1/account/preferences', 'PATCH', {
+  updateAccountPreferences: (preferred_language: AppLanguage) =>
+    json<{ preferred_language: AppLanguage }>('/api/v1/account/preferences', 'PATCH', {
       preferred_language,
     }),
   lookupInvitation: (token: string) =>
@@ -662,6 +685,10 @@ export const api = {
 
   // Companies
   listCompanies: () => request<Company[]>('/api/v1/companies'),
+  getCompanyLogos: (companyIds: readonly number[]) =>
+    request<CompanyLogosResponse>(
+      `/api/v1/companies/logos?company_ids=${encodeURIComponent(companyIds.join(','))}`,
+    ),
 
   // Self Timelister (strictly non-financial)
   listMyProjects: (companyId: number) =>
@@ -891,6 +918,7 @@ export const api = {
 };
 
 export interface EmployeeStreamCallbacks {
+  onStart?: () => void;
   onDelta?: (text: string) => void;
   onAction?: (proposal: ProposedTimerAction) => void;
   onDone?: (turn: EmployeeChatTurnResponse) => void;
@@ -985,7 +1013,9 @@ export async function streamEmployeeChat(
       reportClientError('sse_corrupt_frame', error);
       return;
     }
-    if (eventName === 'delta' && typeof (parsed as { tekst?: unknown }).tekst === 'string') {
+    if (eventName === 'start') {
+      callbacks.onStart?.();
+    } else if (eventName === 'delta' && typeof (parsed as { tekst?: unknown }).tekst === 'string') {
       callbacks.onDelta?.((parsed as { tekst: string }).tekst);
     } else if (eventName === 'forslag') {
       callbacks.onAction?.(parsed as ProposedTimerAction);
@@ -1054,3 +1084,5 @@ export const sendFeedback = (fields: {
   page: string | null;
   contact_email?: string | null;
 }): Promise<FeedbackSent> => json<FeedbackSent>('/api/v1/tilbakemeldinger', 'POST', fields);
+
+registerAccountLanguageSync((lang) => api.updateAccountPreferences(lang));

@@ -186,26 +186,6 @@ def test_the_registration_date_decides_by_the_entrys_own_date(client: TestClient
     )
 
 
-def test_a_proposal_from_an_invoice_does_not_offer_an_unregistered_company_its_vat(
-    client: TestClient,
-) -> None:
-    """The invoice says 25 %; this company cannot deduct it, and the form says so."""
-    from tests.test_cashflow_api import INVOICE_LINES, interpret, text_pdf
-
-    company = books(client, vat_registered=False)
-    suggestion = interpret(client, company["id"], text_pdf(INVOICE_LINES)).json()
-    assert suggestion["tax_code"] == "0"
-    assert any("ikke mva-registrert" in warning for warning in suggestion["warnings"])
-    posted = pay(
-        client,
-        company["id"],
-        suggestion["type_code"],
-        tax_code=suggestion["tax_code"],
-        gross=suggestion["gross_amount"],
-    )
-    assert posted.status_code == 201, posted.text
-
-
 def test_a_patch_without_the_date_leaves_it_alone(client: TestClient) -> None:
     company = books(client, vat_registered=True)
     patch(client, company["id"], vat_registered_from=f"{THIS_YEAR}-05-01")
@@ -440,3 +420,92 @@ def test_deregistered_company_retains_vat_up_to_vat_registered_until(client: Tes
         client, "POST", f"/api/v1/companies/{company_id}/faktura/{draft_after.json()['id']}/utsted"
     )
     assert refused_issue.status_code == 422
+
+
+def test_code_6_is_allowed_before_registration_date_inside_first_termin(client: TestClient) -> None:
+    """Mid-termin VAT registration allows code 6 earlier in the same termin, never before it."""
+    company = books(client, vat_registered=True)
+    company_id = company["id"]
+    # Two-monthly default: 5. termin is Sep 1 - Oct 31. Register mid-termin on Oct 15.
+    since = date(THIS_YEAR, 10, 15)
+    assert patch(client, company_id, vat_registered_from=since.isoformat()).status_code == 200
+
+    # Inside 5. termin, before vat_registered_from: code 6 is offered and accepted;
+    # deduction (1) and output VAT (3) remain refused.
+    in_first_termin = date(THIS_YEAR, 9, 20)
+    cat = client.get(
+        f"/api/v1/companies/{company_id}/cashflow/types",
+        params={"dato": in_first_termin.isoformat()},
+    ).json()
+    assert cat["vat_registered"] is False
+    assert "6" in {c["code"] for c in cat["tax_codes"]}
+    assert "1" not in {c["code"] for c in cat["tax_codes"]}
+    assert "3" not in {c["code"] for c in cat["tax_codes"]}
+
+    sale_code6 = pay(
+        client, company_id, "salg_utenfor_loven", tax_code="6", on=in_first_termin, gross="12000.00"
+    )
+    assert sale_code6.status_code == 201, sale_code6.text
+    assert sale_code6.json()["tax_code"] == "6"
+    assert Decimal(sale_code6.json()["vat_amount"]) == Decimal("0.00")
+
+    # Manual voucher on 3100 with code 6 inside the first termin works too.
+    manual_ok = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/manuelt-bilag",
+        json={
+            "occurred_on": in_first_termin.isoformat(),
+            "description": "Salg før registreringsgrensen",
+            "explanation": "Faktura før 50 000 kr-grensen ble passert i 5. termin.",
+            "lines": [
+                {"account_number": "1920", "debit": "8000.00"},
+                {"account_number": "3100", "credit": "8000.00", "tax_code": "6"},
+            ],
+        },
+    )
+    assert manual_ok.status_code == 201, manual_ok.text
+
+    # Codes charging or deducting VAT remain refused before vat_registered_from.
+    for blocked in ("1", "3"):
+        resp = pay(client, company_id, "kontorrekvisita", tax_code=blocked, on=in_first_termin)
+        assert resp.status_code == 422, blocked
+
+    # Earlier termin (4. termin, Aug 15): code 6 is still refused with an accurate explanation.
+    earlier_termin = date(THIS_YEAR, 8, 15)
+    earlier = pay(
+        client, company_id, "salg_utenfor_loven", tax_code="6", on=earlier_termin, gross="5000.00"
+    )
+    assert earlier.status_code == 422
+    assert "gir fradrag eller krever inn mva" not in earlier.json()["detail"]
+    assert "første mva-termin" in earlier.json()["detail"]
+
+    # Both pre-threshold code 6 entries appear in 5. termin's MVA-melding.
+    termin5 = client.get(
+        f"/api/v1/companies/{company_id}/mva/termin",
+        params={"aar": THIS_YEAR, "termin": 5},
+    ).json()
+    code6_lines = [ln for ln in termin5["lines"] if ln["mva_kode"] == "6"]
+    assert len(code6_lines) == 1
+    assert Decimal(code6_lines[0]["grunnlag"]) == Decimal("20000.00")
+    assert Decimal(code6_lines[0]["merverdiavgift"]) == Decimal("0.00")
+
+    # Switching to annual termin ("aar") lets code 6 apply across the whole registration year.
+    assert (
+        write(
+            client,
+            "PUT",
+            f"/api/v1/companies/{company_id}/mva/innstillinger",
+            json={"period_type": "aar"},
+        ).status_code
+        == 200
+    )
+    jan_sale = pay(
+        client,
+        company_id,
+        "salg_utenfor_loven",
+        tax_code="6",
+        on=date(THIS_YEAR, 1, 15),
+        gross="5000.00",
+    )
+    assert jan_sale.status_code == 201, jan_sale.text

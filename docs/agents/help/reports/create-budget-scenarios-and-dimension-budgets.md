@@ -21,7 +21,7 @@ Beyond a single annual P&L budget, the «Budsjett» page lets a company maintain
 
 - Anyone with access to the company can view scenarios, variance tables, and PDF/CSV exports.
 - Creating, editing, seeding from last year, or deleting scenarios requires role «Medlem», «Administrator», or «Eier».
-- To budget by department or project, define at least one value under «Avdelinger og prosjekter» first — once dimensions exist, the «Avdeling / prosjekt» selector appears automatically at the top of «Budsjett».
+- To budget by department or project, define at least one value under «Avdelinger og prosjekter» first. Once dimensions exist, the «Avdeling / prosjekt» selector appears automatically at the top of «Budsjett».
 
 ## Steps
 

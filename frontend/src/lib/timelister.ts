@@ -112,9 +112,9 @@ export function formatSignedHours(hours: string): string {
   return `${sign}${absFormatted} t`;
 }
 
-/** Format a gross margin percentage ("42,5 %") or em-dash when revenue is zero. */
+/** Format a gross margin percentage ("42,5 %") or en-dash when revenue is zero. */
 export function formatMarginPercent(percent: string | null): string {
-  if (percent === null) return '—';
+  if (percent === null) return '–';
   const hundredths = toHundredths(percent);
   if (hundredths === null) return `${percent} %`;
   const formatted = (hundredths / 100).toLocaleString('nb-NO', {

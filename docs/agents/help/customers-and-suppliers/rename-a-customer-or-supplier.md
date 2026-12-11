@@ -1,6 +1,6 @@
 ---
 title: Rename a customer or supplier
-description: How a person changes the name of a customer or supplier with «Endre navn» on the «Kunder og leverandører» page in Myntos. Use when someone asks how to change or correct a customer's or supplier's name, or says a customer has changed its name.
+description: How a person changes the name of a customer or supplier with «Rediger» on the «Kunder og leverandører» page in Myntos. Use when someone asks how to change or correct a customer's or supplier's name, or says a customer has changed its name.
 pages: /parter/
 skill: myntos-parter
 ---
@@ -27,22 +27,23 @@ cannot be changed.
 
 1. Open «Faktura» in the top menu and press «Kunder og leverandører» at the
    top right (`https://myntos.no/parter/`).
-2. Find the row in the list and press «Endre navn» at the end of it.
-3. The browser asks «Nytt navn», with the current name filled in. Type the new
-   name and press OK.
+2. Find the row in the list and press «Rediger» at the end of it.
+3. The form on the left opens in edit mode («Rediger kunde nr. …» or «Rediger
+   leverandør nr. …») with the party's current details filled in. Update
+   «Navn» and press «Lagre endringer» («Avbryt» cancels without saving).
 4. The list shows the new name.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Endre navn» | Their role is «Leser» | Ask an «Administrator» or «Eier» |
-| «Endringen feilet.» or another message at the top | The change could not be saved | Reload the page and try again |
+| No «Rediger» | Their role is «Leser» | Ask an «Administrator» or «Eier» |
+| «Endringen feilet.» or another message in the form | The change could not be saved | Reload the page and try again |
 
 ## Good to know
 
-- «Endre navn» changes only the name. The organisation number and address
-  cannot be changed on this page:
+- «Rediger» can also update organisation number, street address, postcode,
+  town, country and default invoice language in the same form:
   [Correct a customer's or supplier's orgnr or address](https://myntos.no/llms/help/customers-and-suppliers/correct-an-orgnr-or-address.md).
 - A draft invoice that was saved before the change still shows the old name
   until it is opened with «Endre» and saved again.

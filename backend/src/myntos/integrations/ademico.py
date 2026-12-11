@@ -423,7 +423,7 @@ def _parse_utc(raw: object) -> datetime | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
     try:
-        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(raw.strip())
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
@@ -502,6 +502,78 @@ def _error_details(body: object) -> tuple[str | None, list[str]]:
     return code_str, problems[:20]
 
 
+def _is_participant_conflict(code: str | None, problems: list[str]) -> bool:
+    """Whether an Ademico refusal means the orgnr is already registered in SML/SMP.
+
+    Ademico V2 reports an ELMA/SML conflict on ``PUT …/peppol-registrations/{id}``
+    (and legal-entity creation with ``peppolRegistration: true``) under
+    ``LEGAL_ENTITY_ERROR`` — the same broad code it uses for payload validation
+    errors such as a missing ``registrationDate`` — with a message like
+    ``"Legal entity [0192:…] is already registered in the Peppol network(SML)"``
+    (observed in production 2026-12-06). Match that specific SML/SMP conflict
+    alongside ``PARTICIPANT_ERROR`` so genuine payload bugs still log at ERROR
+    and reach ``/drift/``.
+    """
+    if code == "PARTICIPANT_ERROR":
+        return True
+    if code != "LEGAL_ENTITY_ERROR":
+        return False
+    for problem in problems:
+        lower = problem.casefold()
+        if "already registered" in lower and (
+            "peppol network" in lower or "sml" in lower or "smp" in lower
+        ):
+            return True
+    return False
+
+
+def _safe_problem_summary(problems: list[str], *, limit: int = 400) -> str:
+    """Compact one-line summary of Ademico error findings for the local journal.
+
+    Never persisted to ``server_error`` (which keeps only the static log
+    template), and capped so an upstream validation report never floods the
+    journal. Credentials and raw request bodies never enter ``problems``.
+    """
+    cleaned = [" ".join(item.split()) for item in problems if item and item.strip()]
+    if not cleaned:
+        return "-"
+    joined = "; ".join(cleaned)
+    return joined if len(joined) <= limit else f"{joined[: limit - 1]}…"
+
+
+def _safe_response_hint(response: httpx.Response, body: object, problems: list[str]) -> str:
+    """Diagnostic summary of an Ademico error response without secrets or raw bodies."""
+    if problems:
+        return _safe_problem_summary(problems)
+    if isinstance(body, dict) and body:
+        keys = ",".join(sorted(str(key) for key in body)[:20])
+        return f"keys={keys}"
+    content_type = (response.headers.get("content-type") or "unknown").split(";", 1)[0].strip()
+    return f"content_type={content_type} bytes={len(response.content)}"
+
+
+def _oauth2_error_summary(response: httpx.Response) -> str:
+    """Standard RFC 6749 error fields from an OAuth2 failure without logging tokens or secrets."""
+    try:
+        payload: object = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        parts: list[str] = []
+        for field in ("error", "error_description", "code", "message"):
+            value = payload.get(field)
+            if isinstance(value, str) and value.strip():
+                parts.append(f"{field}={' '.join(value.split())}")
+        if parts:
+            joined = "; ".join(parts)
+            return joined if len(joined) <= 300 else f"{joined[:299]}…"
+        if payload:
+            keys = ",".join(sorted(str(key) for key in payload)[:20])
+            return f"keys={keys}"
+    content_type = (response.headers.get("content-type") or "unknown").split(";", 1)[0].strip()
+    return f"content_type={content_type} bytes={len(response.content)}"
+
+
 async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
     """Request a fresh OAuth2 JWT access token via the client_credentials grant."""
     form: dict[str, str] = {"grant_type": "client_credentials"}
@@ -521,6 +593,12 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
                 )
             if response.status_code in _TRANSIENT_GET_STATUSES and attempt + 1 < max_attempts:
                 transient_error = f"HTTP {response.status_code}"
+                logger.warning(
+                    "Ademico OAuth2 token endpoint answered transient %s (attempt %d/%d), retrying",
+                    transient_error,
+                    attempt + 1,
+                    max_attempts,
+                )
                 if _GET_RETRY_DELAY > 0:
                     await asyncio.sleep(_GET_RETRY_DELAY)
                 continue
@@ -533,6 +611,12 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
         except (httpx.ConnectTimeout, httpx.ConnectError, httpx.RemoteProtocolError) as error:
             if attempt + 1 < max_attempts:
                 transient_error = type(error).__name__
+                logger.warning(
+                    "Ademico OAuth2 token endpoint hit transient %s (attempt %d/%d), retrying",
+                    transient_error,
+                    attempt + 1,
+                    max_attempts,
+                )
                 if _GET_RETRY_DELAY > 0:
                     await asyncio.sleep(_GET_RETRY_DELAY)
                 continue
@@ -563,16 +647,18 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
         httpx.codes.FORBIDDEN,
     ):
         logger.error(
-            "Ademico OAuth2 token endpoint refused credentials with HTTP %d",
+            "Ademico OAuth2 token endpoint refused credentials with HTTP %d (%s)",
             response.status_code,
+            _oauth2_error_summary(response),
         )
         raise AdemicoUnavailableError(
             "tilgangspunktet godtok ikke nøkkelen til Myntos", logged=True
         )
     if response.is_error:
         logger.error(
-            "Ademico OAuth2 token endpoint answered HTTP %d",
+            "Ademico OAuth2 token endpoint answered HTTP %d (%s)",
             response.status_code,
+            _oauth2_error_summary(response),
         )
         raise AdemicoUnavailableError("uventet svar fra tilgangspunktet", logged=True)
 
@@ -584,11 +670,17 @@ async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:
             "uventet svarformat fra tilgangspunktet", logged=True
         ) from error
     if not isinstance(payload, dict):
-        logger.error("Ademico OAuth2 token endpoint returned unexpected JSON shape")
+        logger.error(
+            "Ademico OAuth2 token endpoint returned unexpected JSON shape (%s)",
+            type(payload).__name__,
+        )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     access_token = payload.get("access_token")
     if not isinstance(access_token, str) or not access_token.strip():
-        logger.error("Ademico OAuth2 token endpoint returned no access_token")
+        logger.error(
+            "Ademico OAuth2 token endpoint returned no access_token (keys=%s)",
+            ",".join(sorted(str(key) for key in payload)[:20]),
+        )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     raw_expires = payload.get("expires_in")
     try:
@@ -694,10 +786,24 @@ async def _raw_request(
             attempt += 1
             if attempt < max_attempts:
                 transient_error = type(error).__name__
+                logger.warning(
+                    "Ademico %s %s hit transient %s (attempt %d/%d), retrying",
+                    method,
+                    path,
+                    transient_error,
+                    attempt,
+                    max_attempts,
+                )
                 if _GET_RETRY_DELAY > 0:
                     await asyncio.sleep(_GET_RETRY_DELAY)
                 continue
-            logger.error("Ademico could not be reached: %s", type(error).__name__, exc_info=error)
+            logger.error(
+                "Ademico could not be reached on %s %s: %s",
+                method,
+                path,
+                type(error).__name__,
+                exc_info=error,
+            )
             raise AdemicoUnavailableError(
                 "fikk ikke kontakt med tilgangspunktet", logged=True
             ) from error
@@ -709,12 +815,24 @@ async def _raw_request(
                 raise SendTimedOutError(
                     "tilgangspunktet svarte ikke i tide", logged=True
                 ) from error
-            logger.error("Ademico could not be reached: %s", type(error).__name__, exc_info=error)
+            logger.error(
+                "Ademico could not be reached on %s %s: %s",
+                method,
+                path,
+                type(error).__name__,
+                exc_info=error,
+            )
             raise AdemicoUnavailableError(
                 "fikk ikke kontakt med tilgangspunktet", logged=True
             ) from error
         except httpx.HTTPError as error:
-            logger.error("Ademico could not be reached: %s", type(error).__name__, exc_info=error)
+            logger.error(
+                "Ademico could not be reached on %s %s: %s",
+                method,
+                path,
+                type(error).__name__,
+                exc_info=error,
+            )
             raise AdemicoUnavailableError(
                 "fikk ikke kontakt med tilgangspunktet", logged=True
             ) from error
@@ -729,6 +847,11 @@ async def _raw_request(
             and not refreshed_token
         ):
             refreshed_token = True
+            logger.warning(
+                "Ademico answered HTTP 401 on %s %s; refreshing OAuth2 token and retrying once",
+                method,
+                path,
+            )
             next_bearer = await _get_oauth2_token(auth_cfg, invalidated_token=bearer_token)
             continue
 
@@ -742,6 +865,14 @@ async def _raw_request(
         attempt += 1
         if method == "GET" and retryable_status and attempt < max_attempts:
             transient_error = f"HTTP {response.status_code}"
+            logger.warning(
+                "Ademico %s %s answered transient %s (attempt %d/%d), retrying",
+                method,
+                path,
+                transient_error,
+                attempt,
+                max_attempts,
+            )
             if _GET_RETRY_DELAY > 0:
                 await asyncio.sleep(_GET_RETRY_DELAY)
             continue
@@ -757,7 +888,18 @@ async def _raw_request(
 
     if response.status_code == httpx.codes.UNAUTHORIZED:
         # Ours to fix, not the user's: wrong or revoked deployment credentials.
-        logger.error("Ademico refused the deployment's credentials on %s %s", method, path)
+        try:
+            unauth_body: object = response.json()
+        except ValueError:
+            unauth_body = None
+        unauth_code, unauth_problems = _error_details(unauth_body)
+        logger.error(
+            "Ademico refused the deployment's credentials on %s %s (code=%s, details=%s)",
+            method,
+            path,
+            unauth_code or "unknown",
+            _safe_response_hint(response, unauth_body, unauth_problems),
+        )
         raise AdemicoUnavailableError(
             "tilgangspunktet godtok ikke nøkkelen til Myntos", logged=True
         )
@@ -770,22 +912,49 @@ async def _raw_request(
         except ValueError:
             body = None
         code, problems = _error_details(body)
-        if code == "PARTICIPANT_LOOKUP_ERROR":
+        hint = _safe_response_hint(response, body, problems)
+        if code in ("PARTICIPANT_LOOKUP_ERROR", "PARTICIPANT_NOT_REGISTERED_IN_SML"):
+            logger.warning(
+                "Ademico reported recipient unreachable on %s %s (HTTP %d, code=%s): %s",
+                method,
+                path,
+                response.status_code,
+                code,
+                hint,
+            )
             raise RecipientUnreachableError("kunden kan ikke nås over Peppol", problems)
-        if code == "PARTICIPANT_ERROR":
+        if _is_participant_conflict(code, problems):
+            logger.warning(
+                "Ademico reported participant conflict on %s %s (HTTP %d, code=%s): %s",
+                method,
+                path,
+                response.status_code,
+                code or "unknown",
+                hint,
+            )
             raise ParticipantConflictError("tilgangspunktet avviste registreringen", problems)
         if response.status_code == httpx.codes.BAD_REQUEST:
             logger.error(
-                "Ademico refused %s %s with code=%s (%d problems)",
+                "Ademico refused %s %s with HTTP %d code=%s (%d problems): %s",
                 method,
                 path,
+                response.status_code,
                 code or "unknown",
                 len(problems),
+                hint,
             )
             raise AdemicoRefusedError(
                 "tilgangspunktet avviste forespørselen", problems, error_code=code, logged=True
             )
-        logger.error("Ademico answered %s %s with %d", method, path, response.status_code)
+        logger.error(
+            "Ademico answered %s %s with HTTP %d code=%s (%d problems): %s",
+            method,
+            path,
+            response.status_code,
+            code or "unknown",
+            len(problems),
+            hint,
+        )
         raise AdemicoUnavailableError("uventet svar fra tilgangspunktet", logged=True)
     return response
 
@@ -819,7 +988,12 @@ async def _json_request(
             "uventet svarformat fra tilgangspunktet", logged=True
         ) from error
     if not isinstance(body, dict):
-        logger.error("Ademico returned unexpected JSON shape for %s %s", method, path)
+        logger.error(
+            "Ademico returned unexpected JSON shape (%s) for %s %s",
+            type(body).__name__,
+            method,
+            path,
+        )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     return body
 
@@ -841,7 +1015,7 @@ def _normalize_v2_timestamp(raw: str | None) -> str:
         return _ademico_timestamp()
     text = raw.strip()
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return _ademico_timestamp()
     if parsed.tzinfo is not None:
@@ -901,7 +1075,10 @@ async def find_legal_entity(orgnr: str) -> RemoteEntity | None:
         )
         entities = body.get("legalEntities")
         if not isinstance(entities, list):
-            logger.error("Ademico returned unexpected legalEntities shape")
+            logger.error(
+                "Ademico returned unexpected legalEntities shape (keys=%s)",
+                ",".join(sorted(str(key) for key in body)[:20]),
+            )
             raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
         for raw in entities:
             if not isinstance(raw, dict) or raw.get("legalEntityId") is None:
@@ -996,7 +1173,10 @@ async def create_legal_entity(
     )
     raw_id = body.get("legalEntityId")
     if raw_id is None:
-        logger.error("Ademico legal-entity creation returned no legalEntityId")
+        logger.error(
+            "Ademico legal-entity creation returned no legalEntityId (keys=%s)",
+            ",".join(sorted(str(key) for key in body)[:20]),
+        )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     legal_entity_id = str(raw_id)
     registration_id = await _find_registration_id(legal_entity_id, orgnr)
@@ -1067,7 +1247,10 @@ async def send(*, xml: str, filename: str) -> Sent:
     )
     transmission_id = body.get("transmissionId")
     if not isinstance(transmission_id, str) or not transmission_id:
-        logger.error("Ademico UBL submission returned no transmissionId")
+        logger.error(
+            "Ademico UBL submission returned no transmissionId (keys=%s)",
+            ",".join(sorted(str(key) for key in body)[:20]),
+        )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     # Submissions are queued asynchronously; delivery arrives as a pushed or
     # queued notification, or by asking GET /api/peppol/v2/documents.
@@ -1113,7 +1296,10 @@ def _document_record(raw: object) -> DocumentRecord | None:
 def _documents(body: dict[str, Any]) -> list[DocumentRecord]:
     raw_items = body.get("documents")
     if not isinstance(raw_items, list):
-        logger.error("Ademico returned unexpected documents list shape")
+        logger.error(
+            "Ademico returned unexpected documents list shape (keys=%s)",
+            ",".join(sorted(str(key) for key in body)[:20]),
+        )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     return [record for raw in raw_items if (record := _document_record(raw)) is not None]
 
@@ -1246,7 +1432,10 @@ async def list_notifications(
     )
     raw_items = body.get("notifications")
     if not isinstance(raw_items, list):
-        logger.error("Ademico returned unexpected notifications list shape")
+        logger.error(
+            "Ademico returned unexpected notifications list shape (keys=%s)",
+            ",".join(sorted(str(key) for key in body)[:20]),
+        )
         raise AdemicoUnavailableError("uventet svarformat fra tilgangspunktet", logged=True)
     items = [parsed for raw in raw_items if (parsed := _notification(raw)) is not None]
     pagination = body.get("pagination")
@@ -1290,12 +1479,11 @@ def notifications_from_push(body: object) -> list[Notification]:
     Nothing read here is believed (myntos.integrations.peppol_sync).
     """
     items = _push_items(body)
-    parsed = [
+    return [
         notification
         for raw in items[:_MAX_PUSHED_NOTIFICATIONS]
         if (notification := _notification(raw, require_id=False)) is not None
     ]
-    return parsed
 
 
 async def consume_notification(notification_id: int) -> None:
@@ -1384,11 +1572,12 @@ async def get_invoice_ubl(transmission_id: str) -> bytes:
         accept="application/xml",
     )
     if not response.content:
-        logger.error("Ademico returned empty UBL XML body")
+        logger.error("Ademico returned empty UBL XML body for transmission %s", transmission_id)
         raise AdemicoUnavailableError("tomt svar fra tilgangspunktet", logged=True)
     if len(response.content) > MAX_UBL_XML_BYTES:
         logger.error(
-            "Ademico returned oversized UBL XML body (%d bytes)",
+            "Ademico returned oversized UBL XML body for transmission %s (%d bytes)",
+            transmission_id,
             len(response.content),
         )
         raise AdemicoUnavailableError("EHF-filen fra tilgangspunktet er for stor", logged=True)

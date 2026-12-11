@@ -2,16 +2,23 @@ import { describe, expect, it } from 'vitest';
 
 import {
   confirmSentence,
+  establishedYearFrom,
   eventTypeLabel,
   filingStatusLabel,
+  formatParValue,
   isSystemUserPending,
+  registerClassPrefill,
+  registerPrefillFacts,
+  registerStiftelsePrefill,
   resolveSystemUserCheck,
   shareholderIdentifier,
   shareholderKindLabel,
+  skatteetatenPrefillState,
   submissionStep,
   systemUserSentence,
+  unmatchedRoleCandidates,
 } from './aksjonaer';
-import type { SystemUserStatus } from './api';
+import type { RegisterPrefill, SystemUserStatus } from './api';
 
 describe('shareholderIdentifier', () => {
   it('shows masked fnr for persons and spaced orgnr for companies', () => {
@@ -287,5 +294,136 @@ describe('isSystemUserPending and resolveSystemUserCheck', () => {
     expect(outcome.focus).toBe('approve');
     expect(outcome.statusTone).toBe('error');
     expect(outcome.statusMessage).toContain('ikke godkjent');
+  });
+});
+
+describe('register prefill helpers', () => {
+  const newlyFounded: RegisterPrefill = {
+    fetched_at: '2026-12-10T14:00:00Z',
+    established_on: '2026-08-24',
+    registered_in_foretaksregisteret_on: '2026-09-01',
+    share_capital: '30000.00',
+    currency: 'NOK',
+    shares: 30000,
+    par_value: '1.00',
+    par_value_exact: true,
+    newly_founded_in_year: true,
+    role_candidates: [
+      {
+        name: 'Andreas Edvardsen Lindeman',
+        role_code: 'LEDE',
+        role_description: 'Styrets leder',
+        group: 'STYR',
+        orgnr: null,
+        kind: 'person',
+      },
+      {
+        name: 'Jacob Fjørstad Hansson',
+        role_code: 'MEDL',
+        role_description: 'Styremedlem',
+        group: 'STYR',
+        orgnr: null,
+        kind: 'person',
+      },
+      {
+        name: 'Holding AS',
+        role_code: 'MEDL',
+        role_description: 'Styremedlem',
+        group: 'STYR',
+        orgnr: '910000012',
+        kind: 'selskap',
+      },
+    ],
+  };
+
+  it('formats par value with Norwegian decimals and keeps sub-øre precision', () => {
+    expect(formatParValue('1.00')).toBe('1,00 kr');
+    expect(formatParValue('0.1875')).toBe('0,1875 kr');
+  });
+
+  it('returns stiftelse defaults for newly founded AS and no opening class prefill', () => {
+    expect(registerClassPrefill(newlyFounded, 2026)).toBeNull();
+    expect(registerStiftelsePrefill(newlyFounded, 2026)).toEqual({
+      eventDate: '2026-08-24',
+      totalShares: '30000',
+      parValueAfter: '1.00',
+      totalAmount: '30000.00',
+    });
+  });
+
+  it('returns opening class prefill for earlier-founded AS with exact NOK par value', () => {
+    const established: RegisterPrefill = {
+      ...newlyFounded,
+      established_on: '2023-05-10',
+      shares: 3000,
+      par_value: '10.00',
+      newly_founded_in_year: false,
+    };
+    expect(registerStiftelsePrefill(established, 2026)).toBeNull();
+    expect(registerClassPrefill(established, 2026)).toEqual({
+      openingYear: '2025',
+      openingShares: '3000',
+      openingParValue: '10.00',
+      openingShareCapital: '30000.00',
+      openingPaidInCapital: '30000.00',
+      openingPaidInPremium: '0.00',
+    });
+    expect(registerClassPrefill({ ...established, par_value_exact: false }, 2026)).toBeNull();
+    expect(registerClassPrefill({ ...established, currency: 'EUR' }, 2026)).toBeNull();
+  });
+
+  it('filters out board candidates already added to the shareholder register', () => {
+    const remaining = unmatchedRoleCandidates(newlyFounded.role_candidates, [
+      { name: 'andreas edvardsen  lindeman', orgnr: null },
+      { name: 'Annet navn', orgnr: '910 000 012' },
+    ]);
+    expect(remaining.map((c) => c.name)).toEqual(['Jacob Fjørstad Hansson']);
+  });
+
+  it('disables Skatteetaten prefill when newly founded or after 409 not found', () => {
+    expect(establishedYearFrom('2026-08-24')).toBe(2026);
+    expect(establishedYearFrom(null)).toBeNull();
+
+    const sameYear = skatteetatenPrefillState({
+      year: 2026,
+      registerPrefill: newlyFounded,
+    });
+    expect(sameYear.disabled).toBe(true);
+    expect(sameYear.reason).toContain('stiftet i 2026');
+
+    const beforeFounding = skatteetatenPrefillState({
+      year: 2025,
+      registerPrefill: { ...newlyFounded, newly_founded_in_year: false },
+    });
+    expect(beforeFounding.disabled).toBe(true);
+    expect(beforeFounding.reason).toContain('stiftet i 2026');
+
+    const nextYear = skatteetatenPrefillState({
+      year: 2027,
+      registerPrefill: { ...newlyFounded, newly_founded_in_year: false },
+    });
+    expect(nextYear).toEqual({ disabled: false, reason: null });
+
+    const notFound = skatteetatenPrefillState({
+      year: 2027,
+      registerPrefill: { ...newlyFounded, newly_founded_in_year: false },
+      notFoundForYear: true,
+    });
+    expect(notFound.disabled).toBe(true);
+    expect(notFound.reason).toContain('2027');
+  });
+
+  it('formats concise Brønnøysund fact list', () => {
+    const facts = registerPrefillFacts(
+      newlyFounded,
+      (v) => `${v} kr`,
+      (iso) => iso,
+    );
+    expect(facts).toEqual([
+      'Aksjekapital 30000.00 kr',
+      '30\u00a0000 aksjer',
+      'Pålydende 1,00 kr',
+      'Stiftet 2026-08-24',
+    ]);
   });
 });

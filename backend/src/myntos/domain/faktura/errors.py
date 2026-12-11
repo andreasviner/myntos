@@ -44,14 +44,10 @@ class EhfNotAvailableError(FakturaError):
 class InvoiceNotDraftError(FakturaError):
     """The invoice has been issued and can no longer be changed.
 
-    Bokføringsforskriften § 5-2-7 is the reason there is no edit path: a issued
+    Bokføringsforskriften § 5-2-7 is the reason there is no edit path: an issued
     sales document is corrected by a kreditnota that reverses it, never by
     rewriting what the customer already received.
     """
-
-
-class InvoiceAlreadyIssuedError(FakturaError):
-    """Issue was called on an invoice that already carries a number."""
 
 
 class AlreadyCreditedError(FakturaError):
@@ -74,10 +70,6 @@ class InvoiceNotCompliantError(FakturaError):
         self.violations = violations
         summary = "; ".join(v.message for v in violations)
         super().__init__(f"fakturaen mangler noe loven krever: {summary}")
-
-
-class NoInvoiceLinesError(FakturaError):
-    """An invoice with no lines has no art og omfang to document."""
 
 
 class InvalidLineError(FakturaError):

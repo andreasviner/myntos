@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from myntos import __version__
 from myntos.aarsregnskap.models import AarsregnskapFiling
@@ -869,7 +869,7 @@ async def build_regnskap_dump(
             invoices = list(
                 await db.scalars(
                     select(SalesDocument)
-                    .options(selectinload(SalesDocument.lines))
+                    .options(selectinload(SalesDocument.lines), undefer(SalesDocument.ehf_xml))
                     .where(
                         SalesDocument.company_id == company.id,
                         SalesDocument.status == InvoiceStatus.UTSTEDT,

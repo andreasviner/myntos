@@ -7,20 +7,27 @@ follows Skatteetaten's published XSDs verbatim:
 
 Note that Skatteetaten's XSDs carry a few historic spellings
 (``AksjerLividasjonMvAntall``, ``AksjerSlettedeLividasjonMvTidspunkt``,
-``AksjonarUtenlandskIdenifikasjonsnummer``); those are preserved verbatim so
-schema validation succeeds.
+``AksjonarUtenlandskIdenifikasjonsnummer``,
+``EnhetSlettedeSpleisMvDatterselskaovertakendeOrganisasjonsnumm``,
+``EnhetOvertakendeKonsernfusjonKonsernfisjonOrganisasjonnummer``,
+``EnhetAksjetypeOvertakendeMorsselskap``,
+``AksjerSpleisMvOvetakendeISIN``); those are preserved verbatim so schema
+validation succeeds.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
 import re
 import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Any
 
 from myntos.aksjonaer.codes import (
     OVERDRAGELSE_SUBTYPES,
@@ -28,8 +35,10 @@ from myntos.aksjonaer.codes import (
     EventLineRole,
     EventType,
     ShareholderKind,
+    normalize_share_class_code,
 )
-from myntos.aksjonaer.compute import ComputedShareClass, ShareholderYearState
+from myntos.aksjonaer.compute import ComputedShareClass, ShareholderYearState, event_details
+from myntos.aksjonaer.errors import InvalidAksjonaerDataError
 from myntos.domain.ledger.models import Company
 
 logger = logging.getLogger(__name__)
@@ -40,6 +49,7 @@ _SIX = Decimal("0.000001")
 _POSTAL_4 = re.compile(r"^[0-9]{4}$")
 _PHONE_CLEAN = re.compile(r"[^0-9+]")
 _PHONE_VALID = re.compile(r"^[+]?[0-9]{1,14}$")
+_NO_ISIN = re.compile(r"^NO[0-9]{10}$")
 
 
 @dataclass(frozen=True)
@@ -62,8 +72,8 @@ class BuiltFilingXml:
 def _fmt_decimal(value: Decimal, *, max_decimals: int = 2) -> str:
     """Format a Decimal matching XSD patterns without trailing noise.
 
-    ``Decimal('100000.00')`` → ``'100000'``; ``Decimal('12.50')`` → ``'12.5'``;
-    ``Decimal('-0.00')`` → ``'0'``.
+    ``Decimal('100000.00')`` -> ``'100000'``; ``Decimal('12.50')`` -> ``'12.5'``;
+    ``Decimal('-0.00')`` -> ``'0'``.
     """
     quant = _TWO if max_decimals == 2 else _SIX
     rounded = value.quantize(quant, rounding=ROUND_HALF_UP)
@@ -77,6 +87,44 @@ def _fmt_decimal(value: Decimal, *, max_decimals: int = 2) -> str:
 
 def _fmt_dt(day: date) -> str:
     return f"{day.isoformat()}T00:00:00"
+
+
+def _event_dt(computed: ComputedShareClass, ev: Any) -> str:
+    return computed.event_timestamps.get(ev.id) or _fmt_dt(ev.event_date)
+
+
+def _str_d(d: dict[str, Any], key: str) -> str | None:
+    val = d.get(key)
+    return val.strip() if isinstance(val, str) and val.strip() else None
+
+
+def _no_isin_d(d: dict[str, Any], key: str) -> str | None:
+    raw = _str_d(d, key)
+    if raw and _NO_ISIN.match(raw.upper()):
+        return raw.upper()
+    return None
+
+
+def _dec_d(d: dict[str, Any], key: str) -> Decimal | None:
+    val = d.get(key)
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    if isinstance(val, Decimal):
+        return val
+    try:
+        return Decimal(str(val).strip().replace(",", "."))
+    except InvalidOperation:
+        return None
+
+
+def _int_d(d: dict[str, Any], key: str) -> int | None:
+    val = d.get(key)
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
 
 
 def _add(parent: ET.Element, tag: str, *, orid: str, text: str) -> ET.Element:
@@ -272,17 +320,37 @@ def build_hovedskjema(
     post10_evs = [
         item
         for item in computed.year_events
-        if item[0].event_type == EventType.SPLITT.value
+        if item[0].event_type
+        in (
+            EventType.SPLITT.value,
+            EventType.FUSJON_TILGANG.value,
+            EventType.FISJON_TILGANG.value,
+        )
         or (
             item[0].event_type == EventType.FONDSEMISJON.value
             and (item[0].subtype or "nye_aksjer") == "nye_aksjer"
+        )
+        or (
+            item[0].event_type == EventType.KLASSEENDRING.value
+            and (item[0].subtype or "SD_INN").upper() in ("SD_INN", "C")
         )
     ]
     post11_evs = [
         item for item in computed.year_events if item[0].event_type == EventType.LIKVIDASJON.value
     ]
     post12_evs = [
-        item for item in computed.year_events if item[0].event_type == EventType.SPLEIS.value
+        item
+        for item in computed.year_events
+        if item[0].event_type
+        in (
+            EventType.SPLEIS.value,
+            EventType.FUSJON_AVGANG.value,
+            EventType.FISJON_AVGANG.value,
+        )
+        or (
+            item[0].event_type == EventType.KLASSEENDRING.value
+            and (item[0].subtype or "").upper() == "SD_UT"
+        )
     ]
     post13_evs = [
         item
@@ -312,6 +380,11 @@ def build_hovedskjema(
         for item in computed.year_events
         if item[0].event_type == EventType.KAPITALNEDSETTELSE.value
         and (item[0].subtype or "utbetaling") == "utbetaling"
+    ]
+    post18_evs = [
+        item
+        for item in computed.year_events
+        if item[0].event_type == EventType.UTFISJONERING_PALYDENDE.value
     ]
 
     # Post 8: Utbytte.
@@ -349,13 +422,14 @@ def build_hovedskjema(
                 row,
                 "AksjeUtbytteTidspunkt-datadef-17667",
                 orid="17667",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
 
-    # Post 9: Stiftelse / nyemisjon.
+    # Post 9: Stiftelse / nyemisjon / omdanning / skattepliktig fusjon-fisjon.
     if post9_evs:
         p9_wrap = _grp(root, "UtstedelseAvAksjerIfmStiftelseNyemisjonMv-grp-3452", gruppeid="3452")
         for ev, shares_after, par_after in post9_evs:
+            d = event_details(ev)
             row = _grp(p9_wrap, "AntallNyutstedteAksjer-grp-3453", gruppeid="3453")
             new_cnt = int(ev.total_shares or 0)
             sub = ev.subtype or "N"
@@ -371,7 +445,7 @@ def build_hovedskjema(
                 row,
                 "AksjerNyutstedteStiftelseMvTidspunkt-datadef-17671",
                 orid="17671",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
             _add(
                 row,
@@ -389,49 +463,128 @@ def build_hovedskjema(
                     orid="23948",
                     text=_fmt_decimal(ovk_per, max_decimals=6),
                 )
+            own_transferred = _int_d(d, "own_shares_transferred")
+            if own_transferred and own_transferred > 0:
+                _add(
+                    row,
+                    "AksjerNyutstedteStiftelseMvOverfortEgneAntall-datadef-17674",
+                    orid="17674",
+                    text=str(own_transferred),
+                )
 
-    # Post 10: Fondsemisjon (nye aksjer) / Splitt.
+    # Post 10: Fondsemisjon (nye aksjer) / Splitt / Skattefri fusjon-fisjon (tilgang) / SD / C.
     if post10_evs:
         p10_wrap = _grp(root, "UtstedelseAvAksjerIfmFondsemisjonSplittMv-grp-3454", gruppeid="3454")
         for ev, shares_after, par_after in post10_evs:
+            d = event_details(ev)
             row = _grp(p10_wrap, "NyutstedteAksjerOmfordeling-grp-3455", gruppeid="3455")
             new_cnt = int(ev.total_shares or 0)
-            code = "S" if ev.event_type == EventType.SPLITT.value else "E"
-            _add(
-                row,
-                "AksjerNyutstedteFondsemisjonMvAntall-datadef-17677",
-                orid="17677",
-                text=str(new_cnt),
-            )
-            _add(
-                row,
-                "AksjerNyutstedteFondsemisjonMvAntallEtter-datadef-17678",
-                orid="17678",
-                text=str(shares_after),
-            )
+            if ev.event_type == EventType.SPLITT.value:
+                code = "S"
+            elif ev.event_type == EventType.FONDSEMISJON.value:
+                code = "E"
+            elif ev.event_type == EventType.FUSJON_TILGANG.value:
+                code = (ev.subtype or "U").upper()
+            elif ev.event_type == EventType.FISJON_TILGANG.value:
+                code = (ev.subtype or "I").upper()
+            else:
+                code = "C" if (ev.subtype or "").upper() == "C" else "SD"
+
+            if code != "C":
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvAntall-datadef-17677",
+                    orid="17677",
+                    text=str(new_cnt),
+                )
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvAntallEtter-datadef-17678",
+                    orid="17678",
+                    text=str(max(1, shares_after)),
+                )
             _add(row, "AksjerNyutstedteFondsemisjonMvType-datadef-17679", orid="17679", text=code)
             _add(
                 row,
                 "AksjerNyutstedteFondsemisjonMvTidspunkt-datadef-17680",
                 orid="17680",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
-            _add(
-                row,
-                "AksjerNyutstedteFondsemisjonMvPalydende-datadef-23949",
-                orid="23949",
-                text=_fmt_decimal(par_after, max_decimals=6),
-            )
+            if code != "C":
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvPalydende-datadef-23949",
+                    orid="23949",
+                    text=_fmt_decimal(par_after, max_decimals=6),
+                )
+            own_transferred = _int_d(d, "own_shares_transferred")
+            if own_transferred is not None and own_transferred > 0:
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvEgneOverfortAntall-datadef-17682",
+                    orid="17682",
+                    text=str(own_transferred),
+                )
+            cp_orgnr = _str_d(d, "counterparty_orgnr")
+            cp_isin = _no_isin_d(d, "counterparty_isin")
+            cp_class = _str_d(d, "counterparty_share_class")
+            cp_shares = _int_d(d, "counterparty_shares")
+            cp_par = _dec_d(d, "counterparty_par_value")
+            parent_orgnr = _str_d(d, "parent_orgnr")
+            if cp_orgnr:
+                _add(
+                    row,
+                    "EnhetOverdragendeFondsemisjonMvOrganisasjonsnummer-datadef-17683",
+                    orid="17683",
+                    text=cp_orgnr,
+                )
+            if cp_isin:
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvISIN-datadef-17684",
+                    orid="17684",
+                    text=cp_isin,
+                )
+            if cp_class:
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvAksjetype-datadef-19905",
+                    orid="19905",
+                    text=cp_class,
+                )
+            if cp_shares is not None and cp_shares > 0:
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvInnlosteAntall-datadef-17685",
+                    orid="17685",
+                    text=str(cp_shares),
+                )
+            if cp_par is not None:
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvInnlostPalydende-datadef-23950",
+                    orid="23950",
+                    text=_fmt_decimal(cp_par, max_decimals=6),
+                )
+            if parent_orgnr:
+                _add(
+                    row,
+                    "EnhetOvertakendeKonsernfusjonKonsernfisjonOrganisasjonnummer-datadef-17687",
+                    orid="17687",
+                    text=parent_orgnr,
+                )
 
-    # Post 11: Likvidasjon.
+    # Post 11: Likvidasjon, partiell likvidasjon, sletting egne aksjer, skattepliktig fusjon/fisjon.
     if post11_evs:
         p11_wrap = _grp(
             root, "SlettingAvAksjerIfmLikvidasjonPartiellLikvidasjonMv-grp-3456", gruppeid="3456"
         )
         for ev, shares_after, _ in post11_evs:
+            d = event_details(ev)
             row = _grp(p11_wrap, "SlettedeAksjerAvgang-grp-3457", gruppeid="3457")
-            deleted = int(ev.total_shares or computed.opening.shares or 1)
+            deleted = max(1, int(ev.total_shares or computed.opening.shares or 1))
             par_deleted = ev.amount_per_share or computed.opening.par_value
+            sub = (ev.subtype or "L").strip().upper()
             _add(
                 row,
                 "AksjerSlettedeLikvidasjonMvAntall-datadef-17688",
@@ -447,13 +600,21 @@ def build_hovedskjema(
                 orid="23951",
                 text=_fmt_decimal(par_deleted, max_decimals=6),
             )
-            _add(row, "AksjerSlettedeLikvidasjonMvType-datadef-17691", orid="17691", text="L")
+            _add(row, "AksjerSlettedeLikvidasjonMvType-datadef-17691", orid="17691", text=sub)
             _add(
                 row,
                 "AksjerSlettedeLividasjonMvTidspunkt-datadef-17692",
                 orid="17692",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
+            avg_prem = _dec_d(d, "deleted_avg_premium")
+            if avg_prem is not None and avg_prem > _ZERO:
+                _add(
+                    row,
+                    "AksjerSlettedeLikvidasjonMvInnbetaltOverkurs-datadef-28212",
+                    orid="28212",
+                    text=_fmt_decimal(avg_prem, max_decimals=6),
+                )
             if ev.total_amount is not None:
                 _add(
                     row,
@@ -462,32 +623,132 @@ def build_hovedskjema(
                     text=_fmt_decimal(ev.total_amount),
                 )
 
-    # Post 12: Spleis.
+    # Post 12: Spleis / Skattefri fusjon-fisjon (avgang) / SD_UT.
     if post12_evs:
         p12_wrap = _grp(
             root, "SlettingAvAksjerIfmSpleisSkattefriFusjonFisjon-grp-3458", gruppeid="3458"
         )
         for ev, shares_after, par_after in post12_evs:
+            d = event_details(ev)
             row = _grp(p12_wrap, "SlettedeAksjerOmfordeling-grp-3459", gruppeid="3459")
-            deleted = int(ev.total_shares or 1)
+            deleted = max(1, int(ev.total_shares or 1))
+            if ev.event_type == EventType.SPLEIS.value:
+                code = "V"
+            elif ev.event_type == EventType.FUSJON_AVGANG.value:
+                code = (ev.subtype or "U").upper()
+            elif ev.event_type == EventType.FISJON_AVGANG.value:
+                code = (ev.subtype or "I").upper()
+            else:
+                code = "SD"
             _add(row, "AksjerSlettedeSpleisMvAntall-datadef-17693", orid="17693", text=str(deleted))
             _add(row, "AksjerSpleisAntall-datadef-17694", orid="17694", text=str(shares_after))
-            _add(row, "AksjerSlettedeSpleisMvType-datadef-17695", orid="17695", text="V")
+            _add(row, "AksjerSlettedeSpleisMvType-datadef-17695", orid="17695", text=code)
             _add(
                 row,
                 "AksjerSlettedeSpleisMvTidspunkt-datadef-17696",
                 orid="17696",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
-            _add(
-                row,
-                "AksjerSlettedeSpleisPalydende-datadef-23953",
-                orid="23953",
-                text=_fmt_decimal(par_after, max_decimals=6),
-            )
+            if code == "V":
+                _add(
+                    row,
+                    "AksjerSlettedeSpleisPalydende-datadef-23953",
+                    orid="23953",
+                    text=_fmt_decimal(par_after, max_decimals=6),
+                )
+            else:
+                par_deleted = ev.amount_per_share or computed.opening.par_value
+                _add(
+                    row,
+                    "AksjerSlettedeFisjonPalydende-datadef-23952",
+                    orid="23952",
+                    text=_fmt_decimal(par_deleted, max_decimals=6),
+                )
+                cp_orgnr = _str_d(d, "counterparty_orgnr")
+                cp_isin = _no_isin_d(d, "counterparty_isin")
+                cp_class = _str_d(d, "counterparty_share_class")
+                cp_shares = _int_d(d, "counterparty_shares")
+                cp_par = _dec_d(d, "counterparty_par_value")
+                parent_orgnr = _str_d(d, "parent_orgnr")
+                parent_isin = _no_isin_d(d, "parent_isin")
+                parent_class = _str_d(d, "parent_share_class")
+                parent_shares = _int_d(d, "parent_shares")
+                parent_par = _dec_d(d, "parent_par_value")
 
-    # Post 13 - 17: Endringer i aksjekapital og overkurs.
-    if any((post13_evs, post14_evs, post15_evs, post16_evs, post17_evs)):
+                if cp_orgnr:
+                    _add(
+                        row,
+                        "EnhetSlettedeSpleisMvDatterselskaovertakendeOrganisasjonsnumm-datadef-20373",
+                        orid="20373",
+                        text=cp_orgnr,
+                    )
+                if not parent_orgnr:
+                    if cp_isin:
+                        _add(
+                            row,
+                            "AksjerSlettedeSpleisMvDatterselskapOvertakendeISINType-datadef-20374",
+                            orid="20374",
+                            text=cp_isin,
+                        )
+                    if cp_class:
+                        _add(
+                            row,
+                            "AksjerSlettedeSpleisMvDatterselskapOvertakendeAksjetype-datadef-20375",
+                            orid="20375",
+                            text=cp_class,
+                        )
+                    if cp_shares is not None and cp_shares > 0:
+                        _add(
+                            row,
+                            "AksjerSlettedeSpleisMvOvertakendeAntall-datadef-17701",
+                            orid="17701",
+                            text=str(cp_shares),
+                        )
+                    if cp_par is not None:
+                        _add(
+                            row,
+                            "AksjerSlettedeSpleisMvOvertakendePalydende-datadef-23954",
+                            orid="23954",
+                            text=_fmt_decimal(cp_par, max_decimals=6),
+                        )
+                else:
+                    _add(
+                        row,
+                        "EnhetSlettedeSpleisMvMorselskapOvertakendeOrganisasjonsnumm-datadef-17703",
+                        orid="17703",
+                        text=parent_orgnr,
+                    )
+                    if parent_isin:
+                        _add(
+                            row,
+                            "AksjerSlettedeSpleisMvMorselskapOvertakendeISINType-datadef-17704",
+                            orid="17704",
+                            text=parent_isin,
+                        )
+                    if parent_class:
+                        _add(
+                            row,
+                            "AksjerSlettedeSpleisMvMorselskapOvertakendeAksjetype-datadef-19907",
+                            orid="19907",
+                            text=parent_class,
+                        )
+                    if parent_shares is not None and parent_shares > 0:
+                        _add(
+                            row,
+                            "AksjerSlettedeSpleisMvMorselskapOvertakendeAntall-datadef-17705",
+                            orid="17705",
+                            text=str(parent_shares),
+                        )
+                    if parent_par is not None:
+                        _add(
+                            row,
+                            "AksjerSlettedeSpleisMvMorselskapOvertakendePalydende-datadef-23955",
+                            orid="23955",
+                            text=_fmt_decimal(parent_par, max_decimals=6),
+                        )
+
+    # Post 13 - 18: Endringer i aksjekapital og overkurs.
+    if any((post13_evs, post14_evs, post15_evs, post16_evs, post17_evs, post18_evs)):
         endr = _grp(root, "EndringerIAksjekapitalOgOverkurs-grp-3460", gruppeid="3460")
         for ev, _, _ in post13_evs:
             row = _grp(
@@ -505,7 +766,7 @@ def build_hovedskjema(
                 row,
                 "AksjerOverkursNedsettelseTidspunkt-datadef-17708",
                 orid="17708",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
         for ev, shares_at, par_after in post14_evs:
             row = _grp(endr, "ForhoyelseAvAKVedOkningAvPalydende-grp-3462", gruppeid="3462")
@@ -537,9 +798,10 @@ def build_hovedskjema(
                 row,
                 "AksjeFondsemisjonTidspunkt-datadef-17712",
                 orid="17712",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
         for ev, shares_at, par_after in post15_evs:
+            d = event_details(ev)
             row = _grp(endr, "ForhoyelseAvAKVedOkningAvPalydende-grp-3463", gruppeid="3463")
             amt = ev.total_amount or _ZERO
             delta_par = (
@@ -575,7 +837,7 @@ def build_hovedskjema(
                 row,
                 "AksjeNyemisjonTidspunkt-datadef-17716",
                 orid="17716",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
             if ev.premium_amount and ev.premium_amount > _ZERO:
                 _add(
@@ -583,6 +845,30 @@ def build_hovedskjema(
                     "AksjeOverkursForhoyelse-datadef-22071",
                     orid="22071",
                     text=_fmt_decimal(ev.premium_amount),
+                )
+            cp_orgnr = _str_d(d, "counterparty_orgnr")
+            cp_isin = _no_isin_d(d, "counterparty_isin")
+            cp_class = _str_d(d, "counterparty_share_class")
+            if cp_orgnr:
+                _add(
+                    row,
+                    "EnhetOverdragendeNyemisjonMvOrganisasjonsnummer-datadef-28213",
+                    orid="28213",
+                    text=cp_orgnr,
+                )
+            if cp_isin:
+                _add(
+                    row,
+                    "AksjerNyutstedteNyemisjonMvISIN-datadef-28214",
+                    orid="28214",
+                    text=cp_isin,
+                )
+            if cp_class:
+                _add(
+                    row,
+                    "AksjerNyutstedteNyemisjonMvAksjetype-datadef-28215",
+                    orid="28215",
+                    text=cp_class,
                 )
         for ev, shares_at, par_after in post16_evs:
             row = _grp(endr, "NedsettelseAvInnbetaltOgFondsemittertAK-grp-3464", gruppeid="3464")
@@ -614,7 +900,7 @@ def build_hovedskjema(
                 row,
                 "AksjeNedsettelseTidspunkt-datadef-17720",
                 orid="17720",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
         for ev, shares_at, par_after in post17_evs:
             row = _grp(endr, "NedsettelseAKVedReduksjonAvPalydende-grp-3465", gruppeid="3465")
@@ -646,8 +932,117 @@ def build_hovedskjema(
                 row,
                 "AksjeNedsettelseTidspunkt-datadef-17725",
                 orid="17725",
-                text=_fmt_dt(ev.event_date),
+                text=_event_dt(computed, ev),
             )
+        for ev, shares_at, par_after in post18_evs:
+            d = event_details(ev)
+            row = _grp(endr, "NedsettelseAvAKVedReduksjonUtfisjonering-grp-3466", gruppeid="3466")
+            amt = ev.total_amount or _ZERO
+            delta_par = (
+                ev.amount_per_share
+                if ev.amount_per_share is not None
+                else (amt / Decimal(shares_at) if shares_at > 0 else _ZERO)
+            )
+            sub = (ev.subtype or "IR").strip().upper()
+            _add(
+                row,
+                "AksjekapitalUtfisjoneringNedsettelse-datadef-17726",
+                orid="17726",
+                text=_fmt_decimal(amt),
+            )
+            _add(
+                row,
+                "AksjePalydendeNedsettelseUtfisjonering-datadef-23964",
+                orid="23964",
+                text=_fmt_decimal(delta_par, max_decimals=6),
+            )
+            _add(
+                row,
+                "AksjePalydendeEtterNedsettelseUtfisjonering-datadef-23965",
+                orid="23965",
+                text=_fmt_decimal(par_after, max_decimals=6),
+            )
+            _add(row, "AksjeUtfisjoneringHendelsestype-datadef-37825", orid="37825", text=sub)
+            _add(
+                row,
+                "AksjeNedsettelseUtfisjoneringTidspunkt-datadef-17729",
+                orid="17729",
+                text=_event_dt(computed, ev),
+            )
+            cp_orgnr = _str_d(d, "counterparty_orgnr")
+            cp_isin = _no_isin_d(d, "counterparty_isin")
+            cp_class = _str_d(d, "counterparty_share_class")
+            cp_shares = _int_d(d, "counterparty_shares")
+            cp_par = _dec_d(d, "counterparty_par_value")
+            parent_orgnr = _str_d(d, "parent_orgnr")
+            parent_isin = _no_isin_d(d, "parent_isin")
+            parent_class = _str_d(d, "parent_share_class")
+            parent_shares = _int_d(d, "parent_shares")
+            parent_par = _dec_d(d, "parent_par_value")
+
+            if cp_orgnr:
+                _add(
+                    row,
+                    "EnhetOvertakendeOrganisasjonsnummer-datadef-17730",
+                    orid="17730",
+                    text=cp_orgnr,
+                )
+            if not parent_orgnr:
+                if cp_isin:
+                    _add(row, "EnhetOvertakendeISIN-datadef-17731", orid="17731", text=cp_isin)
+                if cp_class:
+                    _add(
+                        row, "EnhetOvertakendeAksjetype-datadef-19903", orid="19903", text=cp_class
+                    )
+                if cp_shares is not None and cp_shares > 0:
+                    _add(
+                        row,
+                        "AksjerOvertakendeVederlagAntall-datadef-17732",
+                        orid="17732",
+                        text=str(cp_shares),
+                    )
+                if cp_par is not None:
+                    _add(
+                        row,
+                        "AksjerOvertakendeVederlagPalydende-datadef-23966",
+                        orid="23966",
+                        text=_fmt_decimal(cp_par, max_decimals=6),
+                    )
+            else:
+                _add(
+                    row,
+                    "EnhetMorselskapOvertakendeOrganisasjonsnummer-datadef-17734",
+                    orid="17734",
+                    text=parent_orgnr,
+                )
+                if parent_isin:
+                    _add(
+                        row,
+                        "EnhetISINOvertakendeMorselskap-datadef-17735",
+                        orid="17735",
+                        text=parent_isin,
+                    )
+                if parent_class:
+                    _add(
+                        row,
+                        "EnhetAksjetypeOvertakendeMorsselskap-datadef-19904",
+                        orid="19904",
+                        text=parent_class,
+                    )
+                if parent_shares is not None and parent_shares > 0:
+                    _add(
+                        row,
+                        "AksjerMorselskapOvertakendeVederlagAntall-datadef-17736",
+                        orid="17736",
+                        text=str(parent_shares),
+                    )
+                if parent_par is not None:
+                    _add(
+                        row,
+                        "AksjerMorselskapOvertakendeVederlagPalydende-datadef-23967",
+                        orid="23967",
+                        text=_fmt_decimal(parent_par, max_decimals=6),
+                    )
 
     return _serialise(root)
 
@@ -716,7 +1111,7 @@ def build_underskjema(
         addr_grp = _grp(aksj, "Adresse-grp-7722", gruppeid="7722")
         _add(addr_grp, "AksjonarAdresse-datadef-1154", orid="1154", text=addr_line)
 
-    # Antall aksjer og utbytte (Post 20, 21).
+    # Antall aksjer, utbytte og tilbakebetaling (Post 20, 21, 22).
     ant_utb = _grp(
         root,
         "AntallAksjerUtbytteOgTilbakebetalingAvTidligereInnbetaltKapit-grp-3990",
@@ -746,7 +1141,7 @@ def build_underskjema(
             u_grp,
             "AksjerUtbytteTidspunkt-datadef-17769",
             orid="17769",
-            text=_fmt_dt(se.event.event_date),
+            text=_event_dt(computed, se.event),
         )
         if se.line.withholding_tax is not None:
             wt_whole = int(se.line.withholding_tax.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
@@ -760,7 +1155,38 @@ def build_underskjema(
         _add(ks_grp, "KildeskattLandkode-datadef-17744", orid="17744", text=wt_country.upper())
         _add(ks_grp, "KildeskattProsent-datadef-2280", orid="2280", text=str(wt_rate))
 
-    # Post 23: Tilgang (stiftelse, nyemisjon, kjøp/arv/gave).
+    # Post 22: Tilbakebetaling av tidligere innbetalt kapital.
+    post22 = [
+        se for se in state.events if se.event.event_type == EventType.TILBAKEBETALING_KAPITAL.value
+    ]
+    if post22:
+        p22_wrap = _grp(
+            ant_utb, "TilbakebetalingAvTidligereInnbetaltKapital-grp-7633", gruppeid="7633"
+        )
+        for se in post22:
+            row = _grp(
+                p22_wrap, "TilbakebetalingAvTidligereInnbetaltKapital-grp-7865", gruppeid="7865"
+            )
+            _add(
+                row,
+                "KapitalTidligereInnbetaltTilbakebetaling-datadef-30396",
+                orid="30396",
+                text=_fmt_decimal(se.line.amount or _ZERO),
+            )
+            _add(
+                row,
+                "KapitalTidligereInnbetaltTilbakebetaltHendelsestype-datadef-36658",
+                orid="36658",
+                text=(se.event.subtype or "10").strip().upper(),
+            )
+            _add(
+                row,
+                "KapitalTidligereInnbetaltTilbakebetalingDato-datadef-30397",
+                orid="30397",
+                text=_event_dt(computed, se.event),
+            )
+
+    # Post 23: Tilgang (stiftelse, nyemisjon, kjøp/arv/gave/kontinuitet/omdanning).
     post23 = [
         se
         for se in state.events
@@ -787,7 +1213,7 @@ def build_underskjema(
                 row,
                 "AksjerErvervsdato-datadef-17746",
                 orid="17746",
-                text=_fmt_dt(se.event.event_date),
+                text=_event_dt(computed, se.event),
             )
             if se.line.amount is not None:
                 _add(
@@ -811,14 +1237,23 @@ def build_underskjema(
                     text=se.line.counterparty_orgnr,
                 )
 
-    # Post 24: Tilgang ved fondsemisjon (nye aksjer) / splitt.
+    # Post 24: Tilgang ved fondsemisjon (nye aksjer) / splitt / skattefri fusjon-fisjon / SD_INN.
     post24 = [
         se
         for se in state.events
-        if se.event.event_type == EventType.SPLITT.value
+        if se.event.event_type
+        in (
+            EventType.SPLITT.value,
+            EventType.FUSJON_TILGANG.value,
+            EventType.FISJON_TILGANG.value,
+        )
         or (
             se.event.event_type == EventType.FONDSEMISJON.value
             and (se.event.subtype or "nye_aksjer") == "nye_aksjer"
+        )
+        or (
+            se.event.event_type == EventType.KLASSEENDRING.value
+            and (se.event.subtype or "SD_INN").upper() == "SD_INN"
         )
     ]
     if post24:
@@ -828,8 +1263,18 @@ def build_underskjema(
             gruppeid="3994",
         )
         for se in post24:
+            d = event_details(se.event)
             row = _grp(p24_wrap, "AntallAksjerITilgangIfmOmfordeling-grp-3999", gruppeid="3999")
-            code = "S" if se.event.event_type == EventType.SPLITT.value else "E"
+            if se.event.event_type == EventType.SPLITT.value:
+                code = "S"
+            elif se.event.event_type == EventType.FONDSEMISJON.value:
+                code = "E"
+            elif se.event.event_type == EventType.FUSJON_TILGANG.value:
+                code = (se.event.subtype or "U").upper()
+            elif se.event.event_type == EventType.FISJON_TILGANG.value:
+                code = (se.event.subtype or "I").upper()
+            else:
+                code = "SD"
             _add(
                 row,
                 "AksjerTilgangFondsemisjonMvAntall-datadef-17748",
@@ -841,10 +1286,42 @@ def build_underskjema(
                 row,
                 "AksjerTilgangFondsemisjonMvTidspunkt-datadef-17750",
                 orid="17750",
-                text=_fmt_dt(se.event.event_date),
+                text=_event_dt(computed, se.event),
             )
+            cp_orgnr = _str_d(d, "counterparty_orgnr")
+            cp_isin = _no_isin_d(d, "counterparty_isin")
+            cp_class = _str_d(d, "counterparty_share_class")
+            cp_par = _dec_d(d, "counterparty_par_value")
+            if cp_orgnr:
+                _add(
+                    row,
+                    "EnhetOverdragendeFondsemisjonMvOrganisasjonsnummer-datadef-17683",
+                    orid="17683",
+                    text=cp_orgnr,
+                )
+            if cp_isin:
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvISIN-datadef-17684",
+                    orid="17684",
+                    text=cp_isin,
+                )
+            if cp_class:
+                _add(
+                    row,
+                    "AksjerNyutstedteFondsemisjonMvAksjetype-datadef-19905",
+                    orid="19905",
+                    text=cp_class,
+                )
+            if cp_par is not None:
+                _add(
+                    row,
+                    "AksjerFondsemisjonPalydende-datadef-23968",
+                    orid="23968",
+                    text=_fmt_decimal(cp_par, max_decimals=6),
+                )
 
-    # Post 25: Avgang (salg, arv, gave, likvidasjon).
+    # Post 25: Avgang (salg, arv, gave, kontinuitet, likvidasjon, partiell likvidasjon).
     post25 = [
         se
         for se in state.events
@@ -861,7 +1338,7 @@ def build_underskjema(
         for se in post25:
             row = _grp(p25_wrap, "AksjerIAvgang-grp-4002", gruppeid="4002")
             if se.event.event_type == EventType.LIKVIDASJON.value:
-                out_code = "L"
+                out_code = (se.event.subtype or "L").strip().upper()
             else:
                 _, out_code, _ = OVERDRAGELSE_SUBTYPES.get(
                     se.event.subtype or "salg", ("K", "R", "")
@@ -874,7 +1351,7 @@ def build_underskjema(
                 row,
                 "AksjerArvMvOmsattTidspunkt-datadef-17754",
                 orid="17754",
-                text=_fmt_dt(se.event.event_date),
+                text=_event_dt(computed, se.event),
             )
             if se.line.amount is not None:
                 _add(
@@ -898,27 +1375,88 @@ def build_underskjema(
                     text=se.line.counterparty_orgnr,
                 )
 
-    # Post 26: Avgang ved spleis.
-    post26 = [se for se in state.events if se.event.event_type == EventType.SPLEIS.value]
+    # Post 26: Avgang ved spleis / skattefri fusjon-fisjon / SD_UT.
+    post26 = [
+        se
+        for se in state.events
+        if se.event.event_type
+        in (
+            EventType.SPLEIS.value,
+            EventType.FUSJON_AVGANG.value,
+            EventType.FISJON_AVGANG.value,
+        )
+        or (
+            se.event.event_type == EventType.KLASSEENDRING.value
+            and (se.event.subtype or "").upper() == "SD_UT"
+        )
+    ]
     if post26:
         p26_wrap = _grp(root, "SpleisSkattefriFusjonOgSkattefriFisjon-grp-3996", gruppeid="3996")
         for se in post26:
+            d = event_details(se.event)
             row = _grp(p26_wrap, "AntallAksjerIAvgangVedOmfordeling-grp-4003", gruppeid="4003")
+            if se.event.event_type == EventType.SPLEIS.value:
+                code = "V"
+            elif se.event.event_type == EventType.FUSJON_AVGANG.value:
+                code = (se.event.subtype or "U").upper()
+            elif se.event.event_type == EventType.FISJON_AVGANG.value:
+                code = (se.event.subtype or "I").upper()
+            else:
+                code = "SD"
             _add(
                 row,
                 "AksjerSpleisMvAvgangAntall-datadef-24007",
                 orid="24007",
                 text=str(se.line.shares),
             )
-            _add(row, "AksjerSpleisMvType-datadef-17758", orid="17758", text="V")
+            _add(row, "AksjerSpleisMvType-datadef-17758", orid="17758", text=code)
             _add(
                 row,
                 "AksjerSpleisMvTidspunkt-datadef-17759",
                 orid="17759",
-                text=_fmt_dt(se.event.event_date),
+                text=_event_dt(computed, se.event),
             )
+            if code != "V":
+                # For trekantfusjon/-fisjon, Post 26 records the parent (vederlagsutsteder).
+                parent_orgnr = _str_d(d, "parent_orgnr")
+                target_org = parent_orgnr or _str_d(d, "counterparty_orgnr")
+                target_isin = _no_isin_d(d, "parent_isin" if parent_orgnr else "counterparty_isin")
+                target_class = _str_d(
+                    d, "parent_share_class" if parent_orgnr else "counterparty_share_class"
+                )
+                target_par = _dec_d(
+                    d, "parent_par_value" if parent_orgnr else "counterparty_par_value"
+                )
+                if target_org:
+                    _add(
+                        row,
+                        "EnhetOvertakendeFisjonOrganisasjonsnummer-datadef-17699",
+                        orid="17699",
+                        text=target_org,
+                    )
+                if target_isin:
+                    _add(
+                        row,
+                        "AksjerSpleisMvOvetakendeISIN-datadef-17700",
+                        orid="17700",
+                        text=target_isin,
+                    )
+                if target_class:
+                    _add(
+                        row,
+                        "AksjerSpleisMvOvertakendeAksjetype-datadef-19906",
+                        orid="19906",
+                        text=target_class,
+                    )
+                if target_par is not None:
+                    _add(
+                        row,
+                        "AksjerSpleisMvPalydende-datadef-23969",
+                        orid="23969",
+                        text=_fmt_decimal(target_par, max_decimals=6),
+                    )
 
-    # Post 27 - 29: Endringer i aksjekapital og overkurs per aksjonær.
+    # Post 27 - 30: Endringer i aksjekapital og overkurs per aksjonær.
     post27 = [
         se
         for se in state.events
@@ -936,7 +1474,10 @@ def build_underskjema(
         for se in state.events
         if se.event.event_type == EventType.KAPITALFORHOYELSE_PALYDENDE.value
     ]
-    if any((post27, post28, post29)):
+    post30 = [
+        se for se in state.events if se.event.event_type == EventType.UTFISJONERING_PALYDENDE.value
+    ]
+    if any((post27, post28, post29, post30)):
         endr = _grp(root, "EndringerIAksjekapitalOgOverkurs-grp-3997", gruppeid="3997")
         for se in post27:
             row = _grp(
@@ -964,7 +1505,7 @@ def build_underskjema(
                 row,
                 "AksjeTilbakebetaltTidspunkt-datadef-17763",
                 orid="17763",
-                text=_fmt_dt(se.event.event_date),
+                text=_event_dt(computed, se.event),
             )
         for se in post28:
             row = _grp(
@@ -980,9 +1521,10 @@ def build_underskjema(
                 row,
                 "OverkursTilbakebetaltTidspunkt-datadef-17766",
                 orid="17766",
-                text=_fmt_dt(se.event.event_date),
+                text=_event_dt(computed, se.event),
             )
         for se in post29:
+            d = event_details(se.event)
             row = _grp(endr, "ForhoyelseAvInnbetaltAksjekapitalVedOkning-grp-4987", gruppeid="4987")
             amt = se.line.amount or _ZERO
             delta_par = se.event.amount_per_share or (
@@ -1017,8 +1559,71 @@ def build_underskjema(
                 row,
                 "AksjeNyemisjonTidspunktAksjonar-datadef-22075",
                 orid="22075",
-                text=_fmt_dt(se.event.event_date),
+                text=_event_dt(computed, se.event),
             )
+            cp_orgnr = _str_d(d, "counterparty_orgnr")
+            cp_isin = _no_isin_d(d, "counterparty_isin")
+            cp_class = _str_d(d, "counterparty_share_class")
+            if cp_orgnr:
+                _add(
+                    row,
+                    "EnhetOverdragendeNyemisjonMvOrganisasjonsnummerAksjonar-datadef-28216",
+                    orid="28216",
+                    text=cp_orgnr,
+                )
+            if cp_isin:
+                _add(
+                    row,
+                    "AksjerNyutstedteNyemisjonMvISINAksjonar-datadef-28217",
+                    orid="28217",
+                    text=cp_isin,
+                )
+            if cp_class:
+                _add(
+                    row,
+                    "AksjerNyutstedteNyemisjonMvAksjetypeAksjonar-datadef-28218",
+                    orid="28218",
+                    text=cp_class,
+                )
+        for se in post30:
+            d = event_details(se.event)
+            row = _grp(endr, "ReduksjonInnbetaltAksjekapital-grp-9857", gruppeid="9857")
+            sub = (se.event.subtype or "IR").strip().upper()
+            parent_orgnr = _str_d(d, "parent_orgnr")
+            target_org = parent_orgnr or _str_d(d, "counterparty_orgnr")
+            target_isin = _no_isin_d(d, "parent_isin" if parent_orgnr else "counterparty_isin")
+            target_class = _str_d(
+                d, "parent_share_class" if parent_orgnr else "counterparty_share_class"
+            )
+            _add(
+                row,
+                "AksjekapitalReduksjon-datadef-37826",
+                orid="37826",
+                text=_fmt_decimal(se.line.amount or _ZERO),
+            )
+            _add(row, "AksjekapitalReduksjonTransaksjonstype-datadef-37827", orid="37827", text=sub)
+            _add(
+                row,
+                "AksjekapitalReduksjonTidspunkt-datadef-37828",
+                orid="37828",
+                text=_event_dt(computed, se.event),
+            )
+            if target_org:
+                _add(
+                    row,
+                    "EnhetOverdragendeKapitalreduksjonOrganisasjonsnummer-datadef-37829",
+                    orid="37829",
+                    text=target_org,
+                )
+            if target_isin:
+                _add(row, "AksjerReduksjonISIN-datadef-37830", orid="37830", text=target_isin)
+            if target_class:
+                _add(
+                    row,
+                    "AksjerReduksjonAksjeklasse-datadef-37831",
+                    orid="37831",
+                    text=target_class,
+                )
 
     return _serialise(root)
 
@@ -1110,111 +1715,267 @@ def _find_int(root: ET.Element, target_local: str) -> int:
 
 
 def _normalise_class_code(raw: str | None) -> str:
-    if not raw:
-        return "01"
-    cleaned = raw.strip()
-    if cleaned in SHARE_CLASS_CODES:
-        return cleaned
-    # Skatteetaten's prefill example occasionally writes "ordinaer" in XML.
-    if cleaned.lower().startswith("ordin"):
-        return "01"
-    return "01"
+    return normalize_share_class_code(raw)
+
+
+_MAX_UPLOAD_XML_DOCS = 500
+_MAX_UPLOAD_UNPACKED_BYTES = 25 * 1024 * 1024
+_ORGNR_DIGITS_RE = re.compile(r"\D+")
+
+
+def _reject_dtd(xml_text: str) -> None:
+    upper = xml_text[:4096].upper()
+    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
+        raise InvalidAksjonaerDataError(
+            "Ugyldig XML-fil: DTD- og ENTITY-deklarasjoner er ikke tillatt."
+        )
+
+
+def _split_skjema_roots(xml_text: str) -> list[ET.Element]:
+    """Parse one XML document or concatenated ``<Skjema>...</Skjema>`` fragments safely."""
+    _reject_dtd(xml_text)
+    cleaned = xml_text.lstrip("\ufeff").strip()
+    if not cleaned:
+        return []
+    try:
+        return [ET.fromstring(cleaned)]  # noqa: S314 - DTD/ENTITY rejected above
+    except ET.ParseError:
+        # Some systems export concatenated RF-1086-U <Skjema> elements in one file.
+        body = re.sub(r"<\?xml[^>]*\?>", "", cleaned, flags=re.IGNORECASE).strip()
+        if not body:
+            return []
+        try:
+            wrapper = ET.fromstring(f"<Root>{body}</Root>")  # noqa: S314
+        except ET.ParseError as err:
+            raise InvalidAksjonaerDataError("Kunne ikke lese RF-1086 XML-filen.") from err
+        return list(wrapper)
+
+
+def extract_xml_documents_from_uploads(
+    uploads: Sequence[tuple[str, bytes]],
+) -> list[tuple[str | None, str]]:
+    """Unpack uploaded RF-1086 ``.xml`` and ``.zip`` files into ``(None, xml_text)`` pairs."""
+    if not uploads:
+        raise InvalidAksjonaerDataError("Velg minst én RF-1086 XML- eller ZIP-fil å importere.")
+
+    docs: list[tuple[str | None, str]] = []
+    total_bytes = 0
+
+    for filename, raw in uploads:
+        lower = (filename or "").strip().lower()
+        if not raw:
+            continue
+        if lower.endswith(".zip") or raw[:4] == b"PK\x03\x04":
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        member_name = info.filename
+                        base = member_name.rsplit("/", 1)[-1]
+                        if member_name.startswith("__MACOSX/") or base.startswith("."):
+                            continue
+                        if not base.lower().endswith(".xml"):
+                            continue
+                        if len(docs) >= _MAX_UPLOAD_XML_DOCS:
+                            raise InvalidAksjonaerDataError(
+                                "ZIP-arkivet inneholder flere enn "
+                                f"{_MAX_UPLOAD_XML_DOCS} XML-filer."
+                            )
+                        total_bytes += info.file_size
+                        if total_bytes > _MAX_UPLOAD_UNPACKED_BYTES:
+                            raise InvalidAksjonaerDataError(
+                                "De opplastede filene er for store (maks 25 MB utpakket)."
+                            )
+                        member_bytes = zf.read(info)
+                        docs.append((None, member_bytes.decode("utf-8", errors="replace")))
+            except zipfile.BadZipFile as err:
+                raise InvalidAksjonaerDataError(
+                    f"Filen «{filename}» er ikke et gyldig ZIP-arkiv."
+                ) from err
+        else:
+            if len(docs) >= _MAX_UPLOAD_XML_DOCS:
+                raise InvalidAksjonaerDataError(
+                    f"Kan høyst importere {_MAX_UPLOAD_XML_DOCS} XML-dokumenter om gangen."
+                )
+            total_bytes += len(raw)
+            if total_bytes > _MAX_UPLOAD_UNPACKED_BYTES:
+                raise InvalidAksjonaerDataError("De opplastede filene er for store (maks 25 MB).")
+            docs.append((None, raw.decode("utf-8", errors="replace")))
+
+    if not docs:
+        raise InvalidAksjonaerDataError(
+            "Fant ingen RF-1086 XML-filer i opplastingen. "
+            "Last opp RF-1086 / RF-1086-U XML eller ZIP."
+        )
+    return docs
 
 
 def parse_prefill_documents(
-    documents: Sequence[tuple[str | None, str]], *, for_year: int
+    documents: Sequence[tuple[str | None, str]],
+    *,
+    for_year: int,
+    expected_orgnr: str | None = None,
+    strict: bool = False,
 ) -> ParsedPrefill:
-    """Parse ``(aksjeklasse, xml_string)`` pairs from Skatteetaten's prefill endpoint.
+    """Parse ``(aksjeklasse, xml_string)`` pairs from Skatteetaten prefill or uploaded RF-1086 XML.
 
-    Prefill for ``for_year`` carries the prior year's closing state in the
-    ``Fjoraret`` fields (or closing fields when Skatteetaten returns last year's
-    filed XML directly), which becomes the opening state for ``for_year - 1``
-    (i.e. 01.01 of ``for_year``).
+    Handles both shapes transparently:
+
+    - **Skatteetaten prefill for ``for_year``** (``Inntektsar == for_year`` or absent):
+      prior year's closing state sits in the ``Fjoraret`` fields.
+    - **Filed prior-year RF-1086 / RF-1086-U** (``Inntektsar < for_year``):
+      that year's closing state sits in the current-year fields (``datadef-29167``,
+      ``datadef-17741``, etc.) and becomes the opening state for ``for_year - 1``
+      (01.01 of ``for_year``).
     """
     classes: dict[str, PrefillShareClass] = {}
     holders: list[PrefillShareholder] = []
+    expected_digits = _ORGNR_DIGITS_RE.sub("", expected_orgnr) if expected_orgnr else None
 
     for hinted_class, xml_text in documents:
         try:
-            root = ET.fromstring(xml_text)  # noqa: S314 - trusted Skatteetaten API response
-        except ET.ParseError:
+            roots = _split_skjema_roots(xml_text)
+        except InvalidAksjonaerDataError:
+            if strict:
+                raise
             logger.exception("Skatteetaten RF-1086 prefill XML could not be parsed")
             continue
-        blankett = (root.attrib.get("blankettnummer") or "").strip().upper()
-        skjemanr = (root.attrib.get("skjemanummer") or "").strip()
-        code = _normalise_class_code(hinted_class or _find_text(root, "AksjeType-datadef-17659"))
 
-        if blankett == "RF-1086" or skjemanr == "890":
-            # Prefill carries prior-year closing balances in either Fjoraret (when
-            # Skatteetaten pre-rolled for for_year) or current fields (when returning
-            # the prior year's document). Read Fjoraret when non-zero, else current.
-            shares = _find_int(root, "AksjerMvAntallFjoraret-datadef-29166") or _find_int(
-                root, "AksjerMvAntall-datadef-29167"
+        for root in roots:
+            blankett = (root.attrib.get("blankettnummer") or "").strip().upper()
+            skjemanr = (root.attrib.get("skjemanummer") or "").strip()
+
+            if expected_digits:
+                doc_orgnr_raw = _find_text(root, "EnhetOrganisasjonsnummer-datadef-18")
+                if doc_orgnr_raw:
+                    doc_orgnr = _ORGNR_DIGITS_RE.sub("", doc_orgnr_raw)
+                    if doc_orgnr and doc_orgnr != expected_digits:
+                        raise InvalidAksjonaerDataError(
+                            f"RF-1086-filen tilhører organisasjonsnummer {doc_orgnr}, ikke "
+                            f"dette selskapet ({expected_digits})."
+                        )
+
+            doc_year_raw = _find_text(root, "Inntektsar-datadef-692")
+            doc_year = int(doc_year_raw) if doc_year_raw and doc_year_raw.isdigit() else None
+            use_closing_first = doc_year is not None and doc_year < for_year
+
+            code = _normalise_class_code(
+                hinted_class or _find_text(root, "AksjeType-datadef-17659")
             )
-            par = _find_decimal(root, "AksjeMvPalydendeFjoraret-datadef-23944") or _find_decimal(
-                root, "AksjeMvPalydende-datadef-23945"
-            )
-            cap = _find_decimal(
-                root, "AksjekapitalISINAksjetypeFjoraret-datadef-17663"
-            ) or _find_decimal(root, "AksjekapitalISINAksjetype-datadef-17664")
-            paid_in = _find_decimal(
-                root, "AksjekapitalInnbetaltFjoraret-datadef-8020"
-            ) or _find_decimal(root, "AksjekapitalInnbetalt-datadef-5867")
-            premium = _find_decimal(
-                root, "AksjeOverkursISINAksjetypeFjoraret-datadef-17662"
-            ) or _find_decimal(root, "AksjeOverkursISINAksjetype-datadef-17661")
-            isin = _find_text(root, "EnhetISINNummer-datadef-17513")
+
+            if blankett == "RF-1086" or skjemanr == "890":
+                if use_closing_first:
+                    shares = _find_int(root, "AksjerMvAntall-datadef-29167") or _find_int(
+                        root, "AksjerMvAntallFjoraret-datadef-29166"
+                    )
+                    par = _find_decimal(root, "AksjeMvPalydende-datadef-23945") or _find_decimal(
+                        root, "AksjeMvPalydendeFjoraret-datadef-23944"
+                    )
+                    cap = _find_decimal(
+                        root, "AksjekapitalISINAksjetype-datadef-17664"
+                    ) or _find_decimal(root, "AksjekapitalISINAksjetypeFjoraret-datadef-17663")
+                    paid_in = _find_decimal(
+                        root, "AksjekapitalInnbetalt-datadef-5867"
+                    ) or _find_decimal(root, "AksjekapitalInnbetaltFjoraret-datadef-8020")
+                    premium = _find_decimal(
+                        root, "AksjeOverkursISINAksjetype-datadef-17661"
+                    ) or _find_decimal(root, "AksjeOverkursISINAksjetypeFjoraret-datadef-17662")
+                else:
+                    shares = _find_int(root, "AksjerMvAntallFjoraret-datadef-29166") or _find_int(
+                        root, "AksjerMvAntall-datadef-29167"
+                    )
+                    par = _find_decimal(
+                        root, "AksjeMvPalydendeFjoraret-datadef-23944"
+                    ) or _find_decimal(root, "AksjeMvPalydende-datadef-23945")
+                    cap = _find_decimal(
+                        root, "AksjekapitalISINAksjetypeFjoraret-datadef-17663"
+                    ) or _find_decimal(root, "AksjekapitalISINAksjetype-datadef-17664")
+                    paid_in = _find_decimal(
+                        root, "AksjekapitalInnbetaltFjoraret-datadef-8020"
+                    ) or _find_decimal(root, "AksjekapitalInnbetalt-datadef-5867")
+                    premium = _find_decimal(
+                        root, "AksjeOverkursISINAksjetypeFjoraret-datadef-17662"
+                    ) or _find_decimal(root, "AksjeOverkursISINAksjetype-datadef-17661")
+                isin = _find_text(root, "EnhetISINNummer-datadef-17513")
+                classes[code] = PrefillShareClass(
+                    code=code,
+                    name=SHARE_CLASS_CODES.get(code, f"Aksjeklasse {code}"),
+                    isin=isin,
+                    opening_year=for_year - 1,
+                    opening_shares=shares,
+                    opening_par_value=par,
+                    opening_share_capital=cap,
+                    opening_paid_in_capital=paid_in,
+                    opening_paid_in_premium=premium,
+                )
+            elif blankett == "RF-1086-U" or skjemanr == "923":
+                fnr = _find_text(root, "AksjonarFodselsnummer-datadef-1156")
+                orgnr = _find_text(root, "AksjonarOrganisasjonsnummer-datadef-7597")
+                utl = _find_text(root, "AksjonarUtenlandskIdenifikasjonsnummer-datadef-26626")
+                name = _find_text(root, "AksjonarNavn-datadef-1153") or (
+                    f"Aksjonær {orgnr or utl or 'ukjent'}"
+                )
+                postal = _find_text(root, "AksjonarPostnummer-datadef-7598")
+                city = _find_text(root, "AksjonarPoststed-datadef-7599")
+                country = (_find_text(root, "AksjonarLandkode-datadef-17740") or "NO").upper()[:2]
+                addr_parts = [
+                    elem.text.strip()
+                    for elem in root.iter()
+                    if _local(elem.tag) == "AksjonarAdresse-datadef-1154"
+                    and elem.text
+                    and elem.text.strip()
+                ]
+                if fnr:
+                    kind = ShareholderKind.PERSON.value
+                elif orgnr:
+                    kind = ShareholderKind.SELSKAP.value
+                else:
+                    kind = ShareholderKind.UTENLANDSK.value
+                if use_closing_first:
+                    shares = _find_int(root, "AksjonarAksjerAntall-datadef-17741")
+                    has_closing = _find_text(root, "AksjonarAksjerAntall-datadef-17741") is not None
+                    if shares == 0 and not has_closing:
+                        shares = _find_int(root, "AksjerAntallFjoraret-datadef-29168")
+                else:
+                    shares = _find_int(root, "AksjerAntallFjoraret-datadef-29168") or _find_int(
+                        root, "AksjonarAksjerAntall-datadef-17741"
+                    )
+                holders.append(
+                    PrefillShareholder(
+                        share_class_code=code,
+                        kind=kind,
+                        name=name,
+                        national_id=fnr,
+                        orgnr=orgnr,
+                        foreign_id=utl,
+                        address="\n".join(addr_parts) if addr_parts else None,
+                        postal_code=postal,
+                        city=city,
+                        country_code=country,
+                        opening_shares=shares,
+                    )
+                )
+
+    # If only Underskjema XMLs were uploaded without a matching Hovedskjema,
+    # synthesize the share class from summed shareholder opening holdings.
+    shares_by_class: dict[str, int] = {}
+    for h in holders:
+        shares_by_class[h.share_class_code] = (
+            shares_by_class.get(h.share_class_code, 0) + h.opening_shares
+        )
+    for code, total_shares in shares_by_class.items():
+        if code not in classes:
             classes[code] = PrefillShareClass(
                 code=code,
                 name=SHARE_CLASS_CODES.get(code, f"Aksjeklasse {code}"),
-                isin=isin,
+                isin=None,
                 opening_year=for_year - 1,
-                opening_shares=shares,
-                opening_par_value=par,
-                opening_share_capital=cap,
-                opening_paid_in_capital=paid_in,
-                opening_paid_in_premium=premium,
-            )
-        elif blankett == "RF-1086-U" or skjemanr == "923":
-            fnr = _find_text(root, "AksjonarFodselsnummer-datadef-1156")
-            orgnr = _find_text(root, "AksjonarOrganisasjonsnummer-datadef-7597")
-            utl = _find_text(root, "AksjonarUtenlandskIdenifikasjonsnummer-datadef-26626")
-            name = _find_text(root, "AksjonarNavn-datadef-1153") or (
-                f"Aksjonær {orgnr or utl or 'ukjent'}"
-            )
-            postal = _find_text(root, "AksjonarPostnummer-datadef-7598")
-            city = _find_text(root, "AksjonarPoststed-datadef-7599")
-            country = (_find_text(root, "AksjonarLandkode-datadef-17740") or "NO").upper()[:2]
-            addr_parts = [
-                elem.text.strip()
-                for elem in root.iter()
-                if _local(elem.tag) == "AksjonarAdresse-datadef-1154"
-                and elem.text
-                and elem.text.strip()
-            ]
-            if fnr:
-                kind = ShareholderKind.PERSON.value
-            elif orgnr:
-                kind = ShareholderKind.SELSKAP.value
-            else:
-                kind = ShareholderKind.UTENLANDSK.value
-            shares = _find_int(root, "AksjerAntallFjoraret-datadef-29168") or _find_int(
-                root, "AksjonarAksjerAntall-datadef-17741"
-            )
-            holders.append(
-                PrefillShareholder(
-                    share_class_code=code,
-                    kind=kind,
-                    name=name,
-                    national_id=fnr,
-                    orgnr=orgnr,
-                    foreign_id=utl,
-                    address="\n".join(addr_parts) if addr_parts else None,
-                    postal_code=postal,
-                    city=city,
-                    country_code=country,
-                    opening_shares=shares,
-                )
+                opening_shares=total_shares,
+                opening_par_value=_ZERO,
+                opening_share_capital=_ZERO,
+                opening_paid_in_capital=_ZERO,
+                opening_paid_in_premium=_ZERO,
             )
 
     return ParsedPrefill(

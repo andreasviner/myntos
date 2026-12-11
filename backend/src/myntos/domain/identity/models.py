@@ -131,6 +131,7 @@ class IdentityProvider(enum.StrEnum):
 
     GOOGLE = "google"
     MICROSOFT = "microsoft"
+    APPLE = "apple"
     BANKID = "bankid"
 
 

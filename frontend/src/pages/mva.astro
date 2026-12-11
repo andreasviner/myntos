@@ -94,7 +94,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="status" id="settings-status" hidden></p>
     </div>
 
-    <section class="card lookup-card" id="skatteetaten-oppslag" aria-labelledby="lookup-title">
+    <section class="card lookup-card" id="skatteetaten-oppslag" aria-labelledby="lookup-title" hidden>
       <div class="lookup-head">
         <div>
           <h2 class="card-title" id="lookup-title">Oppslag mot Skatteetaten</h2>
@@ -104,10 +104,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </p>
         </div>
         <div class="form-actions">
-          <button type="button" class="btn btn-ghost btn-small" id="btn-registerstatus">
+          <button type="button" class="btn btn-ghost btn-small" id="btn-registerstatus" hidden>
             Sjekk MVA-registerstatus
           </button>
-          <button type="button" class="btn btn-ghost btn-small" id="btn-innsendingsstatus">
+          <button type="button" class="btn btn-ghost btn-small" id="btn-innsendingsstatus" hidden>
             Hent innsendingsstatus
           </button>
         </div>
@@ -1052,6 +1052,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderOverview(overview: MvaOverview): void {
     el('#year').textContent = String(overview.year);
     el('#lookup-year').textContent = String(overview.year);
+    const hasRegisterLookup = overview.register_lookup_available === true;
+    const hasStatusLookup = overview.status_lookup_available === true;
+    show(el('#skatteetaten-oppslag'), hasRegisterLookup || hasStatusLookup);
+    show(el('#btn-registerstatus'), hasRegisterLookup);
+    show(el('#btn-innsendingsstatus'), hasStatusLookup);
+    if (!hasRegisterLookup) show(el('#registerstatus-result'), false);
+    if (!hasStatusLookup) show(el('#innsendingsstatus-result'), false);
     const isOmvendt = overview.settings.category === 'omvendtAvgiftsplikt';
     const hasHistoricalVat = company.vat_registered_until !== null;
     show(el('#not-registered'), !overview.vat_registered && !isOmvendt && !hasHistoricalVat);

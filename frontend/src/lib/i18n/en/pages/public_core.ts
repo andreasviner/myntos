@@ -155,7 +155,7 @@ const EXACT: Record<string, string> = {
   'Vanlige spørsmål': 'Frequently asked questions',
   'Er Myntos virkelig gratis?': 'Is Myntos really free?',
   'Ja, og det skal det alltid være. Regnskapsprogrammet koster 0 kr, uten betalte nivåer, uten prøveperiode og uten grense for antall bilag, og KI-en som leser bilagene er med. Å levere mva-melding, a-melding, skattemelding, RF-1086 og årsregnskap koster heller ikke noe. Det eneste du kan betale for, er større KI-modeller, og det er et valg.':
-    'Yes, and it always will be. The accounting software costs NOK 0 — with no paid tiers, no trial period, and no voucher limit — and the AI that reads receipts is included. Filing your VAT return, A-melding, tax return, RF-1086, and annual accounts costs nothing either. The only thing you can pay for is larger AI models, and that is optional.',
+    'Yes, and it always will be. The accounting software costs NOK 0, with no paid tiers, no trial period, and no voucher limit, and the AI that reads receipts is included. Filing your VAT return, A-melding, tax return, RF-1086, and annual accounts costs nothing either. The only thing you can pay for is larger AI models, and that is optional.',
   'Les mer om prisen →': 'Read more about pricing →',
   'Passer Myntos for et aksjeselskap?': 'Is Myntos suitable for a limited company (AS)?',
   'Ja, det er laget for små aksjeselskaper og enkeltpersonforetak. Du fører bilag, sender og mottar faktura med EHF, kjører lønn med skattekort, lønnsslipper og a-melding, fører timelister og reiseregninger, avslutter året, og leverer mva-melding og skattemelding med næringsspesifikasjon for både AS og ENK gratis, rett fra regnskapet. For AS fører du også aksjeeierbok og leverer aksjonærregisteroppgave (RF-1086) og årsregnskap til Regnskapsregisteret.':
@@ -186,7 +186,7 @@ const EXACT: Record<string, string> = {
   'Om kildekoden →': 'About the source code →',
   'Bruker Myntos KI på regnskapet mitt?': 'Does Myntos use AI on my books?',
   'Bare når selskapet har KI på, for eksempel når du laster opp et bilag, ber om forslag til fakturalinjer, åpner «Analyse» eller spør i KI-chat. All innebygd KI kjører innenfor Norge og EU/EØS, uten lagring hos KI-leverandørene og uten modelltrening. Beløpene på bilag leser Myntos selv, ingenting føres før du har bekreftet det, og KI kan slås helt av for hele selskapet.':
-    'Only when the company has AI enabled — for example when you upload a receipt, ask for invoice line suggestions, open "Analysis", or ask a question in AI chat. All built-in AI runs within Norway and the EU/EEA, with no storage at AI providers and no model training. Myntos reads amounts on receipts itself, nothing is posted until you confirm, and AI can be switched off entirely for the company.',
+    'Only when the company has AI enabled, for example when you upload a receipt, ask for invoice line suggestions, open "Analysis", or ask a question in AI chat. All built-in AI runs within Norway and the EU/EEA, with no storage at AI providers and no model training. Myntos reads amounts on receipts itself, nothing is posted until you confirm, and AI can be switched off entirely for the company.',
   'Slik brukes KI i Myntos →': 'How AI is used in Myntos →',
   'Klar til å prøve?': 'Ready to try it?',
   'Det tar et minutt å komme i gang, og du kan ta med deg alt ut igjen når som helst.':
@@ -220,7 +220,7 @@ const EXACT: Record<string, string> = {
   Lukk: 'Close',
   'Kommer du fra et annet regnskapsprogram?': 'Switching from another accounting program?',
   'Last opp SAF-T-filene fra Tripletex, Fiken, PowerOffice eller et annet program. Myntos henter kontoene, kundene og leverandørene, inngående balanse og bilagene, også for tidligere år, og gjør jobben på serveren mens du gjør noe annet.':
-    'Upload your SAF-T files from Tripletex, Fiken, PowerOffice, or another program. Myntos imports accounts, customers and suppliers, opening balances, and vouchers — including prior years — in the background on the server while you get on with other work.',
+    'Upload your SAF-T files from Tripletex, Fiken, PowerOffice, or another program. Myntos imports accounts, customers and suppliers, opening balances, and vouchers, including prior years, in the background on the server while you get on with other work.',
   'Gjør selskapet klart for e-faktura (EHF) i 2027':
     'Get your company ready for e-invoicing (EHF) in 2027',
   'Slå på mottak av e-faktura (EHF)': 'Turn on receiving e-invoices (EHF)',
@@ -321,8 +321,8 @@ const EXACT: Record<string, string> = {
   'Velg om selskapet vil dele anonymiserte eller detaljerte data for å gjøre Myntos bedre. Standard er alltid':
     'Choose whether the company wants to share anonymised or detailed data to make Myntos better. The default is always',
   ingenting: 'nothing',
-  '— og Myntos samler ikke inn noe av dette ennå.':
-    '— and Myntos does not collect any of this yet.',
+  ', og Myntos samler ikke inn noe av dette ennå.':
+    ', and Myntos does not collect any of this yet.',
   'Velg for selskapet ditt': 'Choose for your company',
   Personvernerklæring: 'Privacy policy',
   'Myntos bruker ingenting fra selskapet til å gjøre Myntos bedre. Dette er standard.':
@@ -346,7 +346,7 @@ const EXACT: Record<string, string> = {
   'Hvem som gjorde hva. Det knyttes ikke til deg eller til selskapet.':
     'Who did what. Nothing is linked to you or to the company.',
   'Bruksstatistikk, og hvordan forslagene fra Myntos ble rettet, uten navn, beløp eller dokumenter.':
-    'Usage statistics, plus how Myntos suggestions were corrected — without names, amounts, or documents.',
+    'Usage statistics, plus how Myntos suggestions were corrected, without names, amounts, or documents.',
   'Nivå 2': 'Level 2',
   'Alt fra «Bruksstatistikk».': 'Everything from "Usage statistics".',
   'Hvilken kategori, konto og mva-kode Myntos foreslo for et bilag, og hva som ble valgt i stedet.':
@@ -388,8 +388,8 @@ const EXACT: Record<string, string> = {
   'Bare eiere og administratorer kan endre valget. Alle i selskapet kan se hva som er valgt.':
     'Only owners and administrators can change the setting. Everyone in the company can see what is selected.',
   'Ingen tilbakevirkning:': 'No retroactive collection:',
-  'Gjelder fra dagen det lagres — det som allerede er ført, deles ikke i ettertid.':
-    'Applies from the day it is saved — anything already posted is not shared retroactively.',
+  'Gjelder fra dagen det lagres. Det som allerede er ført, deles ikke i ettertid.':
+    'Applies from the day it is saved. Anything already posted is not shared retroactively.',
   'Nedgrader når som helst:': 'Downgrade at any time:',
   'Gjelder med en gang. Bilag delt på «Alt, også bilag» slettes da; anonyme data kan ikke knyttes til selskapet.':
     'Takes effect immediately. Vouchers shared under "Everything, including vouchers" are deleted; anonymous data cannot be tied back to the company.',
@@ -397,8 +397,8 @@ const EXACT: Record<string, string> = {
   'Ingenting selges og ingenting deles med andre. Utvider vi bruken, spør vi på nytt først.':
     'Nothing is sold and nothing is shared with third parties. If we ever expand how data is used, we will ask again first.',
   'Tekniske serverfeil:': 'Technical server errors:',
-  'Lagres for drift uansett valg (hva i koden som feilet, aldri selskap eller regnskapstall — se':
-    'Logged for operations regardless of your choice (what failed in the code, never company or accounting figures — see the',
+  'Lagres for drift uansett valg (hva i koden som feilet, aldri selskap eller regnskapstall, se':
+    'Logged for operations regardless of your choice (what failed in the code, never company or accounting figures, see the',
   'Anonyme KI-spørsmål:': 'Anonymous AI questions:',
   'Spørsmål i KI-boksene maskeres automatisk for navn, kontaktopplysninger og beløp, lagres uten kobling til selskap eller bruker for å forbedre tjenesten, og slettes etter 30 dager (se':
     'Questions typed into AI boxes are automatically scrubbed of names, contact details, and amounts, stored with no link to any company or user to improve the service, and deleted after 30 days (see the',
@@ -418,8 +418,8 @@ const EXACT: Record<string, string> = {
   'Bokføring, bilag, bankavstemming, flytting og samarbeid.':
     'Bookkeeping, receipts, bank reconciliation, migration, and collaboration.',
   Føring: 'Bookkeeping',
-  'Registrer inn- og utbetalinger fra bruttobeløpet. Last opp PDF eller bilde, så leser Myntos beløp og mva og foreslår konto med innebygd KI i Norge og EU — uten modelltrening eller lagring.':
-    'Record incoming and outgoing payments from the gross amount. Upload a PDF or image and Myntos reads amounts and VAT and suggests an account using built-in AI in Norway and the EU — with no model training or provider storage.',
+  'Registrer inn- og utbetalinger fra bruttobeløpet. Last opp PDF eller bilde, så leser Myntos beløp og mva og foreslår konto med innebygd KI i Norge og EU, uten modelltrening eller lagring.':
+    'Record incoming and outgoing payments from the gross amount. Upload a PDF or image and Myntos reads amounts and VAT and suggests an account using built-in AI in Norway and the EU, with no model training or provider storage.',
   'Dobbel bokføring ut fra valgt type, med konto og mva-kode vist åpent':
     'Double-entry bookkeeping from the chosen type, with account and VAT code shown transparently',
   'Ingenting føres før du har sett over og bekreftet forslaget':
@@ -492,8 +492,8 @@ const EXACT: Record<string, string> = {
     'AS: corporate tax return and business specification straight to Altinn',
   'ENK: næringsdel med personinntekt og skjermingsfradrag klar på skatteetaten.no':
     'ENK: business section with personal income and shielding deduction ready on skatteetaten.no',
-  'Sendt melding og svar fra Skatteetaten arkiveres på året — 0 kr':
-    'Submitted return and Skatteetaten receipt archived on the financial year — NOK 0',
+  'Sendt melding og svar fra Skatteetaten arkiveres på året (0 kr)':
+    'Submitted return and Skatteetaten receipt archived on the financial year (NOK 0)',
   'Inngående balanse, anleggsregister, RF-1086, årsregnskap og SAF-T.':
     'Opening balance, fixed asset register, RF-1086, annual accounts, and SAF-T.',
   Årsoppgjør: 'Year-end',
@@ -540,8 +540,8 @@ const EXACT: Record<string, string> = {
   'Inntekter, kostnader og KI-revisor': 'Revenue, expenses, and AI auditor',
   'Følg inntekter, kostnader og resultat måned for måned mot fjoråret. Med KI på fordeles bilag etter hva utgiften gjaldt, og du kan kjøre «Dyp KI-analyse» eller «KI-revisor».':
     'Track revenue, expenses, and profit month by month against last year. With AI enabled, vouchers are grouped by what the expense was for, and you can run "Deep AI analysis" or "AI auditor".',
-  'Alle tall og grafer kommer rett fra bøkene — virker også med KI av':
-    'All figures and charts come straight from the ledger — works with AI off too',
+  'Alle tall og grafer kommer rett fra bøkene, og virker også med KI av':
+    'All figures and charts come straight from the ledger, and work with AI off too',
   'KI-revisor kombinerer faste regnskapskontroller med prioritert gjennomgang':
     'AI auditor combines deterministic accounting checks with a prioritised review',
   'Ikke revisjon etter revisorloven; endrer aldri noe i regnskapet':
@@ -558,8 +558,8 @@ const EXACT: Record<string, string> = {
     'Everything destined for Skatteetaten always waits for you under Approvals',
   'Åpne API-dokumentasjon og utforsker →': 'Open API documentation & explorer →',
   Innsyn: 'Transparency',
-  'Bokføringsloven og Skatteetatens formater er offentlige — da bør koden som regner ut tallene dine også være til å ettergå. Du kan lese alt og kjøre Myntos på egen server.':
-    'Norwegian bookkeeping law and Skatteetaten’s formats are public — the code calculating your figures should be verifiable too. You can read everything and run Myntos on your own server.',
+  'Bokføringsloven og Skatteetatens formater er offentlige, og da bør koden som regner ut tallene dine også være til å ettergå. Du kan lese alt og kjøre Myntos på egen server.':
+    'Norwegian bookkeeping law and Skatteetaten’s formats are public, so the code calculating your figures should be verifiable too. You can read everything and run Myntos on your own server.',
   'Hele koden for backend og frontend er offentlig tilgjengelig':
     'The entire backend and frontend source code is publicly available',
   'Lisensiert under Elastic License 2.0 (fri egen drift, ikke driftet tjeneste til andre)':
@@ -568,8 +568,8 @@ const EXACT: Record<string, string> = {
     'The reasoning behind every accounting decision lives right alongside the code',
   'Se kildekoden på GitHub →': 'View the public source code on GitHub →',
   'Det Myntos ikke gjør ennå': 'What Myntos does not do yet',
-  'Når dette bygges, er det med i prisen på 0 kr — som resten av regnskapsprogrammet.':
-    'Once built, this will be included at NOK 0 — just like the rest of the accounting software.',
+  'Når dette bygges, er det med i prisen på 0 kr, som resten av regnskapsprogrammet.':
+    'Once built, this will be included at NOK 0, just like the rest of the accounting software.',
   'Kobling direkte mot banken.': 'Direct bank connection.',
   'Kontoutskriften lastes opp som fil (camt.053), og betalingsfiler eksporteres som pain.001. Myntos henter ikke transaksjoner fra banken selv ennå.':
     'Bank statements are uploaded as files (camt.053), and payment files are exported as pain.001. Myntos does not fetch transactions directly from banks yet.',
@@ -617,8 +617,8 @@ const EXACT: Record<string, string> = {
     'Nothing is posted without your approval. An owner or administrator can turn off all AI and delete saved analyses at any time.',
   Dataflyt: 'Data flow',
   'Slik flyter et bilag eller spørsmål': 'How a receipt or question flows',
-  'Modellen får bare teksten som trengs for oppgaven — aldri råbilder utenfor Norge, aldri hele databasen og aldri tilgang til nettsøk.':
-    'The model receives only the text needed for the task — never raw images outside Norway, never the full database, and never web search access.',
+  'Modellen får bare teksten som trengs for oppgaven: aldri råbilder utenfor Norge, aldri hele databasen og aldri tilgang til nettsøk.':
+    'The model receives only the text needed for the task: never raw images outside Norway, never the full database, and never web search access.',
   'Du laster opp eller spør': 'You upload or ask',
   'PDF, bilde av kvittering, kunde-e-post eller et spørsmål i KI-chat.':
     'A PDF, receipt photo, customer email, or a question in AI chat.',
@@ -722,9 +722,9 @@ const EXACT: Record<string, string> = {
   'Nøyaktig hva som sendes for hvert verktøy': 'Exactly what is sent for each tool',
   'Åpne hvert område for teknisk oversikt over hvilke felter som sendes og hva som lagres i din egen database i EØS.':
     'Expand each section for a technical overview of which fields are sent and what is stored in your own EEA database.',
-  'KI-chat — hva som følger med': 'AI chat — what is included',
+  'KI-chat: hva som følger med': 'AI chat: what is included',
   'Regnskapssammendrag og inntil 25 relevante bilag, aldri PDF eller bilder':
-    'Accounting summary and up to 25 relevant vouchers — never PDFs or images',
+    'Accounting summary and up to 25 relevant vouchers, never PDFs or images',
   'Sendes til modellen:': 'Sent to the model:',
   'resultat og balanse per år, månedstall siste 12 måneder, største parter og faste kostnader, ubetalte fakturaer, mottatte bilag, kommende frister og inntil 25 relevante bokførte bilag (dato, nummer, beskrivelse, konto, beløp og motpart). Selve filene sendes ikke.':
     'annual income statement and balance sheet, monthly totals for the past 12 months, largest counterparties and recurring expenses, unpaid invoices, inbox documents, upcoming deadlines, and up to 25 relevant posted vouchers (date, number, description, account, amount, and counterparty). The files themselves are never sent.',
@@ -734,7 +734,7 @@ const EXACT: Record<string, string> = {
   'Lagring:': 'Storage:',
   'tidligere samtaler lagres per selskap i databasen vår i EØS og kan slettes enkeltvis eller sammen med selskapet.':
     'past conversations are stored per company in our EEA database and can be deleted individually or together with the company.',
-  'Bilagslesing — hva som følger med dokumentet': 'Receipt reading — what accompanies the document',
+  'Bilagslesing: hva som følger med dokumentet': 'Receipt reading: what accompanies the document',
   'Offentlige Brreg-opplysninger, retning, beskrivelse og oppfølgingssvar':
     'Public Brønnøysund registry details, direction, description, and follow-up answers',
   'Modellen trenger virksomhetskontekst for å foreslå riktig konto (et skjermkort er varekjøp for en PC-bygger, men ikke for en frisør):':
@@ -752,8 +752,8 @@ const EXACT: Record<string, string> = {
   'Bakgrunnslesing på «Lite» i Norge, sammendrag og sletting av lagrede analyser':
     'Background reading on "Lite" in Norway, summaries, and deleting saved analyses',
   'Bakgrunnslesing i Analyse:': 'Background reading in Analysis:',
-  'når KI er på, leses bilagsmetadata i valgt periode (dato, beløp, konto, beskrivelse og motpartsnavn — aldri PDF/bilder) alltid på «Lite» i Norge. Korte sammendrag og merker lagres i EØS så bilag bare leses en gang.':
-    'when AI is on, voucher metadata for the chosen period (date, amount, account, description, and counterparty name — never PDFs or images) is always processed on "Lite" in Norway. Short summaries and tags are cached in the EEA so each voucher is read only once.',
+  'når KI er på, leses bilagsmetadata i valgt periode (dato, beløp, konto, beskrivelse og motpartsnavn, aldri PDF/bilder) alltid på «Lite» i Norge. Korte sammendrag og merker lagres i EØS så bilag bare leses en gang.':
+    'when AI is on, voucher metadata for the chosen period (date, amount, account, description, and counterparty name, never PDFs or images) is always processed on "Lite" in Norway. Short summaries and tags are cached in the EEA so each voucher is read only once.',
   'Dyp KI-analyse:': 'Deep AI analysis:',
   'startes manuelt av en med skrivetilgang og kjører på valgt KI-nivå med et sammenstilt tallsammendrag. Alle diagrammer fylles rett fra bøkene, og rapporten mellomlagres i EØS til tallene endres.':
     'started manually by someone with write access and runs at your chosen AI level using an aggregated summary of figures. All charts are populated straight from the ledger, and the report is cached in the EEA until figures change.',
@@ -935,8 +935,8 @@ const EXACT: Record<string, string> = {
   'Personvern og feilsøking': 'Privacy & troubleshooting',
   'Bilder, data og vanlige feilmeldinger': 'Images, data, and common error messages',
   'Bilder og kvitteringer (OCR):': 'Images and receipts (OCR):',
-  'Gjøres fortsatt om til tekst av innebygd Løynd i Norge — serveren din får kun teksten og trenger ikke vision-støtte.':
-    'Still transcribed to text by built-in Løynd in Norway — your server only receives text and does not need vision support.',
+  'Gjøres fortsatt om til tekst av innebygd Løynd i Norge. Serveren din får kun teksten og trenger ikke vision-støtte.':
+    'Still transcribed to text by built-in Løynd in Norway. Your server only receives text and does not need vision support.',
   'Hva som sendes:': 'What is sent:',
   'Bilagstekst, offentlig Brreg-info, spørsmål i KI-chat og sammendrag ved analyse. Beløp leses alltid av Myntos selv, og du godkjenner alt før bokføring.':
     'Document text, public Brønnøysund registry info, AI chat questions, and analysis summaries. Amounts are always read by Myntos itself, and you approve everything before posting.',
@@ -1045,12 +1045,12 @@ const EXACT: Record<string, string> = {
   'Slik fungerer KI-planene': 'How AI plans work',
   'Full funksjonalitet uten plan': 'Full functionality without a plan',
   'Hele regnskapsprogrammet virker uten plan': 'The entire accounting program works without a plan',
-  'Ingen regnskapsfunksjoner, innleveringer eller KI-verktøy er låst bak en plan. Alt i Myntos — inkludert KI-chat, bilagslesing, Analyse, KI-revisor, fullt API og inntil 100 EHF/md — virker på nivået «Lite» i Norge.':
-    'No accounting features, statutory filings, or AI tools are locked behind a plan. Everything in Myntos — including AI chat, receipt reading, Analysis, AI auditor, full API, and up to 100 EHF/mo — works on the "Lite" level in Norway.',
+  'Ingen regnskapsfunksjoner, innleveringer eller KI-verktøy er låst bak en plan. Alt i Myntos, inkludert KI-chat, bilagslesing, Analyse, KI-revisor, fullt API og inntil 100 EHF/md, virker på nivået «Lite» i Norge.':
+    'No accounting features, statutory filings, or AI tools are locked behind a plan. Everything in Myntos, including AI chat, receipt reading, Analysis, AI auditor, full API, and up to 100 EHF/mo, works on the "Lite" level in Norway.',
   'Slik beregnes ukekvoten': 'How the weekly quota is calculated',
   'Kvoten dekker løpende driftskostnader': 'The quota covers ongoing operating costs',
-  'Ukekvoten reflekterer løpende kostnader for selskapet — først og fremst betalt KI-bruk (inkludert «Ultra» i EU på':
-    'The weekly quota reflects ongoing costs for your company — primarily paid AI usage (including "Ultra" in the EU on',
+  'Ukekvoten reflekterer løpende kostnader for selskapet, først og fremst betalt KI-bruk (inkludert «Ultra» i EU på':
+    'The weekly quota reflects ongoing costs for your company, primarily paid AI usage (including "Ultra" in the EU on',
   '), samt direkte integrasjoner som bank og EHF over Peppol.':
     '), as well as direct integrations such as banking and EHF over Peppol.',
   'Du kan selvhoste egne modeller': 'You can self-host your own models',
@@ -1164,7 +1164,7 @@ const EXACT: Record<string, string> = {
     'The entire accounting program and the "Lite" level always work without a plan, and you can',
   'til 0 kr. En KI-plan gir større åpne modeller i Norge og EU («Medium» og «Smart»), samt lukket toppmodell «Ultra» i EU på':
     'for NOK 0. An AI plan provides larger open-weights models in Norway and the EU ("Medium" and "Smart"), plus the closed-weights flagship model "Ultra" in the EU on',
-  '— uten modelltrening eller bindingstid.': '— with no model training and no lock-in.',
+  ', uten modelltrening eller bindingstid.': ', with no model training and no lock-in.',
   '49 kr / md': 'NOK 49 / mo',
   '49 kr eks. mva, 61,25 kr med mva, i måneden.':
     'NOK 49 excl. VAT, NOK 61.25 incl. VAT, per month.',
@@ -1197,11 +1197,11 @@ const EXACT: Record<string, string> = {
   'Ingen deling eller «bransjeinnsikt».': 'No sharing or "industry insights".',
   'Heller ikke anonymisert eller aggregert.': 'Not even anonymised or aggregated.',
   'Ingen annonser eller sporing i regnskapet.': 'No ads or tracking inside your books.',
-  'Innloggede sider laster aldri tredjepartsskript. På offentlige sider er enkel annonsemåling avslått som standard (se':
-    'Signed-in pages never load third-party scripts. On public pages, basic ad measurement is off by default (see the',
+  'Innloggede sider laster aldri tredjepartsskript. På offentlige sider settes ingen annonsekapsler uten samtykke (se':
+    'Signed-in pages never load third-party scripts. On public pages, no ad cookies are set without consent (see the',
   'Ingen modelltrening.': 'No model training.',
-  'Tallene dine trener ingen modeller — verken våre eller andres.':
-    'Your figures never train any models — neither ours nor anyone else’s.',
+  'Tallene dine trener ingen modeller, verken våre eller andres.':
+    'Your figures never train any models, neither ours nor anyone else’s.',
   'E-posten din blir ikke videresolgt.': 'Your email address is never resold.',
   'Brukes bare til kontoen din.': 'Used solely for your account.',
   'Alt driftes i Norge og EU/EØS.': 'Everything runs in Norway and the EU/EEA.',
@@ -1221,7 +1221,7 @@ const EXACT: Record<string, string> = {
     'No. What is free today stays free, including the "Lite" AI level, and the same applies to future features in the accounting program. AI plans never gate features; they provide stronger AI models and a higher weekly quota covering ongoing operating costs. You can also self-host your own AI models for free.',
   'Hva er en KI-plan?': 'What is an AI plan?',
   'Et valgfritt månedlig abonnement som gir sterkere KI-modeller med fokus på personvern og sikker KI: «Medium» og «Smart» (åpne modeller i Norge og EU), samt den lukkede toppmodellen «Ultra» i EU på KI Pro og KI Ekspert. Ukekvoten nullstilles hver mandag og gjenspeiler løpende kostnader Myntos har for selskapet, først og fremst betalt KI-bruk, men også andre direkte integrasjonskostnader som bankintegrasjoner og EHF over Peppol. Full funksjonalitet i hele Myntos virker uten plan, du kan selvhoste egne modeller til 0 kr, og det er ingen bindingstid.':
-    'An optional monthly subscription that provides stronger AI models with a focus on privacy and secure AI: "Medium" and "Smart" (open-weights models in Norway and the EU), plus the closed-weights flagship model "Ultra" in the EU on AI Pro and AI Expert. The weekly quota resets every Monday and reflects ongoing costs Myntos incurs for the company — mainly paid AI usage, as well as direct integration costs such as bank integrations and EHF over Peppol. Full functionality across Myntos works without a plan, you can self-host your own models for NOK 0, and there is no lock-in.',
+    'An optional monthly subscription that provides stronger AI models with a focus on privacy and secure AI: "Medium" and "Smart" (open-weights models in Norway and the EU), plus the closed-weights flagship model "Ultra" in the EU on AI Pro and AI Expert. The weekly quota resets every Monday and reflects ongoing costs Myntos incurs for the company, mainly paid AI usage, as well as direct integration costs such as bank integrations and EHF over Peppol. Full functionality across Myntos works without a plan, you can self-host your own models for NOK 0, and there is no lock-in.',
   'Hva med innlevering til Altinn og Skatteetaten?':
     'What about filing to Altinn and Skatteetaten?',
   'Også 0 kr. Innsending er hele poenget med et norsk regnskapsprogram, og et lovpålagt skjema er ikke noe å ta ekstra betalt for.':
@@ -1280,14 +1280,14 @@ const EXACT: Record<string, string> = {
     'Your account or identity, even if you are signed in',
   'Selskapet du jobber i': 'The company you are working in',
   'IP-adressen din eller nettleseren din': 'Your IP address or browser details',
-  'Bare den som drifter Myntos leser tilbakemeldingene — ingenting publiseres offentlig. Mer i':
-    'Only the person operating Myntos reads feedback — nothing is published publicly. More in the',
+  'Bare den som drifter Myntos leser tilbakemeldingene, og ingenting publiseres offentlig. Mer i':
+    'Only the person operating Myntos reads feedback, and nothing is published publicly. More in the',
   'Bruker du en KI-assistent, kan den sende tilbakemelding selv, uten nøkkel og uten å logge inn. Den finner fremgangsmåten i':
     'If you use an AI assistant, it can send feedback itself without a key or signing in. Instructions are in',
 
   // Dynamic /tilbakemelding/ JS strings
   'Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.':
-    'Write a bit more — at least 10 characters — so we understand what it is about.',
+    'Write a bit more, at least 10 characters, so we understand what it is about.',
   'Vi fikk ikke sendt tilbakemeldingen. Prøv en gang til.':
     'Could not send your feedback. Please try again.',
   'Lenken er kopiert.': 'Link copied.',

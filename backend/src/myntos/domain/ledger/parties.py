@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from myntos.domain.faktura.errors import InvalidLanguageError
 from myntos.domain.faktura.models import SUPPORTED_LANGUAGES
 from myntos.domain.ledger.chart import PAYABLES_ACCOUNT, RECEIVABLES_ACCOUNT
+from myntos.domain.ledger.country import validate_country_code
 from myntos.domain.ledger.errors import (
     ChartIncompleteError,
     DuplicatePartyError,
@@ -72,8 +73,7 @@ async def _next_party_id(db: AsyncSession, company: Company, party_type: PartyTy
         text = str(raw_id)
         if text.isdigit():
             val = int(text)
-            if val > highest:
-                highest = val
+            highest = max(highest, val)
     return str(highest + 1)
 
 
@@ -126,6 +126,13 @@ async def get_party(db: AsyncSession, *, company: Company, party_pk: int) -> Par
     return party
 
 
+def _clean_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 def _check_invoice_language(language: str | None) -> str | None:
     if language is None:
         return None
@@ -161,10 +168,10 @@ async def create_party(
         # Optional, but checked when given: a wrong orgnr on a supplier is
         # wrong on every bilag that ever references them.
         orgnr=validate_orgnr(orgnr) if orgnr else None,
-        address_line=address_line,
-        postal_code=postal_code,
-        city=city,
-        country=country,
+        address_line=_clean_optional_text(address_line),
+        postal_code=_clean_optional_text(postal_code),
+        city=_clean_optional_text(city),
+        country=validate_country_code(country),
         invoice_language=_check_invoice_language(invoice_language),
         balance_account_id=balance_account.id,
     )
@@ -186,6 +193,8 @@ async def update_party(
     address_line: str | None = None,
     postal_code: str | None = None,
     city: str | None = None,
+    country: str | None = None,
+    update_country: bool = False,
     invoice_language: str | None = None,
     update_invoice_language: bool = False,
 ) -> Party:
@@ -198,9 +207,11 @@ async def update_party(
     party = await get_party(db, company=company, party_pk=party_pk)
     party.name = name.strip()
     party.orgnr = validate_orgnr(orgnr) if orgnr else None
-    party.address_line = address_line
-    party.postal_code = postal_code
-    party.city = city
+    party.address_line = _clean_optional_text(address_line)
+    party.postal_code = _clean_optional_text(postal_code)
+    party.city = _clean_optional_text(city)
+    if update_country and country is not None:
+        party.country = validate_country_code(country)
     if update_invoice_language:
         party.invoice_language = _check_invoice_language(invoice_language)
     await db.flush()

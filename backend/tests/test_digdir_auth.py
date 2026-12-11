@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -222,14 +221,14 @@ class StubMaskinporten:
 
 
 @pytest.fixture
-def maskinporten_stub(monkeypatch: pytest.MonkeyPatch) -> Iterator[StubMaskinporten]:
+def maskinporten_stub(monkeypatch: pytest.MonkeyPatch) -> StubMaskinporten:
     stub = StubMaskinporten()
     monkeypatch.setattr(
         maskinporten,
         "_client",
         lambda: httpx.AsyncClient(transport=httpx.MockTransport(stub)),
     )
-    yield stub
+    return stub
 
 
 def _provider(signing_key: SigningKey) -> JwtGrantTokenProvider:
@@ -520,16 +519,14 @@ class StubIdPorten:
 
 
 @pytest.fixture
-def idporten_stub(
-    monkeypatch: pytest.MonkeyPatch, rsa_key: rsa.RSAPrivateKey
-) -> Iterator[StubIdPorten]:
+def idporten_stub(monkeypatch: pytest.MonkeyPatch, rsa_key: rsa.RSAPrivateKey) -> StubIdPorten:
     stub = StubIdPorten(rsa_key)
     monkeypatch.setattr(
         idporten.client,
         "_client",
         lambda: httpx.AsyncClient(transport=httpx.MockTransport(stub)),
     )
-    yield stub
+    return stub
 
 
 def _idporten_client(signing_key: SigningKey) -> IdPortenClient:

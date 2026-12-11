@@ -150,12 +150,22 @@ const levels = [
       'Google Gemini på Google Cloud Vertex AI i EU-multiregion, uten trening og uten disklagring. Inngår i KI Pro og KI Ekspert på grunn av høyere driftskostnad.',
   },
 ] as const;
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Om KI i Myntos', item: 'https://myntos.no/ki/about/' },
+    ],
+  },
+];
 ---
 
 <BaseLayout
   title="Om KI i Myntos: personvern i EU, nivåer og modeller"
   description="Slik bruker Myntos KI i Norge og EU: ingen modelltrening, ingen lagring hos KI-leverandører, og lukket toppmodell på Ultra. Du godkjenner alltid alt."
   width="wide"
+  schema={schema}
 >
   <header class="page-banner ki-hero" id="oversikt">
     <div class="page-banner-copy">
@@ -225,7 +235,7 @@ const levels = [
       <p class="eyebrow">Dataflyt</p>
       <h2>Slik flyter et bilag eller spørsmål</h2>
       <p class="section-lead">
-        Modellen får bare teksten som trengs for oppgaven — aldri råbilder utenfor Norge, aldri hele
+        Modellen får bare teksten som trengs for oppgaven: aldri råbilder utenfor Norge, aldri hele
         databasen og aldri tilgang til nettsøk.
       </p>
     </div>
@@ -398,7 +408,7 @@ const levels = [
       <details id="chat">
         <summary>
           <span class="ki-detail-head">
-            <span class="ki-detail-title">KI-chat — hva som følger med</span>
+            <span class="ki-detail-title">KI-chat: hva som følger med</span>
             <span class="ki-detail-hint">Regnskapssammendrag og inntil 25 relevante bilag, aldri PDF eller bilder</span>
           </span>
         </summary>
@@ -425,7 +435,7 @@ const levels = [
       <details id="bilag-data">
         <summary>
           <span class="ki-detail-head">
-            <span class="ki-detail-title">Bilagslesing — hva som følger med dokumentet</span>
+            <span class="ki-detail-title">Bilagslesing: hva som følger med dokumentet</span>
             <span class="ki-detail-hint">Offentlige Brreg-opplysninger, retning, beskrivelse og oppfølgingssvar</span>
           </span>
         </summary>
@@ -462,7 +472,7 @@ const levels = [
           <ul class="ticks">
             <li>
               <strong>Bakgrunnslesing i Analyse:</strong> når KI er på, leses bilagsmetadata i valgt
-              periode (dato, beløp, konto, beskrivelse og motpartsnavn — aldri PDF/bilder) alltid på
+              periode (dato, beløp, konto, beskrivelse og motpartsnavn, aldri PDF/bilder) alltid på
               «Lite» i Norge. Korte sammendrag og merker lagres i EØS så bilag bare leses en gang.
             </li>
             <li>
@@ -479,6 +489,44 @@ const levels = [
               <strong>Slå av eller slett:</strong> skru av KI under
               <a href="/organisasjon/#ki">Innstillinger for selskapet</a>, eller slett alle lagrede
               KI-analyser nederst på <a href="/analyse/">Analyse</a> uten å røre regnskapet.
+            </li>
+          </ul>
+        </div>
+      </details>
+
+      <details id="tilkoblet-epost">
+        <summary>
+          <span class="ki-detail-head">
+            <span class="ki-detail-title">Tilkoblet selskapse-post for KI (Microsoft 365 / Outlook og IMAP)</span>
+            <span class="ki-detail-hint">Kun lesetilgang, direktesøk uten lagring av innboksen i databasen</span>
+          </span>
+        </summary>
+        <div class="ki-detail-body">
+          <ul class="ticks">
+            <li>
+              <strong>Valgfritt og styrt av eier eller administrator:</strong> under
+              <a href="/organisasjon/#ki">Innstillinger for selskapet → KI</a> kan en eier eller
+              administrator koble til en delt selskapse-postboks (for eksempel <code>faktura@</code>
+              eller <code>post@</code>) via Microsoft 365 / Outlook (OAuth 2.0 med kun
+              <code>Mail.Read</code>) eller kryptert IMAP (SSL/TLS port 993 eller STARTTLS port 143).
+            </li>
+            <li>
+              <strong>Kun lesetilgang og ingen synkronisering:</strong> Myntos laster aldri ned eller
+              lagrer hele innboksen i databasen. Når du stiller et spørsmål i KI-chat eller på
+              forsiden, søker Myntos direkte i postboksen med skrivebeskyttede kall
+              (<code>Mail.Read</code> / IMAP <code>EXAMINE</code> og <code>BODY.PEEK</code>), slik
+              at meldinger aldri merkes som lest, flyttes eller slettes.
+            </li>
+            <li>
+              <strong>Kortvarig tekstutdrag til valgt KI-modell:</strong> bare de få matchende
+              e-postene (avsender, emne, dato, vedleggsnavn og avkortet tekstutdrag) sendes til
+              selskapets valgte KI-modell (Løynd / Vertex AI i EØS som standard) for å svare på
+              spørsmålet, og e-postinnhold skrives aldri til driftsloggen.
+            </li>
+            <li>
+              <strong>Krypterte påloggingsdata og rask frakobling:</strong> OAuth-tokens og
+              IMAP-passord lagres kryptert (Fernet) og slettes umiddelbart når postboksen kobles fra
+              eller selskapet lukkes.
             </li>
           </ul>
         </div>
@@ -915,14 +963,12 @@ const levels = [
 
   .level-card[data-ultra='true'] {
     border-color: var(--ultra-line);
-  }
-
-  .level-card[data-ultra='true']::before {
-    content: '';
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 3px;
-    background: var(--ultra);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ultra) 18%, transparent), var(--shadow);
+    background: linear-gradient(
+      175deg,
+      color-mix(in srgb, var(--ultra-soft) 55%, var(--surface)) 0%,
+      var(--surface) 45%
+    );
   }
 
   .level-head {

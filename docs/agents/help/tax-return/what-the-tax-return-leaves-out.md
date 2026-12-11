@@ -38,13 +38,17 @@ than guessing. The page lists each one that applies as a merknad under
   tax-wealth value differs from book value, Myntos excludes their book value
   unless you register their official tax formue value under
   [Verdipapirer og formue](https://myntos.no/llms/help/tax-return/manage-securities-and-formue.md)
-  (`/verdipapirer/`). If left unregistered, the page shows a merknad and you
-  can add them on skatteetaten.no after sending.
+  (`/verdipapirer/`). For an AS (which cannot edit or submit directly on
+  skatteetaten.no), register the tax formue values under `/verdipapirer/`
+  before sending. For an ENK, real estate and shares are prefilled or added on
+  the owner's personal return on skatteetaten.no.
 - **Other special cards** (such as restructuring and special schedules not
   transmitted in the standard SBS XML): Myntos leaves Skatteetaten's draft as
-  it is, and the person completes it on skatteetaten.no after sending, if it
-  applies. (Calculation schedules for SkatteFUNN, konsernbidrag and
-  rentebegrensning can be prepared under `/konsern/`.)
+  it is. An ENK owner can review personal items on skatteetaten.no after
+  sending; an AS that needs special corporate schedules outside Myntos files
+  through a year-end program (årsoppgjørsprogram) that supports them.
+  (Calculation schedules for SkatteFUNN, konsernbidrag and rentebegrensning can
+  be prepared under `/konsern/`.)
 
 ## Good to know
 

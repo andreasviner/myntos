@@ -21,17 +21,73 @@ the id is real, turning the API into a way to enumerate other people's books.
 from __future__ import annotations
 
 import re
+import shutil
+from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from myntos.domain.server_errors.recorder import RECORDER
 from myntos.main import create_app
-from tests.conftest import agent_header, assert_key_refused, register, write
+from tests.conftest import (
+    RecordingMailer,
+    agent_header,
+    app_openapi_schema,
+    assert_key_refused,
+    block_register_lookups,
+    open_test_client,
+    register,
+    schema_template_db,
+    write,
+)
 
 # Two real orgnrs, so the check digits hold and the creations succeed.
 MINE = "910000012"
 THEIRS = "915933149"
+
+
+@dataclass(frozen=True)
+class _CrossOrgWall:
+    """Shared two-organization setup for pure-refusal route boundary sweeps.
+
+    Every parametrized cross-organization check below asserts that the route is
+    refused before any route body or database write runs (404 for a foreign
+    session, 404/403 for a foreign agent key), so creating the two accounts,
+    their books and the agent key once per worker instead of 1,500+ times keeps
+    full route coverage without burning 20+ CPU-minutes on repeated seeding.
+    A dedicated ``FastAPI`` instance keeps ``dependency_overrides`` isolated
+    from function-scoped ``client`` tests in this module, and autouse
+    ``fresh_key_counters`` resets key refusal counts before every test.
+    """
+
+    client: TestClient
+    theirs: dict[str, Any]
+    header: dict[str, str]
+
+
+@pytest.fixture(scope="module")
+def _cross_org_wall(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_CrossOrgWall]:
+    wall_dir = tmp_path_factory.mktemp("company-boundary")
+    db_path = wall_dir / "cross-org.db"
+    shutil.copyfile(schema_template_db(tmp_path_factory), db_path)
+    with open_test_client(
+        f"sqlite+aiosqlite:///{db_path}",
+        wall_dir,
+        RecordingMailer(),
+        app=create_app(),
+    ) as wall_client:
+        with block_register_lookups():
+            first = register(wall_client)
+            theirs = _company(wall_client, first, MINE)
+            # A different person, a different organization, with books of their own —
+            # so a refusal cannot be explained away by the caller having none.
+            second = register(wall_client, "per@example.no", full_name="Per Hansen")
+            own = _company(wall_client, second, THEIRS)
+            header = agent_header(wall_client, own["id"])
+        RECORDER.take()
+        yield _CrossOrgWall(client=wall_client, theirs=theirs, header=header)
 
 
 def _company(client: TestClient, session: dict[str, Any], orgnr: str) -> dict[str, Any]:
@@ -60,7 +116,7 @@ def _company_scoped_routes() -> list[tuple[str, str]]:
     description of the API a client would work from, which is the right thing
     to hold to this rule.
     """
-    schema = create_app().openapi()
+    schema = app_openapi_schema()
     found = [
         (method.upper(), path)
         for path, operations in schema["paths"].items()
@@ -84,7 +140,7 @@ def test_there_are_company_scoped_routes_to_check() -> None:
 
 @pytest.mark.parametrize(("method", "path"), _company_scoped_routes())
 def test_no_route_answers_for_another_organizations_company(
-    client: TestClient, method: str, path: str
+    _cross_org_wall: _CrossOrgWall, method: str, path: str
 ) -> None:
     """A company in somebody else's organization is a 404 on every route.
 
@@ -96,15 +152,7 @@ def test_no_route_answers_for_another_organizations_company(
     Never a 2xx is the assertion that matters; 404 rather than 403 is the one
     that keeps ids unguessable.
     """
-    first = register(client)
-    theirs = _company(client, first, MINE)
-
-    # A different person, a different organization, with books of their own —
-    # so a refusal cannot be explained away by the caller having none.
-    second = register(client, "per@example.no", full_name="Per Hansen")
-    _company(client, second, THEIRS)
-
-    url = path.replace("{company_id}", str(theirs["id"]))
+    url = path.replace("{company_id}", str(_cross_org_wall.theirs["id"]))
     assert url != path, f"no company id substituted in {path}"
     # Every other path parameter becomes 1, whatever it is called. Filling them
     # from a list of names was the first version of this, and the list went
@@ -113,7 +161,7 @@ def test_no_route_answers_for_another_organizations_company(
     # first, and this test is about it refusing before anything else happens.
     url = re.sub(r"\{[^}]+\}", "1", url)
 
-    response = write(client, method, url, json={})
+    response = write(_cross_org_wall.client, method, url, json={})
 
     assert response.status_code == 404, (
         f"{method} {path} answered {response.status_code} for another organization's company: "
@@ -123,7 +171,7 @@ def test_no_route_answers_for_another_organizations_company(
 
 @pytest.mark.parametrize(("method", "path"), _company_scoped_routes())
 def test_no_route_answers_a_key_for_another_organizations_company(
-    client: TestClient, method: str, path: str
+    _cross_org_wall: _CrossOrgWall, method: str, path: str
 ) -> None:
     """The same wall, with a key instead of a session (docs/agents-and-api.md rule 9).
 
@@ -133,15 +181,8 @@ def test_no_route_answers_a_key_for_another_organizations_company(
     first one tested twice: either could be removed and the other would still
     have to hold.
     """
-    first = register(client)
-    theirs = _company(client, first, MINE)
-
-    second = register(client, "per@example.no", full_name="Per Hansen")
-    own = _company(client, second, THEIRS)
-    header = agent_header(client, own["id"])
-
-    url = re.sub(r"\{[^}]+\}", "1", path.replace("{company_id}", str(theirs["id"])))
-    response = write(client, method, url, json={}, headers=header)
+    url = re.sub(r"\{[^}]+\}", "1", path.replace("{company_id}", str(_cross_org_wall.theirs["id"])))
+    response = write(_cross_org_wall.client, method, url, json={}, headers=_cross_org_wall.header)
 
     assert_key_refused(response, method, path)
 

@@ -3,7 +3,7 @@
  *
  * No library. The frontend has one runtime dependency, Astro, and a chart
  * library would outweigh every page it is drawn on; the six views here are a
- * few hundred lines of SVG (docs/analyse.md, «The renderer»).
+ * few hundred lines of SVG matching `backend/src/myntos/domain/analyse/charts.py`.
  *
  * Three rules hold everywhere in this file:
  *
@@ -1105,7 +1105,7 @@ export function gist(chart: Chart): string {
 
 /**
  * The view a spec can actually be drawn as. The backend validates the shape
- * before it sends it (docs/analyse.md, «Rules of the shape»), but a page that
+ * before it sends it (`backend/src/myntos/domain/analyse/charts.py`), but a page that
  * throws on a bad spec loses every chart after it, and a table of whatever
  * did arrive is still true.
  */
@@ -1130,7 +1130,7 @@ function drawnView(chart: Chart): ChartView {
 
 /**
  * Whether the spec holds a single figure to show. A split with nothing booked
- * comes as `slices: []` (docs/analyse.md, «Rules of the shape»), and a model's
+ * comes as `slices: []`, and a model's
  * dataset can ask for a period with no months; the checks follow `dataTable`,
  * which reads `slices` before `series`.
  */

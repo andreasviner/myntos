@@ -27,9 +27,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Før uttak, tap på krav og mva-justeringer som ikke går via banken. Føringene kommer med i
-    meldingen for perioden datoen tilhører.
+    Før uttak, tap på krav, mva-justeringer, terminflytting og ompostering til mva-kode 6 uten at
+    penger går via banken. Føringene kommer med i meldingen for perioden datoen tilhører.
   </p>
+
+  <details class="page-guide">
+    <summary>Omsetning før mva-registrering og etterfakturert mva</summary>
+    <div class="page-guide-body">
+      <p>
+        <strong>Omsetning før registreringsgrensen (50 000 kr):</strong> I første mva-termin kan
+        fakturaer fra før registreringsdatoen føres direkte med mva-kode 6. Har du allerede bokført
+        dem på konto 3100 uten mva-kode, bruker du «Rapporter omsetning på mva-kode 6» lenger ned
+        på siden. Det rapporterer grunnlaget på kode 6 uten å dobbeltføre salgsinntektene.
+      </p>
+      <p>
+        <strong>Etterfakturert mva og termin:</strong> Som hovedregel rapporteres etterfakturert mva
+        i terminen etterfakturaen utstedes (mval § 15-9). Skal mva-en likevel flyttes til en annen
+        termin, bruker du «Flytt mva mellom terminer» under. Legg gjerne ved en kort merknad til
+        Skatteetaten når du kontrollerer meldingen på <a href="/mva/">Mva-melding</a>.
+      </p>
+    </div>
+  </details>
 
   <p class="status" id="page-status" hidden></p>
   <div class="loading-box" id="loading">
@@ -114,6 +132,158 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p>Ingenting ført for året.</p>
       </div>
     </section>
+
+    <section class="card" id="transfer-card" hidden>
+      <h2 class="card-title">Flytt mva mellom terminer</h2>
+      <p class="card-hint">
+        Flytt rapportert grunnlag og mva fra en termin til en annen (for eksempel ved
+        etterfakturert mva). Salgs- eller kostnadskontoen går i null i begge terminer, mens
+        mellomregning på konto 2990 utlignes over paret slik at begge terminer stemmer mot
+        mva-kontoene.
+      </p>
+      <form id="transfer-form" novalidate>
+        <div class="field-row">
+          <label class="field">
+            <span>Fra dato (terminen mva flyttes ut av)</span>
+            <input type="date" name="from_date" id="transfer-from-date" required />
+          </label>
+          <label class="field">
+            <span>Til dato (terminen mva flyttes inn i)</span>
+            <input type="date" name="to_date" id="transfer-to-date" required />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>Mva-kode</span>
+            <select name="tax_code" id="transfer-code-select"></select>
+          </label>
+          <label class="field">
+            <span>Grunnlag eks. mva</span>
+            <input
+              type="text"
+              name="basis"
+              id="transfer-basis-input"
+              inputmode="decimal"
+              placeholder="0,00"
+            />
+            <span class="field-hint" id="transfer-vat-preview"></span>
+          </label>
+          <label class="field">
+            <span>Grunnlagskonto</span>
+            <input
+              type="text"
+              name="account_number"
+              id="transfer-account-input"
+              inputmode="numeric"
+              maxlength="4"
+            />
+            <span class="field-hint">Valgfri. Standardkonto for valgt mva-kode brukes hvis feltet står tomt.</span>
+          </label>
+        </div>
+        <label class="field">
+          <span>Begrunnelse / tekst</span>
+          <input
+            type="text"
+            name="description"
+            maxlength="255"
+            placeholder="Etterfakturert mva flyttet til riktig termin"
+          />
+        </label>
+        <button class="btn btn-primary" type="submit" id="transfer-submit">
+          Flytt mva mellom terminer
+        </button>
+        <p class="status" id="transfer-form-status" hidden></p>
+      </form>
+    </section>
+
+    <section class="card" id="transfers-list-card" hidden>
+      <h2 class="card-title">Terminflyttinger</h2>
+      <p class="status" id="transfers-table-status" hidden></p>
+      <div class="table-scroll">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Bilag</th>
+              <th>Fra termin</th>
+              <th>Til termin</th>
+              <th>Kode</th>
+              <th class="num">Grunnlag</th>
+              <th class="num">Mva</th>
+              <th>Konto</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="transfer-entries"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="code6-card" hidden>
+      <h2 class="card-title">Rapporter omsetning på mva-kode 6</h2>
+      <p class="card-hint">
+        Har du bokført tidligere fakturaer før mva-registrering på konto 3100 uten mva-kode? Denne
+        føringen rapporterer beløpet under mva-kode 6 (omsetning utenfor merverdiavgiftsloven) i
+        valgt termin uten å dobbeltføre salgsinntektene (Debet 3100 uten kode / Kredit 3100 med
+        kode 6).
+      </p>
+      <form id="code6-form" novalidate>
+        <div class="field-row">
+          <label class="field">
+            <span>Dato (i første mva-termin)</span>
+            <input type="date" name="occurred_on" id="code6-date-input" required />
+          </label>
+          <label class="field">
+            <span>Beløp uten mva</span>
+            <input type="text" name="amount" inputmode="decimal" placeholder="0,00" />
+          </label>
+          <label class="field">
+            <span>Salgskonto</span>
+            <input
+              type="text"
+              name="account_number"
+              inputmode="numeric"
+              maxlength="4"
+              placeholder="3100"
+            />
+            <span class="field-hint">Standard er 3100.</span>
+          </label>
+        </div>
+        <label class="field">
+          <span>Tekst</span>
+          <input
+            type="text"
+            name="description"
+            maxlength="255"
+            placeholder="Omsetning før mva-registrering (mva-kode 6)"
+          />
+        </label>
+        <button class="btn btn-primary" type="submit" id="code6-submit">
+          Rapporter på mva-kode 6
+        </button>
+        <p class="status" id="code6-form-status" hidden></p>
+      </form>
+    </section>
+
+    <section class="card" id="code6-list-card" hidden>
+      <h2 class="card-title">Omposteringer til mva-kode 6</h2>
+      <p class="status" id="code6-table-status" hidden></p>
+      <div class="table-scroll">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Bilag</th>
+              <th>Dato</th>
+              <th>Termin</th>
+              <th>Kode</th>
+              <th class="num">Grunnlag</th>
+              <th>Konto</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="code6-entries"></tbody>
+        </table>
+      </div>
+    </section>
   </div>
 </BaseLayout>
 
@@ -158,10 +328,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     ApiError,
     listAdjustments,
+    listVatReclassifications,
     recordAdjustment,
+    recordCode6Reclassification,
+    recordVatTermTransfer,
     reverseAdjustment,
+    reverseCode6Reclassification,
+    reverseVatTermTransfer,
     type AdjustmentList,
     type Company,
+    type ReclassificationList,
     type Spesifikasjon,
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
@@ -175,10 +351,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const form = el<HTMLFormElement>('#adjust-form');
   const kindSelect = el<HTMLSelectElement>('#kind-select');
   const codeSelect = el<HTMLSelectElement>('#code-select');
+  const transferForm = el<HTMLFormElement>('#transfer-form');
+  const transferCodeSelect = el<HTMLSelectElement>('#transfer-code-select');
+  const transferBasisInput = el<HTMLInputElement>('#transfer-basis-input');
+  const transferAccountInput = el<HTMLInputElement>('#transfer-account-input');
+  const transferFormStatus = el<HTMLParagraphElement>('#transfer-form-status');
+  const transfersTableStatus = el<HTMLParagraphElement>('#transfers-table-status');
+  const code6Form = el<HTMLFormElement>('#code6-form');
+  const code6FormStatus = el<HTMLParagraphElement>('#code6-form-status');
+  const code6TableStatus = el<HTMLParagraphElement>('#code6-table-status');
 
   let company: Company;
   let year = new Date().getFullYear();
   let listing: AdjustmentList | null = null;
+  let reclassifications: ReclassificationList | null = null;
 
   const LABELS: Record<Spesifikasjon, string> = {
     uttak: 'Uttak',
@@ -242,6 +428,145 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#direction-field'), kind === 'justering');
   }
 
+  function updateTransferPreview(): void {
+    const selected = reclassifications?.transfer_codes.find(
+      (item) => item.code === transferCodeSelect.value,
+    );
+    transferAccountInput.placeholder = selected?.default_account ?? '';
+    const raw = transferBasisInput.value.replace(/\s/g, '').replace(',', '.');
+    const basisNum = Number(raw);
+    const preview = el('#transfer-vat-preview');
+    if (!selected || raw === '' || !Number.isFinite(basisNum) || basisNum <= 0) {
+      preview.textContent = selected
+        ? `Sats: ${Number(selected.rate_percent).toLocaleString('nb-NO')} %`
+        : '';
+      return;
+    }
+    const rate = Number(selected.rate_percent) / 100;
+    const vat = Math.round(basisNum * rate * 100) / 100;
+    preview.textContent = `Beregnet mva som flyttes: ${kroner(vat.toFixed(2))}`;
+  }
+
+  function renderReclassifications(): void {
+    const data = reclassifications;
+    show(el('#transfer-card'), mayWrite());
+    show(el('#code6-card'), mayWrite());
+    if (data === null) return;
+
+    const currentCode = transferCodeSelect.value || '3';
+    transferCodeSelect.replaceChildren(
+      ...data.transfer_codes.map((opt) => {
+        const node = document.createElement('option');
+        node.value = opt.code;
+        node.textContent = `${opt.code} – ${opt.description}`;
+        return node;
+      }),
+    );
+    if (data.transfer_codes.some((opt) => opt.code === currentCode)) {
+      transferCodeSelect.value = currentCode;
+    }
+    updateTransferPreview();
+
+    const transferBody = el<HTMLTableSectionElement>('#transfer-entries');
+    transferBody.replaceChildren();
+    for (const item of data.term_transfers) {
+      const row = document.createElement('tr');
+      if (item.is_reversed) row.dataset.reversed = 'true';
+      const cells = [
+        `${item.from_voucher_no} → ${item.to_voucher_no}`,
+        `${isoDate(item.from_date)} (${item.from_termin_label})`,
+        `${isoDate(item.to_date)} (${item.to_termin_label})`,
+        item.tax_code,
+        kroner(item.basis),
+        kroner(item.vat_amount),
+        `${item.account_number} ${item.account_description}`,
+      ];
+      cells.forEach((text, index) => {
+        const cell = document.createElement('td');
+        cell.textContent = text;
+        if (index === 4 || index === 5) cell.className = 'num';
+        row.append(cell);
+      });
+      const actions = document.createElement('td');
+      if (mayWrite() && !item.is_reversed) {
+        const undo = document.createElement('button');
+        undo.type = 'button';
+        undo.className = 'btn btn-ghost btn-small';
+        undo.textContent = 'Reverser';
+        undo.addEventListener('click', () => {
+          if (
+            !window.confirm(
+              `Reversere terminflyttingen (${item.from_voucher_no} og ${item.to_voucher_no})? Begge bilag reverseres i sine terminer.`,
+            )
+          ) {
+            return;
+          }
+          void reverseVatTermTransfer(company.id, item.id)
+            .then(refresh)
+            .catch((error: unknown) => {
+              setStatus(
+                transfersTableStatus,
+                error instanceof ApiError ? error.message : 'Ble ikke reversert.',
+              );
+            });
+        });
+        actions.append(undo);
+      } else if (item.is_reversed) {
+        actions.textContent = 'Reversert';
+      }
+      row.append(actions);
+      transferBody.append(row);
+    }
+    show(el('#transfers-list-card'), data.term_transfers.length > 0);
+
+    const code6Body = el<HTMLTableSectionElement>('#code6-entries');
+    code6Body.replaceChildren();
+    for (const item of data.code6_reclassifications) {
+      const row = document.createElement('tr');
+      if (item.reversed_by_id !== null || item.is_reversal) row.dataset.reversed = 'true';
+      const cells = [
+        item.voucher_no,
+        isoDate(item.occurred_on),
+        (item.is_reversal ? 'Reversering: ' : '') + item.termin_label,
+        item.tax_code,
+        kroner(item.basis),
+        `${item.account_number} ${item.account_description}`,
+      ];
+      cells.forEach((text, index) => {
+        const cell = document.createElement('td');
+        cell.textContent = text;
+        if (index === 4) cell.className = 'num';
+        row.append(cell);
+      });
+      const actions = document.createElement('td');
+      if (mayWrite() && !item.is_reversal && item.reversed_by_id === null) {
+        const undo = document.createElement('button');
+        undo.type = 'button';
+        undo.className = 'btn btn-ghost btn-small';
+        undo.textContent = 'Reverser';
+        undo.addEventListener('click', () => {
+          if (
+            !window.confirm(`Reversere bilag ${item.voucher_no}? Begge står igjen i regnskapet.`)
+          ) {
+            return;
+          }
+          void reverseCode6Reclassification(company.id, item.id)
+            .then(refresh)
+            .catch((error: unknown) => {
+              setStatus(
+                code6TableStatus,
+                error instanceof ApiError ? error.message : 'Ble ikke reversert.',
+              );
+            });
+        });
+        actions.append(undo);
+      }
+      row.append(actions);
+      code6Body.append(row);
+    }
+    show(el('#code6-list-card'), data.code6_reclassifications.length > 0);
+  }
+
   function render(): void {
     if (listing === null) return;
     el('#year').textContent = String(year);
@@ -287,13 +612,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       body.append(row);
     }
     show(el('#entries-empty'), listing.entries.length === 0);
+    renderReclassifications();
   }
 
   async function refresh(): Promise<void> {
     el('#year').textContent = String(year);
     setStatus(pageStatus, '');
     try {
-      listing = await listAdjustments(company.id, year);
+      [listing, reclassifications] = await Promise.all([
+        listAdjustments(company.id, year),
+        listVatReclassifications(company.id, year),
+      ]);
       render();
       show(el('#content'), true);
     } catch (error: unknown) {
@@ -303,6 +632,71 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   kindSelect.addEventListener('change', applyKind);
+  transferCodeSelect.addEventListener('change', updateTransferPreview);
+  transferBasisInput.addEventListener('input', updateTransferPreview);
+
+  transferForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const data = new FormData(transferForm);
+    const basis = String(data.get('basis') ?? '').replace(/\s/g, '').replace(',', '.');
+    const submit = el<HTMLButtonElement>('#transfer-submit');
+    submit.disabled = true;
+    setStatus(transferFormStatus, '');
+    void recordVatTermTransfer(company.id, {
+      from_date: String(data.get('from_date') ?? ''),
+      to_date: String(data.get('to_date') ?? ''),
+      tax_code: String(data.get('tax_code') ?? ''),
+      basis,
+      description: String(data.get('description') ?? '').trim(),
+      account_number: String(data.get('account_number') ?? '').trim() || null,
+    })
+      .then(async (entry) => {
+        transferForm.reset();
+        el<HTMLInputElement>('#transfer-from-date').value = todayIso();
+        setStatus(
+          transferFormStatus,
+          `Ført som bilag ${entry.from_voucher_no} og ${entry.to_voucher_no}.`,
+          'ok',
+        );
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          transferFormStatus,
+          error instanceof ApiError ? error.message : 'Ble ikke ført.',
+        );
+      })
+      .finally(() => {
+        submit.disabled = false;
+      });
+  });
+
+  code6Form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const data = new FormData(code6Form);
+    const amount = String(data.get('amount') ?? '').replace(/\s/g, '').replace(',', '.');
+    const submit = el<HTMLButtonElement>('#code6-submit');
+    submit.disabled = true;
+    setStatus(code6FormStatus, '');
+    void recordCode6Reclassification(company.id, {
+      occurred_on: String(data.get('occurred_on') ?? ''),
+      amount,
+      description: String(data.get('description') ?? '').trim(),
+      account_number: String(data.get('account_number') ?? '').trim() || null,
+    })
+      .then(async (entry) => {
+        code6Form.reset();
+        el<HTMLInputElement>('#code6-date-input').value = todayIso();
+        setStatus(code6FormStatus, `Ført som bilag ${entry.voucher_no}.`, 'ok');
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(code6FormStatus, error instanceof ApiError ? error.message : 'Ble ikke ført.');
+      })
+      .finally(() => {
+        submit.disabled = false;
+      });
+  });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -362,6 +756,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       company = current;
       el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
       el<HTMLInputElement>('#date-input').value = todayIso();
+      el<HTMLInputElement>('#transfer-from-date').value = todayIso();
+      el<HTMLInputElement>('#code6-date-input').value = todayIso();
       await refresh();
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet selskapet.');

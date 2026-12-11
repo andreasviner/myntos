@@ -20,7 +20,7 @@ export const EKOM_MONTHLY_CAP_2026 = 366;
 export const FIRMABIL_BRACKET_2026 = 362300;
 
 export const BENEFIT_KIND_OPTIONS: ReadonlyArray<{ code: BenefitKind; label: string; account: string }> = [
-  { code: 'ekom', label: 'EKOM (telefon / bredbånd — 366 kr/mnd)', account: '5210' },
+  { code: 'ekom', label: 'EKOM (telefon / bredbånd, 366 kr/mnd)', account: '5210' },
   { code: 'firmabil', label: 'Firmabil (standardregel 30 % / 20 %)', account: '5200' },
   { code: 'forsikring', label: 'Skattepliktig forsikring', account: '5220' },
   { code: 'fri_bolig', label: 'Fri bolig / losji', account: '5230' },

@@ -33,9 +33,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   <div class="split" id="content" hidden>
     <div class="card form-card" id="form-card">
-      <h2 class="card-title">Legg til</h2>
+      <h2 class="card-title" id="form-title">Legg til</h2>
       <p class="status" id="form-status" hidden></p>
-      <form id="party-form">
+      <form id="party-form" novalidate>
         <div class="direction" role="group" aria-label="Type">
           <label>
             <input type="radio" name="party_type" value="kunde" checked />
@@ -46,6 +46,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <span>Leverandør</span>
           </label>
         </div>
+        <p class="field-hint edit-type-hint" id="edit-type-hint" hidden>
+          Type og nummer kan ikke endres på en registrert part.
+        </p>
 
         <label class="field">
           <span>Navn</span>
@@ -75,17 +78,51 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </label>
         <div class="lookup-result" id="orgnr-check-result" hidden aria-live="polite"></div>
 
+        <label class="field">
+          <span>Gateadresse <span class="muted">(valgfritt)</span></span>
+          <input
+            type="text"
+            name="address_line"
+            id="party-address"
+            maxlength="255"
+            placeholder="F.eks. Storgata 1"
+          />
+        </label>
+
         <div class="field-row">
           <label class="field">
             <span>Postnummer</span>
-            <input type="text" name="postal_code" maxlength="16" />
+            <input type="text" name="postal_code" id="party-postal-code" maxlength="16" />
           </label>
           <label class="field">
             <span>Poststed</span>
-            <input type="text" name="city" maxlength="128" />
+            <input type="text" name="city" id="party-city" maxlength="128" />
           </label>
         </div>
-        <button class="btn btn-primary btn-block" type="submit" id="party-submit">Lagre</button>
+
+        <label class="field">
+          <span>Land</span>
+          <select name="country" id="party-country">
+            <option value="NO">Norge (NO)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Standard fakturaspråk <span class="muted">(valgfritt)</span></span>
+          <select name="invoice_language" id="party-invoice-language">
+            <option value="">Standard (norsk bokmål)</option>
+            <option value="nb">Norsk (bokmål)</option>
+            <option value="en">Engelsk</option>
+          </select>
+          <span class="field-hint">Brukes som forvalg på faktura og tilbud til kunden.</span>
+        </label>
+
+        <div class="form-actions">
+          <button class="btn btn-primary btn-block" type="submit" id="party-submit">Lagre</button>
+          <button class="btn btn-ghost btn-block" type="button" id="party-cancel-edit" hidden>
+            Avbryt
+          </button>
+        </div>
       </form>
       <p class="card-hint numbering">
         Nummeret settes automatisk, 10000 og oppover for kunder og 20000 for leverandører, og det kan
@@ -128,7 +165,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <th>Navn</th>
                 <th>Type</th>
                 <th>Orgnr</th>
-                <th>Sted</th>
+                <th>Adresse og land</th>
                 <th>Registerkontroll</th>
                 <th></th>
               </tr>
@@ -213,6 +250,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .direction input:focus-visible + span {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  .direction input:disabled + span {
+    opacity: 0.65;
+    cursor: not-allowed;
+  }
+  .edit-type-hint {
+    margin: -0.5rem 0 0.85rem;
+  }
+  .form-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
   }
   .orgnr-lookup-row {
     display: flex;
@@ -330,11 +379,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listParties,
     updateParty,
     type Company,
+    type InvoiceLanguage,
     type Party,
     type RegisterCheckItem,
   } from '../lib/api';
   import { registerStatusBadge } from '../lib/avstemming';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { countryDisplayName, populateCountrySelect } from '../lib/countries';
   import { el, setStatus, show } from '../lib/dom';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -342,10 +393,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const formStatus = el<HTMLParagraphElement>('#form-status');
   const registerStatus = el<HTMLParagraphElement>('#register-status');
   const body = el<HTMLTableSectionElement>('#parties');
+  const formCard = el<HTMLDivElement>('#form-card');
+  const formTitle = el<HTMLHeadingElement>('#form-title');
   const form = el<HTMLFormElement>('#party-form');
   const submit = el<HTMLButtonElement>('#party-submit');
+  const cancelEditBtn = el<HTMLButtonElement>('#party-cancel-edit');
+  const editTypeHint = el<HTMLParagraphElement>('#edit-type-hint');
   const partyNameInput = el<HTMLInputElement>('#party-name');
   const partyOrgnrInput = el<HTMLInputElement>('#party-orgnr');
+  const partyAddressInput = el<HTMLInputElement>('#party-address');
+  const partyPostalCodeInput = el<HTMLInputElement>('#party-postal-code');
+  const partyCityInput = el<HTMLInputElement>('#party-city');
+  const partyCountrySelect = el<HTMLSelectElement>('#party-country');
+  const partyInvoiceLangSelect = el<HTMLSelectElement>('#party-invoice-language');
   const formMedMva = el<HTMLInputElement>('#form-med-mva');
   const orgnrCheckBtn = el<HTMLButtonElement>('#orgnr-check-btn');
   const orgnrCheckResult = el<HTMLDivElement>('#orgnr-check-result');
@@ -355,7 +415,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let company: Company;
   let mayWrite = false;
   let currentParties: Party[] = [];
+  let editingParty: Party | null = null;
   const registerResults = new Map<number, RegisterCheckItem>();
+
+  populateCountrySelect(partyCountrySelect, 'NO');
 
   function cell(value: string, className?: string): HTMLTableCellElement {
     const td = document.createElement('td');
@@ -420,6 +483,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       badge.textContent = party.party_type === 'kunde' ? 'Kunde' : 'Leverandør';
       const type = document.createElement('td');
       type.append(badge);
+      if (party.invoice_language === 'en') {
+        const langBadge = document.createElement('span');
+        langBadge.className = 'reg-badge tone-muted';
+        langBadge.style.marginLeft = '0.35rem';
+        langBadge.textContent = 'EN';
+        langBadge.title = 'Standard fakturaspråk: Engelsk';
+        type.append(langBadge);
+      }
 
       const regCell = document.createElement('td');
       const checked = registerResults.get(party.id);
@@ -453,20 +524,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn-link';
-        button.textContent = 'Endre navn';
+        button.textContent = 'Rediger';
         button.addEventListener('click', () => {
-          void rename(party);
+          startEdit(party);
         });
         actionsWrap.append(button);
       }
       actions.append(actionsWrap);
+
+      const postalPlace = [party.postal_code, party.city].filter(Boolean).join(' ');
+      const countryCode = (party.country || 'NO').toUpperCase();
+      const addressParts = [
+        party.address_line,
+        postalPlace || null,
+        countryCode !== 'NO' ? countryDisplayName(countryCode) : null,
+      ].filter(Boolean);
 
       row.append(
         cell(party.party_id),
         cell(party.name),
         type,
         cell(party.orgnr ?? '-'),
-        cell([party.postal_code, party.city].filter(Boolean).join(' ') || '-'),
+        cell(addressParts.join(', ') || '-'),
         regCell,
         actions,
       );
@@ -568,26 +647,55 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
 
-  async function rename(party: Party): Promise<void> {
-    const name = window.prompt('Nytt navn', party.name);
-    if (name === null || name.trim() === '') return;
-    try {
-      await updateParty(company.id, party.id, {
-        name: name.trim(),
-        orgnr: party.orgnr,
-        address_line: party.address_line,
-        postal_code: party.postal_code,
-        city: party.city,
-      });
-      await refresh();
-    } catch (error: unknown) {
-      setStatus(pageStatus, error instanceof ApiError ? error.message : 'Endringen feilet.');
+  function setTypeRadios(partyType: Party['party_type'], disabled: boolean): void {
+    for (const radio of form.querySelectorAll<HTMLInputElement>('input[name="party_type"]')) {
+      radio.checked = radio.value === partyType;
+      radio.disabled = disabled;
     }
+  }
+
+  function startEdit(party: Party): void {
+    editingParty = party;
+    const typeLabel = party.party_type === 'kunde' ? 'kunde' : 'leverandør';
+    formTitle.textContent = `Rediger ${typeLabel} nr. ${party.party_id}`;
+    submit.textContent = 'Lagre endringer';
+    show(cancelEditBtn, true);
+    show(editTypeHint, true);
+    setTypeRadios(party.party_type, true);
+    partyNameInput.value = party.name;
+    partyOrgnrInput.value = party.orgnr ?? '';
+    partyAddressInput.value = party.address_line ?? '';
+    partyPostalCodeInput.value = party.postal_code ?? '';
+    partyCityInput.value = party.city ?? '';
+    populateCountrySelect(partyCountrySelect, party.country || 'NO');
+    partyInvoiceLangSelect.value = party.invoice_language ?? '';
+    show(orgnrCheckResult, false);
+    setStatus(formStatus, '');
+    formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    partyNameInput.focus();
+  }
+
+  function exitEditMode(): void {
+    editingParty = null;
+    formTitle.textContent = 'Legg til';
+    submit.textContent = 'Lagre';
+    show(cancelEditBtn, false);
+    show(editTypeHint, false);
+    form.reset();
+    setTypeRadios('kunde', false);
+    populateCountrySelect(partyCountrySelect, 'NO');
+    partyInvoiceLangSelect.value = '';
+    show(orgnrCheckResult, false);
   }
 
   async function refresh(): Promise<void> {
     render(await listParties(company.id));
   }
+
+  cancelEditBtn.addEventListener('click', () => {
+    exitEditMode();
+    setStatus(formStatus, '');
+  });
 
   orgnrCheckBtn.addEventListener('click', () => {
     void checkFormOrgnr();
@@ -599,19 +707,65 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const data = new FormData(form);
+    const name = partyNameInput.value.trim();
+    if (name === '') {
+      setStatus(formStatus, 'Skriv inn navn på kunden eller leverandøren.');
+      partyNameInput.focus();
+      return;
+    }
+    const orgnr = blank(partyOrgnrInput.value);
+    const addressLine = blank(partyAddressInput.value);
+    const postalCode = blank(partyPostalCodeInput.value);
+    const city = blank(partyCityInput.value);
+    const country = (partyCountrySelect.value || 'NO').toUpperCase();
+    const rawLang = partyInvoiceLangSelect.value;
+    const invoiceLanguage: InvoiceLanguage | null =
+      rawLang === 'nb' || rawLang === 'en' ? rawLang : null;
+
     submit.disabled = true;
     setStatus(formStatus, '');
+
+    if (editingParty !== null) {
+      const targetId = editingParty.id;
+      void updateParty(company.id, targetId, {
+        name,
+        orgnr,
+        address_line: addressLine,
+        postal_code: postalCode,
+        city,
+        country,
+        invoice_language: invoiceLanguage,
+      })
+        .then(async (updated) => {
+          exitEditMode();
+          setStatus(formStatus, `${updated.name} (nr. ${updated.party_id}) er oppdatert.`, 'ok');
+          await refresh();
+        })
+        .catch((error: unknown) => {
+          setStatus(formStatus, error instanceof ApiError ? error.message : 'Endringen feilet.');
+        })
+        .finally(() => {
+          submit.disabled = false;
+        });
+      return;
+    }
+
+    const data = new FormData(form);
     void createParty(company.id, {
       party_type: data.get('party_type') === 'leverandor' ? 'leverandor' : 'kunde',
-      name: String(data.get('name') ?? '').trim(),
-      orgnr: blank(data.get('orgnr')),
-      postal_code: blank(data.get('postal_code')),
-      city: blank(data.get('city')),
+      name,
+      orgnr,
+      address_line: addressLine,
+      postal_code: postalCode,
+      city,
+      country,
+      invoice_language: invoiceLanguage,
     })
       .then(async (party) => {
         setStatus(formStatus, `${party.name} er lagret som nr. ${party.party_id}.`, 'ok');
         form.reset();
+        populateCountrySelect(partyCountrySelect, 'NO');
+        partyInvoiceLangSelect.value = '';
         show(orgnrCheckResult, false);
         await refresh();
       })

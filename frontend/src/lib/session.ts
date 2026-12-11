@@ -15,6 +15,8 @@
 
 import { ApiError, getSession, logout, type Company, type Session } from './api';
 import { reportUnexpectedError, setClientErrorReportingEnabled } from './clienterrors';
+import { clearCompanyLogoCache, renderCompanyAvatar } from './companylogo';
+import { applyFeatures, loadFeatures } from './features';
 import { syncLanguageFromSession, t } from './i18n';
 import {
   activeCompany,
@@ -100,6 +102,7 @@ export function applyChrome(session: Session | null): void {
   rememberAuth(session === null ? 'ut' : 'inn');
 
   if (session === null) {
+    void loadFeatures();
     // Nothing to remember about a header nobody is looking at, and a stale hint
     // would paint the previous account's person and company on the next visit.
     // The company's *id* is kept (see `forgetActiveCompanyName`): /auth/me
@@ -108,10 +111,17 @@ export function applyChrome(session: Session | null): void {
     // were working on.
     forgetChrome();
     forgetActiveCompanyName();
+    clearCompanyLogoCache();
+    paintCompanyLogo(null);
     for (const badge of document.querySelectorAll<HTMLElement>('[data-session-sandbox]')) {
       badge.hidden = true;
     }
   } else {
+    if (session.features !== undefined) {
+      applyFeatures(session.features);
+    } else {
+      void loadFeatures();
+    }
     syncLanguageFromSession(session.user.preferred_language);
     for (const node of document.querySelectorAll<HTMLElement>('[data-session-name]')) {
       node.textContent = session.user.full_name || session.user.email;
@@ -205,7 +215,9 @@ export function bootstrapChrome(): void {
 
   watchCompanyListForSandbox();
   watchForForeignSwitch();
-  void loadSession().then(applyChrome);
+  void loadSession()
+    .then(applyChrome)
+    .catch((error: unknown) => reportUnexpectedError(error));
 }
 
 /**
@@ -269,6 +281,7 @@ export function clearClientSessionState(options: { keepCompanyId?: boolean } = {
   else clearActiveCompany();
   forgetChrome();
   clearAnalyseCache();
+  clearCompanyLogoCache();
   clearSessionStorageKeys();
   setClientErrorReportingEnabled(false);
 }
@@ -382,6 +395,19 @@ export function setActiveCompany(company: Company): void {
  */
 export function showCompanyName(name: string): void {
   paintCompany(name, true, false);
+  if (name === '') paintCompanyLogo(null);
+}
+
+/** Paint or clear the active company's logo badge in the header chrome. */
+export function paintCompanyLogo(dataUrl: string | null, companyName = ''): void {
+  if (typeof document === 'undefined') return;
+  for (const slot of document.querySelectorAll<HTMLElement>('[data-session-company-logo]')) {
+    renderCompanyAvatar(slot, {
+      name: companyName,
+      dataUrl,
+      showInitialsFallback: false,
+    });
+  }
 }
 
 function paintCompany(name: string, verified: boolean, sandbox = false): void {

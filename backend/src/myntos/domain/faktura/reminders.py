@@ -55,6 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE, VoucherExplanation
+from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as payment_service
 from myntos.domain.faktura import reminders_pdf
 from myntos.domain.faktura.errors import (
@@ -1025,6 +1026,7 @@ async def create_reminder(
             f"i NOK (faktura {document.document_number} er i {document.currency_code})"
         )
 
+    logo = await logo_service.load_logo(storage, company=company)
     pdf_bytes = reminders_pdf.render_reminder(
         document=document,
         kind=preview.kind,
@@ -1041,6 +1043,7 @@ async def create_reminder(
         interest_days=preview.interest_days,
         total_amount=preview.total_amount,
         note=cleaned_note,
+        logo=logo,
     )
     filename = reminders_pdf.filename_for_reminder(document, preview.kind, preview.sequence_no)
 

@@ -31,7 +31,7 @@ When an employer continues paying full salary while an employee is on sick leave
 ## Good to know
 
 - Employer social security (AGA) is refunded in the **same termin** in which NAV pays out the reimbursement (or as reported via A-melding). Reconcile `5800`/`5820` and `2770` against the A07 report under «A-melding».
-- If NAV pays the employee directly instead of reimbursing the employer, do not register a NAV refund claim — instead reduce the employee's gross salary in the monthly payroll run for the NAV-covered days.
+- If NAV pays the employee directly instead of reimbursing the employer, do not register a NAV refund claim; instead reduce the employee's gross salary in the monthly payroll run for the NAV-covered days.
 
 ## Related
 

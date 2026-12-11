@@ -1,0 +1,138 @@
+---
+/**
+ * Mellomlanding etter ny kontoopprettelse via Google, Microsoft eller BankID.
+ *
+ * Siden bruker bevisst IKKE BaseLayout og kaller ingen API-endepunkter
+ * (/auth/me, /companies e.l.), slik at den aldri inneholder bruker- eller
+ * regnskapsdata i DOM-en (SEC-31). På produksjonsbygg med Google-tagg sendes
+ * en anonym sign_up/conversion-hendelse i Google Consent Mode v2 (Advanced-
+ * modus: med førstepartskapsler etter «Godta», ellers kapselløst med
+ * ads_data_redaction) før nettleseren sendes rett videre til /. På selvhostede
+ * bygg gjøres ingen forespørsler til Google og siden går direkte videre til /.
+ */
+---
+
+<!doctype html>
+<html lang="nb">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Konto opprettet | Myntos</title>
+    <meta
+      name="description"
+      content="Fullfører kontoopprettelsen og sender deg videre til Myntos."
+    />
+    <meta name="robots" content="noindex, follow" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script is:inline>
+      try {
+        var theme = window.localStorage.getItem('myntos.theme');
+        if (theme === 'dark' || theme === 'light') {
+          document.documentElement.dataset.theme = theme;
+        }
+      } catch {}
+    </script>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f9f8;
+        --surface: #ffffff;
+        --fg: #10201c;
+        --muted: #52645d;
+        --border: #d7e2de;
+        --accent: #0e6f5c;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --bg: #0c1412;
+        --surface: #131f1c;
+        --fg: #e7f0ed;
+        --muted: #99ada6;
+        --border: #243530;
+        --accent: #38b59a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+        background: var(--bg);
+        color: var(--fg);
+        font-family:
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      main {
+        width: min(24rem, 100%);
+        padding: 2rem;
+        border-radius: 1rem;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        text-align: center;
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: 1.35rem;
+        line-height: 1.25;
+      }
+      p {
+        margin: 0 0 1.25rem;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      a {
+        color: var(--accent);
+        font-weight: 600;
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Kontoen din er opprettet</h1>
+      <p>Sender deg videre til Myntos …</p>
+      <a href="/">Gå til Myntos</a>
+    </main>
+
+    <script>
+      import { initI18n } from '../lib/i18n';
+      import { rememberAuth } from '../lib/session';
+
+      initI18n();
+
+      // Lastes dynamisk så en annonseblokker aldri kan stoppe videresendingen
+      // til /. rememberAuth('inn') settes bare når siden faktisk ble nådd fra
+      // en ny registrering, slik at / tegner innlogget skall uten flimring.
+      let fromSignup = window.location.hash.includes('ny-konto=');
+      if (!fromSignup) {
+        try {
+          fromSignup = window.sessionStorage.getItem('myntos.pending-signup') !== null;
+        } catch {
+          fromSignup = false;
+        }
+      }
+
+      void (async () => {
+        try {
+          await import('../lib/siteprefs')
+            .then(({ completeSignUpHandoff }) => completeSignUpHandoff())
+            .catch(() => undefined);
+        } finally {
+          if (fromSignup) rememberAuth('inn');
+          window.location.replace('/');
+        }
+      })();
+    </script>
+  </body>
+</html>

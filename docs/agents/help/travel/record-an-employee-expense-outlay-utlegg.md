@@ -7,7 +7,7 @@ skill: myntos-reise
 
 # Record an employee expense outlay (utlegg) with receipt
 
-When an employee pays a company expense with their personal card — such as a train ticket, hotel stay, office supplies, or client lunch — record it as an **utleggsrapport** on «Reise og kjørebok». Booking it posts the expense and eligible input VAT immediately and records the liability on `2910 Gjeld til ansatte` until paid back.
+When an employee pays a company expense with their personal card, such as a train ticket, hotel stay, office supplies, or client lunch, record it as an **utleggsrapport** on «Reise og kjørebok». Booking it posts the expense and eligible input VAT immediately and records the liability on `2910 Gjeld til ansatte` until paid back.
 
 ## They might ask
 
@@ -19,7 +19,7 @@ When an employee pays a company expense with their personal card — such as a t
 ## Before they start
 
 - They need the role «Medlem», «Administrator» or «Eier».
-- Keep the original receipt (PDF or photo) — under bokføringsforskriften § 5-1, an expense outlay without a receipt cannot carry VAT deduction.
+- Keep the original receipt (PDF or photo). Under bokføringsforskriften § 5-1, an expense outlay without a receipt cannot carry VAT deduction.
 
 ## Steps
 
@@ -36,7 +36,7 @@ When an employee pays a company expense with their personal card — such as a t
 
 ## Good to know
 
-- Restaurant and catering meals (**servering**) never give input VAT deduction in Norway (mval § 8-3), even for VAT-registered companies — always use VAT code `0` on food/restaurant receipts.
+- Restaurant and catering meals (**servering**) never give input VAT deduction in Norway (mval § 8-3), even for VAT-registered companies. Always use VAT code `0` on food/restaurant receipts.
 - Hotel rooms and public passenger transport (train, bus, domestic flights) carry **12 % VAT** (code `13`), which is deductible for VAT-registered companies when documented on the receipt.
 
 ## Related

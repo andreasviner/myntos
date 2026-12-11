@@ -418,12 +418,12 @@ def build_workbook(audit: AuditFile) -> bytes:
 
     for acc in audit.accounts:
         ib_net = acc.opening.net
-        ib_d = ib_net if ib_net > ZERO else ZERO
+        ib_d = max(ZERO, ib_net)
         ib_c = -ib_net if ib_net < ZERO else ZERO
         p_d = period_debit[acc.account_id]
         p_c = period_credit[acc.account_id]
         ub_net = acc.closing.net
-        ub_d = ub_net if ub_net > ZERO else ZERO
+        ub_d = max(ZERO, ub_net)
         ub_c = -ub_net if ub_net < ZERO else ZERO
         if ib_d == ZERO and ib_c == ZERO and p_d == ZERO and p_c == ZERO and ub_net == ZERO:
             continue
@@ -639,24 +639,25 @@ def build_workbook(audit: AuditFile) -> bytes:
         for party in audit.parties:
             if party.kind is not kind:
                 continue
-            ib_net = party.opening.net
-            ub_net = party.closing.net
-            sum_ib += ib_net
-            sum_ub += ub_net
-            rows.append(
-                [
-                    _Cell(party.party_id),
-                    _Cell(party.name),
-                    _Cell(party.orgnr or ""),
-                    _Cell(party.address.city or ""),
-                    _Cell(party.balance_account_id),
-                    _Cell(ib_net if ib_net > ZERO else ZERO, _STYLE_MONEY),
-                    _Cell(-ib_net if ib_net < ZERO else ZERO, _STYLE_MONEY),
-                    _Cell(ub_net if ub_net > ZERO else ZERO, _STYLE_MONEY),
-                    _Cell(-ub_net if ub_net < ZERO else ZERO, _STYLE_MONEY),
-                    _Cell(ub_net, _STYLE_MONEY),
-                ]
-            )
+            for bal in party.all_balance_accounts:
+                ib_net = bal.opening.net
+                ub_net = bal.closing.net
+                sum_ib += ib_net
+                sum_ub += ub_net
+                rows.append(
+                    [
+                        _Cell(party.party_id),
+                        _Cell(party.name),
+                        _Cell(party.orgnr or ""),
+                        _Cell(party.address.city or ""),
+                        _Cell(bal.account_id),
+                        _Cell(max(ZERO, ib_net), _STYLE_MONEY),
+                        _Cell(-ib_net if ib_net < ZERO else ZERO, _STYLE_MONEY),
+                        _Cell(max(ZERO, ub_net), _STYLE_MONEY),
+                        _Cell(-ub_net if ub_net < ZERO else ZERO, _STYLE_MONEY),
+                        _Cell(ub_net, _STYLE_MONEY),
+                    ]
+                )
         rows.append(
             [
                 _Cell("Sum", _STYLE_TEXT_BOLD),
@@ -664,9 +665,9 @@ def build_workbook(audit: AuditFile) -> bytes:
                 _Cell(""),
                 _Cell(""),
                 _Cell(""),
-                _Cell(sum_ib if sum_ib > ZERO else ZERO, _STYLE_MONEY_BOLD),
+                _Cell(max(ZERO, sum_ib), _STYLE_MONEY_BOLD),
                 _Cell(-sum_ib if sum_ib < ZERO else ZERO, _STYLE_MONEY_BOLD),
-                _Cell(sum_ub if sum_ub > ZERO else ZERO, _STYLE_MONEY_BOLD),
+                _Cell(max(ZERO, sum_ub), _STYLE_MONEY_BOLD),
                 _Cell(-sum_ub if sum_ub < ZERO else ZERO, _STYLE_MONEY_BOLD),
                 _Cell(sum_ub, _STYLE_MONEY_BOLD),
             ]

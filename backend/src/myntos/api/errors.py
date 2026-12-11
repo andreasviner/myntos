@@ -102,13 +102,6 @@ from myntos.domain.altinn.errors import (
     SystemUserRemoteError,
     SystemUserRequestNotFoundError,
 )
-from myntos.domain.analyse.errors import (
-    AnalyseError,
-    AnalysisReportNotFoundError,
-    AnalysisRunNotFoundError,
-    InvalidAnalysisPeriodError,
-    UnknownDatasetError,
-)
 from myntos.domain.anlegg.errors import (
     AccountingEventNotFoundError,
     DepreciationExistsError,
@@ -272,7 +265,9 @@ from myntos.domain.identity.errors import (
     InvalidBiometricKeyError,
     InvalidBiometricSignatureError,
     InvalidCredentialsError,
+    InvalidEmailError,
     InvalidEmailTokenError,
+    InvalidFullNameError,
     InvalidGrantError,
     InvalidIdempotencyKeyError,
     InvalidIntegrationAddressError,
@@ -308,24 +303,6 @@ from myntos.domain.identity.errors import (
     UnverifiedProviderEmailError,
     WeakPasswordError,
 )
-from myntos.domain.ki.errors import (
-    InvalidKiBackendConfigError,
-    InvalidKiBackendUrlError,
-    KiBackendNotAvailableError,
-    KiBackendPrivacyConsentRequiredError,
-    KiBillingNotConfiguredError,
-    KiChatThreadNotFoundError,
-    KiError,
-    KiInvoiceNotFoundError,
-    KiModelUnavailableError,
-    KiPaymentNotFoundError,
-    KiPaymentProviderError,
-    KiPlanNotFoundError,
-    KiPurchaseNotAvailableError,
-    KiSubscriptionNotFoundError,
-    KiTermsAcceptanceRequiredError,
-    KiTurnedOffError,
-)
 from myntos.domain.laan.errors import (
     DividendNotFoundError,
     DividendPayoutNotFoundError,
@@ -357,11 +334,17 @@ from myntos.domain.ledger.errors import (
     DuplicateBankAccountError,
     DuplicateCompanyError,
     DuplicatePartyError,
+    FirstFinancialYearChangeBlockedError,
+    FirstFinancialYearClosedYearError,
+    FirstFinancialYearEntriesExistError,
+    FirstFinancialYearOpeningExistsError,
     InactiveAccountError,
     InvalidAccountNumberError,
     InvalidAmountError,
     InvalidBankAccountError,
     InvalidCompositeEntryError,
+    InvalidCountryCodeError,
+    InvalidFirstFinancialYearError,
     InvalidGroupingError,
     InvalidOrgnrError,
     InvalidPeriodMonthError,
@@ -553,6 +536,7 @@ from myntos.saft.jobs import (
     ImportNotPostableError,
 )
 from myntos.skattemelding.errors import (
+    InvalidSkattemeldingImportError,
     SkattemeldingAnswerRequiredError,
     SkattemeldingAttachmentInvalidError,
     SkattemeldingAttachmentNotFoundError,
@@ -568,7 +552,8 @@ from myntos.skattemelding.errors import (
 
 # Errors this module knows how to render. Every hierarchy is handled the same
 # way; keeping one table means a new error cannot be given a status code in one
-# place and forgotten in another.
+# place and forgotten in another. Optional plugins add their own hierarchies
+# through :func:`register_plugin_errors`.
 HandledError = (
     IdentityError
     | LedgerError
@@ -582,13 +567,49 @@ HandledError = (
     | FeedbackError
     | OperatorError
     | ServerErrorLogError
-    | KiError
     | TimerError
     | WebhookError
     | ByraaError
     | PasskeyError
     | OAuthMcpError
 )
+
+_HANDLED_ERROR_BASES: list[type[Exception]] = [
+    IdentityError,
+    LedgerError,
+    FakturaError,
+    ProduktError,
+    TilbudError,
+    LeverandorError,
+    PeppolError,
+    MottakError,
+    BrregError,
+    FeedbackError,
+    OperatorError,
+    ServerErrorLogError,
+    TimerError,
+    WebhookError,
+    ByraaError,
+    PasskeyError,
+    OAuthMcpError,
+]
+
+
+def register_plugin_errors(
+    bases: tuple[type[Exception], ...],
+    statuses: dict[type[Exception], int],
+) -> None:
+    """Register domain error hierarchies and HTTP status mappings from a plugin."""
+    for base in bases:
+        if base not in _HANDLED_ERROR_BASES:
+            _HANDLED_ERROR_BASES.append(base)
+    _STATUS_BY_ERROR.update(statuses)
+
+
+def is_handled_error(exc: BaseException) -> bool:
+    """Whether ``exc`` belongs to a registered core or plugin error hierarchy."""
+    return isinstance(exc, tuple(_HANDLED_ERROR_BASES))
+
 
 _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # --- Identity ---
@@ -602,6 +623,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     EmailVerificationRequiredError: status.HTTP_403_FORBIDDEN,
     LastOwnerError: status.HTTP_409_CONFLICT,
     EmailAlreadyRegisteredError: status.HTTP_409_CONFLICT,
+    InvalidEmailError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidFullNameError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     WeakPasswordError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     NoPasswordSetError: status.HTTP_409_CONFLICT,
     UnverifiedProviderEmailError: status.HTTP_403_FORBIDDEN,
@@ -783,6 +806,14 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # is the state the company is already in. Confirming ownership settles the
     # orgnr, so the only way past this is a new set of books.
     CompanyOrgnrLockedError: status.HTTP_409_CONFLICT,
+    # 422 for an out-of-range year; 409 for every state-based refusal (closed
+    # year, standing opening balance, existing entries before the target year,
+    # dissolved company, or running SAF-T import).
+    InvalidFirstFinancialYearError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    FirstFinancialYearChangeBlockedError: status.HTTP_409_CONFLICT,
+    FirstFinancialYearClosedYearError: status.HTTP_409_CONFLICT,
+    FirstFinancialYearOpeningExistsError: status.HTTP_409_CONFLICT,
+    FirstFinancialYearEntriesExistError: status.HTTP_409_CONFLICT,
     # 403, not 404: the company is one the caller can see, and what is missing
     # is the right to act for it in Altinn.
     NotAuthorizedForPartyError: status.HTTP_403_FORBIDDEN,
@@ -794,6 +825,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     PeriodLockConflictError: status.HTTP_409_CONFLICT,
     AlreadyReversedError: status.HTTP_409_CONFLICT,
     InvalidOrgnrError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidCountryCodeError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidPeriodMonthError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnlockReasonRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidReportPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -859,14 +891,6 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # 409: it exists and is switched off; switching it on is the fix.
     InactiveDimensionError: status.HTTP_409_CONFLICT,
     InvalidDimensionError: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    # --- Analyse (docs/analyse.md) ---
-    # A dataset is named in the path, so an unknown one is not there, like a record.
-    UnknownDatasetError: status.HTTP_404_NOT_FOUND,
-    # Another company's run or report is the same 404 as one that does not exist.
-    AnalysisRunNotFoundError: status.HTTP_404_NOT_FOUND,
-    AnalysisReportNotFoundError: status.HTTP_404_NOT_FOUND,
-    InvalidAnalysisPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    AnalyseError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Fakturering ---
     InvoiceNotFoundError: status.HTTP_404_NOT_FOUND,
     # 404 on the XML resource, not on the invoice: the document exists, the
@@ -976,6 +1000,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     SkattemeldingYearNotSupportedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     SkattemeldingConfirmationRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     SkattemeldingAnswerRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidSkattemeldingImportError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # Skatteetaten's state, not the request's: still preparing the melding, or
     # refusing to for this company.
     SkattemeldingNotAvailableError: status.HTTP_409_CONFLICT,
@@ -1081,22 +1106,6 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     MailDocumentAlreadyBookedError: status.HTTP_409_CONFLICT,
     MailDocumentDismissedError: status.HTTP_409_CONFLICT,
     MailDocumentInvalidError: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    # --- KI-planer, abonnement, chat og egen KI-backend ---
-    KiPlanNotFoundError: status.HTTP_404_NOT_FOUND,
-    KiPaymentNotFoundError: status.HTTP_404_NOT_FOUND,
-    KiSubscriptionNotFoundError: status.HTTP_404_NOT_FOUND,
-    KiInvoiceNotFoundError: status.HTTP_404_NOT_FOUND,
-    KiChatThreadNotFoundError: status.HTTP_404_NOT_FOUND,
-    KiPurchaseNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
-    KiBillingNotConfiguredError: status.HTTP_503_SERVICE_UNAVAILABLE,
-    KiBackendNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
-    InvalidKiBackendUrlError: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    InvalidKiBackendConfigError: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    KiBackendPrivacyConsentRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    KiTermsAcceptanceRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    KiTurnedOffError: status.HTTP_409_CONFLICT,
-    KiPaymentProviderError: status.HTTP_502_BAD_GATEWAY,
-    KiModelUnavailableError: status.HTTP_502_BAD_GATEWAY,
     # --- Altinn 3 systembruker, Dialogporten og Skatteetaten Krav og betalinger ---
     SystemUserNotAvailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     SystemUserRequestNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -1366,7 +1375,7 @@ async def validation_error_handler(request: Request, exc: Exception) -> Response
 
 async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """Render a handled error as JSON and log it so no failure goes unseen."""
-    if not isinstance(exc, HandledError):  # pragma: no cover - registered per type
+    if not is_handled_error(exc):  # pragma: no cover - registered per type
         raise exc
     status_code = status_for(exc)
     code = error_code(type(exc))

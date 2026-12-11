@@ -977,7 +977,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const head = document.createElement('div');
         head.className = 'case-head';
         const title = document.createElement('strong');
-        title.textContent = `${c.employee_name} — ${absenceKindLabel(c.kind)} (${c.degree_percent} %)`;
+        title.textContent = `${c.employee_name} · ${absenceKindLabel(c.kind)} (${c.degree_percent} %)`;
         const badges = document.createElement('div');
         badges.className = 'table-actions';
         badges.append(makeBadge(`Dag ${c.days_sick}`, c.requires_inntektsmelding ? 'warning' : 'neutral'));
@@ -1337,7 +1337,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         const head = document.createElement('div');
         head.className = 'im-head';
         const title = document.createElement('strong');
-        title.textContent = `#${draft.id} · ${draft.employee_name} — ${ytelseLabel(draft.ytelse)}`;
+        title.textContent = `#${draft.id} · ${draft.employee_name} · ${ytelseLabel(draft.ytelse)}`;
         const sm = inntektsmeldingStatusMeta(draft.status);
         head.append(title, makeBadge(sm.label, sm.tone));
 

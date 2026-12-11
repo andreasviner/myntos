@@ -27,7 +27,7 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote
@@ -180,7 +180,7 @@ def _has_timezone(raw: object) -> bool:
     if not isinstance(raw, str) or not raw.strip():
         return False
     try:
-        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(raw.strip())
     except ValueError:
         return False
     return parsed.tzinfo is not None
@@ -485,8 +485,11 @@ class AdemicoStandIn:
                 return httpx.Response(
                     400,
                     json={
-                        "code": "PARTICIPANT_ERROR",
-                        "message": "Participant already registered in SML/SMP",
+                        "code": "LEGAL_ENTITY_ERROR",
+                        "message": (
+                            f"Legal entity [0192:{ident}] is already registered "
+                            "in the Peppol network(SML)"
+                        ),
                     },
                 )
             for reg in entity["peppolRegistrations"]:
@@ -527,12 +530,8 @@ class AdemicoStandIn:
             if direction := params.get("direction"):
                 docs = [d for d in docs if d["direction"] == direction]
             if start := params.get("startDateTime"):
-                since = datetime.fromisoformat(start.replace("Z", "+00:00"))
-                docs = [
-                    d
-                    for d in docs
-                    if datetime.fromisoformat(d["creationTime"].replace("Z", "+00:00")) >= since
-                ]
+                since = datetime.fromisoformat(start)
+                docs = [d for d in docs if datetime.fromisoformat(d["creationTime"]) >= since]
             page = int(params.get("page", "0"))
             page_size = int(params.get("pageSize", "100"))
             chunk = docs[page * page_size : (page + 1) * page_size]
@@ -917,9 +916,143 @@ async def test_the_access_points_refusals_are_told_apart(stand_in: AdemicoStandI
     assert any("[BR-CO-15] totals differ" in item for item in refused.value.problems)
     assert not any("PEPPOL-WARN-1" in item for item in refused.value.problems)
 
+    stand_in.send_error = (
+        400,
+        {
+            "code": "PARTICIPANT_NOT_REGISTERED_IN_SML",
+            "message": "Participant is not registered in SML",
+        },
+    )
+    with pytest.raises(ademico.RecipientUnreachableError):
+        await ademico.send(xml="<Invoice/>", filename="f.xml")
+
     stand_in.send_error = (401, {"message": "Unauthorized"})
     with pytest.raises(ademico.AdemicoUnavailableError):
         await ademico.send(xml="<Invoice/>", filename="f.xml")
+
+
+async def test_legal_entity_sml_conflict_vs_payload_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+    stand_in: AdemicoStandIn,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    del stand_in  # fixture configures Ademico credentials
+
+    def respond_with(payload: dict[str, Any], *, status_code: int = 400) -> None:
+        transport = httpx.MockTransport(lambda _req: httpx.Response(status_code, json=payload))
+        monkeypatch.setattr(
+            ademico,
+            "_client",
+            lambda timeout=ademico._HTTP_TIMEOUT: httpx.AsyncClient(transport=transport),
+        )
+
+    # Live Ademico V2 shape (observed in production 2026-12-06): broad LEGAL_ENTITY_ERROR
+    # with an SML registration conflict message must map to ParticipantConflictError,
+    # logging a diagnostic WARNING without ERROR records for /drift/.
+    respond_with(
+        {
+            "code": "LEGAL_ENTITY_ERROR",
+            "message": (
+                f"Legal entity [0192:{ORGNR}] is already registered in the Peppol network(SML)"
+            ),
+        }
+    )
+    caplog.clear()
+    with (
+        caplog.at_level(logging.WARNING, logger="myntos.integrations.ademico"),
+        pytest.raises(ademico.ParticipantConflictError),
+    ):
+        await ademico.set_receiving(
+            "32",
+            "28",
+            orgnr=ORGNR,
+            name="Test AS",
+            address="Storgata 1",
+            postal_code="0153",
+            city="Oslo",
+            enabled=True,
+        )
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "LEGAL_ENTITY_ERROR" in caplog.text
+    assert "already registered in the Peppol network(SML)" in caplog.text
+
+    # Legacy/alternate PARTICIPANT_ERROR code remains a ParticipantConflictError.
+    respond_with(
+        {
+            "code": "PARTICIPANT_ERROR",
+            "message": "Participant already registered in SML/SMP",
+        }
+    )
+    caplog.clear()
+    with (
+        caplog.at_level(logging.WARNING, logger="myntos.integrations.ademico"),
+        pytest.raises(ademico.ParticipantConflictError),
+    ):
+        await ademico.set_receiving(
+            "32",
+            "28",
+            orgnr=ORGNR,
+            name="Test AS",
+            address="Storgata 1",
+            postal_code="0153",
+            city="Oslo",
+            enabled=True,
+        )
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "PARTICIPANT_ERROR" in caplog.text
+
+    # Non-conflict LEGAL_ENTITY_ERROR (e.g. a genuine payload bug) must stay AdemicoRefusedError
+    # and still log at ERROR with the problem summary so /drift/ and journalctl show why.
+    respond_with(
+        {
+            "code": "LEGAL_ENTITY_ERROR",
+            "message": "Legal entity registration date should be provided",
+        }
+    )
+    caplog.clear()
+    with (
+        caplog.at_level(logging.ERROR, logger="myntos.integrations.ademico"),
+        pytest.raises(ademico.AdemicoRefusedError) as refused,
+    ):
+        await ademico.set_receiving(
+            "32",
+            "28",
+            orgnr=ORGNR,
+            name="Test AS",
+            address="Storgata 1",
+            postal_code="0153",
+            city="Oslo",
+            enabled=True,
+        )
+    assert refused.value.error_code == "LEGAL_ENTITY_ERROR"
+    assert len(caplog.records) == 1
+    assert "HTTP 400" in caplog.text
+    assert "Legal entity registration date should be provided" in caplog.text
+
+    # Non-400 errors (e.g. 500) must also log Ademico's error code and problem summary.
+    respond_with(
+        {"code": "INTERNAL_ERROR", "message": "Upstream SMP timeout"},
+        status_code=500,
+    )
+    caplog.clear()
+    with (
+        caplog.at_level(logging.ERROR, logger="myntos.integrations.ademico"),
+        pytest.raises(ademico.AdemicoUnavailableError),
+    ):
+        await ademico.set_receiving(
+            "32",
+            "28",
+            orgnr=ORGNR,
+            name="Test AS",
+            address="Storgata 1",
+            postal_code="0153",
+            city="Oslo",
+            enabled=True,
+        )
+    assert len(caplog.records) == 1
+    assert "HTTP 500" in caplog.text
+    assert "INTERNAL_ERROR" in caplog.text
+    assert "Upstream SMP timeout" in caplog.text
 
 
 async def test_a_send_with_no_answer_is_uncertain_not_unavailable(
@@ -1251,6 +1384,7 @@ async def test_oauth2_token_endpoint_refusal_and_transient_recovery(
     assert err.value.logged is True
     assert len(oauth2_stand_in.token_requests) == 1
     assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+    assert "invalid_client" in caplog.text
     assert CLIENT_SECRET not in caplog.text
 
 
@@ -1501,8 +1635,14 @@ def test_registering_creates_send_only_entity_and_is_immediately_ready_to_send(
     body = registered.json()
     monthly_usage = body.pop("monthly_usage")
     assert monthly_usage["used"] == 0
-    assert monthly_usage["limit"] == 100
-    assert monthly_usage["remaining"] == 100
+    from myntos import ext
+
+    if ext.loaded_plugins():
+        assert monthly_usage["limit"] == 100
+        assert monthly_usage["remaining"] == 100
+    else:
+        assert monthly_usage["limit"] is None
+        assert monthly_usage["remaining"] is None
     assert body == {
         "available": True,
         "company_confirmed": True,
@@ -1598,14 +1738,20 @@ def test_enabling_and_disabling_receiving_publishes_and_unpublishes_in_smp(
 
 
 def test_receiving_conflict_in_elma_returns_409_and_keeps_receiving_off(
-    client: TestClient, database: sa.Engine, stand_in: AdemicoStandIn
+    client: TestClient,
+    database: sa.Engine,
+    stand_in: AdemicoStandIn,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     company = books(client, database)
     stand_in.elma_conflicts.add(ORGNR)
 
-    refused = set_receiving(client, company["id"], enabled=True)
+    with caplog.at_level(logging.ERROR, logger="myntos"):
+        caplog.clear()
+        refused = set_receiving(client, company["id"], enabled=True)
     assert refused.status_code == 409
     assert refused.json()["code"] == "receiving_conflict"
+    assert caplog.records == []
 
     standing = client.get(f"/api/v1/companies/{company['id']}/peppol").json()
     assert standing["can_receive"] is False
@@ -2657,106 +2803,349 @@ def test_closing_company_clears_receiving_and_keeps_incoming_books(
     assert claimed.json()["can_receive"] is True
 
 
-def test_monthly_ehf_fair_use_cap_blocks_excess_sends_keeps_incoming_and_lifts_on_plan(
+def _make_minimal_xlsx_bytes() -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("xl/workbook.xml", "<workbook/>")
+    return buf.getvalue()
+
+
+def _make_minimal_ods_bytes() -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+        zf.writestr("content.xml", "<office:document-content/>")
+    return buf.getvalue()
+
+
+def test_incoming_ehf_supporting_attachments_never_replace_invoice_pdf_and_archive_on_booking(
+    client: TestClient, database: sa.Engine, stand_in: AdemicoStandIn
+) -> None:
+    """Finding 1: supporting PDF/PNG/CSV/XLSX/ODS stay downloadable and never hide the invoice."""
+    import zlib
+
+    from myntos.domain.faktura.ehf import CSV_CONTENT_TYPE, ODS_CONTENT_TYPE, XLSX_CONTENT_TYPE
+
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+    csv_bytes = b"dato,timer,aktivitet\n2026-10-01,7.5,Konsulent\n"
+    xlsx_bytes = _make_minimal_xlsx_bytes()
+    ods_bytes = _make_minimal_ods_bytes()
+
+    def _att_xml(doc_id: str, mime: str, filename: str, raw: bytes, desc: str = "") -> str:
+        b64 = base64.b64encode(raw).decode("ascii")
+        desc_el = f"<cbc:DocumentDescription>{desc}</cbc:DocumentDescription>" if desc else ""
+        return (
+            "<cac:AdditionalDocumentReference>"
+            f"<cbc:ID>{doc_id}</cbc:ID>"
+            f"{desc_el}"
+            "<cac:Attachment>"
+            f'<cbc:EmbeddedDocumentBinaryObject mimeCode="{mime}" filename="{filename}">'
+            f"{b64}</cbc:EmbeddedDocumentBinaryObject>"
+            "</cac:Attachment>"
+            "</cac:AdditionalDocumentReference>"
+        )
+
+    base_xml = build_incoming_ubl(invoice_number="2026-777").decode("utf-8")
+    extra_refs = "".join(
+        [
+            _att_xml("VEDLEGG-1", "application/pdf", "togbillett.pdf", SAMPLE_PDF, "Utlegg tog"),
+            _att_xml("VEDLEGG-2", "image/png", "kvittering.png", png_bytes, "Hotell"),
+            _att_xml("VEDLEGG-3", CSV_CONTENT_TYPE, "timeliste.csv", csv_bytes),
+            _att_xml("VEDLEGG-4", XLSX_CONTENT_TYPE, "budsjett.xlsx", xlsx_bytes),
+            _att_xml("VEDLEGG-5", ODS_CONTENT_TYPE, "kalkyle.ods", ods_bytes),
+            # Disguised non-PDF payload must be rejected by magic-byte sniffing.
+            _att_xml("VEDLEGG-6", "application/pdf", "falsk.pdf", b"not-a-pdf"),
+        ]
+    )
+    xml_with_attachments = base_xml.replace(
+        "<cac:AccountingSupplierParty>", extra_refs + "<cac:AccountingSupplierParty>"
+    ).encode("utf-8")
+
+    # Unit checks: togbillett.pdf must NOT be classified as visual invoice PDF.
+    extracted = ubl_reader.extract_embedded_attachments(xml_with_attachments.decode("utf-8"))
+    assert len(extracted) == 5
+    assert [att.filename for att in extracted] == [
+        "togbillett.pdf",
+        "kvittering.png",
+        "timeliste.csv",
+        "budsjett.xlsx",
+        "kalkyle.ods",
+    ]
+    assert all(att.is_invoice_pdf is False for att in extracted)
+    assert ubl_reader.extract_visual_invoice_pdf(xml_with_attachments.decode("utf-8")) is None
+
+    company = books(client, database)
+    assert set_receiving(client, company["id"], enabled=True).status_code == 200
+    stand_in.queue_received(receiver_orgnr=ORGNR, raw_xml=xml_with_attachments)
+    assert (
+        write(client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser").status_code
+        == 200
+    )
+
+    listed = client.get(f"/api/v1/companies/{company['id']}/peppol/innkommende").json()
+    assert len(listed) == 1
+    assert listed[0]["attachment_count"] == 5
+    incoming_id = listed[0]["id"]
+
+    detail = client.get(
+        f"/api/v1/companies/{company['id']}/peppol/innkommende/{incoming_id}"
+    ).json()
+    assert detail["attachment_count"] == 5
+    assert len(detail["attachments"]) == 5
+    assert detail["attachments"][0]["filename"] == "togbillett.pdf"
+    assert detail["attachments"][0]["description"] == "Utlegg tog"
+    assert detail["attachments"][0]["is_invoice_pdf"] is False
+
+    # /pdf returns rendered invoice summary (NOT togbillett.pdf) and lists attached filenames.
+    pdf_resp = client.get(f"/api/v1/companies/{company['id']}/peppol/innkommende/{incoming_id}/pdf")
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.content != SAMPLE_PDF
+    assert pdf_resp.content.startswith(b"%PDF-1.4")
+    # Decompress or check stream text for Vedlegg listing.
+    stream_blobs = re.findall(rb"stream\n(.*?)\nendstream", pdf_resp.content, re.DOTALL)
+    joined_streams = b"\n".join(
+        zlib.decompress(blob) if blob.startswith(b"x\x9c") else blob for blob in stream_blobs
+    )
+    assert b"Vedlegg: togbillett.pdf" in joined_streams
+
+    # Every embedded attachment is downloadable by zero-based index; out-of-range -> 404.
+    expected_payloads = [SAMPLE_PDF, png_bytes, csv_bytes, xlsx_bytes, ods_bytes]
+    for idx, expected in enumerate(expected_payloads):
+        dl = client.get(
+            f"/api/v1/companies/{company['id']}/peppol/innkommende/{incoming_id}/vedlegg/{idx}"
+        )
+        assert dl.status_code == 200, dl.text
+        assert dl.content == expected
+        assert "attachment" in dl.headers.get("content-disposition", "")
+
+    assert (
+        client.get(
+            f"/api/v1/companies/{company['id']}/peppol/innkommende/{incoming_id}/vedlegg/99"
+        ).status_code
+        == 404
+    )
+
+    # Tenant isolation: a second company receives 404 for the attachment route.
+    other_org = client.get("/api/v1/auth/me").json()["memberships"][0]["organization_id"]
+    other_company = make_company(client, other_org, orgnr="910000012", name="Annet Selskap AS")
+    assert (
+        client.get(
+            f"/api/v1/companies/{other_company['id']}/peppol/innkommende/{incoming_id}/vedlegg/0"
+        ).status_code
+        == 404
+    )
+
+    # Booking archives rendered invoice PDF + supporting PDF & PNG onto the voucher.
+    booked = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/peppol/innkommende/{incoming_id}/bokfor",
+        json={"type_code": "datakostnad", "as_supplier_invoice": True},
+    )
+    assert booked.status_code == 201, booked.text
+    voucher_id = booked.json()["voucher_id"]
+    voucher_detail = client.get(f"/api/v1/companies/{company['id']}/bilag/{voucher_id}")
+    assert voucher_detail.status_code == 200, voucher_detail.text
+    archived_names = [item["filename"] for item in voucher_detail.json()["documents"]]
+    assert len(archived_names) == 3
+    assert archived_names[0].startswith("ehf-faktura-")
+    assert "togbillett.pdf" in archived_names
+    assert "kvittering.png" in archived_names
+
+
+def test_incoming_ehf_document_allowance_charge_billing_reference_and_delivery_date(
+    client: TestClient, database: sa.Engine, stand_in: AdemicoStandIn
+) -> None:
+    """Finding 2: AllowanceCharge, BillingReference, and ActualDeliveryDate survive parsing."""
+    base_xml = build_incoming_ubl(
+        kind="CreditNote",
+        invoice_number="KN-2026-55",
+        net="950.00",
+        vat="237.50",
+        gross="1187.50",
+    ).decode("utf-8")
+    extras_xml = (
+        "<cac:BillingReference>"
+        "<cac:InvoiceDocumentReference><cbc:ID>2026-0099</cbc:ID></cac:InvoiceDocumentReference>"
+        "</cac:BillingReference>"
+    )
+    delivery_and_ac = (
+        "<cac:Delivery><cbc:ActualDeliveryDate>2026-10-12</cbc:ActualDeliveryDate></cac:Delivery>"
+        "<cac:AllowanceCharge>"
+        "<cbc:ChargeIndicator>false</cbc:ChargeIndicator>"
+        "<cbc:AllowanceChargeReason>Mengderabatt</cbc:AllowanceChargeReason>"
+        '<cbc:Amount currencyID="NOK">100.00</cbc:Amount>'
+        "<cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>25</cbc:Percent>"
+        "<cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:TaxCategory>"
+        "</cac:AllowanceCharge>"
+        "<cac:AllowanceCharge>"
+        "<cbc:ChargeIndicator>true</cbc:ChargeIndicator>"
+        "<cbc:AllowanceChargeReason>Ekspressgebyr</cbc:AllowanceChargeReason>"
+        '<cbc:Amount currencyID="NOK">50.00</cbc:Amount>'
+        "<cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>25</cbc:Percent>"
+        "<cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:TaxCategory>"
+        "</cac:AllowanceCharge>"
+    )
+    # Also embed a line-level AllowanceCharge that MUST be ignored as document-level.
+    line_ac = (
+        "<cac:AllowanceCharge>"
+        "<cbc:ChargeIndicator>false</cbc:ChargeIndicator>"
+        '<cbc:Amount currencyID="NOK">10.00</cbc:Amount>'
+        "</cac:AllowanceCharge>"
+    )
+    enriched_xml = (
+        base_xml.replace(
+            "<cac:AccountingSupplierParty>", extras_xml + "<cac:AccountingSupplierParty>"
+        )
+        .replace("<cac:TaxTotal>", delivery_and_ac + "<cac:TaxTotal>")
+        .replace("<cac:Item>", line_ac + "<cac:Item>")
+    ).encode("utf-8")
+
+    parsed = ubl_reader.parse_ehf(enriched_xml)
+    assert parsed.credited_invoice_number == "2026-0099"
+    assert parsed.delivery_date == date(2026, 10, 12)
+    assert len(parsed.allowances_charges) == 2
+    assert parsed.allowances_charges[0].is_charge is False
+    assert parsed.allowances_charges[0].amount == Decimal("100.00")
+    assert parsed.allowances_charges[0].reason == "Mengderabatt"
+    assert parsed.allowances_charges[1].is_charge is True
+    assert parsed.allowances_charges[1].amount == Decimal("50.00")
+
+    company = books(client, database)
+    assert set_receiving(client, company["id"], enabled=True).status_code == 200
+    stand_in.queue_received(receiver_orgnr=ORGNR, raw_xml=enriched_xml)
+    assert (
+        write(client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser").status_code
+        == 200
+    )
+    incoming_id = client.get(f"/api/v1/companies/{company['id']}/peppol/innkommende").json()[0][
+        "id"
+    ]
+
+    detail = client.get(
+        f"/api/v1/companies/{company['id']}/peppol/innkommende/{incoming_id}"
+    ).json()
+    assert detail["credited_invoice_number"] == "2026-0099"
+    assert detail["delivery_date"] == "2026-10-12"
+    assert len(detail["allowances_charges"]) == 2
+    assert detail["allowances_charges"][0] == {
+        "is_charge": False,
+        "amount": "100.00",
+        "reason": "Mengderabatt",
+        "vat_category": "S",
+        "vat_percent": "25",
+    }
+    assert detail["allowances_charges"][1]["is_charge"] is True
+    assert detail["allowances_charges"][1]["amount"] == "50.00"
+
+    pdf_bytes = client.get(
+        f"/api/v1/companies/{company['id']}/peppol/innkommende/{incoming_id}/pdf"
+    ).content
+    assert b"Krediterer faktura nr. 2026-0099" in pdf_bytes
+    assert b"Leveringsdato: 12.10.2026" in pdf_bytes
+    assert b"Rabatt: Mengderabatt" in pdf_bytes
+    assert b"Tillegg: Ekspressgebyr" in pdf_bytes
+
+
+def test_booking_foreign_currency_incoming_onto_2400_in_invoice_currency(
     client: TestClient,
     database: sa.Engine,
     stand_in: AdemicoStandIn,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Monthly EHF fair-use cap counts sent + received, blocks extra sends with 429,
-    never drops incoming supplier EHFs, and raises immediately on a paid KI plan.
-    """
-    from myntos.domain.ki import plans as ki_plans
-    from myntos.domain.ki import service as ki_service
+    """Finding 3: foreign-currency EHF books onto 2400 in original currency with FX rate."""
+    from myntos.integrations import norgesbank
 
-    monkeypatch.setenv("PEPPOL_EHF_FREE_MONTHLY_LIMIT", "2")
-    monkeypatch.setenv("PEPPOL_EHF_START_MONTHLY_LIMIT", "5")
-    get_settings.cache_clear()
-
-    try:
-        company = books(client, database)
-        assert register_peppol(client, company["id"]).status_code == 200
-        assert set_receiving(client, company["id"], enabled=True).status_code == 200
-
-        # Standing reports live monthly usage and free-tier cap (0 of 2).
-        standing0 = client.get(f"/api/v1/companies/{company['id']}/peppol").json()
-        assert standing0["monthly_usage"]["used"] == 0
-        assert standing0["monthly_usage"]["limit"] == 2
-        assert standing0["monthly_usage"]["remaining"] == 2
-
-        # 1) One outgoing EHF send -> 1 of 2 used.
-        d1 = create_draft(client, company["id"])
-        i1 = issue(client, company["id"], d1["id"]).json()
-        r1 = write(client, "POST", f"/api/v1/companies/{company['id']}/faktura/{i1['id']}/send")
-        assert r1.status_code == 201, r1.text
-
-        # 2) One incoming supplier EHF -> 2 of 2 used (cap reached).
-        stand_in.queue_received(
-            receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="CAP-IN-1")
-        )
-        assert (
-            write(
-                client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser"
-            ).status_code
-            == 200
+    async def fake_rate(currency: str, *, on: date) -> norgesbank.Rate:
+        assert currency == "EUR"
+        return norgesbank.Rate(
+            currency_code="EUR",
+            quoted_on=on,
+            kroner_per_unit=Decimal("11.600000"),
         )
 
-        standing2 = client.get(f"/api/v1/companies/{company['id']}/peppol").json()
-        assert standing2["monthly_usage"]["sent"] == 1
-        assert standing2["monthly_usage"]["received"] == 1
-        assert standing2["monthly_usage"]["used"] == 2
-        assert standing2["monthly_usage"]["remaining"] == 0
+    monkeypatch.setattr(norgesbank, "rate_for", fake_rate)
 
-        # 3) A second outgoing EHF send is blocked with 429 ehf_monthly_limit
-        #    without hitting Ademico.
-        sends_before = len(stand_in.documents)
-        d2 = create_draft(client, company["id"])
-        i2 = issue(client, company["id"], d2["id"]).json()
-        blocked = write(
-            client, "POST", f"/api/v1/companies/{company['id']}/faktura/{i2['id']}/send"
-        )
-        assert blocked.status_code == 429, blocked.text
-        assert blocked.json()["code"] == "ehf_monthly_limit"
-        assert "KI-planer" in blocked.json()["detail"]
-        assert len(stand_in.documents) == sends_before
+    company = books(client, database)
+    assert set_receiving(client, company["id"], enabled=True).status_code == 200
 
-        # 4) Incoming supplier EHFs are STILL stored even when over the cap.
-        stand_in.queue_received(
-            receiver_orgnr=ORGNR, raw_xml=build_incoming_ubl(invoice_number="CAP-IN-2")
-        )
-        sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
-        assert client.portal is not None
-        summary = client.portal.call(
-            lambda: peppol_sync.sync_once(sessions, respect_cooldown=False)
-        )
-        assert summary.received_for(company["id"]) == 1
+    # Queue two EUR EHFs: one booked with explicit exchange_rate, one using Norges Bank auto-rate.
+    stand_in.queue_received(
+        receiver_orgnr=ORGNR,
+        raw_xml=build_incoming_ubl(
+            invoice_number="EUR-AP-1",
+            currency="EUR",
+            net="200.00",
+            vat="0.00",
+            gross="200.00",
+            vat_percent="0",
+            vat_category="E",
+        ),
+    )
+    stand_in.queue_received(
+        receiver_orgnr=ORGNR,
+        raw_xml=build_incoming_ubl(
+            invoice_number="EUR-AP-2",
+            currency="EUR",
+            net="100.00",
+            vat="0.00",
+            gross="100.00",
+            vat_percent="0",
+            vat_category="E",
+        ),
+    )
+    assert (
+        write(client, "POST", f"/api/v1/companies/{company['id']}/peppol/synkroniser").status_code
+        == 200
+    )
+    items = client.get(f"/api/v1/companies/{company['id']}/peppol/innkommende").json()
+    by_no = {item["invoice_number"]: item["id"] for item in items}
 
-        # 5) Activating KI Start raises the monthly cap to 5 and unblocks sending.
-        start_plan = ki_plans.by_code("start")
-        assert start_plan is not None
+    # 1) Explicit manual exchange_rate, omitting gross_amount -> 200 EUR @ 11.50 = 2300 NOK.
+    booked_manual = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/peppol/innkommende/{by_no['EUR-AP-1']}/bokfor",
+        json={
+            "type_code": "datakostnad",
+            "tax_code": "0",
+            "as_supplier_invoice": True,
+            "exchange_rate": "11.500000",
+            "exchange_rate_date": "2026-11-20",
+        },
+    )
+    assert booked_manual.status_code == 201, booked_manual.text
+    ap1_id = booked_manual.json()["supplier_invoice_id"]
+    assert ap1_id is not None
+    ap1 = client.get(f"/api/v1/companies/{company['id']}/leverandorfakturaer/{ap1_id}").json()
+    assert ap1["currency"] == "EUR"
+    assert Decimal(ap1["gross_amount"]) == Decimal("200.00")
+    assert Decimal(ap1["nok_gross_total"]) == Decimal("2300.00")
+    assert Decimal(ap1["exchange_rate"]) == Decimal("11.500000")
 
-        async def activate_start() -> None:
-            async with sessions() as db:
-                await ki_service.activate_subscription(
-                    db,
-                    company_id=company["id"],
-                    plan=start_plan,
-                    user_id=None,
-                )
-                await db.commit()
-
-        client.portal.call(activate_start)
-        standing_paid = client.get(f"/api/v1/companies/{company['id']}/peppol").json()
-        assert standing_paid["monthly_usage"]["used"] == 3
-        assert standing_paid["monthly_usage"]["limit"] == 5
-        assert standing_paid["monthly_usage"]["remaining"] == 2
-
-        unblocked = write(
-            client, "POST", f"/api/v1/companies/{company['id']}/faktura/{i2['id']}/send"
-        )
-        assert unblocked.status_code == 201, unblocked.text
-        assert len(stand_in.documents) == sends_before + 1
-    finally:
-        monkeypatch.delenv("PEPPOL_EHF_FREE_MONTHLY_LIMIT", raising=False)
-        monkeypatch.delenv("PEPPOL_EHF_START_MONTHLY_LIMIT", raising=False)
-        get_settings.cache_clear()
+    # 2) Omitting both gross_amount and exchange_rate -> Norges Bank auto-rate (11.60).
+    booked_auto = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/peppol/innkommende/{by_no['EUR-AP-2']}/bokfor",
+        json={
+            "type_code": "datakostnad",
+            "tax_code": "0",
+            "as_supplier_invoice": True,
+        },
+    )
+    assert booked_auto.status_code == 201, booked_auto.text
+    ap2_id = booked_auto.json()["supplier_invoice_id"]
+    assert ap2_id is not None
+    ap2 = client.get(f"/api/v1/companies/{company['id']}/leverandorfakturaer/{ap2_id}").json()
+    assert ap2["currency"] == "EUR"
+    assert Decimal(ap2["gross_amount"]) == Decimal("100.00")
+    assert Decimal(ap2["nok_gross_total"]) == Decimal("1160.00")
+    assert Decimal(ap2["exchange_rate"]) == Decimal("11.600000")

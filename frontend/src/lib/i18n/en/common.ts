@@ -32,7 +32,45 @@ const NB_MONTHS_SHORT: Record<string, string> = {
   desember: 'December',
 };
 
+const NB_NON_BUSINESS_REASONS: Record<string, string> = {
+  lørdag: 'Saturday',
+  søndag: 'Sunday',
+  'Første nyttårsdag': "New Year's Day",
+  Skjærtorsdag: 'Maundy Thursday',
+  Langfredag: 'Good Friday',
+  'Første påskedag': 'Easter Sunday',
+  'Andre påskedag': 'Easter Monday',
+  'Arbeidernes dag': 'Labour Day',
+  Grunnlovsdagen: 'Constitution Day',
+  'Kristi himmelfartsdag': 'Ascension Day',
+  'Første pinsedag': 'Whit Sunday',
+  'Andre pinsedag': 'Whit Monday',
+  'Første juledag': 'Christmas Day',
+  'Andre juledag': 'Boxing Day',
+};
+
+const NB_SHORT_DATE_RE =
+  /^(\d{1,2})\.\s+(jan\.|feb\.|mar\.|apr\.|mai|jun\.|jul\.|aug\.|sep\.|okt\.|nov\.|des\.|januar|februar|mars|april|juni|juli|august|september|oktober|november|desember)\s+(\d{4})$/i;
+
+function translateNbDate(raw: string): string {
+  const match = NB_SHORT_DATE_RE.exec(raw.trim());
+  if (match === null) return raw;
+  const enMon = NB_MONTHS_SHORT[match[2]!.toLowerCase()] ?? match[2]!;
+  return `${match[1]} ${enMon} ${match[3]}`;
+}
+
+function translateShiftReason(raw: string): string {
+  return raw
+    .split(' / ')
+    .map((part) => NB_NON_BUSINESS_REASONS[part.trim()] ?? part.trim())
+    .join(' / ');
+}
+
 const PATTERNS: readonly PatternRule[] = [
+  {
+    pattern: /^Tilkoblet e-post \((\d+)\)$/,
+    replace: 'Connected email ($1)',
+  },
   // Page title suffix: "<Page> | Myntos"
   {
     pattern: /^(.+?)\s*\|\s*Myntos$/,
@@ -43,8 +81,8 @@ const PATTERNS: readonly PatternRule[] = [
   },
   // QuickNav count note
   {
-    pattern: /^Viser (\d+) av (\d+) — skriv for å filtrere$/,
-    replace: 'Showing $1 of $2 — type to filter',
+    pattern: /^Viser (\d+) av (\d+)\. Skriv for å filtrere$/,
+    replace: 'Showing $1 of $2. Type to filter',
   },
   // Upload progress
   {
@@ -151,10 +189,21 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Minst (\d+) tegn\.?$/,
     replace: 'At least $1 characters.',
   },
-  // Norwegian formatted date inside prose or chips: "14. mar. 2026" -> "14 Mar 2026"
+  // Deadline shift explanations (Overview + /frister/):
+  // "Flyttet fra 31. jan. 2027 (søndag)" -> "Moved from 31 Jan 2027 (Sunday)"
+  {
+    pattern: /^Flyttet fra (.+?) \((.+)\)$/,
+    replace: (_m, rawDate, reason) =>
+      `Moved from ${translateNbDate(rawDate)} (${translateShiftReason(reason)})`,
+  },
   {
     pattern:
-      /^(\d{1,2})\.\s+(jan\.|feb\.|mar\.|apr\.|mai|jun\.|jul\.|aug\.|sep\.|okt\.|nov\.|des\.|januar|februar|mars|april|juni|juli|august|september|oktober|november|desember)\s+(\d{4})$/i,
+      /^Opprinnelig (\d{4}-\d{2}-\d{2}|\d{1,2}\.\s+\S+\s+\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})$/,
+    replace: (_m, rawDate) => `Original ${translateNbDate(rawDate)}`,
+  },
+  // Norwegian formatted date inside prose or chips: "14. mar. 2026" -> "14 Mar 2026"
+  {
+    pattern: NB_SHORT_DATE_RE,
     replace: (_m, day, mon, year) => {
       const enMon = NB_MONTHS_SHORT[mon.toLowerCase()] ?? mon;
       return `${day} ${enMon} ${year}`;
@@ -251,7 +300,15 @@ const EXACT: Record<string, string> = {
   'API og kildekode': 'API & source code',
   'OpenAPI 3.1 og KI-agenter': 'OpenAPI 3.1 & AI agents',
   'Se alle funksjoner →': 'See all features →',
+  'Sammenlign regnskapsprogrammer →': 'Compare accounting programs →',
   'Sammenlign med Fiken og Tripletex →': 'Compare with Fiken and Tripletex →',
+  'Gratis regnskapsprogrammer': 'Free accounting programs',
+  'For AS, ENK og holding': 'For AS, ENK & holding',
+  Regnskapsordbok: 'Accounting glossary',
+  'Debet og kredit': 'Debit and credit',
+  Leverandørgjeld: 'Accounts payable',
+  'Omvendt avgiftsplikt (snudd avregning)': 'Reverse-charge VAT',
+  Periodelås: 'Period lock',
   'Flytt regnskapet hit': 'Move your books here',
   'Sjekkliste for byttet': 'Switching checklist',
   'NS 4102 og mva-regler': 'NS 4102 & VAT rules',
@@ -351,10 +408,12 @@ const EXACT: Record<string, string> = {
   Ressurser: 'Resources',
   'Bankpriser for bedrift': 'Business bank pricing',
   'Offentlig kildekode': 'Public source code',
+  'Selvhosting av Myntos': 'Self-hosting Myntos',
   'Meld feil eller ønsker': 'Report a bug or request',
   Juridisk: 'Legal',
   Bruksvilkår: 'Terms of use',
   Personvern: 'Privacy policy',
+  Databehandleravtale: 'Data processing agreement',
   Datadeling: 'Data sharing',
   Ansvarsfraskrivelse: 'Disclaimer',
   Informasjonskapsler: 'Cookies',
@@ -424,8 +483,8 @@ const EXACT: Record<string, string> = {
 
   // --- Cookie consent banner ---
   'Vi bruker informasjonskapsler': 'We use cookies',
-  'Vi bruker informasjonskapsler for at tjenesten skal fungere, og med ditt samtykke for å måle effekten av egne søkeannonser. Les mer om':
-    'We use essential cookies to run the service and, with your consent, to measure the effectiveness of our search ads. Read more about',
+  'Vi bruker en nødvendig informasjonskapsel for innlogging, og med ditt samtykke annonsekapsler for å måle effekten av egne søkeannonser. Uten samtykke settes ingen annonsekapsler (kun kapselløse signaler på offentlige sider). Les mer om':
+    'We use one essential cookie for sign-in and, with your consent, ad cookies to measure our search ads. Without consent, no ad cookies are set (only cookieless signals on public pages). Read more about',
   informasjonskapsler: 'cookies',
   og: 'and',
   personvern: 'privacy',
@@ -814,6 +873,8 @@ const EXACT: Record<string, string> = {
   Inntektsår: 'Income year',
   Integrasjoner: 'Integrations',
   'KI-innstillinger': 'AI settings',
+  'Koble til e-post': 'Connect email',
+  'Tilkoblet e-post': 'Connected email',
   'KI-nivå': 'AI level',
   'KI-revisor': 'AI auditor',
   'KID (valgfritt)': 'KID reference (optional)',
@@ -833,6 +894,9 @@ const EXACT: Record<string, string> = {
   'Legg til konto': 'Add account',
   'Legg til linje': 'Add line',
   'Legg ved bilde': 'Attach image',
+  'Legg ved fil': 'Attach file',
+  'Legg ved fil (PDF, bilde eller tekst), eller lim inn / slipp i feltet':
+    'Attach file (PDF, image, or text), or paste / drop in the box',
   Leverandørfaktura: 'Supplier invoice',
   Linjer: 'Lines',
   'Lukk bekreftelse': 'Close confirmation',
@@ -976,8 +1040,12 @@ const EXACT: Record<string, string> = {
   'Vil du ha regnskap helt uten KI?': 'Want accounting completely without AI?',
   'Prøv søsterprogrammet vårt, Kronel.no (100 % gratis og manuelt)':
     'Try our sister program, Kronel.no (100% free and manual)',
+  'Regnskapsregisterets forsinkelsesgebyr starter 1. august også når 31. juli faller på helg.':
+    "Regnskapsregisteret's late fee starts on 1 August even when 31 July falls on a weekend.",
   'Vil du heller ha et regnskapsprogram helt uten KI?':
     'Would you rather use an accounting program completely without AI?',
+  Kontonavn: 'Account name',
+  'Norge (NO)': 'Norway (NO)',
 };
 
 export const EN_COMMON: TranslationBundle = {

@@ -240,22 +240,21 @@ const questions = [
 
     <section class="home-section">
       <div class="section-head-row">
-        <div>
-          <p class="eyebrow">Bygget for norske regler</p>
-          <h2>Det Myntos gjør</h2>
-        </div>
+        <h2>Det Myntos gjør</h2>
         <a class="section-more" href="/funksjoner/">Alle funksjoner →</a>
       </div>
       <div class="grid features features-six">
         {
           features.map((feature) => (
             <a class="card feature" href={feature.href}>
-              <span class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <path d={feature.icon}></path>
-                </svg>
-              </span>
-              <h3 class="card-title">{feature.title}</h3>
+              <div class="feature-head">
+                <span class="feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d={feature.icon}></path>
+                  </svg>
+                </span>
+                <h3 class="card-title">{feature.title}</h3>
+              </div>
               <p class="card-hint">{feature.text}</p>
             </a>
           ))
@@ -264,7 +263,6 @@ const questions = [
     </section>
 
     <section class="home-section reasons-band">
-      <p class="eyebrow">Prinsipper</p>
       <h2>Hvorfor Myntos</h2>
       <div class="reasons-grid">
         {
@@ -280,7 +278,6 @@ const questions = [
 
     <div class="section-split home-section">
       <div>
-        <p class="eyebrow">Oppstart på minutter</p>
         <h2>Slik kommer du i gang</h2>
         {/* Bare innloggingene som er slått på i produksjon. Her sto Microsoft og
             BankID også, før noen av dem var det (/auth/providers sier hvilke). */}
@@ -320,7 +317,6 @@ const questions = [
     <section class="home-section sibling-section" id="kronel">
       <div class="sibling-card card">
         <div class="sibling-head">
-          <p class="eyebrow">To søsken fra samme gjeng</p>
           <h2>Vil du heller ha regnskap helt uten KI?</h2>
           <p class="sibling-lead">
             Myntos er laget av de samme menneskene som står bak{' '}
@@ -392,7 +388,6 @@ const questions = [
     <section class="home-section">
       <div class="faq-head">
         <div>
-          <p class="eyebrow">Spørsmål og svar</p>
           <h2>Vanlige spørsmål</h2>
         </div>
         <Mascot pose="kaffe" width={96} class="faq-mascot" />
@@ -492,19 +487,19 @@ const questions = [
         {/* Oversikten er ett år, det som pågår. Alle årene, også de som er
             hentet fra et annet program, står på en egen side, og veien dit
             står her fordi det er her man ser at «i år» ikke er hele bildet. */}
-        <a class="btn btn-ghost" href="/regnskap/">Regnskapet år for år</a>
+        <a class="page-head-link" href="/regnskap/">Regnskapet år for år</a>
         {/* Inntekt har sin egen knapp fordi «Registrer betaling» leses som
             penger ut, og den som har solgt noe med Vipps eller kontant lette
             etter et sted å føre det inn. Begge går til samme skjema og sender
             med retningen personen valgte, slik at både skjemaet og KI-modellen
             vet fra starten av om det er penger inn eller penger ut, og en
             utenlandsk leverandørfaktura ikke havner som inntekt. */}
-        <a class="btn btn-soft" href="/kontantstrom/?retning=inn">Registrer inntekt</a>
+        <a class="btn btn-ghost" href="/kontantstrom/?retning=inn">Registrer inntekt</a>
         <a class="btn btn-primary" href="/kontantstrom/?retning=ut">Registrer betaling</a>
       </div>
     </header>
 
-    <p class="status" id="dash-status" hidden></p>
+    <p class="status" id="dash-status" role="alert" hidden></p>
 
     <VerifyEmailNotice />
 
@@ -559,17 +554,19 @@ const questions = [
       {/* Rett under selskapsoverskriften: maskoten og KI-boksen som tar
           brukeren til riktig sted eller fyller ut skjemaet. Skjules når
           selskapet har slått av KI i innstillingene. */}
-      <section class="ki-welcome" id="ki-welcome" aria-labelledby="ki-welcome-title">
-        <Mascot
-          pose="velkommen"
-          prop="kiSparkles"
-          width={264}
-          label="Myntos-maskoten vinker og er klar til å hjelpe"
-        />
+      <section class="ki-welcome" id="ki-welcome" data-ki-only aria-labelledby="ki-welcome-title">
+        <div class="ki-welcome-mascot">
+          <Mascot
+            pose="velkommen"
+            prop="kiSparkles"
+            width={232}
+            label="Myntos-maskoten vinker og er klar til å hjelpe"
+          />
+        </div>
         <div class="ki-welcome-copy">
           <p class="ki-welcome-title" id="ki-welcome-title">Hva kan jeg hjelpe med?</p>
           <form class="ki-welcome-form" id="ki-home-form" novalidate>
-            <KiInput id="forside-ki" attachLabel="Legg ved bilde">
+            <KiInput id="forside-ki" attachMode="context">
               <label class="visually-hidden" for="ki-home-input">
                 Skriv hva du vil gjøre eller spør om regnskapet
               </label>
@@ -585,7 +582,7 @@ const questions = [
             </KiInput>
             <p class="status ki-home-status" id="ki-home-status" role="status" hidden></p>
           </form>
-          <div class="card ki-home-answer" id="ki-home-answer" aria-live="polite" hidden>
+          <div class="ki-home-answer" id="ki-home-answer" aria-live="polite" hidden>
             <div class="ki-home-answer-head">
               <div class="ki-home-answer-meta">
                 <span class="ki-home-answer-title">Svar</span>
@@ -600,6 +597,12 @@ const questions = [
                 Lukk
               </button>
             </div>
+            <p
+              class="ki-home-answer-question"
+              id="ki-home-answer-question"
+              data-no-translate
+              hidden
+            ></p>
             <div class="ki-home-answer-thinking" id="ki-home-answer-thinking" hidden></div>
             <div class="ki-home-answer-body" id="ki-home-answer-body"></div>
             <ul class="ki-home-answer-notices" id="ki-home-answer-notices" hidden></ul>
@@ -675,158 +678,176 @@ const questions = [
         </div>
       </div>
 
-      <div class="grid stats">
-        <div class="card stat">
+      <div class="card ledger-strip">
+        <div class="ledger-cell">
           <p class="stat-label">Inn i år</p>
-          <p class="stat-value amount-in" id="stat-in">
+          <p class="stat-value" id="stat-in">
             <span class="skeleton" style="--skeleton-width: 8rem"></span>
           </p>
         </div>
-        <div class="card stat">
+        <div class="ledger-cell">
           <p class="stat-label">Ut i år</p>
-          <p class="stat-value amount-out" id="stat-out">
+          <p class="stat-value" id="stat-out">
             <span class="skeleton" style="--skeleton-width: 8rem"></span>
           </p>
         </div>
-        <div class="card stat">
+        <div class="ledger-cell">
           <p class="stat-label">Netto</p>
           <p class="stat-value" id="stat-net">
             <span class="skeleton" style="--skeleton-width: 8rem"></span>
           </p>
           {/* The notes carry a placeholder too, and not for decoration: an
-              empty <p> is zero tall, so the two cards that have one were short
-              until the answer arrived and then grew, taking the whole row of
-              cards with them. */}
+              empty <p> is zero tall, so the two cells that have one were short
+              until the answer arrived and then grew, shifting the strip below. */}
           <p class="stat-note" id="stat-count">
             <span class="skeleton" style="--skeleton-width: 7rem"></span>
           </p>
         </div>
-        <div class="card stat">
-          <p class="stat-label">Merverdiavgift</p>
+        <div class="ledger-cell">
+          <div class="ledger-cell-head">
+            <p class="stat-label">Merverdiavgift</p>
+            {/* Mva-meldingen nås herfra og ikke fra toppmenyen: man går dit når
+                tallet her får en til det, og det skjer annenhver måned, ikke
+                flere ganger om dagen. */}
+            <a class="ledger-cell-link" href="/mva/">Mva-meldingen →</a>
+          </div>
           <p class="stat-value" id="stat-vat">
             <span class="skeleton" style="--skeleton-width: 8rem"></span>
           </p>
           <p class="stat-note" id="stat-vat-note">
             <span class="skeleton" style="--skeleton-width: 7rem"></span>
           </p>
-          {/* Mva-meldingen nås herfra og ikke fra toppmenyen: man går dit når
-              tallet her får en til det, og det skjer annenhver måned, ikke
-              flere ganger om dagen. */}
-          <p class="stat-note">
-            <a href="/mva/">Mva-meldingen →</a>
-          </p>
         </div>
       </div>
 
-      {/* Kompakt sammendrag av likviditetsprognosen (90 dager). Hentes parallelt
-          og ikke-blokkerende slik at resten av oversikten aldri venter på den. */}
-      <div class="card forecast-tile" id="forecast-tile" hidden>
-        <div class="forecast-tile-head">
-          <div>
-            <h2 class="card-title">Likviditetsprognose (90 dager)</h2>
-            <p class="card-hint" id="forecast-tile-detail"></p>
+      {/* Fremover: likviditetsprognose (90 dager) og neste frister side om side.
+          Prognosen hentes parallelt og ikke-blokkerende; når den er skjult,
+          fyller fristkortet hele bredden uten tomt hull ved siden av. */}
+      <div class="overview-pair overview-pair--forward">
+        <section
+          class="card overview-card forecast-tile"
+          id="forecast-tile"
+          aria-labelledby="forecast-heading"
+          hidden
+        >
+          <div class="overview-card-head">
+            <div class="overview-card-head-copy">
+              <h2 class="card-title" id="forecast-heading">Likviditetsprognose (90 dager)</h2>
+              <p class="card-hint" id="forecast-tile-detail"></p>
+            </div>
+            <a class="overview-card-link" href="/likviditet/">Se hele prognosen →</a>
           </div>
-          <a class="btn btn-ghost btn-small" href="/likviditet/">Se hele prognosen →</a>
-        </div>
-        <dl class="forecast-tile-metrics" id="forecast-tile-metrics"></dl>
-        <p class="forecast-tile-warn" id="forecast-tile-warn" hidden></p>
-      </div>
+          <dl class="forecast-tile-metrics" id="forecast-tile-metrics"></dl>
+          <p class="forecast-tile-warn" id="forecast-tile-warn" hidden></p>
+        </section>
 
-      {/* Neste frister: det som er over fristen først, så det som gjenstår.
-          Hele listen står på /frister/, som nås herfra og ikke fra menyen av
-          samme grunn som mva-meldingen. Kortet står over betalingene fordi en
-          frist som er passert, koster penger; det gjør ikke en betaling man
-          ikke har sett. */}
-      <h2>Neste frister</h2>
-      <div class="card">
-        <ul class="deadlines" id="deadlines">
-          {
-            Array.from({ length: DEADLINE_SKELETON_ROWS }, () => (
-              <li data-skeleton-row>
-                <span class="skeleton" style="--skeleton-width: 6rem" />
-                <span class="skeleton" style="--skeleton-width: 16rem" />
-              </li>
-            ))
-          }
-        </ul>
-        <p class="empty" id="deadlines-empty" hidden>
-          Ingen frister Myntos kjenner til det neste året.
-        </p>
-        <p class="card-hint see-all"><a href="/frister/" id="deadlines-all">Alle frister →</a></p>
-      </div>
-
-      <h2>Siste bevegelser</h2>
-      <div class="card">
-        <div class="table-scroll">
-          <table class="data">
-            <thead>
-              <tr>
-                <th>Dato</th>
-                <th>Beskrivelse</th>
-                <th>Type</th>
-                <th class="num">Beløp</th>
-              </tr>
-            </thead>
-            <tbody id="recent">
-              {
-                Array.from({ length: RECENT_SKELETON_ROWS }, () => (
-                  <tr data-skeleton-row>
-                    {RECENT_WIDTHS.map((width, column) => (
-                      <td class={column === 3 ? 'num' : undefined}>
-                        <span class="skeleton" style={`--skeleton-width: ${width}`} />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              }
-            </tbody>
-          </table>
-        </div>
-        <div class="empty-box empty-compact" id="recent-empty" hidden>
-          <Mascot pose="tom" width={92} />
-          <p>
-            Ingen betalinger registrert i Myntos ennå.
-            <a href="/kontantstrom/">Registrer den første betalingen</a>, eller se
-            <a href="/bilag/">alle bilag</a>, også de som er hentet fra et annet program.
+        {/* Neste frister: det som er over fristen først, så det som gjenstår.
+            Hele listen står på /frister/, som nås herfra og ikke fra menyen av
+            samme grunn som mva-meldingen. Kortet står over betalingene fordi en
+            frist som er passert, koster penger; det gjør ikke en betaling man
+            ikke har sett. */}
+        <section class="card overview-card deadlines-card" aria-labelledby="deadlines-heading">
+          <div class="overview-card-head">
+            <h2 class="card-title" id="deadlines-heading">Neste frister</h2>
+            <a class="overview-card-link" href="/frister/" id="deadlines-all">Alle frister →</a>
+          </div>
+          <ul class="deadlines" id="deadlines">
+            {
+              Array.from({ length: DEADLINE_SKELETON_ROWS }, () => (
+                <li data-skeleton-row>
+                  <span class="skeleton" style="--skeleton-width: 6rem" />
+                  <span class="skeleton" style="--skeleton-width: 14rem" />
+                </li>
+              ))
+            }
+          </ul>
+          <p class="empty" id="deadlines-empty" hidden>
+            Ingen frister Myntos kjenner til det neste året.
           </p>
-        </div>
-        {/* «Siste bevegelser» er betalingene registrert i Myntos. Alt annet som
-            er ført (inngående balanse, bilag fra det gamle programmet,
-            manuelle bilag) står under Bilag, og den lenken står her fordi det
-            er her man leter. */}
-        <p class="card-hint see-all">
-          <a href="/kontantstrom/">Se hele kontantstrømmen →</a>
-          <a href="/bilag/">Se alle bilag →</a>
-        </p>
+        </section>
       </div>
 
-      <h2>Største poster i år</h2>
-      <div class="card">
-        <div class="table-scroll">
-          <table class="data">
-            <thead>
-              <tr>
-                <th>Type</th>
-                <th class="num">Antall</th>
-                <th class="num">Sum</th>
-              </tr>
-            </thead>
-            <tbody id="by-type">
-              {
-                Array.from({ length: TYPE_SKELETON_ROWS }, () => (
-                  <tr data-skeleton-row>
-                    {TYPE_WIDTHS.map((width, column) => (
-                      <td class={column === 0 ? undefined : 'num'}>
-                        <span class="skeleton" style={`--skeleton-width: ${width}`} />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              }
-            </tbody>
-          </table>
-        </div>
-        <p class="empty" id="by-type-empty" hidden>Ingen tall å vise for i år.</p>
+      {/* Aktivitet i år: siste bevegelser og største poster side om side på bred
+          skjerm, slik at en tre-kolonners oppsummering slipper å strekke seg
+          over hele skjermbredden. */}
+      <div class="overview-pair overview-pair--activity">
+        <section class="card overview-card" aria-labelledby="recent-heading">
+          <div class="overview-card-head">
+            <h2 class="card-title" id="recent-heading">Siste bevegelser</h2>
+          </div>
+          <div class="table-scroll">
+            <table class="data overview-table recent-table">
+              <thead>
+                <tr>
+                  <th>Dato</th>
+                  <th>Beskrivelse</th>
+                  <th>Type</th>
+                  <th class="num">Beløp</th>
+                </tr>
+              </thead>
+              <tbody id="recent">
+                {
+                  Array.from({ length: RECENT_SKELETON_ROWS }, () => (
+                    <tr data-skeleton-row>
+                      {RECENT_WIDTHS.map((width, column) => (
+                        <td class={column === 3 ? 'num' : undefined}>
+                          <span class="skeleton" style={`--skeleton-width: ${width}`} />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                }
+              </tbody>
+            </table>
+          </div>
+          <div class="empty-box empty-compact" id="recent-empty" hidden>
+            <Mascot pose="tom" width={92} />
+            <p>
+              Ingen betalinger registrert i Myntos ennå.
+              <a href="/kontantstrom/">Registrer den første betalingen</a>, eller se
+              <a href="/bilag/">alle bilag</a>, også de som er hentet fra et annet program.
+            </p>
+          </div>
+          {/* «Siste bevegelser» er betalingene registrert i Myntos. Alt annet som
+              er ført (inngående balanse, bilag fra det gamle programmet,
+              manuelle bilag) står under Bilag, og den lenken står her fordi det
+              er her man leter. */}
+          <p class="card-hint see-all">
+            <a href="/kontantstrom/">Se hele kontantstrømmen →</a>
+            <a href="/bilag/">Se alle bilag →</a>
+          </p>
+        </section>
+
+        <section class="card overview-card" aria-labelledby="by-type-heading">
+          <div class="overview-card-head">
+            <h2 class="card-title" id="by-type-heading">Største poster i år</h2>
+          </div>
+          <div class="table-scroll">
+            <table class="data overview-table recent-table">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th class="num">Antall</th>
+                  <th class="num">Sum</th>
+                </tr>
+              </thead>
+              <tbody id="by-type">
+                {
+                  Array.from({ length: TYPE_SKELETON_ROWS }, () => (
+                    <tr data-skeleton-row>
+                      {TYPE_WIDTHS.map((width, column) => (
+                        <td class={column === 0 ? undefined : 'num'}>
+                          <span class="skeleton" style={`--skeleton-width: ${width}`} />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                }
+              </tbody>
+            </table>
+          </div>
+          <p class="empty" id="by-type-empty" hidden>Ingen tall å vise for i år.</p>
+        </section>
       </div>
 
       <p class="dashboard-hint">
@@ -863,7 +884,7 @@ const questions = [
       Begge sjekker at den ikke alt står der.
   */}
   <script is:inline>
-    (function () {
+    (function myntosInlineDashboard() {
       const root = document.documentElement;
       if (root.dataset.auth !== 'inn') return;
       const host = document.getElementById('dashboard');
@@ -914,33 +935,33 @@ const questions = [
 <style>
   .hero {
     display: grid;
-    grid-template-columns: minmax(0, 1.2fr) minmax(17rem, 0.8fr);
+    grid-template-columns: minmax(0, 1.25fr) minmax(19rem, 0.75fr);
     align-items: center;
-    gap: 2rem 3rem;
-    padding: clamp(2.5rem, 6vh, 4.75rem) 0 clamp(2.75rem, 6.5vh, 4.5rem);
+    gap: 2.5rem 3.5rem;
+    padding: clamp(2.75rem, 6.5vh, 5rem) 0 clamp(3rem, 6.5vh, 4.75rem);
   }
   .hero-copy {
-    max-width: 44rem;
+    max-width: 48rem;
   }
   .hero-title {
     margin: 0;
-    font-size: clamp(2.2rem, 1.45rem + 2.35vw, 3.35rem);
-    line-height: 1.1;
-    letter-spacing: -0.032em;
+    font-size: clamp(2.35rem, 1.65rem + 2.3vw, 3.6rem);
+    line-height: 1.09;
+    letter-spacing: -0.024em;
   }
   .hero-brand {
     display: block;
-    margin-bottom: 0.7rem;
-    font-size: clamp(1.02rem, 0.94rem + 0.35vw, 1.18rem);
+    margin-bottom: 0.75rem;
+    font-size: clamp(1.06rem, 0.96rem + 0.35vw, 1.22rem);
     font-weight: 700;
     line-height: 1.3;
     letter-spacing: -0.01em;
     color: var(--accent);
   }
   .hero-lead {
-    margin: 1.15rem 0 0;
-    max-width: 44rem;
-    font-size: clamp(1.04rem, 0.96rem + 0.32vw, 1.2rem);
+    margin: 1.2rem 0 0;
+    max-width: 46rem;
+    font-size: clamp(1.08rem, 0.98rem + 0.34vw, 1.24rem);
     line-height: 1.5;
     color: var(--muted);
   }
@@ -982,7 +1003,7 @@ const questions = [
   }
   .hero-art-ring {
     position: absolute;
-    width: clamp(13.5rem, 24vw, 20.5rem);
+    width: clamp(14.5rem, 24vw, 22rem);
     aspect-ratio: 1;
     z-index: -1;
     border-radius: 50%;
@@ -992,7 +1013,7 @@ const questions = [
     pointer-events: none;
   }
   .hero-art-stage :global(.myntos-mascot) {
-    width: clamp(15.5rem, 29vw, 24.5rem);
+    width: clamp(16.5rem, 28vw, 26rem);
     height: auto;
     animation: hero-mascot-float 4.2s ease-in-out infinite;
   }
@@ -1119,14 +1140,11 @@ const questions = [
     margin-top: 0;
     margin-bottom: 0;
   }
-  .faq-mascot {
+  .faq-head :global(.faq-mascot) {
     margin-bottom: -0.35rem;
   }
   .grad {
-    background: linear-gradient(100deg, var(--accent), var(--gold));
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    color: var(--accent);
   }
   .hero-actions {
     display: flex;
@@ -1142,11 +1160,22 @@ const questions = [
     margin-top: 0;
   }
   .features-six {
-    grid-template-columns: repeat(auto-fit, minmax(min(19.5rem, 100%), 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  @media (max-width: 60rem) {
+    .features-six {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 38rem) {
+    .features-six {
+      grid-template-columns: 1fr;
+    }
   }
   .feature {
     display: flex;
     flex-direction: column;
+    gap: 0.55rem;
     color: inherit;
     text-decoration: none;
     transition:
@@ -1162,20 +1191,24 @@ const questions = [
   .feature:hover .card-title {
     color: var(--accent);
   }
+  .feature-head {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+  .feature-head .card-title {
+    margin: 0;
+  }
   .feature-icon {
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2.35rem;
-    height: 2.35rem;
-    margin-bottom: 0.9rem;
-    border-radius: 10px;
-    background: var(--accent-soft);
     color: var(--accent);
   }
   .feature-icon svg {
-    width: 1.2rem;
-    height: 1.2rem;
+    width: 1.25rem;
+    height: 1.25rem;
   }
   .reasons-band {
     padding: 2rem 2.15rem;
@@ -1242,15 +1275,15 @@ const questions = [
     scroll-margin-top: 5.5rem;
   }
   .sibling-card {
-    padding: clamp(1.4rem, 1rem + 1.4vw, 2.25rem);
-    background: linear-gradient(150deg, var(--kronel-soft) 0%, var(--surface) 48%, var(--accent-soft) 100%);
-    border-color: var(--kronel-line);
+    padding: clamp(1.5rem, 1.1rem + 1.4vw, 2.35rem);
+    background: var(--surface);
+    border-color: var(--border);
   }
   .sibling-head h2 {
     margin-top: 0;
   }
   .sibling-lead {
-    max-width: 46rem;
+    max-width: 65ch;
     color: var(--muted);
     margin: 0.35rem 0 0;
   }
@@ -1261,28 +1294,38 @@ const questions = [
   .sibling-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.1rem;
-    margin-top: 1.4rem;
-  }
-  @media (width < 48rem) {
-    .sibling-grid {
-      grid-template-columns: 1fr;
-    }
+    gap: 0;
+    margin-top: 1.5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
   }
   .brand-pane {
     display: flex;
     flex-direction: column;
     gap: 0.9rem;
-    padding: 1.25rem;
-    border-radius: var(--radius-small);
-    border: 1px solid var(--border);
-    background: var(--surface);
+    padding: 0.25rem 0;
   }
   .brand-pane-myntos {
-    border-color: var(--accent-line);
+    padding-right: 1.75rem;
   }
   .brand-pane-kronel {
-    border-color: var(--kronel-line);
+    padding-left: 1.75rem;
+    border-left: 1px solid var(--border);
+  }
+  @media (width < 48rem) {
+    .sibling-grid {
+      grid-template-columns: 1fr;
+    }
+    .brand-pane-myntos {
+      padding-right: 0;
+      padding-bottom: 1.4rem;
+    }
+    .brand-pane-kronel {
+      padding-left: 0;
+      padding-top: 1.4rem;
+      border-left: none;
+      border-top: 1px solid var(--border);
+    }
   }
   .pane-top {
     display: flex;
@@ -1295,7 +1338,7 @@ const questions = [
     align-items: center;
     gap: 0.75rem;
   }
-  .pane-logo {
+  .pane-identity :global(.pane-logo) {
     width: 2.5rem;
     height: 2.5rem;
     flex-shrink: 0;
@@ -1395,8 +1438,7 @@ const questions = [
   .sandbox-banner {
     margin-bottom: 1.15rem;
     padding: 0.75rem 1rem;
-    border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--border));
-    border-left: 3px solid var(--gold);
+    border: 1px solid var(--gold-line);
     border-radius: var(--radius-small);
     background: var(--gold-soft);
     color: var(--fg);
@@ -1427,25 +1469,58 @@ const questions = [
 
   .ki-welcome {
     display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1.25rem 1.45rem;
+    max-width: 60rem;
+    margin: 0 auto;
+    padding: clamp(1.35rem, 2.8vh, 2.35rem) 0 clamp(2.4rem, 4.2vh, 3.25rem);
+  }
+  .ki-welcome-mascot {
+    position: relative;
+    flex: none;
+    display: flex;
     align-items: center;
     justify-content: center;
-    gap: 1.5rem 2.5rem;
-    padding: 2rem 0 3.25rem;
+    margin-top: 0.1rem;
+    margin-inline-start: -0.75rem;
+    isolation: isolate;
+  }
+  .ki-welcome-mascot::before {
+    content: '';
+    position: absolute;
+    inset: 2% 4%;
+    z-index: -1;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle at 52% 52%,
+      color-mix(in srgb, var(--accent-soft) 86%, transparent) 0%,
+      transparent 68%
+    );
+    pointer-events: none;
+  }
+  :global(:root[data-theme='dark']) .ki-welcome-mascot::before {
+    background: none;
+  }
+  .ki-welcome-mascot :global(.myntos-mascot) {
+    width: clamp(13rem, 16.5vw, 15.5rem);
+    height: auto;
   }
   .ki-welcome-copy {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 0.85rem;
-    flex: 1 1 28rem;
-    max-width: 40rem;
+    gap: 0.75rem;
+    flex: 1 1 30rem;
+    max-width: 44rem;
     min-width: 0;
   }
   .ki-welcome-title {
     margin: 0;
-    font-size: clamp(1.5rem, 1.15rem + 1.3vw, 2rem);
-    font-weight: 700;
-    line-height: 1.18;
+    font-family: var(--font-display);
+    font-size: clamp(1.45rem, 1.2rem + 0.7vw, 1.8rem);
+    font-weight: 720;
+    line-height: 1.16;
     letter-spacing: -0.025em;
     color: var(--fg-strong);
   }
@@ -1454,11 +1529,43 @@ const questions = [
   }
   .ki-welcome-form :global(.ki-input-box) {
     background: var(--surface);
+    border-color: var(--border);
+    border-radius: var(--radius);
     box-shadow: var(--shadow);
+    transition:
+      border-color 150ms ease,
+      box-shadow 150ms ease;
   }
-  .ki-welcome-form :global(textarea) {
-    min-height: 3.4rem;
+  :global(:root[data-theme='dark']) .ki-welcome-form :global(.ki-input-box) {
+    border-color: var(--border-strong);
+  }
+  .ki-welcome-form :global(.ki-input-box:hover) {
+    border-color: var(--border-strong);
+  }
+  .ki-welcome-form :global(.ki-input-box:focus-within) {
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 3px var(--accent-soft),
+      var(--shadow);
+  }
+  .ki-welcome-form :global(.ki-input-box textarea) {
+    min-height: 4.1rem;
     max-height: 12rem;
+    padding: 0.9rem 1.1rem 0.65rem;
+    border-radius: var(--radius) var(--radius) 0 0;
+    font-size: 0.98rem;
+    line-height: 1.5;
+    resize: none;
+  }
+  .ki-welcome-form :global(.ki-input-bar) {
+    padding: 0.5rem 0.7rem 0.6rem;
+    border-top-color: color-mix(in srgb, var(--border) 75%, transparent);
+  }
+  .ki-welcome-form :global(.ki-input-hint) {
+    margin-top: 0.5rem;
+    padding-inline: 0.2rem;
+    font-size: 0.8rem;
+    color: var(--faint);
   }
   .ki-home-status {
     margin: 0.5rem 0 0;
@@ -1466,11 +1573,12 @@ const questions = [
   .ki-home-answer {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
-    padding: 1rem 1.15rem;
+    gap: 0.7rem;
+    padding: 1rem 1.2rem;
     text-align: left;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
     box-shadow: var(--shadow);
   }
   .ki-home-answer[hidden] {
@@ -1488,35 +1596,53 @@ const questions = [
     gap: 0.5rem;
   }
   .ki-home-answer-title {
-    font-size: 0.8rem;
+    font-size: 0.76rem;
     font-weight: 700;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: var(--muted);
+    color: var(--accent);
   }
   .ki-home-answer-level {
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     font-weight: 600;
     color: var(--muted);
-    background: var(--surface-alt, var(--bg));
+    background: var(--surface-2);
     border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-pill);
+    padding: 0.08rem 0.52rem;
+  }
+  .ki-home-answer-level[data-level='ultra'] {
+    color: var(--ultra-ink);
+    background: var(--ultra-soft);
+    border-color: var(--ultra-line);
+  }
+  .ki-home-answer-question {
+    margin: 0;
+    padding: 0 0 0.55rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .ki-home-answer-question[hidden] {
+    display: none;
   }
   .ki-home-answer-close {
     appearance: none;
     background: none;
     border: 0;
-    padding: 0.15rem 0.35rem;
+    padding: 0.2rem 0.45rem;
     font: inherit;
-    font-size: 0.85rem;
+    font-size: 0.84rem;
     color: var(--muted);
     cursor: pointer;
-    border-radius: var(--radius-sm, 0.35rem);
+    border-radius: var(--radius-small);
   }
   .ki-home-answer-close:hover {
     color: var(--fg-strong);
-    background: var(--surface-alt, var(--bg));
+    background: var(--surface-2);
   }
   .ki-home-answer-thinking[hidden],
   .ki-home-answer-body[hidden] {
@@ -1566,7 +1692,7 @@ const questions = [
     font-size: 0.88em;
     padding: 0.08rem 0.32rem;
     border-radius: 0.3rem;
-    background: var(--surface-alt, var(--bg));
+    background: var(--surface-2);
     border: 1px solid var(--border);
   }
   .ki-home-answer-body :global(.chat-inline-link) {
@@ -1580,8 +1706,8 @@ const questions = [
     padding: 0.55rem 0.75rem 0.55rem 1.5rem;
     font-size: 0.85rem;
     color: var(--muted);
-    background: var(--surface-alt, var(--bg));
-    border-radius: var(--radius-sm, 0.5rem);
+    background: var(--surface-2);
+    border-radius: var(--radius-small);
   }
   .ki-home-answer-notices[hidden] {
     display: none;
@@ -1596,16 +1722,25 @@ const questions = [
   .ki-home-answer-actions:empty {
     display: none;
   }
-  @media (max-width: 46rem) {
+  @media (max-width: 48rem) {
     .ki-welcome {
       flex-direction: column;
+      align-items: center;
       text-align: center;
       gap: 1rem;
-      padding: 1.5rem 0 2.5rem;
+      padding: 1rem 0 2.15rem;
+    }
+    .ki-welcome-mascot {
+      margin-top: 0;
+      margin-inline-start: 0;
+    }
+    .ki-welcome-mascot :global(.myntos-mascot) {
+      width: clamp(10.25rem, 38vw, 12.25rem);
     }
     .ki-welcome-copy {
       width: 100%;
       flex-basis: auto;
+      max-width: 100%;
     }
     .ki-welcome-form,
     .ki-home-answer {
@@ -1618,12 +1753,12 @@ const questions = [
     flex-wrap: wrap;
     align-items: flex-end;
     justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1.5rem;
+    gap: 1rem 1.5rem;
+    margin-bottom: 1.35rem;
   }
   .page-head h1 {
     margin: 0;
-    font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+    font-size: clamp(1.55rem, 1.2rem + 1.3vw, 2.05rem);
   }
   .page-head-id {
     min-width: 0;
@@ -1633,7 +1768,7 @@ const questions = [
   .greeting {
     margin: 0 0 0.15rem;
     color: var(--muted);
-    font-size: 0.94rem;
+    font-size: 0.92rem;
   }
   .company-title {
     display: flex;
@@ -1674,9 +1809,10 @@ const questions = [
     align-items: center;
     gap: 0.5rem;
     min-height: 1.4rem;
-    margin: 0.3rem 0 0;
+    margin: 0.28rem 0 0;
     color: var(--faint);
     font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
   }
   /* Skilletegn mellom det som faktisk står der. `[hidden]` er det linjen
      skjuler ting med, så selektoren regner bare med synlige naboer: uten det
@@ -1703,7 +1839,35 @@ const questions = [
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.65rem;
+  }
+  .page-head-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    min-height: 2.5rem;
+    padding: 0.4rem 0.55rem;
+    margin-inline-end: 0.2rem;
+    color: var(--accent);
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-decoration: none;
+    border-radius: var(--radius-small);
+    transition:
+      color 140ms ease,
+      background-color 140ms ease;
+  }
+  .page-head-link::after {
+    content: '→';
+    font-size: 0.92em;
+  }
+  .page-head-link:hover {
+    color: var(--accent-hover);
+    background: var(--accent-soft);
+  }
+  .page-head-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   @media (max-width: 36rem) {
     .page-head {
@@ -1714,26 +1878,207 @@ const questions = [
       width: 100%;
       gap: 0.45rem;
     }
+    .page-head-link {
+      width: 100%;
+      margin-inline-end: 0;
+      padding-inline: 0.15rem;
+      min-height: 2.2rem;
+      order: 3;
+    }
     .page-head-actions .btn {
       padding: 0.52rem 0.75rem;
       font-size: 0.86rem;
       flex: 1 1 auto;
     }
   }
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
   .no-company {
     max-width: 38rem;
     margin: 1rem auto 0;
   }
-  /* .stats og .stat-* står i BaseLayout, fordi /analyse/ viser tallene sine
-     på samme måte. */
+
+  /* Samlet nøkkeltall-linje: ett rolig kort delt med hårtynne linjer i stedet
+     for fire løse bokser med ulik høyde. Nullstiller BaseLayouts `.card + .card`
+     fordi de betingede varselkortene over ofte ligger skjult med `hidden`. */
+  .card.ledger-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+  .ledger-cell {
+    display: flex;
+    flex-direction: column;
+    padding: 1.3rem 1.55rem;
+    min-width: 0;
+  }
+  .ledger-cell + .ledger-cell {
+    border-left: 1px solid var(--border);
+  }
+  .ledger-cell-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.2rem 0.65rem;
+  }
+  .ledger-cell-link {
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .ledger-cell-link:hover {
+    text-decoration: underline;
+  }
+  .ledger-strip .stat-label {
+    font-size: 0.74rem;
+    letter-spacing: 0.065em;
+    color: var(--faint);
+  }
+  .ledger-strip .stat-value {
+    margin: 0.4rem 0 0;
+    font-size: clamp(1.32rem, 1.12rem + 0.55vw, 1.58rem);
+    font-weight: 720;
+    line-height: 1.2;
+    letter-spacing: -0.022em;
+    color: var(--fg-strong);
+  }
+  .ledger-strip .stat-value.amount-in {
+    color: var(--positive);
+  }
+  .ledger-strip .stat-value.amount-out {
+    color: var(--negative);
+  }
+  .ledger-strip .stat-note {
+    margin: 0.3rem 0 0;
+    font-size: 0.84rem;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  @media (max-width: 58rem) {
+    .card.ledger-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .ledger-cell {
+      padding: 1.15rem 1.35rem;
+    }
+    .ledger-cell + .ledger-cell {
+      border-left: 0;
+    }
+    .ledger-cell:nth-child(even) {
+      border-left: 1px solid var(--border);
+    }
+    .ledger-cell:nth-child(n + 3) {
+      border-top: 1px solid var(--border);
+    }
+  }
+  @media (max-width: 30rem) {
+    .card.ledger-strip {
+      grid-template-columns: 1fr;
+    }
+    .ledger-cell {
+      padding: 1.05rem 1.2rem;
+    }
+    .ledger-cell:nth-child(even) {
+      border-left: 0;
+    }
+    .ledger-cell + .ledger-cell {
+      border-top: 1px solid var(--border);
+    }
+  }
+
+  /* To rolige par under nøkkeltallene: fremover (likviditet + frister) og
+     aktivitet i år (siste bevegelser + største poster). */
+  .overview-pair {
+    display: grid;
+    gap: 1.5rem;
+    margin-top: 1.75rem;
+    align-items: stretch;
+  }
+  .overview-pair--forward {
+    grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  }
+  .overview-pair--forward:has(> #forecast-tile[hidden]) {
+    grid-template-columns: 1fr;
+  }
+  .overview-pair--activity {
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  @media (max-width: 62rem) {
+    .overview-pair--forward,
+    .overview-pair--activity {
+      grid-template-columns: 1fr;
+    }
+  }
+  .overview-card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  /* Overstyrer BaseLayouts `.card + .card` (spesifisitet 0,2,0) slik at det
+     høyre kortet i hvert to-kolonners par ikke synker ned i trappetrinn. */
+  .overview-pair > .card + .card {
+    margin-top: 0;
+  }
+  .overview-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+    margin-bottom: 1rem;
+  }
+  .overview-card-head-copy {
+    min-width: 0;
+  }
+  .overview-card-head .card-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 680;
+    letter-spacing: -0.015em;
+  }
+  .overview-card-head .card-hint {
+    margin: 0.2rem 0 0;
+    font-size: 0.85rem;
+  }
+  .overview-card-link {
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .overview-card-link:hover {
+    text-decoration: underline;
+  }
+  .overview-table th:first-child,
+  .overview-table :global(td:first-child) {
+    padding-left: 0;
+  }
+  .overview-table th:last-child,
+  .overview-table :global(td:last-child) {
+    padding-right: 0;
+  }
+  .recent-table :global(td:first-child) {
+    white-space: nowrap;
+  }
+  @media (max-width: 34rem) {
+    .overview-table th,
+    .overview-table :global(td) {
+      padding: 0.65rem 0.45rem;
+      font-size: 0.86rem;
+    }
+    .overview-table th:first-child,
+    .overview-table :global(td:first-child) {
+      padding-left: 0;
+    }
+    .overview-table th:last-child,
+    .overview-table :global(td:last-child) {
+      padding-right: 0;
+    }
+  }
+
   .deadlines {
     list-style: none;
     margin: 0;
@@ -1744,34 +2089,82 @@ const questions = [
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0.2rem 1rem;
-    padding: 0.45rem 0;
+    gap: 0.25rem 0.9rem;
+    padding: 0.65rem 0;
+  }
+  .deadlines :global(li:first-child) {
+    padding-top: 0.15rem;
+  }
+  .deadlines :global(li:last-child) {
+    padding-bottom: 0.15rem;
   }
   .deadlines :global(li + li) {
     border-top: 1px solid var(--border);
   }
   .deadlines :global(.deadline-when) {
-    min-width: 7.5rem;
+    min-width: 6.5rem;
+    color: var(--muted);
+    font-size: 0.88rem;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .deadlines :global(.deadline-label) {
-    flex: 1 1 14rem;
+    flex: 1 1 11rem;
+    color: var(--fg-strong);
+    font-weight: 520;
+  }
+  .deadlines :global(.deadline-shift) {
+    display: block;
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 400;
+    margin-top: 0.12rem;
   }
   .deadlines :global(.deadline-distance) {
-    color: var(--muted);
-    font-size: 0.85rem;
+    color: var(--faint);
+    font-size: 0.83rem;
     white-space: nowrap;
   }
   .deadlines :global(.badge[data-tone='over']) {
     background: var(--danger-bg);
     color: var(--negative);
   }
+  @media (max-width: 34rem) {
+    .deadlines :global(li) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0.22rem 0.75rem;
+    }
+    .deadlines :global(.deadline-when) {
+      min-width: 0;
+      order: 1;
+    }
+    .deadlines :global(.deadline-distance),
+    .deadlines :global(.badge[data-tone='over']) {
+      order: 2;
+      justify-self: end;
+    }
+    .deadlines :global(.deadline-label) {
+      grid-column: 1 / -1;
+      order: 3;
+      flex: none;
+    }
+  }
   .see-all {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem 1.4rem;
-    margin-top: 0.9rem;
+    gap: 0.45rem 1.35rem;
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.86rem;
+    font-weight: 600;
+  }
+  .see-all a {
+    text-decoration: none;
+  }
+  .see-all a:hover {
+    text-decoration: underline;
   }
   .start-import {
     display: flex;
@@ -1779,7 +2172,7 @@ const questions = [
     align-items: center;
     justify-content: space-between;
     gap: 1rem 1.5rem;
-    margin-bottom: 1rem;
+    margin-bottom: 1.5rem;
     background: linear-gradient(140deg, var(--accent-soft), var(--surface) 65%);
     border-color: var(--accent-line);
   }
@@ -1792,7 +2185,7 @@ const questions = [
     align-items: center;
     justify-content: space-between;
     gap: 1rem 1.5rem;
-    margin-bottom: 1rem;
+    margin-bottom: 1.5rem;
     border-color: var(--accent-line);
     background: var(--surface);
   }
@@ -1828,7 +2221,7 @@ const questions = [
     align-items: center;
     justify-content: space-between;
     gap: 1rem 1.5rem;
-    margin-bottom: 1rem;
+    margin-bottom: 1.5rem;
   }
   .books-stop > div:first-child {
     max-width: 44rem;
@@ -1842,32 +2235,33 @@ const questions = [
   .stat-value[data-stale='true'] {
     color: var(--muted);
   }
-  .forecast-tile {
-    margin-top: 1rem;
-  }
+  /* Likviditetskortet beholder ren papirflate også ved negativ prognose;
+     selve advarselen står samlet i en tydelig innrammet linje nederst. */
   .forecast-tile[data-tone='danger'] {
     border-color: var(--danger-line);
-    background: var(--danger-bg);
   }
-  .forecast-tile-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.75rem 1.25rem;
+  .forecast-tile[data-tone='warn'] {
+    border-color: var(--gold-line);
   }
   .forecast-tile-metrics {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-    gap: 0.65rem 1.25rem;
-    margin: 0.85rem 0 0;
-    padding-top: 0.75rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.95rem 1.5rem;
+    margin: 0;
+    padding-top: 0.95rem;
     border-top: 1px solid var(--border);
+  }
+  @media (max-width: 30rem) {
+    .forecast-tile-metrics {
+      grid-template-columns: 1fr;
+      gap: 0.75rem;
+    }
   }
   .forecast-tile-metrics :global(div) {
     display: flex;
     flex-direction: column;
-    gap: 0.15rem;
+    gap: 0.16rem;
+    min-width: 0;
   }
   .forecast-tile-metrics :global(dt) {
     font-size: 0.8rem;
@@ -1875,22 +2269,39 @@ const questions = [
   }
   .forecast-tile-metrics :global(dd) {
     margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
+    font-size: 1.04rem;
+    font-weight: 620;
     font-variant-numeric: tabular-nums;
     font-family: var(--font-numeric);
+    color: var(--fg-strong);
     white-space: nowrap;
   }
+  .forecast-tile-metrics :global(dd.amount-in) {
+    color: var(--positive);
+  }
+  .forecast-tile-metrics :global(dd.amount-out) {
+    color: var(--negative);
+  }
   .forecast-tile-metrics :global(dd.forecast-tile-sub) {
-    font-size: 0.82rem;
+    font-size: 0.81rem;
     font-weight: 500;
     color: var(--muted);
   }
   .forecast-tile-warn {
-    margin: 0.75rem 0 0;
-    font-size: 0.86rem;
+    margin: 1rem 0 0;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius-small);
+    background: var(--danger-bg);
+    font-size: 0.85rem;
+    line-height: 1.48;
     color: var(--negative);
-    font-weight: 600;
+    font-weight: 540;
+  }
+  .forecast-tile[data-tone='warn'] .forecast-tile-warn {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
   }
 </style>
 
@@ -1910,8 +2321,11 @@ const questions = [
     type CashForecast,
     type Company,
     type Frister,
+    type KiChatAttachmentInput,
+    type KiChatAttachmentSummary,
     type KiLevel,
     type KiRouteDecision,
+    type KiRouteFollowupContext,
     type PeppolStanding,
     type Session,
     type Summary,
@@ -1927,8 +2341,10 @@ const questions = [
     startConfirmAndActivateEhf,
   } from '../lib/ehf-setup';
   import { isoDate, kroner, orgnummer } from '../lib/format';
-  import { distance, nextUp } from '../lib/frister';
+  import { distance, nextUp, shiftText } from '../lib/frister';
+  import { isKiAvailable } from '../lib/features';
   import { t } from '../lib/i18n';
+  import { defaultAttachmentQuestion, renderMessageAttachments } from '../lib/kiattachments';
   import { renderMarkdown } from '../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../lib/kiinput';
   import {
@@ -1988,6 +2404,7 @@ const questions = [
   let kiHomeAnswer!: HTMLDivElement;
   let kiHomeAnswerLevel!: HTMLSpanElement;
   let kiHomeAnswerClose!: HTMLButtonElement;
+  let kiHomeAnswerQuestion!: HTMLParagraphElement;
   let kiHomeAnswerThinking!: HTMLDivElement;
   let kiHomeAnswerBody!: HTMLDivElement;
   let kiHomeAnswerNotices!: HTMLUListElement;
@@ -1998,6 +2415,8 @@ const questions = [
   let activeRouteController: AbortController | null = null;
   let movingToChat = false;
   let movedThreadId: number | null = null;
+  let lastInlineTurn: KiRouteFollowupContext | null = null;
+  let defaultHomePlaceholder = '';
   let status!: HTMLParagraphElement;
   let loading!: HTMLDivElement;
   let empty!: HTMLDivElement;
@@ -2148,7 +2567,10 @@ const questions = [
     abortActiveRoute();
     movedThreadId = null;
     movingToChat = false;
+    lastInlineTurn = null;
     show(kiHomeAnswer, false);
+    kiHomeAnswerQuestion.textContent = '';
+    show(kiHomeAnswerQuestion, false);
     kiHomeAnswerThinking.replaceChildren();
     show(kiHomeAnswerThinking, false);
     kiHomeAnswerBody.classList.remove('ki-home-streaming');
@@ -2157,7 +2579,29 @@ const questions = [
     kiHomeAnswerNotices.replaceChildren();
     show(kiHomeAnswerNotices, false);
     kiHomeAnswerActions.replaceChildren();
+    delete kiHomeAnswerLevel.dataset.level;
     show(kiHomeAnswerLevel, false);
+    if (defaultHomePlaceholder !== '') {
+      kiHomeInput.placeholder = defaultHomePlaceholder;
+    }
+  }
+
+  function renderHomeQuestionHeader(
+    promptText: string,
+    summaries?: readonly KiChatAttachmentSummary[],
+  ): void {
+    kiHomeAnswerQuestion.replaceChildren();
+    const trimmed = promptText.trim();
+    if (trimmed !== '') {
+      kiHomeAnswerQuestion.append(document.createTextNode(trimmed));
+    }
+    const attEl = renderMessageAttachments(summaries);
+    if (attEl !== null) {
+      attEl.style.justifyContent = 'flex-start';
+      attEl.style.marginTop = trimmed !== '' ? '0.4rem' : '0';
+      kiHomeAnswerQuestion.append(attEl);
+    }
+    show(kiHomeAnswerQuestion, trimmed !== '' || attEl !== null);
   }
 
   function renderInlineAnswer(
@@ -2168,6 +2612,8 @@ const questions = [
       thinkingOpen?: boolean;
       thinkingLabel?: string;
       fallbackThinking?: string;
+      attachments?: KiChatAttachmentInput[];
+      attachmentSummaries?: KiChatAttachmentSummary[];
     },
   ): void {
     const answerText = decision.answer?.trim() ?? '';
@@ -2178,10 +2624,14 @@ const questions = [
 
     if (decision.ki_level !== null && decision.ki_level !== undefined) {
       kiHomeAnswerLevel.textContent = KI_LEVEL_NAMES[decision.ki_level];
+      kiHomeAnswerLevel.dataset.level = decision.ki_level;
       show(kiHomeAnswerLevel, true);
     } else {
+      delete kiHomeAnswerLevel.dataset.level;
       show(kiHomeAnswerLevel, false);
     }
+
+    renderHomeQuestionHeader(promptText, options?.attachmentSummaries);
 
     const thinkingText = (decision.thinking ?? options?.fallbackThinking ?? '').trim() || null;
     kiHomeAnswerThinking.replaceChildren();
@@ -2248,6 +2698,7 @@ const questions = [
                 requested_level: chosenLevel,
                 thinking: thinkingText,
                 notices: decision.notices ?? [],
+                user_attachments: options?.attachments,
               },
             });
             threadId = created.id;
@@ -2279,22 +2730,42 @@ const questions = [
 
   async function submitHomeKi(): Promise<void> {
     if (routing || activeCompanyRecord === null) return;
-    const text = kiHomeInput.value.trim();
-    if (text === '') {
+    if (kiInputs?.isReadingFiles('forside-ki')) {
+      routing = true;
+      kiHomeSend.disabled = true;
+      kiHomeSend.textContent = t('Leser …', 'Reading …');
+      kiHomeInput.disabled = true;
+      kiInputs.setAttachmentsDisabled('forside-ki', true);
+      setStatus(kiHomeStatus, '');
+      await kiInputs.waitForPendingReads('forside-ki');
+      routing = false;
+      kiHomeSend.disabled = false;
+      kiHomeSend.textContent = t('Send', 'Send');
+      kiHomeInput.disabled = false;
+      kiInputs.setAttachmentsDisabled('forside-ki', false);
+    }
+    const attachments = kiInputs?.attachments('forside-ki') ?? [];
+    const summaries = kiInputs?.attachmentSummaries('forside-ki') ?? [];
+    const trimmed = kiHomeInput.value.trim();
+    if (trimmed === '' && attachments.length === 0) {
       setStatus(kiHomeStatus, 'Skriv hva du vil ha hjelp med først.');
       kiHomeInput.focus();
       return;
     }
+    const displayText = trimmed !== '' ? trimmed : defaultAttachmentQuestion(attachments.length);
     routing = true;
     kiHomeSend.disabled = true;
     kiHomeInput.disabled = true;
+    kiInputs?.setAttachmentsDisabled('forside-ki', true);
     setStatus(kiHomeStatus, '');
+    const priorTurn = lastInlineTurn;
     clearInlineAnswer();
 
     const chosenLevel = kiInputs?.level('forside-ki') ?? 'free';
     const controller = new AbortController();
     activeRouteController = controller;
 
+    renderHomeQuestionHeader(displayText, summaries);
     const liveThink = createLiveThinkingBlock({
       initialPhase: 'tenker',
       loaderSize: 30,
@@ -2309,12 +2780,12 @@ const questions = [
     try {
       const decision = await streamRouteKiIntent(
         activeCompanyRecord.id,
-        text,
+        trimmed,
         chosenLevel,
         {
           onStatus: (statusEvent) => {
             if (controller.signal.aborted) return;
-            liveThink.setPhase(statusEvent.fase);
+            liveThink.setPhase(statusEvent.fase, statusEvent.detalj);
           },
           onThinking: (piece) => {
             if (controller.signal.aborted) return;
@@ -2329,8 +2800,17 @@ const questions = [
             streamedText += piece;
             kiHomeAnswerBody.replaceChildren(renderMarkdown(streamedText));
           },
+          onReset: () => {
+            if (controller.signal.aborted) return;
+            streamedText = '';
+            kiHomeAnswerBody.replaceChildren();
+            show(kiHomeAnswerBody, false);
+            liveThink.resume();
+          },
         },
         controller.signal,
+        priorTurn,
+        attachments,
       );
       if (controller.signal.aborted) return;
       if (activeRouteController === controller) activeRouteController = null;
@@ -2340,17 +2820,39 @@ const questions = [
         kiHomeSend.disabled = false;
         kiHomeSend.textContent = t('Send', 'Send');
         kiHomeInput.disabled = false;
+        kiInputs?.setAttachmentsDisabled('forside-ki', false);
+        kiInputs?.clearAttachments('forside-ki');
         setStatus(kiHomeStatus, '');
-        renderInlineAnswer(decision, decision.prompt ?? text, chosenLevel, {
+        const answeredPrompt = decision.prompt ?? displayText;
+        renderInlineAnswer(decision, answeredPrompt, chosenLevel, {
           thinkingOpen: thought.wasOpen,
           thinkingLabel: thought.label,
           fallbackThinking: thought.thinking,
+          attachments,
+          attachmentSummaries: summaries,
         });
+        lastInlineTurn = {
+          previous_question: answeredPrompt,
+          previous_answer: decision.answer.trim(),
+        };
+        kiHomeInput.value = '';
+        kiHomeInput.style.height = 'auto';
+        kiHomeInput.placeholder = t(
+          'Svar videre, eller spør om noe nytt …',
+          'Reply to follow up, or ask something new …',
+        );
         kiInputs?.answered(chosenLevel, decision.ki_level);
         return;
       }
       clearInlineAnswer();
-      const handoff = buildKiHandoff(activeCompanyRecord.id, decision, chosenLevel);
+      kiInputs?.clearAttachments('forside-ki');
+      const handoff = buildKiHandoff(
+        activeCompanyRecord.id,
+        decision,
+        chosenLevel,
+        Date.now(),
+        attachments,
+      );
       storeKiHandoff(handoff);
       setStatus(kiHomeStatus, decision.summary, 'ok');
       window.location.href = safeRouteHref(decision.href);
@@ -2360,11 +2862,13 @@ const questions = [
       kiHomeSend.disabled = false;
       kiHomeSend.textContent = t('Send', 'Send');
       kiHomeInput.disabled = false;
+      kiInputs?.setAttachmentsDisabled('forside-ki', false);
       if (error instanceof DOMException && error.name === 'AbortError') return;
       liveThink.finish();
       kiHomeAnswerBody.classList.remove('ki-home-streaming');
       if (streamedText === '') {
         clearInlineAnswer();
+        lastInlineTurn = priorTurn;
       }
       setStatus(
         kiHomeStatus,
@@ -2403,7 +2907,9 @@ const questions = [
     kiHomeAnswer = el<HTMLDivElement>('#ki-home-answer');
     kiHomeAnswerLevel = el<HTMLSpanElement>('#ki-home-answer-level');
     kiHomeAnswerClose = el<HTMLButtonElement>('#ki-home-answer-close');
+    kiHomeAnswerQuestion = el<HTMLParagraphElement>('#ki-home-answer-question');
     kiHomeAnswerThinking = el<HTMLDivElement>('#ki-home-answer-thinking');
+    defaultHomePlaceholder = kiHomeInput.placeholder;
     kiHomeAnswerBody = el<HTMLDivElement>('#ki-home-answer-body');
     kiHomeAnswerNotices = el<HTMLUListElement>('#ki-home-answer-notices');
     kiHomeAnswerActions = el<HTMLDivElement>('#ki-home-answer-actions');
@@ -2579,7 +3085,7 @@ const questions = [
       row.append(
         cell(isoDate(lead.occurred_on)),
         what,
-        cell(lead.type_label ?? '-'),
+        cell(lead.type_label ?? '–'),
         cell(
           kroner(lead.gross_amount),
           `num ${lead.direction === 'inn' ? 'amount-in' : 'amount-out'}`,
@@ -2598,7 +3104,14 @@ const questions = [
       when.textContent = isoDate(frist.deadline);
       const label = document.createElement('span');
       label.className = 'deadline-label';
-      label.textContent = frist.label;
+      label.append(frist.label);
+      const shift = shiftText(frist);
+      if (shift !== null) {
+        const detail = document.createElement('span');
+        detail.className = 'deadline-shift';
+        detail.textContent = shift;
+        label.append(detail);
+      }
       const after = document.createElement('span');
       if (frist.is_overdue) {
         after.className = 'badge';
@@ -2682,7 +3195,7 @@ const questions = [
     setActiveCompany(company);
     activeCompanyRecord = company;
     clearInlineAnswer();
-    const kiOn = company.ki_enabled !== false;
+    const kiOn = isKiAvailable() && company.ki_enabled !== false;
     show(kiWelcome, kiOn);
     if (kiOn) {
       // Mount først når selskapet er satt og #dashboard-view er klonet inn i DOM-en.
@@ -2876,7 +3389,7 @@ const questions = [
   function clearSkeletons(): void {
     settled();
     for (const value of overview.querySelectorAll<HTMLElement>('.stat-value')) {
-      if (value.querySelector('.skeleton') !== null) value.textContent = '-';
+      if (value.querySelector('.skeleton') !== null) value.textContent = '–';
     }
     for (const note of overview.querySelectorAll<HTMLElement>('.stat-note')) {
       if (note.querySelector('.skeleton') !== null) note.textContent = '';

@@ -204,6 +204,7 @@ Norwegian `message`. Decide from the `code`.
 | `mangler_begrunnelse`, `begrunnelse_for_lang` | The reason is missing, under 10 or over 4000 characters | Ask the person why it is posted |
 | `aar_avsluttet` | The date is in a closed year | Reopening is myntos-arsavslutning, for an «Administrator» or «Eier». Once the annual accounts are adopted, post in the open year instead |
 | `foer_forste_aar` | Before the company's first year in Myntos | That belongs in the opening balance |
+| `mangler_konto` | Line has no `account_number` | Choose an account from the kontoplan |
 | `ukjent_konto` | Not in the kontoplan | Add it (myntos-kontoplan) or use the right one |
 | `deaktivert_konto` | The account is switched off | Switch it on in the kontoplan, or use another |
 | `mva_konto` | A line on 2700 or 2710 | Put the VAT code on the line the VAT belongs to, with the amount including VAT |

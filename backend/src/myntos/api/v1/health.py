@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from myntos import __version__
+from myntos import __version__, ext
 from myntos.api.deps import NO_KEY_NEEDED
 from myntos.api.errors import error_catalog
 from myntos.core.config import get_settings
@@ -16,6 +16,10 @@ class HealthResponse(BaseModel):
     version: str = Field(description="Running Myntos backend version.")
     environment: str = Field(
         description="Deployment environment (`production`, `development`, `test`)."
+    )
+    features: dict[str, bool] = Field(
+        default_factory=dict,
+        description="Optional capabilities provided by installed in-process plugins.",
     )
 
 
@@ -46,6 +50,7 @@ async def health() -> HealthResponse:
         status="ok",
         version=__version__,
         environment=get_settings().environment,
+        features=ext.health_features(),
     )
 
 

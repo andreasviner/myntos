@@ -27,7 +27,7 @@ used does no harm by staying in the list.
 
 1. A duplicate: use one of them from now on, and leave the other unused.
    Renaming the unused one makes the choice easier to see, for instance by
-   adding «(ikke bruk)» with «Endre navn»:
+   adding «(ikke bruk)» with «Rediger»:
    [Rename a customer or supplier](https://myntos.no/llms/help/customers-and-suppliers/rename-a-customer-or-supplier.md).
 2. The wrong type (a customer registered as a supplier, or the other way
    round): the type cannot be changed. Register it again with the right type:

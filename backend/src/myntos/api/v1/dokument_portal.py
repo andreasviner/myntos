@@ -20,7 +20,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, Query, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -245,6 +245,9 @@ class InvoiceExtraAttachmentResponse(BaseModel):
     content_type: str
     size_bytes: int
     sha256: str
+    description: str | None = None
+    ehf_compatible: bool = True
+    included_in_ehf: bool = False
     created_at: datetime
 
 
@@ -642,6 +645,9 @@ def _extra_attachment_response(att: InvoiceExtraAttachment) -> InvoiceExtraAttac
         content_type=att.content_type,
         size_bytes=att.size_bytes,
         sha256=att.sha256,
+        description=att.description,
+        ehf_compatible=portal_service.is_ehf_compatible_type(att.content_type),
+        included_in_ehf=att.included_in_ehf,
         created_at=as_utc(att.created_at),
     )
 
@@ -976,7 +982,7 @@ async def download_tilbud_pakkseddel(
 
 @company_router.get(
     "/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg",
-    summary="List extra PDF/image attachments on an invoice",
+    summary="List extra attachments on an invoice (EHF, portal, and email)",
     openapi_extra=KEY_READ,
 )
 async def list_faktura_vedlegg(
@@ -984,8 +990,14 @@ async def list_faktura_vedlegg(
     context: CurrentCompany,
     db: DbSession,
 ) -> list[InvoiceExtraAttachmentResponse]:
-    """List supplementary files (timesheets, contracts, specifications) attached to a sales
-    invoice for customer portal download and EEA email delivery.
+    """List supplementary files (timesheets, contracts, specifications, spreadsheets)
+    attached to a sales invoice.
+
+    Files with a Peppol-allowed MIME type (PDF, PNG, JPEG, CSV, XLSX, ODS)
+    attached while the invoice is a draft are embedded in the frozen EHF XML
+    (``cac:AdditionalDocumentReference``) at issue time and marked
+    ``included_in_ehf: true``. All attachments are also available on
+    ``/vis-dokument/`` and in EEA emails.
 
     Distinct from ledger voucher documentation in ``/bilag/``. Refusals: 404
     ``invoice_not_found`` when ``document_id`` does not belong to this company.
@@ -1001,7 +1013,7 @@ async def list_faktura_vedlegg(
 @company_router.post(
     "/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg",
     status_code=status.HTTP_201_CREATED,
-    summary="Upload an extra PDF or image attachment to an invoice",
+    summary="Upload an extra attachment to an invoice (embedded in EHF if uploaded on a draft)",
     openapi_extra=key_write("laste opp vedlegg til faktura"),
 )
 async def upload_faktura_vedlegg(
@@ -1010,13 +1022,24 @@ async def upload_faktura_vedlegg(
     db: DbSession,
     storage: Storage,
     file: Annotated[UploadFile, File(...)],
+    description: Annotated[str | None, Form()] = None,
 ) -> InvoiceExtraAttachmentResponse:
-    """Upload a supplementary PDF, PNG, JPEG, or WebP attachment (up to 10 MB, max 10 files
-    per invoice) to travel alongside the sales invoice on ``/vis-dokument/`` and in EEA emails.
+    """Upload a supplementary attachment (PDF, PNG, JPEG, CSV, XLSX, ODS, or WebP;
+    up to 10 MB per file, max 10 files per invoice, max 15 MB total for EHF on
+    drafts) to travel alongside the sales invoice.
 
-    File format is verified from magic bytes rather than the client-supplied Content-Type.
-    Refusals: 404 ``invoice_not_found``; 422 ``invalid_invoice_attachment`` for empty,
-    oversized, or unsupported files. Requires ``ledger:write``.
+    When uploaded on a draft invoice in a Peppol BIS Billing 3.0 format
+    (PDF, PNG, JPEG, CSV, XLSX, or ODS — ``ehf_compatible: true``), the file is
+    automatically embedded as Base64 inside ``cac:AdditionalDocumentReference``
+    when the invoice is issued and delivered with the EHF over Peppol. Optional
+    ``description`` is written to ``cbc:DocumentDescription``. Attachments
+    uploaded after issue (or in WebP) are available on ``/vis-dokument/`` and
+    in EEA emails only.
+
+    File format is verified from file content rather than the client-supplied
+    Content-Type. Refusals: 404 ``invoice_not_found``; 422
+    ``invalid_invoice_attachment`` for empty, oversized, or unsupported files.
+    Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     raw = await file.read()
@@ -1027,6 +1050,7 @@ async def upload_faktura_vedlegg(
         document_pk=document_id,
         filename=file.filename or "vedlegg.pdf",
         content=raw,
+        description=description,
         uploaded_by_user_id=context.membership.user_id,
     )
     return _extra_attachment_response(attachment)
@@ -1080,9 +1104,12 @@ async def delete_faktura_vedlegg(
 ) -> None:
     """Remove a supplementary attachment from a sales invoice.
 
-    Never touches statutory ledger documentation stored in ``bilag_attachment``.
-    Refusals: 404 ``invoice_not_found`` or ``invoice_extra_attachment_not_found``.
-    Requires ``ledger:write``.
+    Attachments already embedded into the frozen EHF XML of an issued invoice
+    (``included_in_ehf: true``) cannot be deleted (409 ``locked_ehf_attachment``).
+    Draft attachments and post-issue portal/email-only attachments may be deleted
+    freely. Never touches statutory ledger documentation stored in ``bilag_attachment``.
+    Refusals: 404 ``invoice_not_found`` or ``invoice_extra_attachment_not_found``;
+    409 ``locked_ehf_attachment``. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     await portal_service.delete_extra_attachment(

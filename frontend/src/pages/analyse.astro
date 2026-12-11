@@ -5,7 +5,7 @@ import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
-{/* Analysen slik docs/analyse.md, «The Analyse page», beskriver den. Hvert tall
+{/* Analyse-siden (drives av den valgfrie `myntos-ki`-utvidelsen). Hvert tall
     kommer fra regnskapet gjennom GET …/analyse, og setningene er faste maler i
     backend. Med KI på leser KI bilagene i bakgrunnen (WP5b), og en kake deles
     etter hva bilagene gjelder når 90 % av beløpet på den siden er lest: KI
@@ -32,6 +32,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter analysen …" />
   </div>
+
+  <section class="card empty-box" id="analyse-selfhosted" hidden>
+    <Mascot pose="ki" width={116} />
+    <h2>Analyse krever KI-tillegget</h2>
+    <p class="card-hint">
+      Denne selvhostede installasjonen kjører Myntos uten det valgfrie KI-tillegget. Alle
+      regnskapsrapporter, budsjetter, likviditetsprognoser og avstemminger fungerer som vanlig.
+    </p>
+    <div class="empty-box-actions">
+      <a class="btn btn-primary" href="/regnskap/">Åpne regnskapsrapporter</a>
+      <a class="btn btn-soft" href="/budsjett/">Budsjett</a>
+      <a class="btn btn-ghost" href="/likviditet/">Likviditet</a>
+    </div>
+  </section>
 
   <div id="content" hidden>
     <div class="period-bar">
@@ -159,7 +173,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           Gjenbruker det som allerede er lest. Samme uendrede periode og nivå koster ingenting på
           nytt.
         </p>
-        {/* Fast forbehold (docs/analyse.md, D1): står både på «Gå dypere» og på
+        {/* Fast forbehold: står både på «Gå dypere» og på
             hver KI-revisor-rapport, aldri skjult bak et verktøytips. */}
         <p class="revisor-disclaimer">
           Dette er en KI-gjennomgang av regnskapet, ikke revisjon etter revisorloven. Den kan ta
@@ -209,7 +223,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   {/* Stille bunnkort bare for eier/administrator (organization:manage): lar
       eieren slette alle lagrede KI-analyser for selskapet uten å røre
-      regnskapet, også mens KI er slått av (docs/analyse.md, D3 og WP8). */}
+      regnskapet, også mens KI er slått av. */}
   <section class="card ki-delete-card" id="ki-delete-card" hidden>
     <h2 class="card-title">Lagrede KI-analyser</h2>
     <p class="card-hint">
@@ -858,6 +872,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/analyse';
   import { monthLong, renderChart, valueText } from '../lib/charts';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { isKiAvailable } from '../lib/features';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
   import { mountKiInputs, type KiInputs } from '../lib/kiinput';
@@ -1468,7 +1483,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function renderRevisorBody(view: HTMLElement, rep: AnalysisReport): void {
-    // Fast forbehold på hver KI-revisor-rapport (docs/analyse.md, D1).
+    // Fast forbehold på hver KI-revisor-rapport.
     const disclaimer = document.createElement('p');
     disclaimer.className = 'revisor-disclaimer';
     disclaimer.textContent = rep.forbehold ?? REVISOR_DISCLAIMER;
@@ -1890,6 +1905,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   void loadSession().then(async (session) => {
     if (session === null) {
       redirectToLogin();
+      return;
+    }
+    if (!isKiAvailable()) {
+      el('#loading').hidden = true;
+      show(el('#analyse-selfhosted'), true);
       return;
     }
     try {

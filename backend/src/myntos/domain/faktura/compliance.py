@@ -41,11 +41,12 @@ rather than a deployment flag, because the law does not care what we configured.
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import Protocol
 
-from myntos.domain.faktura import kid
+from myntos.domain.faktura import ehf, kid
 from myntos.domain.faktura.models import (
     SUPPORTED_CURRENCIES,
     DocumentType,
@@ -102,12 +103,21 @@ def blocking(violations: Iterable[Violation]) -> list[Violation]:
     return [v for v in violations if v.severity is Severity.BLOKKERENDE]
 
 
+class AttachmentLike(Protocol):
+    """Minimal attachment metadata needed by compliance checks."""
+
+    filename: str
+    content_type: str
+    size_bytes: int
+
+
 def check(
     document: SalesDocument,
     lines: Iterable[SalesDocumentLine] | None = None,
     *,
     today: date,
     peppol_setup_required: bool = False,
+    attachments: Sequence[AttachmentLike] = (),
 ) -> list[Violation]:
     """Every requirement ``document`` does not meet, in the order § 5-1 states them.
 
@@ -120,6 +130,12 @@ def check(
     e-invoicing yet. Business invoices are then held until the company sets up
     EHF sending, while private-consumer (B2C) invoices remain unaffected.
 
+    ``attachments`` are supplementary files attached to the draft. Files with
+    Peppol-allowed MIME types are embedded into the frozen EHF XML at issue;
+    unsupported types (such as WebP) produce a warning, and exceeding the 15 MB
+    total EHF attachment ceiling blocks issue so the document does not fail at
+    the access point.
+
     § 5-1-1 nr. 1 — nummer og dokumentasjonsdato — has no check of its own. Both
     are set by :func:`~myntos.domain.faktura.service.issue` at the moment it
     assigns them, from the number series and the clock; neither can be supplied
@@ -130,11 +146,12 @@ def check(
     found: list[Violation] = []
     found += _check_seller(document)
     found += _check_buyer(document)
-    found += _check_lines(document, rows)
+    found += _check_lines(rows)
     found += _check_delivery(document, today=today)
     found += _check_payment(document, today=today)
     found += _check_vat(document, rows)
     found += _check_e_invoice(document, today=today, peppol_setup_required=peppol_setup_required)
+    found += _check_attachments(document, attachments)
     return found
 
 
@@ -218,7 +235,7 @@ def _check_buyer(document: SalesDocument) -> list[Violation]:
     return found
 
 
-def _check_lines(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[Violation]:
+def _check_lines(lines: list[SalesDocumentLine]) -> list[Violation]:
     """§ 5-1-1 nr. 3 — ytelsens art og omfang."""
     if not lines:
         return [
@@ -570,6 +587,47 @@ def _check_e_invoice(
                     + ("" if mandatory else ". Kravet gjelder fra 1. januar 2027")
                 ),
                 severity=Severity.BLOKKERENDE if mandatory else Severity.ADVARSEL,
+            )
+        )
+    return found
+
+
+def _check_attachments(
+    document: SalesDocument,
+    attachments: Sequence[AttachmentLike],
+) -> list[Violation]:
+    """Check Peppol BIS Billing 3.0 rules for embedded EHF attachments."""
+    if not attachments:
+        return []
+    found: list[Violation] = []
+    ehf_total_bytes = 0
+    for att in attachments:
+        if att.content_type in ehf.EHF_ALLOWED_MIME_TYPES:
+            ehf_total_bytes += att.size_bytes
+        elif document.buyer_is_business:
+            found.append(
+                Violation(
+                    rule="Peppol BIS Billing 3.0 (CL001)",
+                    field="attachments",
+                    message=(
+                        f"vedlegget «{att.filename}» ({att.content_type}) støttes ikke i EHF "
+                        f"og blir ikke lagt inn i EHF-filen, bare på kundeportal og e-post. "
+                        f"Bruk PDF, PNG, JPEG, CSV, XLSX eller ODS hvis det skal følge med EHF-en"
+                    ),
+                    severity=Severity.ADVARSEL,
+                )
+            )
+    if ehf_total_bytes > ehf.MAX_EHF_ATTACHMENTS_TOTAL_BYTES:
+        max_mb = ehf.MAX_EHF_ATTACHMENTS_TOTAL_BYTES // (1024 * 1024)
+        found.append(
+            Violation(
+                rule="Peppol BIS Billing 3.0",
+                field="attachments",
+                message=(
+                    f"samlet størrelse på vedlegg til EHF-faktura overstiger grensen på "
+                    f"{max_mb} MB. Fjern eller komprimer vedlegg før utstedelse"
+                ),
+                severity=Severity.BLOKKERENDE,
             )
         )
     return found

@@ -44,7 +44,7 @@ def _token_in(text: str, page: str) -> str:
     """The token from the link to ``page`` in a message body."""
     marker = f"https://app.example{page}#token="
     assert marker in text, text
-    return text.split(marker, maxsplit=1)[1].split()[0]
+    return text.split(marker, maxsplit=1)[1].split(maxsplit=1)[0]
 
 
 def _sync_engine(database_url: str) -> sa.Engine:
@@ -287,7 +287,7 @@ def test_the_reset_request_does_not_say_whether_an_address_has_an_account(
     unknown = _forgot(client, "ingen@example.no")
 
     assert known.status_code == unknown.status_code == 202
-    assert known.content == unknown.content
+    assert known.content == unknown.content == b""
     assert set(known.headers) == set(unknown.headers)
     # Only the real address got anything.
     assert [message.to for message in outbox.sent] == ["kari@example.no"]

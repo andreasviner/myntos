@@ -30,10 +30,23 @@ import {
 import { isWaiting, waitingBadge } from './approvals';
 import { closeMenus } from './chrome';
 import { reportUnexpectedError } from './clienterrors';
+import {
+  ensureCompanyLogos,
+  evictCachedCompanyLogo,
+  readCachedCompanyLogo,
+  renderCompanyAvatar,
+  writeCachedCompanyLogo,
+} from './companylogo';
 import { orgnummer } from './format';
 import { isIndexable } from './indexing';
 import { incomingBadge, incomingBadgeTitle } from './mottak';
-import { loadSession, rememberChrome, setActiveCompany, signedInHint } from './session';
+import {
+  loadSession,
+  paintCompanyLogo,
+  rememberChrome,
+  setActiveCompany,
+  signedInHint,
+} from './session';
 import { activeCompanyId, activeCompanyMovedElsewhere } from './tenant';
 
 /** Routes on myntos.no an employee-only (`ansatt`) account is allowed to stay on. */
@@ -130,6 +143,7 @@ export function bootstrapHeaderCompany(): void {
       // what the next page load paints and lays itself out from.
       rememberChrome(session, companies.length);
       mountChromeCompanyMenu(companies, current, session);
+      syncActiveCompanyLogo(current);
       mountApprovalsLink(current);
       mountIncomingBadge(current);
       watchHeaderBadges(current);
@@ -284,11 +298,13 @@ const MANAGE = 'organization:manage';
 function showAddLink(): void {
   const add = document.querySelector<HTMLElement>('[data-company-add]');
   if (add === null) return;
-  void loadSession().then((session) => {
-    add.hidden = !(session?.memberships ?? []).some((membership) =>
-      membership.permissions.includes(MANAGE),
-    );
-  });
+  void loadSession()
+    .then((session) => {
+      add.hidden = !(session?.memberships ?? []).some((membership) =>
+        membership.permissions.includes(MANAGE),
+      );
+    })
+    .catch((error: unknown) => reportUnexpectedError(error));
 }
 
 /**
@@ -309,6 +325,126 @@ function showAddLink(): void {
  * the failure worth spending a page load to avoid. The choice is stored first,
  * so it is the new company that comes back.
  */
+let lastMenuCompanies: Company[] = [];
+let lastMenuCurrentId: number | undefined;
+let lastMenuSession: Session | null = null;
+let menuLogoHydrationPending = false;
+let menuTriggerHydrationBound = false;
+
+/** Paint the active company's logo in the header from cache, fetching once if missing. */
+function syncActiveCompanyLogo(current: Company | undefined): void {
+  if (current === undefined || !current.has_logo) {
+    if (current !== undefined) evictCachedCompanyLogo(current.id);
+    paintCompanyLogo(null);
+    return;
+  }
+  const cached =
+    current.logo_version != null ? readCachedCompanyLogo(current.id, current.logo_version) : null;
+  if (cached !== null) {
+    paintCompanyLogo(cached, current.name);
+    return;
+  }
+  void ensureCompanyLogos([current])
+    .then((logos) => {
+      // Guard against a company switch completing while the request was in flight.
+      if (activeCompanyId() !== current.id) return;
+      const dataUrl = logos.get(current.id) ?? null;
+      paintCompanyLogo(dataUrl, current.name);
+      paintMenuRowAvatar(current, dataUrl);
+    })
+    .catch((error: unknown) => reportUnexpectedError(error));
+}
+
+function menuShowsAvatars(companies: readonly Company[]): boolean {
+  return companies.length > 1 || companies.some((company) => company.has_logo === true);
+}
+
+function paintMenuRowAvatar(company: Company, dataUrl: string | null): void {
+  const avatar = document.querySelector<HTMLElement>(`[data-company-avatar="${company.id}"]`);
+  if (avatar === null) return;
+  renderCompanyAvatar(avatar, {
+    name: company.name,
+    dataUrl,
+    showInitialsFallback: true,
+  });
+}
+
+function hydrateMenuLogos(): void {
+  if (menuLogoHydrationPending) return;
+  const targets = lastMenuCompanies.filter(
+    (company) =>
+      company.has_logo === true &&
+      (company.logo_version == null ||
+        readCachedCompanyLogo(company.id, company.logo_version) === null),
+  );
+  if (targets.length === 0) return;
+  menuLogoHydrationPending = true;
+  void ensureCompanyLogos(targets)
+    .then((logos) => {
+      for (const company of targets) {
+        const dataUrl = logos.get(company.id) ?? null;
+        if (dataUrl === null) continue;
+        paintMenuRowAvatar(company, dataUrl);
+        if (company.id === lastMenuCurrentId && activeCompanyId() === company.id) {
+          paintCompanyLogo(dataUrl, company.name);
+        }
+      }
+    })
+    .catch((error: unknown) => reportUnexpectedError(error))
+    .finally(() => {
+      menuLogoHydrationPending = false;
+    });
+}
+
+function bindMenuLogoHydration(): void {
+  if (menuTriggerHydrationBound) return;
+  const trigger = document.querySelector<HTMLElement>('[data-company-trigger]');
+  if (trigger === null) return;
+  menuTriggerHydrationBound = true;
+  const load = (): void => hydrateMenuLogos();
+  trigger.addEventListener('pointerenter', load);
+  trigger.addEventListener('focus', load);
+  trigger.addEventListener('click', load);
+}
+
+/**
+ * Update the cached logo and header/company-switcher chrome right after an
+ * upload or deletion on `/organisasjon/` or `/faktura/`.
+ */
+export function syncUploadedCompanyLogo(
+  company: Company,
+  logoVersion: string | null,
+  dataUrl: string | null,
+): void {
+  const hasLogo = dataUrl !== null && logoVersion !== null;
+  company.has_logo = hasLogo;
+  company.logo_version = hasLogo ? logoVersion : null;
+
+  if (hasLogo) {
+    writeCachedCompanyLogo(company.id, logoVersion, dataUrl);
+  } else {
+    evictCachedCompanyLogo(company.id);
+  }
+
+  // Keep any in-memory list copy in sync so subsequent opens/redraws agree.
+  if (lastMenuCompanies.length > 0) {
+    lastMenuCompanies = lastMenuCompanies.map((item) =>
+      item.id === company.id
+        ? { ...item, has_logo: hasLogo, logo_version: hasLogo ? logoVersion : null }
+        : item,
+    );
+    const current = lastMenuCompanies.find((item) => item.id === lastMenuCurrentId);
+    mountChromeCompanyMenu(lastMenuCompanies, current, lastMenuSession);
+  }
+
+  if (activeCompanyId() === company.id) {
+    paintCompanyLogo(hasLogo ? dataUrl : null, company.name);
+  }
+
+  // Invalidate memoised /companies fetch so any subsequent page script sees the new flag.
+  pending = null;
+}
+
 export function mountChromeCompanyMenu(
   companies: Company[],
   current: Company | undefined,
@@ -316,7 +452,11 @@ export function mountChromeCompanyMenu(
 ): void {
   const list = document.querySelector<HTMLElement>('[data-company-list]');
   if (list === null) return;
+  lastMenuCompanies = companies;
+  lastMenuCurrentId = current?.id;
+  lastMenuSession = session;
   showAddLink();
+  bindMenuLogoHydration();
 
   list.replaceChildren();
   if (companies.length === 0) {
@@ -329,20 +469,24 @@ export function mountChromeCompanyMenu(
     return;
   }
 
+  const showAvatars = menuShowsAvatars(companies);
   // Alphabetical, because the order the API happens to return is creation
   // order, and a list of a dozen clients is searched by eye.
   const sorted = [...companies].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
   for (const company of sorted) {
-    list.append(companyRow(company, company.id === current?.id, session, companies.length));
+    list.append(
+      companyRow(company, company.id === current?.id, session, companies.length, showAvatars),
+    );
   }
 }
 
-/** One row: the name, the orgnr under it, and a tick when it is the one showing. */
+/** One row: optional logo/initials badge, the name, the orgnr under it, and a tick when active. */
 function companyRow(
   company: Company,
   isCurrent: boolean,
   session: Session | null,
   companyCount: number,
+  showAvatars: boolean,
 ): HTMLButtonElement {
   const row = document.createElement('button');
   row.type = 'button';
@@ -350,6 +494,23 @@ function companyRow(
   // aria-current rather than a disabled button: the row is still worth reading
   // and worth reaching from the keyboard, it just has nowhere to take you.
   if (isCurrent) row.setAttribute('aria-current', 'true');
+
+  if (showAvatars) {
+    const avatar = document.createElement('span');
+    avatar.className = 'nav-selskap-avatar';
+    avatar.dataset.companyAvatar = String(company.id);
+    avatar.setAttribute('aria-hidden', 'true');
+    const cached =
+      company.has_logo && company.logo_version != null
+        ? readCachedCompanyLogo(company.id, company.logo_version)
+        : null;
+    renderCompanyAvatar(avatar, {
+      name: company.name,
+      dataUrl: cached,
+      showInitialsFallback: true,
+    });
+    row.append(avatar);
+  }
 
   const text = document.createElement('span');
   text.className = 'nav-selskap-tekst';

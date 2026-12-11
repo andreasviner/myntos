@@ -86,6 +86,12 @@ describe('ansatt api client', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       if (String(input).endsWith('/api/v1/klientfeil')) return new Response(null, { status: 204 });
+      if (String(input).includes('null-json')) {
+        return new Response('null', {
+          status: 202,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       if (String(input).includes('bad-html')) {
         return new Response('<html>bad gateway</html>', { status: 200 });
       }
@@ -96,6 +102,7 @@ describe('ansatt api client', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
+    await expect(request('/api/v1/auth/me?null-json=1')).resolves.toBeNull();
     await expect(request('/api/v1/auth/me?bad-html=1')).rejects.toMatchObject({
       name: 'ApiError',
       code: 'invalid_json',

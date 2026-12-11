@@ -828,7 +828,7 @@ def _detect_zip(filename: str, stream: BinaryIO, size: int, company_orgnr: str) 
             software_id = next((m.software_id for m in metas if m.software_id), None)
             orgnr = next((m.orgnr for m in metas if m.orgnr), None)
             prog = identify_program(software=software, software_id=software_id, filename=filename)
-            taken = direct if direct else [item.outer for item in nested]
+            taken = direct or [item.outer for item in nested]
             has_docs = export_archive.has_documents(archive, taken)
             export_type: ExportType = "complete_export_zip" if has_docs else "saft_zip"
             org_ok, warn = _orgnr_warning(orgnr, company_orgnr)

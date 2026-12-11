@@ -13,7 +13,7 @@ Myntos blocks sending RR-0002 when required fields or legal prerequisites are mi
 
 - «Hvorfor får jeg ikke sendt årsregnskapet i Myntos?»
 - «Årsregnskapet sier at regnskapsåret ikke er avsluttet ennå»
-- «Altinn avviser innsendingen av årsregnskap — hva gjør jeg?»
+- «Altinn avviser innsendingen av årsregnskap, hva gjør jeg?»
 - "Why is my årsregnskap submission blocked in Myntos?"
 
 ## Before they start

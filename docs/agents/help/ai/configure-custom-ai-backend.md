@@ -57,7 +57,7 @@ encrypted at rest with Fernet and never shown again after saving.
 
 1. Open «Utviklerinnstillinger» (`https://myntos.no/utvikler/#ki-backend`).
 2. Select «Egendefinert (OpenAI-kompatibel)».
-3. Fill in «Adresse (URL)» (for example `https://ki.mittselskap.no` — Myntos
+3. Fill in «Adresse (URL)» (for example `https://ki.mittselskap.no`; Myntos
    shows the exact `/chat/completions` URL underneath) and «API-nøkkel».
 4. Fill in «Medium-modell» and/or «Smart-modell» with the model names your
    server serves.

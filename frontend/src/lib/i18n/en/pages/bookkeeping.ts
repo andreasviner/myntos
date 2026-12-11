@@ -1182,7 +1182,7 @@ const EXACT: Record<string, string> = {
   'En administrator eller eier kan sette dem opp.': 'An administrator or owner can set them up.',
   'Endre navn': 'Rename',
   'Ikke brukt': 'Unused',
-  'Kryss av for minst én.': 'Select at least one.',
+  'Kryss av for minst en.': 'Select at least one.',
   'Lagt til.': 'Added.',
   'Lagt til. Legg til verdiene under den.': 'Added. Add its values underneath.',
   'Noe annet': 'Something else',
@@ -1380,6 +1380,7 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke lagt til alt.': 'Could not add everything.',
   'Vi fikk ikke lest filen.': 'Could not read the file.',
   'Vi fikk ikke reversert balansen.': 'Could not reverse the opening balance.',
+  '(mangler konto)': '(missing account)',
   '(ukjent konto)': '(unknown account)',
   inngående: 'opening',
   utgående: 'closing',
@@ -1408,6 +1409,15 @@ const EXACT: Record<string, string> = {
   'Legg til flere filer': 'Add more files',
   'Fjern alle': 'Remove all',
   'Leser bilaget …': 'Reading receipt …',
+  'Tolker beskrivelsen …': 'Interpreting description …',
+  'Fyll ut med KI': 'Fill in with AI',
+  'Mangler bilag': 'Missing receipt or invoice',
+  'Legg ved kvittering eller faktura før du bokfører, så regnskapet har lovpålagt dokumentasjon.':
+    'Attach a receipt or invoice before posting so the books have legally required documentation.',
+  'Bokfør uten bilag likevel': 'Post without document anyway',
+  'Etter bokføringsloven krever kjøp, utgifter og salg dokumentasjon (kvittering eller faktura). Legg ved bilaget før du bokfører.':
+    'Under the Norwegian Bookkeeping Act, purchases, expenses, and sales require documentation (a receipt or invoice). Attach the document before posting.',
+  'Fyll inn detaljer manuelt': 'Enter details manually',
   'Ingen bilag? Fyll inn manuelt': 'No receipt? Enter manually',
   'Penger inn': 'Money in',
   'Penger ut': 'Money out',
@@ -1910,8 +1920,8 @@ const EXACT: Record<string, string> = {
   // =========================================================================
   'Hent regnskapet fra et annet program | Myntos':
     'Import your books from another program | Myntos',
-  'Slipp eksportfilene fra ditt forrige regnskapsprogram her — SAF-T, Tripletex Årsregnskap (ZIP/CSV), SIE4, GBAT10, Excel/CSV eller bilagsarkiv. Myntos gjenkjenner formatet automatisk og viser alt før noe føres.':
-    'Drop export files from your previous accounting program here — SAF-T, Tripletex Annual Accounts (ZIP/CSV), SIE4, GBAT10, Excel/CSV, or a voucher archive. Myntos detects the format automatically and shows everything before anything is posted.',
+  'Slipp eksportfilene fra ditt forrige regnskapsprogram her: SAF-T, Tripletex Årsregnskap (ZIP/CSV), SIE4, GBAT10, Excel/CSV eller bilagsarkiv. Myntos gjenkjenner formatet automatisk og viser alt før noe føres.':
+    'Drop export files from your previous accounting program here: SAF-T, Tripletex Annual Accounts (ZIP/CSV), SIE4, GBAT10, Excel/CSV, or a voucher archive. Myntos detects the format automatically and shows everything before anything is posted.',
   'Programmet du kommer fra': 'Program you are moving from',
   'Velg program': 'Select program',
   '24SevenOffice / Finago': '24SevenOffice / Finago',
@@ -2030,8 +2040,8 @@ const EXACT: Record<string, string> = {
   'imens: når du kommer tilbake, står resultatet her.':
     'in the meantime: the result will be here when you return.',
   'tilbake, står resultatet her.': 'back, the result will be here.',
-  'Balanserer — åpne Inngående balanse for å kontrollere og føre.':
-    'Balances — open Opening balance to review and post.',
+  'Balanserer. Åpne Inngående balanse for å kontrollere og føre.':
+    'Balances. Open Opening balance to review and post.',
   'Bare en administrator eller eier kan legge til kontoer i kontoplanen og avdelinger, og dermed føre dette.':
     'Only an administrator or owner can add accounts to the chart of accounts and departments, and thereby post this import.',
   'Bilagene er hentet fra før, så bare dokumentene tas vare på. Det som tas vare på, kan ikke slettes: bokføringsloven krever at dokumentasjonen oppbevares i fem år etter regnskapsåret.':

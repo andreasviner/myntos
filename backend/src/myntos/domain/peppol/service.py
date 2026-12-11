@@ -27,6 +27,7 @@ what came back (docs/ARCHITECTURE.md, «Backend layout»).
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -35,14 +36,13 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
+from myntos import ext
 from myntos.core.clock import as_utc, utc_now
-from myntos.core.config import get_settings
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.faktura.errors import InvoiceNotFoundError
-from myntos.domain.faktura.models import SalesDocument
-from myntos.domain.ki import plans as ki_plans
-from myntos.domain.ki import service as ki_service
+from myntos.domain.faktura.models import SUPPORTED_CURRENCIES, SalesDocument
 from myntos.domain.ledger import bankkonto
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
@@ -76,6 +76,73 @@ from myntos.domain.peppol.models import (
     TransmissionStatus,
 )
 from myntos.storage.base import DocumentStorage
+
+logger = logging.getLogger(__name__)
+
+_ARCHIVABLE_SUPPORTING_MIMES: frozenset[str] = frozenset(
+    {"application/pdf", "image/png", "image/jpeg"}
+)
+_MAX_ARCHIVED_SUPPORTING_ATTACHMENTS = 10
+
+
+async def attach_incoming_ehf_documents(
+    db: AsyncSession,
+    storage: DocumentStorage,
+    *,
+    company: Company,
+    voucher: Transaction,
+    document: PeppolIncomingDocument,
+    uploaded_by_user_id: int | None,
+) -> int:
+    """Attach the visual/summary invoice PDF plus up to 10 supporting EHF files.
+
+    Supporting PDF/PNG/JPEG attachments are deduplicated by SHA-256 against the
+    primary PDF and archived best-effort inside nested savepoints so an
+    oversized or unreadable supporting file never aborts voucher booking.
+    Returns the number of archived supporting attachments.
+    """
+    pdf_bytes, pdf_name = incoming_pdf.pdf_for(document)
+    await bilag_service.attach_document(
+        db,
+        storage,
+        company=company,
+        transaction=voucher,
+        content=pdf_bytes,
+        filename=pdf_name,
+        uploaded_by_user_id=uploaded_by_user_id,
+    )
+    seen_hashes = {hashlib.sha256(pdf_bytes).hexdigest()}
+    supporting_count = 0
+    for att in ubl_reader.extract_embedded_attachments(document.ehf_xml):
+        if supporting_count >= _MAX_ARCHIVED_SUPPORTING_ATTACHMENTS:
+            break
+        if att.is_invoice_pdf or att.mime_type not in _ARCHIVABLE_SUPPORTING_MIMES:
+            continue
+        digest = hashlib.sha256(att.content).hexdigest()
+        if digest in seen_hashes:
+            continue
+        try:
+            async with db.begin_nested():
+                await bilag_service.attach_document(
+                    db,
+                    storage,
+                    company=company,
+                    transaction=voucher,
+                    content=att.content,
+                    filename=att.filename,
+                    uploaded_by_user_id=uploaded_by_user_id,
+                )
+        except Exception:
+            logger.warning(
+                "Skipped supporting EHF attachment %s on incoming document %s during booking",
+                att.index,
+                document.id,
+            )
+            continue
+        seen_hashes.add(digest)
+        supporting_count += 1
+    return supporting_count
+
 
 # --- Registration ------------------------------------------------------------------
 
@@ -245,6 +312,7 @@ async def prepare_send(db: AsyncSession, *, company: Company, document_pk: int) 
     """
     document = await db.scalar(
         select(SalesDocument)
+        .options(undefer(SalesDocument.ehf_xml))
         .where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
         .with_for_update()
     )
@@ -330,14 +398,24 @@ def month_bounds(now: datetime | None = None) -> tuple[datetime, datetime]:
     return start_local.astimezone(UTC), next_local.astimezone(UTC)
 
 
-async def _active_plan_code(db: AsyncSession, company_id: int, *, now: datetime) -> str | None:
-    sub = await ki_service.active_subscription(db, company_id, now=now)
-    if sub is not None:
-        return sub.plan
-    period = await ki_service.current(db, company_id, now=now)
-    if period is not None:
-        return period.plan
-    return None
+_MONTHS_NB = (
+    "januar",
+    "februar",
+    "mars",
+    "april",
+    "mai",
+    "juni",
+    "juli",
+    "august",
+    "september",
+    "oktober",
+    "november",
+    "desember",
+)
+
+
+def _format_norwegian_day(day: date) -> str:
+    return f"{day.day}. {_MONTHS_NB[day.month - 1]} {day.year}"
 
 
 async def monthly_ehf_quota(
@@ -346,8 +424,8 @@ async def monthly_ehf_quota(
     """Count sent (non-failed) + received EHFs this Norwegian calendar month against the tier cap.
 
     Incoming EHFs are always stored (never dropped) and count toward the
-    company's monthly fair-use total; outgoing sends enforce the cap. The
-    deployment's own KI billing company is never capped.
+    company's monthly fair-use total; outgoing sends enforce the cap. When no
+    plan plugin is installed, ``limit`` is ``None`` (unlimited).
     """
     moment = as_utc(now or utc_now())
     month_start, month_end = month_bounds(moment)
@@ -378,20 +456,14 @@ async def monthly_ehf_quota(
         or 0
     )
 
-    plan_code = await _active_plan_code(db, company_id, now=moment)
-    billing_id = get_settings().ki_billing_company_id
-    limit = (
-        None
-        if billing_id is not None and billing_id == company_id
-        else ki_plans.effective_ehf_monthly_limit(plan_code)
-    )
+    policy = await ext.ehf_plan_policy(db, company_id, now=moment)
     return EhfMonthlyQuota(
         used=sent_count + received_count,
         sent=sent_count,
         received=received_count,
-        limit=limit,
+        limit=policy.limit,
         resets_at=month_end,
-        plan_code=plan_code,
+        plan_code=policy.plan_code,
     )
 
 
@@ -403,9 +475,10 @@ async def require_ehf_monthly_quota(
     db: AsyncSession, company_id: int, *, now: datetime | None = None
 ) -> EhfMonthlyQuota:
     """Raise :class:`EhfMonthlyLimitError` if the company has reached its monthly EHF cap."""
-    quota = await monthly_ehf_quota(db, company_id, now=now)
+    moment = as_utc(now or utc_now())
+    quota = await monthly_ehf_quota(db, company_id, now=moment)
     if quota.exceeded and quota.limit is not None:
-        reset_day = ki_service.format_norwegian_day(quota.resets_at.astimezone(_OSLO).date())
+        reset_day = _format_norwegian_day(quota.resets_at.astimezone(_OSLO).date())
         used_txt = _format_nb_int(quota.used)
         limit_txt = _format_nb_int(quota.limit)
         if quota.plan_code is None:
@@ -415,8 +488,8 @@ async def require_ehf_monthly_quota(
                 f"{reset_day}, eller du kan oppgradere på KI-planer for høyere grense. "
                 "Du kan fortsatt laste ned PDF- og EHF-filen og sende den selv"
             )
-        plan = ki_plans.by_code(quota.plan_code)
-        plan_label = plan.name if plan is not None else quota.plan_code
+        policy = await ext.ehf_plan_policy(db, company_id, now=moment)
+        plan_label = policy.plan_label or quota.plan_code
         raise EhfMonthlyLimitError(
             f"selskapet har nådd månedsgrensen for EHF på {plan_label} ({used_txt} av "
             f"{limit_txt} sendte og mottatte EHF denne måneden). Grensen nullstilles "
@@ -779,6 +852,8 @@ async def book_incoming(
     due_date: date | None = None,
     payment_reference: str | None = None,
     supplier_bank_account: str | None = None,
+    exchange_rate: Decimal | None = None,
+    exchange_rate_date: date | None = None,
     created_by_user_id: int | None = None,
     created_via_agent_key_id: int | None = None,
 ) -> tuple[PeppolIncomingDocument, Transaction]:
@@ -815,14 +890,38 @@ async def book_incoming(
     if booking_date is None:
         raise IncomingInvoiceInvalidError("oppgi dato for bokføringen")
 
-    if gross_amount is None:
-        if document.currency != "NOK":
+    doc_currency = (document.currency or "NOK").upper()
+    booking_currency = "NOK"
+    if doc_currency == "NOK":
+        if exchange_rate is not None:
+            raise IncomingInvoiceInvalidError(
+                "valutakurs kan bare oppgis for fakturaer i utenlandsk valuta"
+            )
+        amount = abs(document.gross_amount) if gross_amount is None else gross_amount
+    elif as_supplier_invoice and doc_currency in SUPPORTED_CURRENCIES:
+        # When booking an unpaid foreign-currency supplier invoice onto 2400:
+        # - If gross_amount is omitted, book in the invoice's original currency
+        #   (Norges Bank midkurs is resolved automatically unless exchange_rate
+        #   is supplied).
+        # - If exchange_rate is supplied alongside gross_amount, treat
+        #   gross_amount as the invoice-currency total at that rate.
+        # - If gross_amount is supplied without exchange_rate, keep backwards
+        #   compatibility by booking that explicit NOK amount in NOK.
+        if gross_amount is None:
+            booking_currency = doc_currency
+            amount = abs(document.gross_amount)
+        elif exchange_rate is not None:
+            booking_currency = doc_currency
+            amount = gross_amount
+        else:
+            booking_currency = "NOK"
+            amount = gross_amount
+    else:
+        if gross_amount is None:
             raise IncomingInvoiceInvalidError(
                 f"fakturaen er i {document.currency}. Oppgi beløpet i norske kroner (NOK) slik det "
                 "ble betalt"
             )
-        amount = abs(document.gross_amount)
-    else:
         amount = gross_amount
 
     kind = "kreditnota" if document.document_type is IncomingDocumentType.KREDITNOTA else "faktura"
@@ -875,7 +974,9 @@ async def book_incoming(
             description=text,
             payment_reference=resolved_kid,
             supplier_bank_account=resolved_bank,
-            currency="NOK",
+            currency=booking_currency,
+            exchange_rate=exchange_rate if booking_currency != "NOK" else None,
+            exchange_rate_date=exchange_rate_date if booking_currency != "NOK" else None,
             is_credit_note=document.document_type is IncomingDocumentType.KREDITNOTA,
             created_by_user_id=created_by_user_id,
         )
@@ -898,14 +999,12 @@ async def book_incoming(
     if created_via_agent_key_id is not None:
         voucher.created_via_agent_key_id = created_via_agent_key_id
 
-    pdf_bytes, pdf_name = incoming_pdf.pdf_for(document)
-    await bilag_service.attach_document(
+    await attach_incoming_ehf_documents(
         db,
         storage,
         company=company,
-        transaction=voucher,
-        content=pdf_bytes,
-        filename=pdf_name,
+        voucher=voucher,
+        document=document,
         uploaded_by_user_id=created_by_user_id,
     )
 

@@ -105,9 +105,12 @@ At the API level, the two registration endpoints remain distinct and explicit:
      (ELMA) for `PEPPOL_BIS_BILLING_UBL_INVOICE_V3` and
      `PEPPOL_BIS_BILLING_UBL_CREDIT_NOTE_V3`.
   3. If the orgnr is already registered to receive at another access point (e.g.
-     Fiken or Tripletex), Ademico returns `PARTICIPANT_ERROR`, which Myntos
-     translates into 409 `receiving_conflict` telling the admin to switch off
-     receiving in the previous program first.
+     Fiken or Tripletex), Ademico V2 returns `LEGAL_ENTITY_ERROR` with
+     `"Legal entity [0192:…] is already registered in the Peppol network(SML)"`
+     (or `PARTICIPANT_ERROR`), which Myntos translates into 409
+     `receiving_conflict` telling the admin to switch off receiving in the
+     previous program first (without logging a 502 error on `/drift/`). Other
+     `LEGAL_ENTITY_ERROR` payload refusals still log at ERROR and answer 502.
   4. Turning receiving off (`{"enabled": false}`) sets `peppolRegistration: false`
      at Ademico, freeing the orgnr in SML/SMP while keeping sending active.
 
@@ -179,7 +182,7 @@ and only Ademico's answer counts:
   `payloadVersion: "V2"` propagates (Ademico notes cached settings may apply
   for up to an hour).
 
-Mollie's webhook takes the same stance (`api/v1/ki.py`).
+Mollie's webhook in the optional `myntos-ki` plugin takes the same stance.
 
 **What the webhook answers.**
 - 503 when no secret or no access point is configured.

@@ -26,7 +26,7 @@ avgiftsplikt`).
 
 - Check whether the foreign invoice actually charged **Norwegian VOEC/MVA**
   (some large vendors have a Norwegian org.nr. ending in `MVA` and charge 25 %
-  Norwegian VAT — in that case treat it as a normal domestic 25 % purchase, NOT
+  Norwegian VAT; in that case treat it as a normal domestic 25 % purchase, NOT
   reverse charge).
 - Know whether your company is registered in Merverdiavgiftsregisteret, because
   the VAT code differs for VAT-registered vs. non-VAT-registered companies.
@@ -39,7 +39,7 @@ avgiftsplikt`).
 2. Upload the PDF receipt/invoice (or press «Ingen bilag? Fyll inn manuelt»).
 3. Enter the NOK amount actually charged on the bank statement (or choose the
    invoice currency so Myntos converts it) and choose the expense category for
-   software/IT — typically account **`6420` Leie datasystemer** (SaaS / cloud
+   software/IT, typically account **`6420` Leie datasystemer** (SaaS / cloud
    subscriptions) or **`6553` Programvare** (purchased software licences).
 4. Pick the reverse-charge VAT code for foreign services:
    - **VAT-registered company with full deduction right:** Use reverse-charge
@@ -47,7 +47,7 @@ avgiftsplikt`).
      VAT and input 25 % VAT offset each other to `0 kr` net payable, while both
      lines appear correctly on the MVA-melding.
    - **VAT-registered company without deduction right (exempt activity):** Use
-     reverse-charge without deduction (**SAF-T code `87`**) — 25 % VAT is added
+     reverse-charge without deduction (**SAF-T code `87`**): 25 % VAT is added
      to your cost and paid on the MVA-melding.
    - **Non-VAT-registered company:** If your total purchases of foreign
      remotely delivered services exceed **2 000 kr ex. VAT in a quarter**, you
@@ -59,7 +59,7 @@ avgiftsplikt`).
 
 1. Open `https://myntos.no/leverandorfaktura/` under «Registrer
    leverandørfaktura».
-2. Select the foreign supplier, enter the NOK amount (ex. VAT — same as invoice
+2. Select the foreign supplier, enter the NOK amount (ex. VAT, same as invoice
    total when 0 % foreign VAT), pick account `6420` or `6553`, and choose the
    reverse-charge VAT code (`14`/`86` or `87`).
 3. Press «Registrer leverandørfaktura» and record the bank payment when paid.
@@ -75,7 +75,7 @@ avgiftsplikt`).
 
 - Typical accounts for foreign digital services: `6420` Leie datasystemer
   (monthly/annual SaaS, hosting, AI tools), `6553` Programvare, `7320`
-  Reklamekostnad (Meta/Google Ads — also reverse charge!).
+  Reklamekostnad (Meta/Google Ads, also reverse charge!).
 - Always keep the invoice PDF showing supplier name, country, date, and amount
   attached to the voucher.
 

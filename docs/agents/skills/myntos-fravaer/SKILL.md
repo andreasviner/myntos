@@ -33,7 +33,7 @@ with Norwegian labour and social-security law:
   `income_basis_note` when fewer than 3 posted runs exist.
 - **GDPR:** Printable Inntektsmelding summary PDFs contain **zero** employee
   fødselsnummer. When an agent API key downloads the Inntektsmelding XML,
-  `arbeidstakerFnr` is strictly masked (`DDMMYY *****`) — only a signed-in human
+  `arbeidstakerFnr` is strictly masked (`DDMMYY *****`); only a signed-in human
   user with `ledger:write` in the browser receives the 11-digit national ID for
   Altinn upload.
 
@@ -133,7 +133,7 @@ Amounts, workdays, and percentages are decimal strings (`"52500.00"`, `"3.50"`,
    (`utkast`, `klar`, `sendt_manuelt`).
 5. `GET /api/v1/companies/{company_id}/fravaer/inntektsmelding/{draft_id}/xml`:
    download structured NAV Inntektsmelding v1 XML (`Inntektsmelding_M`). For
-   agent keys, `arbeidstakerFnr` is masked — remind the person to download the
+   agent keys, `arbeidstakerFnr` is masked. Remind the person to download the
    XML in the browser on `/fravaer/` before uploading to Altinn so it carries
    the employee's 11-digit national ID.
 6. `GET /api/v1/companies/{company_id}/fravaer/inntektsmelding/{draft_id}/pdf`:

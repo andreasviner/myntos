@@ -163,7 +163,7 @@ regnskapsfører to type once per client. One call, with an **exchanged Altinn
 token**:
 
 ```
-GET {altinn_platform}/accessmanagement/api/v1/authorizedparties?includeAltinn2=true&includeAccessPackages=true
+GET {altinn_platform}/accessmanagement/api/v1/authorizedparties?includeAltinn2=true&includeAccessPackages=true&includeInactiveParties=true
 Authorization: Bearer <Altinn token>
 ```
 
@@ -171,7 +171,7 @@ It answers with the parties the token's holder may act for (the same list
 Altinn's own "Velg aktør" picker is built from) as a JSON array, main units
 carrying their subunits.
 
-Four things decide whether it works:
+Five things decide whether it works:
 
 - **The scope is `altinn:accessmanagement/authorizedparties`**, registered on
   the **ID-porten** client in Samarbeidsportalen and requested in
@@ -192,14 +192,21 @@ Four things decide whether it works:
   `authorizedAccessPackages` on each party so package-only access (with an
   empty `authorizedRoles` list) works end to end through company setup and
   ownership confirmation.
+- **`includeInactiveParties=true`.** Altinn defaults to `auto`, which follows
+  the user's Altinn profile preference (`ShouldShowDeletedEntities`, off by
+  default). Requesting `true` ensures dissolved companies are returned (marked
+  with `isDeleted: true`) so their representatives can still set up and confirm
+  them in Myntos for the final tax return (forhåndsfastsetting).
 
-Two fields in the answer are easy to skip and both matter. `isDeleted` marks a
-party that no longer exists, and `onlyHierarchyElementWithNoAccess` marks one
-included *solely* to hold its subunits: the person has no rights on it at all.
-Offering either as something to file for is offering a 403 dressed up as a
-choice, so `myntos.api.v1.skatt` filters both, along with every party that has
-no organisasjonsnummer (those are persons, identified by fødselsnummer, which
-never leaves the server).
+Two fields in the answer are easy to skip and both matter.
+`onlyHierarchyElementWithNoAccess` marks a party included *solely* to hold its
+subunits: the person has no rights on it at all, so `myntos.api.v1.skatt`
+filters it out along with every party that has no organisasjonsnummer (those
+are persons, identified by fødselsnummer, which never leaves the server).
+`isDeleted` marks a dissolved company the person still holds rights on:
+`myntos.api.v1.skatt` keeps it with `is_deleted: true` so `/nytt-selskap/`
+can display it clearly marked as deleted and allow setting it up and confirming
+ownership via Altinn.
 
 Verify it against a live environment with the diagnostic, which reads the list
 as a synthetic person and reports how many companies came back:

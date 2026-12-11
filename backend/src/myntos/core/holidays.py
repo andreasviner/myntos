@@ -1,9 +1,12 @@
 """Official Norwegian public holidays (lov om helligdager og helligdagsfred).
 
-Used to shift statutory filing and payment deadlines (MVA-melding,
-skattemelding, aksjonærregisteroppgave, årsregnskap, forskuddsskatt) off
-weekends and public holidays onto the next Norwegian business day
-(skatteforvaltningsloven / domstolloven § 149 / skattebetalingsloven § 10-2).
+Used to shift statutory Skatteetaten filing and payment deadlines (MVA-melding,
+A-melding, sammenstillingsoppgave, skattemelding, aksjonærregisteroppgave,
+forskuddsskatt) off weekends and public holidays onto the next Norwegian
+business day (skatteforvaltningsloven § 5-5 / domstolloven § 149 /
+skattebetalingsloven § 10-2). Årsregnskap to Brønnøysundregistrene is *not*
+shifted because Regnskapsregisteret's late fee starts on 1 August regardless of
+weekday.
 
 Pure standard-library date arithmetic with zero I/O or external dependencies:
 
@@ -90,6 +93,23 @@ def is_norwegian_business_day(day: date) -> bool:
     return day.weekday() < 5 and not is_norwegian_public_holiday(day)
 
 
+def non_business_day_reason(day: date) -> str | None:
+    """Return the Norwegian reason ``day`` is not a business day, or ``None``.
+
+    Public holidays take precedence over weekday names so a holiday falling on
+    a Sunday (such as Første påskedag) is named specifically rather than just
+    ``"søndag"``. Ordinary weekends return ``"lørdag"`` or ``"søndag"``.
+    """
+    holiday = norwegian_public_holidays(day.year).get(day)
+    if holiday is not None:
+        return holiday
+    if day.weekday() == 5:
+        return "lørdag"
+    if day.weekday() == 6:
+        return "søndag"
+    return None
+
+
 def next_norwegian_business_day(day: date) -> date:
     """Return ``day`` if it is a Norwegian business day, else the next one.
 
@@ -101,3 +121,16 @@ def next_norwegian_business_day(day: date) -> date:
     while not is_norwegian_business_day(current):
         current += timedelta(days=1)
     return current
+
+
+def shift_to_norwegian_business_day(day: date) -> tuple[date, date | None, str | None]:
+    """Shift ``day`` off weekends/holidays and return ``(deadline, original, reason)``.
+
+    When ``day`` is already a Norwegian business day, returns ``(day, None, None)``.
+    When shifted, returns ``(shifted_day, day, reason)`` where ``reason`` names
+    the weekend day or Norwegian public holiday ``day`` fell on.
+    """
+    shifted = next_norwegian_business_day(day)
+    if shifted == day:
+        return day, None, None
+    return shifted, day, non_business_day_reason(day)

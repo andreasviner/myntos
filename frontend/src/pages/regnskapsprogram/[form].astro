@@ -1,0 +1,347 @@
+---
+import Mascot from '../../components/Mascot.astro';
+import { selskapsformer, type SelskapsformSide } from '../../data/selskapsformer';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+/**
+ * En landingsside per selskapsform (/regnskapsprogram/as/, /enk/, /holding/).
+ * Bygger både brødsmuler og FAQPage JSON-LD direkte fra data/selskapsformer.ts.
+ */
+export function getStaticPaths() {
+  return selskapsformer.map((form) => ({ params: { form: form.slug }, props: { form } }));
+}
+
+interface Props {
+  form: SelskapsformSide;
+}
+
+const { form } = Astro.props;
+const andre = selskapsformer.filter((other) => other.slug !== form.slug);
+const url = `https://myntos.no/regnskapsprogram/${form.slug}/`;
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Regnskapsprogram',
+        item: 'https://myntos.no/regnskapsprogram/',
+      },
+      { '@type': 'ListItem', position: 3, name: form.kortNavn, item: url },
+    ],
+  },
+  {
+    '@type': 'FAQPage',
+    '@id': `${url}#faq`,
+    inLanguage: 'nb-NO',
+    mainEntity: form.sporsmal.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: { '@type': 'Answer', text: item.a },
+    })),
+  },
+];
+---
+
+<BaseLayout title={`${form.tittel} | Myntos`} description={form.beskrivelse} width="wide" schema={schema}>
+  <nav class="crumbs" aria-label="Brødsmuler">
+    <a href="/regnskapsprogram/">Regnskapsprogram</a>
+    <span aria-hidden="true">/</span>
+    <span>{form.kortNavn}</span>
+  </nav>
+
+  <div class="head page-banner">
+    <div class="page-banner-copy">
+      <p class="pill">{form.kortNavn} · 0 kr for alltid</p>
+      <h1>{form.overskrift}</h1>
+      <p class="lead">{form.ingress}</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary btn-large" href="/registrer/">Kom i gang gratis</a>
+        <a class="btn btn-ghost btn-large" href="/gratis-regnskapsprogram/">Sammenlign gratis alternativer</a>
+      </div>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose={form.maskot} width={152} />
+    </div>
+  </div>
+
+  <section class="card included-card">
+    <h2>Dette får du til 0 kr for {form.kortNavn}</h2>
+    <ul class="ticks">
+      {form.inkludert.map((punkt) => <li>{punkt}</li>)}
+    </ul>
+  </section>
+
+  <h2>Lovpålagte oppgaver og frister</h2>
+  <div class="card table-card">
+    <div class="table-scroll">
+      <table class="data krav-table">
+        <caption class="visually-hidden">Lovpålagte oppgaver for {form.kortNavn} i Myntos</caption>
+        <thead>
+          <tr>
+            <th scope="col">Oppgave</th>
+            <th scope="col">Ordinær frist</th>
+            <th scope="col">Slik løser Myntos det</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            form.lovkrav.map((rad) => (
+              <tr>
+                <th scope="row">{rad.oppgave}</th>
+                <td data-label="Ordinær frist">{rad.frist}</td>
+                <td data-label="Slik løser Myntos det">{rad.iMyntos}</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="columns">
+    <section class="card">
+      <h2 class="card-title">Hva du sparer i året</h2>
+      <p class="card-hint">{form.sparerTekst}</p>
+      <p class="card-link">
+        <a href="/sammenlign/">Se prissammenligninger mot andre programmer →</a>
+      </p>
+    </section>
+    <section class="card">
+      <h2 class="card-title">Verdt å vite før du bytter</h2>
+      <p class="card-hint">{form.begrensningTekst}</p>
+      <p class="card-link">
+        <a href="/funksjoner/#ikke-enna">Se hele listen over hva som ikke er bygget ennå →</a>
+      </p>
+    </section>
+  </div>
+
+  <h2>Vanlige spørsmål om regnskap for {form.kortNavn}</h2>
+  <div class="faq-list">
+    {
+      form.sporsmal.map((item, idx) => (
+        <details class="card faq-item" open={idx === 0}>
+          <summary>{item.q}</summary>
+          <p>{item.a}</p>
+        </details>
+      ))
+    }
+  </div>
+
+  <h2>Andre selskapsformer</h2>
+  <div class="andre">
+    {
+      andre.map((other) => (
+        <a class="chip" href={`/regnskapsprogram/${other.slug}/`}>
+          Regnskapsprogram for {other.kortNavn}
+        </a>
+      ))
+    }
+    <a class="chip" href="/gratis-regnskapsprogram/">Alle gratis regnskapsprogrammer i Norge</a>
+  </div>
+
+  <div class="cta cta-banner card">
+    <div class="cta-banner-lead">
+      <Mascot pose="flytting" width={96} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Ta med deg historikken via SAF-T</h2>
+        <p class="card-hint">
+          Bruker du allerede Fiken, Tripletex, Conta eller PowerOffice Go? Last opp SAF-T-filene og
+          se ditt eget regnskap i Myntos før du sier opp.
+        </p>
+      </div>
+    </div>
+    <a class="btn btn-primary btn-large" href="/kom-i-gang/">Se flytteguidene</a>
+  </div>
+</BaseLayout>
+
+<style>
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--fg-strong);
+  }
+  .head {
+    padding: 1rem 0 0.5rem;
+    margin-bottom: 1.25rem;
+  }
+  .head .page-banner-copy {
+    max-width: 45rem;
+  }
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1.25rem;
+  }
+  h2 {
+    margin-top: 2.5rem;
+  }
+  .included-card h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.25rem;
+  }
+  .ticks {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.55rem;
+  }
+  .ticks li {
+    position: relative;
+    padding-left: 1.6rem;
+  }
+  .ticks li::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0.55em;
+    width: 0.7rem;
+    height: 0.38rem;
+    border-left: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: rotate(-45deg);
+  }
+  .table-card {
+    padding: 0.25rem 0.5rem;
+    margin-top: 0.85rem;
+  }
+  .krav-table th[scope='row'] {
+    font-weight: 650;
+    color: var(--fg-strong);
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  @media (width < 40rem) {
+    .krav-table thead {
+      display: none;
+    }
+    .krav-table,
+    .krav-table tbody,
+    .krav-table tr,
+    .krav-table th,
+    .krav-table td {
+      display: block;
+    }
+    .krav-table tr {
+      padding: 0.75rem 0.5rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .krav-table tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .krav-table th[scope='row'],
+    .krav-table td {
+      padding: 0;
+      border: 0;
+    }
+    .krav-table td {
+      margin-top: 0.4rem;
+    }
+    .krav-table td::before {
+      content: attr(data-label);
+      display: block;
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 650;
+    }
+  }
+  .columns {
+    display: grid;
+    gap: 1.25rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+    margin-top: 2rem;
+  }
+  .columns > .card {
+    margin-top: 0;
+  }
+  .columns .card-title {
+    margin: 0 0 0.45rem;
+    font-size: 1.12rem;
+  }
+  .card-link {
+    margin: 0.85rem 0 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+  .faq-list {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 0.9rem;
+  }
+  .faq-item {
+    margin-top: 0;
+    padding: 1rem 1.2rem;
+  }
+  .faq-item summary {
+    cursor: pointer;
+    font-weight: 650;
+    color: var(--fg-strong);
+    list-style: none;
+  }
+  .faq-item summary::-webkit-details-marker {
+    display: none;
+  }
+  .faq-item p {
+    margin: 0.65rem 0 0;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .andre {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-top: 0.9rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.45rem 0.9rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.92rem;
+    text-decoration: none;
+  }
+  .chip:hover {
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .cta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    margin-top: 3rem;
+    background: linear-gradient(140deg, var(--accent-soft), var(--surface) 60%);
+    border-color: var(--accent-line);
+  }
+  .cta-title {
+    margin: 0 0 0.2rem;
+    font-size: 1.3rem;
+  }
+</style>

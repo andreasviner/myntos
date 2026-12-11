@@ -16,7 +16,7 @@ const EXACT: Record<string, string> = {
   'All bruk av Myntos skjer på eget ansvar og egen risiko.':
     'All use of Myntos is at your own responsibility and your own risk.',
   'Ved å bruke Myntos, altså programvaren, nettstedet eller andre deler av prosjektet, aksepterer du disse vilkårene. Aksepterer du dem ikke, skal du ikke bruke programvaren.':
-    'By using Myntos—meaning the software, the website, or any other part of the project—you accept these terms. If you do not accept them, you must not use the software.',
+    'By using Myntos, meaning the software, the website, or any other part of the project, you accept these terms. If you do not accept them, you must not use the software.',
   '1. Ingen garanti: leveres «som den er»': '1. No warranty: provided "as is"',
   'Myntos leveres': 'Myntos is provided',
   '«som den er»': '"as is"',
@@ -27,7 +27,7 @@ const EXACT: Record<string, string> = {
     ', including in accounting logic, VAT calculations, SAF-T exports, and filings to the authorities.',
   '2. Ikke rådgivning': '2. Not professional advice',
   'Ingenting programmet produserer, verken beregninger, rapporter, valideringsresultater eller genererte meldinger, utgjør':
-    'Nothing produced by the software—whether calculations, reports, validation results, or generated filings—constitutes',
+    'Nothing produced by the software, whether calculations, reports, validation results, or generated filings, constitutes',
   'regnskaps-, skatte- eller juridisk rådgivning': 'accounting, tax, or legal advice',
   '. Prosjektet og bidragsyterne er ikke din regnskapsfører, revisor eller rådgiver, og det oppstår ikke noe oppdragsforhold ved bruk av programvaren. Søk kvalifisert profesjonell hjelp for din konkrete situasjon.':
     '. The project and its contributors are not your accountant, auditor, or advisor, and no engagement relationship is created by using the software. Seek qualified professional help for your specific situation.',
@@ -170,7 +170,7 @@ const EXACT: Record<string, string> = {
   'Tilknytning annen nettbank: 90 kr per bedrift': 'Linking another online bank: NOK 90 per business',
   'Etablering av integrasjon: 0 kr': 'Integration setup: NOK 0',
   'Kontoholdsgebyr: 500 kr/år, men bare for konti uten transaksjoner foregående kalenderår og innskudd under 10 000 kr, altså ikke for en bedrift i drift':
-    'Account maintenance fee: NOK 500/yr, but only for accounts with zero transactions in the prior calendar year and a balance under NOK 10,000—not applicable to an active business',
+    'Account maintenance fee: NOK 500/yr, but only for accounts with zero transactions in the prior calendar year and a balance under NOK 10,000, so not applicable to an active business',
   'uten filoverføring': 'without file transfer',
   'med filoverføring': 'with file transfer',
   'tilkobling av økonomisystem': 'connecting accounting system',
@@ -213,7 +213,7 @@ const EXACT: Record<string, string> = {
     'NOK 95 base + NOK 350 accounting integration/file services',
   'SFTP-oppsett hos TietoEVRY: 10 000 kr': 'SFTP setup with TietoEVRY: NOK 10,000',
   'Nettbedrift er annonsert til 0 kr, men forutsetter «basis kundeforhold» til 95 kr/mnd, en obligatorisk kostnad som ikke framgår av nettbankprisen. Betaling med melding koster 5,50 kr.':
-    'Nettbedrift is advertised at NOK 0, but requires a "basic customer relationship" at NOK 95/mo—a mandatory fee not shown in the online banking price. Payment with a message costs NOK 5.50.',
+    'Nettbedrift is advertised at NOK 0, but requires a "basic customer relationship" at NOK 95/mo, a mandatory fee not shown in the online banking price. Payment with a message costs NOK 5.50.',
   'Basis kundeforhold (obligatorisk): 95 kr/mnd': 'Basic customer relationship (mandatory): NOK 95/mo',
   'Ekstra bruker: 50 kr': 'Additional user: NOK 50',
   'Underavtale: 100 kr/mnd uten integrasjon, 150 kr/mnd med':
@@ -282,8 +282,8 @@ const EXACT: Record<string, string> = {
     '"API" means bank integration, not an open API',
   'Ingen av bankene selger et åpent utvikler-API til denne prisen. Du betaler for at banken kobler kontoen til regnskapssystemer den allerede har godkjent (som Fiken, Tripletex, PowerOffice Go eller Visma).':
     'None of the banks sell an open developer API at this price. You are paying the bank to connect your account to accounting systems it has already approved (such as Fiken, Tripletex, PowerOffice Go, or Visma).',
-  'For et nytt regnskapsprogram som Myntos gir ikke 150–300 kr/mnd automatisk tilgang — systemet må enten godkjennes av banken eller gå via PSD2 med konsesjon. Prisen i tabellen er derfor et gulv, ikke hele inngangsbilletten.':
-    'For a new accounting program like Myntos, NOK 150–300/mo does not automatically grant access—the system must either be approved by the bank or connect via licensed PSD2. The price in the table is therefore a floor, not the whole ticket in.',
+  'For et nytt regnskapsprogram som Myntos gir ikke 150–300 kr/mnd automatisk tilgang: systemet må enten godkjennes av banken eller gå via PSD2 med konsesjon. Prisen i tabellen er derfor et gulv, ikke hele inngangsbilletten.':
+    'For a new accounting program like Myntos, NOK 150–300/mo does not automatically grant access: the system must either be approved by the bank or connect via licensed PSD2. The price in the table is therefore a floor, not the whole ticket in.',
   Vurderingsskala: 'Rating scale',
   'Hvordan «skjulte gebyrer» er vurdert': 'How "hidden fees" are rated',
   'Nivået viser hvor stor del av den reelle månedskostnaden som ligger':
@@ -311,8 +311,8 @@ const EXACT: Record<string, string> = {
   'fra 0 kr (DNB, SpareBank 1 SMN) til 5 000 kr hos Danske Bank (4 000 kr alene for API-oppsett).':
     'from NOK 0 (DNB, SpareBank 1 SMN) to NOK 5,000 at Danske Bank (NOK 4,000 for API setup alone).',
   'Storbankene er dyrest:': 'The major banks are the most expensive:',
-  'Nordea og Danske Bank er de eneste med «Høy» — hos Nordea stables prisen per selskap, bruker og konto.':
-    'Nordea and Danske Bank are the only ones rated "High"—at Nordea, charges stack per company, per user, and per account.',
+  'Nordea og Danske Bank er de eneste med «Høy». Hos Nordea stables prisen per selskap, bruker og konto.':
+    'Nordea and Danske Bank are the only ones rated "High". At Nordea, charges stack per company, per user, and per account.',
   'Navnebytter i 2025:': 'Name changes in 2025:',
   'Sparebanken Vest + Sør er nå': 'Sparebanken Vest + Sør is now',
   ', og SR-Bank er': ', and SR-Bank is',
@@ -330,8 +330,8 @@ const EXACT: Record<string, string> = {
   // ===========================================================================
   Brødsmuler: 'Breadcrumb',
   'Støttede eksportformater': 'Supported export formats',
-  'Slipp eksportfilene under «Hent regnskapet fra et annet program» — Myntos gjenkjenner formatet automatisk og henter kontoer, parter, inngående balanse og bilag for hvert år. Tripletex-utskrifter (PDF) og bilagsarkiv (ZIP) kobles rett på bilagene etterpå.':
-    'Drop your export files under "Import your books from another program"—Myntos detects the format automatically and imports accounts, counterparties, opening balances, and vouchers for each year. Tripletex printouts (PDF) and voucher archives (ZIP) attach straight to the vouchers afterwards.',
+  'Slipp eksportfilene under «Hent regnskapet fra et annet program». Myntos gjenkjenner formatet automatisk og henter kontoer, parter, inngående balanse og bilag for hvert år. Tripletex-utskrifter (PDF) og bilagsarkiv (ZIP) kobles rett på bilagene etterpå.':
+    'Drop your export files under "Import your books from another program". Myntos detects the format automatically and imports accounts, counterparties, opening balances, and vouchers for each year. Tripletex printouts (PDF) and voucher archives (ZIP) attach straight to the vouchers afterwards.',
   'Filformater som støttes': 'Supported file formats',
   'Fiken & Visma komplett ZIP': 'Fiken & Visma complete ZIP',
   'Tripletex Årsregnskap (ZIP / CSV)': 'Tripletex annual accounts (ZIP / CSV)',
@@ -370,8 +370,8 @@ const EXACT: Record<string, string> = {
     'SAF-T is under reports, next to the Skatteetaten section.',
   'DNB Regnskap, SpareBank 1, Visma, Luca og resten.':
     'DNB Regnskap, SpareBank 1, Visma, Luca, and the rest.',
-  'Fiken og Tripletex side ved side med Myntos — pris, funksjoner og hva Myntos ikke gjør ennå.':
-    'Fiken and Tripletex side by side with Myntos — pricing, features, and what Myntos does not do yet.',
+  'Fiken og Tripletex side ved side med Myntos: pris, funksjoner og hva Myntos ikke gjør ennå.':
+    'Fiken and Tripletex side by side with Myntos: pricing, features, and what Myntos does not do yet.',
   'Se sammenligningen': 'See the comparison',
   'Før du flytter': 'Before you switch',
   'Rekkefølgen betyr mer enn tempoet. Det som gjør en flytting vond, er nesten alltid at ett av punktene under ble gjort etter det neste.':
@@ -394,7 +394,7 @@ const EXACT: Record<string, string> = {
   'Ingen av stegene krever at du fører historikken på nytt. Den ligger i filene du nettopp lastet ned.':
     'None of the steps require you to re-enter your history. It is all in the files you just downloaded.',
   'Menyveiene i guidene er kontrollert mot leverandørenes egne hjelpesider 13. august 2026. Menyer flyttes uten forvarsel, så hver guide har kildene sine nederst. De er alltid ferskere enn oss.':
-    'Menu paths in these guides were verified against each vendor\'s own help pages on 13 August 2026. Menus move without notice, so every guide links its sources at the bottom—they are always more up to date than we are.',
+    'Menu paths in these guides were verified against each vendor\'s own help pages on 13 August 2026. Menus move without notice, so every guide links its sources at the bottom. They are always more up to date than we are.',
   'Klar til å begynne?': 'Ready to begin?',
   'Opprett kontoen først, så har du et sted å legge tallene når eksporten er ferdig.':
     'Create your account first so you have somewhere to put your numbers once the export finishes.',
@@ -422,7 +422,7 @@ const EXACT: Record<string, string> = {
     'SAF-T contains the ledger entries, not necessarily the receipts. Look for a separate export for vouchers, attachments, or documents.',
   'Får du den ikke ut, be om den skriftlig': 'If you cannot export it, request it in writing',
   'Regnskapsdataene er dine. Finner du ingen eksport i programmet, be leverandøren eller regnskapsføreren om SAF-T-filen på e-post, så har du både filen og dokumentasjon på at du ba om den.':
-    'Your accounting data belongs to you. If you cannot find an export in the program, request the SAF-T file from the vendor or your accountant by email—then you get both the file and written proof that you asked for it.',
+    'Your accounting data belongs to you. If you cannot find an export in the program, request the SAF-T file from the vendor or your accountant by email, so you get both the file and written proof that you asked for it.',
   'Verdt å vite': 'Good to know',
   'Kommer du fra DNB Regnskap eller SpareBank 1 Regnskap, er begge bygget på Unimicro og har samme SAF-T-eksportmeny under Importsentral.':
     'If you are coming from DNB Regnskap or SpareBank 1 Regnskap, both are built on Unimicro and share the same SAF-T export menu under Importsentral.',
@@ -454,7 +454,7 @@ const EXACT: Record<string, string> = {
   // /kom-i-gang/conta/
   'Flytte fra Conta til Myntos': 'Switch from Conta to Myntos',
   'I Conta ligger SAF-T-eksporten der den logisk hører hjemme: under rapportene, i seksjonen for det som skal til Skatteetaten. Eksporten er en ZIP, og den låser ikke perioden. Det må du gjøre selv.':
-    'In Conta, the SAF-T export sits right where you would expect: under reports, in the section for Skatteetaten filings. The export is a ZIP file, and it does not lock the period—you need to do that yourself.',
+    'In Conta, the SAF-T export sits right where you would expect: under reports, in the section for Skatteetaten filings. The export is a ZIP file, and it does not lock the period. You need to do that yourself.',
   'Har du SAF-T-filene fra Conta?': 'Do you have the SAF-T files from Conta?',
   'Hent dataene ut av Conta': 'Export your data from Conta',
   'Gå til regnskapsrapportene': 'Go to accounting reports',
@@ -525,7 +525,7 @@ const EXACT: Record<string, string> = {
   // /kom-i-gang/poweroffice-go/
   'Flytte fra PowerOffice Go til Myntos': 'Switch from PowerOffice Go to Myntos',
   'PowerOffice Go kjører eksporten som en jobb du bestiller og henter når den er ferdig. Til gjengjeld får du velge SAF-T-versjon selv, noe de færreste programmene lar deg gjøre.':
-    'PowerOffice Go runs the export as a background job that you request and download once finished. In return, you get to choose the SAF-T version yourself—something very few programs let you do.',
+    'PowerOffice Go runs the export as a background job that you request and download once finished. In return, you get to choose the SAF-T version yourself, something very few programs let you do.',
   'Har du SAF-T-filene fra PowerOffice Go?': 'Do you have the SAF-T files from PowerOffice Go?',
   'Hent dataene ut av PowerOffice Go': 'Export your data from PowerOffice Go',
   'Åpne eksportlisten': 'Open the export list',
@@ -541,7 +541,7 @@ const EXACT: Record<string, string> = {
     'The export runs in the background. Download the ZIP from the link in the notification box, or from the Completed (Fullført) status in the export list.',
   'Eksporter bilags-PDF-ene': 'Export the voucher PDFs',
   'Bilagsdokumentene hentes som egen eksport. Det er dem du trenger ved et bokettersyn. Selve SAF-T-filen er tallene, ikke kvitteringene.':
-    'Voucher documents are fetched as a separate export. Those are what you need in a tax audit—the SAF-T file itself contains the figures, not the receipts.',
+    'Voucher documents are fetched as a separate export. Those are what you need in a tax audit. The SAF-T file itself contains the figures, not the receipts.',
   'Eksporten krever at det er satt en kontaktperson i firmainnstillingene på klienten. Mangler den, feiler jobben uten at det er åpenbart hvorfor.':
     'The export requires a contact person to be set in the client\'s company settings. If missing, the job fails without an obvious error.',
   'Er du klient hos en regnskapsfører, er det de som har tilgangen til eksporten. Dataene er dine, så be om filene skriftlig, så har du det dokumentert.':
@@ -620,6 +620,7 @@ const EXACT: Record<string, string> = {
   'Full eksport': 'Full export',
   'Sist oppdatert 30. november 2026.': 'Last updated 30 November 2026.',
   'Sist oppdatert 2. desember 2026.': 'Last updated 2 December 2026.',
+  'Sist oppdatert 6. desember 2026.': 'Last updated 6 December 2026.',
   Innholdsfortegnelse: 'Table of contents',
   '1. Behandlingsansvarlig': '1. Data controller',
   '2. Sporing og annonsemåling': '2. Tracking and ad measurement',
@@ -635,9 +636,9 @@ const EXACT: Record<string, string> = {
   '12. Endringer': '12. Changes',
   'Kort oppsummert': 'In short',
   'Vi selger, leier ut eller deler aldri dataene dine, heller ikke anonymisert eller aggregert.':
-    'We never sell, rent, or share your data—not even in anonymised or aggregated form.',
-  'Ingen annonser i Myntos, og ingen sporing på innloggede regnskapssider. På offentlige sider lastes Google-tagg for annonsemåling bare hvis du selv trykker «Godta».':
-    'No ads in Myntos, and no tracking on signed-in accounting pages. On public pages, the Google tag for ad measurement is loaded only if you explicitly click "Accept".',
+    'We never sell, rent, or share your data, not even in anonymised or aggregated form.',
+  'Ingen annonser i Myntos, og ingen sporing på innloggede regnskapssider. På offentlige sider bruker vi Google Consent Mode v2 (Advanced-modus): ingen annonsekapsler settes uten ditt samtykke.':
+    'No ads in Myntos, and no tracking on signed-in accounting pages. On public pages we use Google Consent Mode v2 (Advanced mode): no advertising cookies are set without your consent.',
   'Regnskapstallene dine trener ingen modeller, verken våre eller andres.':
     'Your accounting figures never train any models, neither ours nor anyone else\'s.',
   'Vi bruker ingenting fra regnskapet til å gjøre Myntos bedre, med mindre selskapet selv velger å dele det. Standard er ingenting.':
@@ -661,22 +662,24 @@ const EXACT: Record<string, string> = {
   tilbakemeldingssiden: 'feedback page',
   'laster aldri analyseverktøy, annonseskript eller andre tredjepartsskript. Vi bygger ingen profil av deg fra det du gjør i programmet, og regnskapsdata brukes aldri til annonsering.':
     'never load analytics tools, advertising scripts, or other third-party scripts. We do not build any profile of you from what you do in the application, and accounting data is never used for advertising.',
-  'Valgfri annonsemåling på offentlige sider:': 'Optional ad measurement on public pages:',
-  'På de offentlige markedsføringssidene på myntos.no (for eksempel forsiden for utloggede, funksjoner, priser, sammenligninger og flytteguider) spør vi om samtykke til å bruke Google-tagg (':
-    'On the public marketing pages on myntos.no (for example the signed-out home page, features, pricing, comparisons, and migration guides), we ask for your consent to use the Google tag (',
-  ', Google Consent Mode v2 i Basic-modus). Formålet er utelukkende å måle om annonser som leder til myntos.no fører til opprettet konto (':
-    ', Google Consent Mode v2 in Basic mode). The sole purpose is to measure whether ads leading to myntos.no result in account creation (',
-  ') og oppsett av første selskap (': ') and setup of the first company (',
-  'Ingenting lastes før du sier ja.': 'Nothing loads until you say yes.',
-  'Frem til du aktivt trykker «Godta» i samtykkebanneret, lastes ikke Google-skriptet i det hele tatt, og nettleseren sender ingen forespørsler til Google. Trykker du «Avvis», eller lar være å svare, skjer det ingen måling.':
-    'Until you actively click "Accept" in the consent banner, the Google script is not loaded at all, and your browser makes no requests to Google. If you click "Reject", or do not respond, no measurement occurs.',
+  'Annonsemåling på offentlige sider:': 'Ad measurement on public pages:',
+  'På de offentlige markedsføringssidene på myntos.no (for eksempel forsiden for utloggede, funksjoner, priser, sammenligninger og flytteguider) bruker vi Google-tagg (':
+    'On the public marketing pages on myntos.no (for example the signed-out home page, features, pricing, comparisons, and migration guides), we use the Google tag (',
+  ') i Google Consent Mode v2 (Advanced-modus). Formålet er utelukkende å måle om søkeannonser som leder til myntos.no fører til opprettet konto (':
+    ') in Google Consent Mode v2 (Advanced mode). The sole purpose is to measure whether search ads leading to myntos.no result in account creation (',
+  'Ingen annonsekapsler før du sier ja.': 'No advertising cookies before you say yes.',
+  'Frem til du aktivt trykker «Godta» i samtykkebanneret, står alle samtykkekategorier på':
+    'Until you actively click "Accept" in the consent banner, all consent categories remain set to',
+  med: 'with',
+  'slått på. Google setter da ingen informasjonskapsler og leser ikke lagrede annonseidentifikatorer på enheten din, men mottar kun anonyme, kapselløse signaler (blant annet sideadresse, tidspunkt, nettlesertype og IP-adresse ved oppslaget) for aggregert konverteringsmodellering. Trykker du «Avvis», forblir annonsekapsler avslått.':
+    'enabled. Google sets no cookies and reads no stored ad identifiers on your device, receiving only anonymous, cookieless signals (including page URL, timestamp, browser type, and IP address on the request) for aggregate conversion modelling. If you click "Reject", advertising cookies remain disabled.',
   'Ingen person- eller regnskapsdata sendes.': 'No personal or accounting data is sent.',
   'Hendelsene inneholder bare opprettelsesmetode (': 'The events contain only the sign-up method (',
-  ') ved ny konto og et enkelt signal når første selskap er satt opp — aldri navn, e-postadresse, organisasjonsnummer, selskapsnavn eller beløp. Skriptet lastes heller aldri på lenker som inneholder invitasjons- eller innloggingstokener.':
-    ') for a new account and a single signal when the first company is set up—never your name, email address, organisation number, company name, or amounts. The script is also never loaded on links containing invitation or sign-in tokens.',
+  ') ved ny konto, aldri navn, e-postadresse, organisasjonsnummer, selskapsnavn eller beløp. Automatisk innsamling av brukeropplysninger er slått av i Google-taggen, og skriptet lastes aldri på innloggede regnskapssider eller på lenker som inneholder invitasjons- eller innloggingstokener.':
+    ') for a new account, never your name, email address, organisation number, company name, or amounts. Automatic collection of user-provided data is disabled in the Google tag, and the script is never loaded on signed-in accounting pages or on links containing invitation or sign-in tokens.',
   'Enkelt å trekke tilbake.': 'Easy to withdraw.',
-  'Du kan endre eller trekke tilbake samtykket når som helst i avsnitt 5 under, eller via «Informasjonskapsler» i bunnteksten. Kjører du Myntos på egen infrastruktur, er annonsemåling avslått som standard.':
-    'You can change or withdraw your consent at any time in section 5 below, or via "Cookies" in the footer. If you run Myntos on your own infrastructure, ad measurement is turned off by default.',
+  'Du kan endre eller trekke tilbake samtykket til annonsekapsler når som helst i avsnitt 5 under, eller via «Informasjonskapsler» i bunnteksten. Kjører du Myntos på egen infrastruktur, er annonsemåling avslått som standard.':
+    'You can change or withdraw your consent to advertising cookies at any time in section 5 below, or via "Cookies" in the footer. If you run Myntos on your own infrastructure, ad measurement is turned off by default.',
   'Vis alle underpunkter': 'Expand all subsections',
   'Fold sammen underpunkter': 'Collapse all subsections',
   'Hvert område under er foldet sammen så det er lett å finne akkurat det du lurer på. Alt innhold er søkbart og åpnes automatisk ved direkte lenke.':
@@ -701,7 +704,7 @@ const EXACT: Record<string, string> = {
   'om tilgang til e-posten, kalenderen, kontaktene, filene eller noe annet innhold hos leverandøren, og vi kan ikke lese noe av det.':
     'request access to your email, calendar, contacts, files, or any other content with the provider, and we cannot read any of it.',
   'Opplysningene brukes bare til å identifisere kontoen din i Myntos, aldri til annonser, profilering, videresalg eller modelltrening.':
-    'This information is used solely to identify your account in Myntos—never for ads, profiling, resale, or model training.',
+    'This information is used solely to identify your account in Myntos, never for ads, profiling, resale, or model training.',
   'Vi lagrer ikke leverandørens tilgangstokener etter at innloggingen er ferdig. Selve innloggingsflyten lagrer en kortlevd, engangsbrukt teknisk tilstand (state, nonce, PKCE) som utløper i løpet av minutter.':
     'We do not store the provider\'s access tokens after sign-in completes. The sign-in flow itself stores a short-lived, single-use technical state (state, nonce, PKCE) that expires within minutes.',
   'Du kan fjerne koblingen og fortsette med passord, eller motsatt. Kontoen, medlemskapene og regnskapet er de samme.':
@@ -714,8 +717,8 @@ const EXACT: Record<string, string> = {
   ', inkludert kravene om begrenset bruk (Limited Use).':
     ', including the Limited Use requirements.',
   '3b2. Innlogging med BankID (via Idura)': '3b2. Sign-in with BankID (via Idura)',
-  'Pseudonym bruker-ID og navn — aldri fødselsnummer':
-    'Pseudonymous user ID and name — never national identity number',
+  'Pseudonym bruker-ID og navn, aldri fødselsnummer':
+    'Pseudonymous user ID and name, never national identity number',
   'Du kan også logge inn med': 'You can also sign in with',
   '. Det går gjennom': '. This goes through',
   ', som er en del av Stø, selskapet som driver BankID, og som behandler innloggingen på våre vegne. Dette er ikke ID-porten, og en BankID-innlogging her gir oss ingen rett til å levere noe til Skatteetaten.':
@@ -723,7 +726,7 @@ const EXACT: Record<string, string> = {
   'Vi får en': 'We receive a',
   'fast brukeridentifikator': 'persistent user identifier',
   'fra Idura, et pseudonym for deg som ikke er fødselsnummeret, og navnet ditt. Identifikatoren er det eneste vi lagrer om innloggingen. Navnet bruker vi bare når du oppretter en konto med BankID: da blir det navnet på kontoen.':
-    'from Idura—a pseudonym for you that is not your national identity number—along with your name. The identifier is the only thing we store about the sign-in. We use your name only when you create an account with BankID, where it becomes the name on the account.',
+    'from Idura, a pseudonym for you that is not your national identity number, along with your name. The identifier is the only thing we store about the sign-in. We use your name only when you create an account with BankID, where it becomes the name on the account.',
   'om fødselsnummeret ditt. Vi trenger det ikke for å kjenne deg igjen, og et fødselsnummer skal bare behandles når det er saklig behov for det. Skulle det likevel komme med fra Idura, kaster vi det uten å lagre det.':
     'request your national identity number (fødselsnummer). We do not need it to recognise you, and a national identity number may only be processed when there is an objective need for it. If it were ever included by Idura, we discard it without storing it.',
   'BankID gir ingen e-postadresse. Oppretter du en konto med BankID, skriver du inn adressen selv, og vi sender en lenke som bekrefter at den er din.':
@@ -731,7 +734,7 @@ const EXACT: Record<string, string> = {
   'En BankID kobles til en konto du allerede har bare når du selv gjør det fra':
     'A BankID is linked to an existing account only when you do so yourself from',
   'mens du er logget inn, aldri fordi noen har skrevet inn adressen din.':
-    'while signed in—never merely because someone entered your email address.',
+    'while signed in, never merely because someone entered your email address.',
   'En konto som logger inn med BankID, logger bare inn med BankID. Det krever BankIDs vilkår. Kobler du BankID til en konto du har, sletter vi passordet (hashen av det) og koblingen til Google eller Microsoft. Bytter du senere til e-post og passord, sletter vi BankID-koblingen og identifikatoren fra Idura når du har valgt passord med lenken vi sender deg.':
     'An account that signs in with BankID signs in exclusively with BankID, as required by BankID\'s terms. If you link BankID to an existing account, we delete the password (its hash) and any Google or Microsoft link. If you later switch to email and password, we delete the BankID link and the Idura identifier once you set a password using the link we send you.',
   '3c. Innloggingsøkter og sikkerhet': '3c. Sign-in sessions and security',
@@ -747,7 +750,7 @@ const EXACT: Record<string, string> = {
   'Du er behandlingsansvarlig; Myntos er databehandler':
     'You are the data controller; Myntos is the data processor',
   'Bilag, PDF-er, føringer og opplysninger om kunder og leverandører, også navn, organisasjonsnummer og kontaktopplysninger til andre personer, er':
-    'Vouchers, PDFs, journal entries, and details about customers and suppliers—including names, organisation numbers, and contact details of other individuals—are',
+    'Vouchers, PDFs, journal entries, and details about customers and suppliers, including names, organisation numbers, and contact details of other individuals, are',
   ditt: 'your',
   'innhold. Her er du behandlingsansvarlig, og vi er':
     'content. For this data, you are the data controller and we are the',
@@ -768,7 +771,7 @@ const EXACT: Record<string, string> = {
   'du velger under boksen. «Lite» kjører på Løynds egne servere i Norge. «Medium» og «Smart», som krever en':
     'you choose below the input box. "Lite" runs on Løynd\'s own servers in Norway. "Medium" and "Smart", which require an',
   ', er større modeller som Løynd kjører på egne servere i Norge når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler, uten lagring og uten trening. «Ultra», som kun er tilgjengelig i':
-    ', are larger models that Løynd runs on its own servers in Norway when available, and otherwise at OVHcloud (AI Endpoints) in France—Løynd\'s sub-processor—with no storage and no training. "Ultra", which is only available on',
+    ', are larger models that Løynd runs on its own servers in Norway when available, and otherwise at OVHcloud (AI Endpoints) in France, Løynd\'s sub-processor, with no storage and no training. "Ultra", which is only available on',
   ', kjører Google Gemini på Google Cloud Vertex AI i EU (multiregion':
     ', runs Google Gemini on Google Cloud Vertex AI in the EU (multi-region',
   '), uten modelltrening, uten nettsøk og med kun kortvarig minnebuffer i RAM (':
@@ -776,6 +779,16 @@ const EXACT: Record<string, string> = {
   ', aldri skrevet til disk; automatiske misbruksfiltre hos Google kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager). Bilder leses alltid på Løynds egne servere i Norge, uansett nivå: de større modellene (inkludert «Ultra») får bare teksten. Ingenting forlater EØS.':
     ', never written to disk; automated abuse filters at Google may in exceptional cases retain a flagged request in the EU for up to 90 days). Images are always read on Løynd\'s own servers in Norway regardless of level: the larger models (including "Ultra") only ever receive the extracted text. Nothing leaves the EEA.',
   'Egen KI-backend (valgfritt):': 'Custom AI backend (optional):',
+  'Tilkoblet selskapse-post for KI (valgfritt):': 'Connected company email for AI (optional):',
+  'Tilkoblet selskapse-post for KI (Microsoft 365 / Outlook og IMAP)':
+    'Connected company email for AI (Microsoft 365 / Outlook and IMAP)',
+  'Kun lesetilgang, direktesøk uten lagring av innboksen i databasen':
+    'Read-only live search without syncing your inbox to the database',
+  'Valgfritt og styrt av eier eller administrator:':
+    'Optional and controlled by owner or administrator:',
+  'Kun lesetilgang og ingen synkronisering:': 'Read-only access and zero inbox syncing:',
+  'Kortvarig tekstutdrag til valgt KI-modell:': 'Short-lived text excerpts to your chosen AI model:',
+  'Krypterte påloggingsdata og rask frakobling:': 'Encrypted credentials and instant disconnect:',
   'En eier eller administrator kan velge å koble selskapet til en egen OpenAI-kompatibel KI-server (eller en egen Løynd-nøkkel) under':
     'An owner or administrator may choose to connect the company to a custom OpenAI-compatible AI server (or their own Løynd key) under',
   '. Da sender Myntos tekstspørsmålene for de konfigurerte nivåene direkte til adressen selskapet selv har lagt inn, i stedet for Myntos sine KI-planer. Bilder (OCR) leses fortsatt på Løynds egne servere i Norge. Nøkler og ekstra headere lagres kryptert hos Myntos, og selskapet er selv behandlingsansvarlig for endepunktet det kobler til (inkludert eventuell behandling utenfor EØS).':
@@ -803,7 +816,7 @@ const EXACT: Record<string, string> = {
     '. Even so, it cannot fill in a field on its own: we accept names, dates, and currencies only when they appear in the document itself, and what you type is not the document. Do not include personal data where it is not needed.',
   'Og svarene dine': 'And your answers',
   ', når vi spør om noe bilaget ikke svarer på: spørsmålet og svaret, enten du trykket på et svar eller skrev det. Svaret sendes som en oppfølging av de to spørsmålene over, som sendes på nytt ordrett sammen med modellens svar på dem, slik at modellen ser hva den spurte om og bilaget ikke må leses en gang til. Svarene lagres ikke. For at det skal gå, holder Myntos teksten fra bilaget og det modellen ble spurt om i minnet på serveren mens du svarer, i høyst ti minutter etter at du sist svarte, aldri på disk og aldri for andre enn deg.':
-    ', when we ask about something the voucher does not answer: the question and your answer, whether you clicked an option or typed it. Your answer is sent as a follow-up to the two prompts above, which are resent verbatim alongside the model\'s replies so the model sees what it asked and the voucher does not have to be read again. Answers are not stored. To make this work, Myntos holds the voucher text and the prompts in server memory while you answer, for at most ten minutes after your last reply—never on disk and never accessible to anyone else.',
+    ', when we ask about something the voucher does not answer: the question and your answer, whether you clicked an option or typed it. Your answer is sent as a follow-up to the two prompts above, which are resent verbatim alongside the model\'s replies so the model sees what it asked and the voucher does not have to be read again. Answers are not stored. To make this work, Myntos holds the voucher text and the prompts in server memory while you answer, for at most ten minutes after your last reply, never on disk and never accessible to anyone else.',
   'Når du legger et bilde i en KI-boks': 'When you attach an image in an AI box',
   '(«Legg ved bilde»): bildet eller PDF-en, til Løynds egne servere i Norge, som skriver av teksten og gir den tilbake i boksen. Ingenting av det lagres, verken hos Løynd eller hos oss, og teksten går ingen andre steder før du selv trykker på knappen i boksen.':
     '("Attach image"): the image or PDF is sent to Løynd\'s own servers in Norway, which transcribe the text and return it to the box. None of it is stored, neither at Løynd nor with us, and the text goes nowhere else until you click the button in the box yourself.',
@@ -832,7 +845,7 @@ const EXACT: Record<string, string> = {
   'Du kan slå det helt av.': 'You can turn it off completely.',
   'Bryteren står per selskap under': 'The toggle is per company under',
   '. Er den av, forlater ingen dokumenter eller bilagsopplysninger programmet, heller ikke til KI-chat, tekstuthenting, «Analyse», «KI-revisor» eller setningen du skrev. Lesing av bilag, «Dyp KI-analyse» og «KI-revisor» stopper, «Dyp KI-analyse», «KI-revisor» og KI-chat kan ikke brukes, og det som eventuelt ble lest tidligere brukes ikke så lenge KI er av. Skjemaene fylles da ut av vår egen lesing av PDF-en, og bilder kan ikke leses. De lagres som bilag som før.':
-    '. When switched off, no documents or voucher data leave the application—not for AI chat, text extraction, "Analysis", "AI auditor", or any description you typed. Voucher reading, "Deep AI analysis", and "AI auditor" stop, "Deep AI analysis", "AI auditor", and AI chat cannot be used, and anything read previously is not used while AI is off. Forms are then prefilled using our own local PDF parser, and images cannot be read (they are still saved as voucher attachments as before).',
+    '. When switched off, no documents or voucher data leave the application, not for AI chat, text extraction, "Analysis", "AI auditor", or any description you typed. Voucher reading, "Deep AI analysis", and "AI auditor" stop, "Deep AI analysis", "AI auditor", and AI chat cannot be used, and anything read previously is not used while AI is off. Forms are then prefilled using our own local PDF parser, and images cannot be read (they are still saved as voucher attachments as before).',
   'Kjører du Myntos selv uten API-nøkkel, skjer dette ikke i det hele tatt. Hele funksjonen er beskrevet på':
     'If you self-host Myntos without an API key, none of this happens at all. The full feature is described on',
   'siden om KI': 'the AI overview page',
@@ -853,7 +866,7 @@ const EXACT: Record<string, string> = {
     '"Usage statistics" and "Anonymised corrections" are stored with nothing pointing back to you or your company: no user account, no company, and no organisation number. For that reason, they cannot be deleted for a specific company afterwards. Technical errors on the server and in the browser, as well as anonymous redacted AI questions (with no link to any company or user, retained for 30 days), are not part of this: they are logged regardless of setting, without accounting figures or identifying details (sections 3d4 and 8).',
   '«Alt, også bilag» er ikke anonymisert.': '"Everything, including vouchers" is not anonymised.',
   'Da bruker vi bilagene, teksten vi leste av dem og føringen slik den ble gjort, også navn og andre opplysninger om kunder, leverandører og ansatte, til å teste at Myntos leser bilag riktig. For den bruken er vi behandlingsansvarlige. Det leses bare av dem som lager Myntos, lagres i EØS, brukes ikke til å trene noen modell og deles ikke med noen. Det gjelder fra den dagen valget lagres, og det slettes når selskapet velger et lavere nivå eller slettes fra Myntos. Vi lagrer hvem som gjorde valget, og når.':
-    'At that level we use the vouchers, the text extracted from them, and the resulting entries—including names and other details about customers, suppliers, and employees—to test that Myntos parses vouchers accurately. For that use, we are the data controller. It is read only by the people building Myntos, stored in the EEA, never used to train any model, and never shared with anyone else. It applies from the date the setting is saved, and is deleted when the company chooses a lower level or is deleted from Myntos. We record who made the choice and when.',
+    'At that level we use the vouchers, the text extracted from them, and the resulting entries, including names and other details about customers, suppliers, and employees, to test that Myntos parses vouchers accurately. For that use, we are the data controller. It is read only by the people building Myntos, stored in the EEA, never used to train any model, and never shared with anyone else. It applies from the date the setting is saved, and is deleted when the company chooses a lower level or is deleted from Myntos. We record who made the choice and when.',
   '3d4. KI-chat, KI-planer og fakturering': '3d4. AI chat, AI plans, and billing',
   'Lagrede samtaler per selskap, månedlig EHF/PDF-faktura og kvote':
     'Saved conversations per company, monthly EHF/PDF invoicing, and quota',
@@ -877,10 +890,10 @@ const EXACT: Record<string, string> = {
   'Når du oppretter en konto med passord, sender vi en lenke som bekrefter at e-postadressen er din, og ber du om nytt passord, sender vi en lenke som setter det. Begge lenkene lagres bare som hash, virker bare en gang, og går ut av seg selv: bekreftelsen etter to døgn, passordlenken etter en halvtime. Logger kontoen inn med BankID, får du i stedet en e-post om det, uten lenke, og ber du om å bytte fra BankID til e-post, sender vi en lenke som setter passordet. Den lagres og går ut som passordlenken. E-postene har ingen sporingspiksler og ingen lenker som går via oss eller andre.':
     'When you create an account with a password, we send a link to confirm that the email address is yours, and when you request a password reset, we send a link to set a new password. Both links are stored only as hashes, work only once, and expire automatically: confirmation after 48 hours, password reset after 30 minutes. If the account signs in with BankID, you instead receive an informational email without a link, and if you request to switch from BankID to email, we send a link to set your password (stored and expiring like a password reset link). Our emails contain no tracking pixels and no click-tracking redirects.',
   '3e2. Nøkler for KI-agenter og API': '3e2. Keys for AI agents and API',
-  'Din egen assistent henter data selv — nøkler lagres kun som hash':
-    'Your own assistant fetches data itself — keys are stored only as hashes',
+  'Din egen assistent henter data selv; nøkler lagres kun som hash':
+    'Your own assistant fetches data itself; keys are stored only as hashes',
   'Et selskap kan slå på nøkler under Innstillinger for selskapet → Tilgang. Da kan hver person med tilgang til regnskapet lage en nøkkel som lar en KI-assistent, for eksempel ChatGPT, Claude eller en modell dere kjører selv, eller et program dere har laget, lese og føre i regnskapet med den personens tilgang. Det er av til en eier eller administrator har slått det på.':
-    'A company can enable keys under Company settings → Access. Once enabled, anyone with access to the books can create a key that lets an AI assistant—such as ChatGPT, Claude, or a model you host yourself—or software you built read and post entries using that person\'s permissions. This is off until an owner or administrator turns it on.',
+    'A company can enable keys under Company settings → Access. Once enabled, anyone with access to the books can create a key that lets an AI assistant, such as ChatGPT, Claude, or a model you host yourself, or software you built read and post entries using that person\'s permissions. This is off until an owner or administrator turns it on.',
   'Her er det': 'Here it is',
   'dere som henter, ikke vi som sender': 'you fetching the data, not us sending it',
   '. Myntos sender ingenting til leverandøren av modellen; assistenten henter det den ber om, og modellen dere har valgt avgjør hvor opplysningene havner. En modell dere kjører selv holder dem hos dere. Bruker dere en leverandør som OpenAI eller Anthropic, kan opplysningene havne utenfor EØS. Regnskapet kan inneholde personopplysninger om kunder, leverandører og ansatte, og for det assistenten henter, er selskapet behandlingsansvarlig på samme måte som når dere eksporterer regnskapet selv. Myntos sjekker ikke hvilken modell som brukes. Dette er ikke en del av KI-forslagene i avsnitt 3d2, som bare går til Løynd.':
@@ -888,8 +901,8 @@ const EXACT: Record<string, string> = {
   'Om hver nøkkel lagrer vi navnet den fikk, hvem som laget den, hva den kan, når den ble laget, tatt i bruk, sist brukt og stoppet, og navnet på programmet som brukte den, slik det oppgir seg selv. Selve nøklene lagres bare som hash. Bilag ført med en nøkkel får nøkkelens navn ved siden av navnet ditt, fordi det er en del av regnskapets opplysning om hvem som registrerte føringen. Du får en e-post når du lager en nøkkel, når en agent tar den i bruk, og hvis vi stopper den fordi den ser ut til å være misbrukt.':
     'For each key we store the name it was given, who created it, its permissions, when it was created, activated, last used, and revoked, and the self-reported name of the client application that used it. The keys themselves are stored only as hashes. Vouchers posted via a key record the key\'s name alongside your name, as part of the audit trail of who recorded each entry. You receive an email when you create a key, when an agent first uses it, and if we revoke it because it appears compromised.',
   '3e3. Tilbakemeldinger': '3e3. Feedback',
-  'Anonyme som standard — ingen konto, IP eller nettleser lagres':
-    'Anonymous by default — no account, IP, or browser stored',
+  'Anonyme som standard; ingen konto, IP eller nettleser lagres':
+    'Anonymous by default; no account, IP, or browser stored',
   'Alle kan sende oss en feil, en forbedring eller et ønske fra tilbakemeldingsknappen på nettstedet og portalene, på':
     'Anyone can report a bug, suggest an improvement, or submit a request via the feedback button on the site and portals, on',
   ', eller med en KI-agent gjennom API-et. Vi lagrer teksten, typen du valgte, siden du skrev inn, tidspunktet, om avsenderen sa at den var en person eller en KI-agent, og en e-postadresse bare hvis du selv velger å fylle den inn for å få svar direkte. Vi lagrer':
@@ -897,10 +910,10 @@ const EXACT: Record<string, string> = {
   'ikke automatisk hvem som sendte den': 'not automatically store who sent it',
   ': ikke kontoen, selv om du er logget inn, ikke selskapet, ikke IP-adressen og ikke nettleseren. Forespørselen skrives heller ikke i serverens logg.':
     ': not your account even if you are signed in, not the company, not your IP address, and not your browser. The request is not written to the server\'s access log either.',
-  'Uten e-postadresse kan vi ikke finne en tilbakemelding igjen for deg. Når du sender den, får du en lenke med en referanse, og med den kan du se svaret vårt og trekke tilbakemeldingen tilbake, som sletter den — inkludert eventuell e-postadresse du oppga. Referansen lagres bare som hash. Bare den som drifter Myntos leser teksten og eventuell e-postadresse, e-postadressen sendes ikke videre i varsler, og tilbakemeldinger vises aldri offentlig.':
-    'Without an email address, we cannot look up a feedback submission for you. When you submit it, you receive a link with a reference that lets you view our reply and withdraw the feedback, which deletes it—including any email address you provided. The reference is stored only as a hash. Only the operator of Myntos reads the message and any email address, the email address is never forwarded in notifications, and feedback is never displayed publicly.',
+  'Uten e-postadresse kan vi ikke finne en tilbakemelding igjen for deg. Når du sender den, får du en lenke med en referanse, og med den kan du se svaret vårt og trekke tilbakemeldingen tilbake, som sletter den, inkludert eventuell e-postadresse du oppga. Referansen lagres bare som hash. Bare den som drifter Myntos leser teksten og eventuell e-postadresse, e-postadressen sendes ikke videre i varsler, og tilbakemeldinger vises aldri offentlig.':
+    'Without an email address, we cannot look up a feedback submission for you. When you submit it, you receive a link with a reference that lets you view our reply and withdraw the feedback, which deletes it, including any email address you provided. The reference is stored only as a hash. Only the operator of Myntos reads the message and any email address, the email address is never forwarded in notifications, and feedback is never displayed publicly.',
   'Skriver du andre personopplysninger i teksten, for eksempel navnet ditt eller noe fra et regnskap, blir de lagret som en del av den. Det er derfor skjemaet ber deg la være.':
-    'If you write other personal data in the text—such as your name or anything from a set of books—it will be stored as part of the message. That is why the form asks you not to.',
+    'If you write other personal data in the text, such as your name or anything from a set of books, it will be stored as part of the message. That is why the form asks you not to.',
   '3f. Innlevering til Skatteetaten (ID-porten & Altinn)':
     '3f. Filing to Skatteetaten (ID-porten & Altinn)',
   'Innsending på din egen ID-porten; sendt melding og svar arkiveres':
@@ -974,7 +987,7 @@ const EXACT: Record<string, string> = {
   'Gjøre Myntos bedre med det selskapet har valgt å dele':
     'Improve Myntos using what the company has chosen to share',
   'På det øverste nivået bilag og føringer, også opplysninger om andre personer, og hvem som valgte nivået. De andre nivåene er anonyme':
-    'At the highest level, vouchers and entries—including data about other individuals—and who selected the level. The other levels are anonymous',
+    'At the highest level, vouchers and entries, including data about other individuals, and who selected the level. The other levels are anonymous',
   'Berettiget interesse i et program som leser bilag riktig, på selskapets eget valg, GDPR art. 6(1)(f). Se avsnitt 3d3':
     'Legitimate interest in software that parses vouchers accurately, based on the company\'s own opt-in, GDPR Art. 6(1)(f). See section 3d3',
   'Selge og levere en KI-plan': 'Sell and deliver an AI plan',
@@ -982,12 +995,12 @@ const EXACT: Record<string, string> = {
     'Which company and plan, price, subscription start and end dates, billing email and invoice history, any Mollie reference for one-off purchases, weekly usage on paid levels, and who activated or cancelled it',
   'Avtalen om KI-planen, GDPR art. 6(1)(b). Se avsnitt 3d4':
     'AI plan agreement, GDPR Art. 6(1)(b). See section 3d4',
-  'Måle effekt av annonser som leder til myntos.no (kun når du selv godtar)':
-    'Measure the effectiveness of ads leading to myntos.no (only when you explicitly consent)',
-  'Sidevisning på offentlige sider, annonseklikk-identifikator (f.eks. gclid), opprettelsesmetode (e-post, BankID, Google eller Microsoft) ved ny konto og om første selskap er satt opp. Aldri regnskapsdata, navn, e-post eller organisasjonsnummer':
-    'Page view on public pages, ad-click identifier (e.g. gclid), sign-up method (email, BankID, Google, or Microsoft) for a new account, and whether a first company was set up. Never accounting data, name, email, or organisation number',
-  'Samtykke, ekomloven § 3-15 og GDPR art. 6(1)(a). Kan trekkes tilbake når som helst':
-    'Consent, Electronic Communications Act (ekomloven) § 3-15 and GDPR Art. 6(1)(a). May be withdrawn at any time',
+  'Måle effekt av annonser som leder til myntos.no på offentlige sider':
+    'Measure the effectiveness of ads leading to myntos.no on public pages',
+  'Anonyme, kapselløse signaler på offentlige sider og ved opprettelse av konto (uten informasjonskapsler og med ads_data_redaction) før samtykke; førsteparts annonsekapsler og annonseklikk-identifikator (f.eks. gclid) kun når du aktivt trykker «Godta». Aldri regnskapsdata, navn, e-post eller organisasjonsnummer':
+    'Anonymous, cookieless signals on public pages and upon account creation (without cookies and with ads_data_redaction) before consent; first-party ad cookies and ad-click identifier (e.g. gclid) only when you actively click "Accept". Never accounting data, name, email, or organisation number',
+  'Samtykke for informasjonskapsler og annonsemåling etter ekomloven § 3-15 og GDPR art. 6(1)(a); berettiget interesse i aggregert, kapselløs annonsemåling (GDPR art. 6(1)(f)). Kan endres eller trekkes tilbake når som helst':
+    'Consent for cookies and ad measurement under ekomloven § 3-15 and GDPR Art. 6(1)(a); legitimate interest in aggregate, cookieless ad measurement (GDPR Art. 6(1)(f)). May be changed or withdrawn at any time',
   'Behandle regnskapsdataene du legger inn': 'Process the accounting data you enter',
   'Bilag, føringer, kunder og leverandører': 'Vouchers, entries, customers, and suppliers',
   'Vi er databehandler her, se avsnitt 3d': 'We act as data processor here; see section 3d',
@@ -996,21 +1009,26 @@ const EXACT: Record<string, string> = {
   'Myntos bruker bare en nødvendig informasjonskapsel:': 'Myntos uses only one essential cookie:',
   ', som holder deg innlogget. Den er nødvendig for at tjenesten skal virke, settes bare når du logger inn, og er teknisk sikret (HttpOnly, Secure, SameSite). Den inneholder en tilfeldig verdi uten opplysninger om deg.':
     ', which keeps you signed in. It is strictly necessary for the service to function, is set only when you sign in, and is technically secured (HttpOnly, Secure, SameSite). It contains a random value with no personal information about you.',
-  'Valgfri annonsemåling (kun etter samtykke):': 'Optional ad measurement (only with consent):',
-  'Dersom du aktivt trykker «Godta» i samtykkebanneret på offentlige sider, laster Myntos Google-taggen (':
-    'If you actively click "Accept" in the consent banner on public pages, Myntos loads the Google tag (',
-  ') i Google Consent Mode v2 (Basic-modus). Da setter Google førstepartskapsler (blant annet':
-    ') in Google Consent Mode v2 (Basic mode). Google then sets first-party cookies (including',
+  'Annonsemåling og valgfrie annonsekapsler:': 'Ad measurement and optional advertising cookies:',
+  'På offentlige markedsføringssider laster Myntos Google-taggen (':
+    'On public marketing pages, Myntos loads the Google tag (',
+  ') i Google Consent Mode v2 (Advanced-modus) med alle samtykker satt til':
+    ') in Google Consent Mode v2 (Advanced mode) with all consent categories set to',
+  'som standard. Trykker du «Avvis», eller ikke svarer, settes ingen annonsekapsler, og Google mottar bare anonyme, kapselløse signaler med':
+    'by default. If you click "Reject", or do not respond, no advertising cookies are set, and Google receives only anonymous, cookieless signals with',
+  'slått på. Dersom du aktivt trykker «Godta», oppdateres samtykket til':
+    'enabled. If you actively click "Accept", consent is updated to',
+  ', og Google setter førstepartskapsler (blant annet': ', and Google sets first-party cookies (including',
   'og beslektede': 'and related',
-  '-kapsler) for å koble et annonseklikk til om det ble opprettet konto og satt opp første selskap. Trykker du «Avvis», eller ikke svarer, lastes ikke Google-taggen og ingen slike kapsler settes.':
-    ' cookies) to link an ad click to whether an account was created and a first company was set up. If you click "Reject", or do not respond, the Google tag is not loaded and no such cookies are set.',
+  '-kapsler) for å koble et annonseklikk til om det ble opprettet konto. Trekker du tilbake samtykket, slettes disse kapslene uten å berøre':
+    ' cookies) to link an ad click to whether an account was created. If you withdraw consent, these cookies are deleted without affecting',
   'Ditt valg for annonsemåling': 'Your ad measurement choice',
-  'Du har ikke tatt stilling til annonsemåling ennå. Frem til du eventuelt trykker «Godta», lastes ingen Google-skript.':
-    'You have not made a choice about ad measurement yet. Until you click "Accept", no Google scripts are loaded.',
-  'Du har godtatt annonsemåling på offentlige sider og ved opprettelse av konto og første selskap.':
-    'You have accepted ad measurement on public pages and upon account creation and first company setup.',
-  'Du har avvist annonsemåling. Myntos laster ingen Google-skript og setter ingen annonsekapsler.':
-    'You have rejected ad measurement. Myntos loads no Google scripts and sets no advertising cookies.',
+  'Du har ikke tatt stilling til annonsekapsler ennå. Ingen annonsekapsler settes før du eventuelt trykker «Godta»; inntil da sendes bare anonyme, kapselløse signaler på offentlige sider.':
+    'You have not made a choice about advertising cookies yet. No advertising cookies are set until you click "Accept"; until then, only anonymous cookieless signals are sent on public pages.',
+  'Du har godtatt informasjonskapsler for annonsemåling på offentlige sider og ved opprettelse av konto.':
+    'You have accepted advertising cookies for ad measurement on public pages and upon account creation.',
+  'Du har avvist annonsekapsler. Myntos setter ingen annonsekapsler, og på offentlige sider sendes bare anonyme, kapselløse signaler i Google Consent Mode v2 (Advanced-modus).':
+    'You have rejected advertising cookies. Myntos sets no advertising cookies, and on public pages only anonymous cookieless signals are sent under Google Consent Mode v2 (Advanced mode).',
   'I tillegg lagrer nettleseren din noen små verdier lokalt (':
     'In addition, your browser stores a few small values locally (',
   '): valgt lys/mørk visning, ditt eventuelle valg for annonsemåling (':
@@ -1019,11 +1037,12 @@ const EXACT: Record<string, string> = {
     '), a hint that you are signed in, your name and number of companies on the account, which company you last worked in, your selected AI level (',
   '), og valgt periode og sammenligningsvalg på «Analyse» per selskap (':
     '), and your selected period and comparison choice on "Analysis" per company (',
-  '). Hvis du har godtatt annonsemåling og fullfører registrering med BankID, legges en kortvarig engangsmarkør (':
-    '). If you have accepted ad measurement and complete registration with BankID, a short-lived one-time marker (',
+  '). Når du fullfører registrering med BankID på myntos.no, legges en kortvarig engangsmarkør (':
+    '). When you complete registration with BankID on myntos.no, a short-lived one-time marker (',
   ') i': ') is placed in',
-  'til forsiden lastes, slik at Google-skriptet aldri lastes på en side som inneholder innloggingstoken. Hintet, navnet og selskapsvalget er kopier av det som allerede sto på skjermen, og finnes bare for at riktig meny og riktig selskapsnavn skal vises før siden er ferdig lastet; de øvrige husker bare valgene dine i denne nettleseren. Verdiene i':
-    'until the home page loads, ensuring the Google script is never loaded on a page containing a sign-in token. The hint, name, and company selection are copies of what was already on screen and exist solely so the right menu and company name display before the page finishes loading; the remaining values simply remember your preferences in this browser. Values in',
+  'til mellomlandingssiden': 'until the hand-off page',
+  'lastes, slik at Google-skriptet aldri lastes på en side som inneholder innloggingstoken eller regnskapsdata. Hintet, navnet og selskapsvalget er kopier av det som allerede sto på skjermen, og finnes bare for at riktig meny og riktig selskapsnavn skal vises før siden er ferdig lastet; de øvrige husker bare valgene dine i denne nettleseren. Verdiene i':
+    'loads, ensuring the Google script is never loaded on a page containing a sign-in token or accounting data. The hint, name, and company selection are copies of what was already on screen and exist solely so the right menu and company name display before the page finishes loading; the remaining values simply remember your preferences in this browser. Values in',
   'sendes aldri til oss, og du kan tømme dem ved å slette nettleserdata.':
     'are never sent to us, and you can clear them by clearing your browser data.',
   Vi: 'We',
@@ -1040,7 +1059,7 @@ const EXACT: Record<string, string> = {
   'Cloudflares globale nett i transit; ikke bundet til EØS. Lagrede vedlegg og metadata ligger utelukkende i EØS (Norge/EU)':
     'Cloudflare\'s global network in transit; not restricted to the EEA. Stored attachments and metadata reside exclusively in the EEA (Norway/EU)',
   'KI-forslag, «Analyse», «KI-revisor» og KI-chat: bilag du laster opp (selve filene: PDF-er til tekstuthenting, bilder leses av modellen), offentlige opplysninger om selskapet fra Enhetsregisteret, en frivillig setning du selv skriver om bilaget, salgsbeskrivelsen du skriver i fakturaskjemaet, bilder du legger i en KI-boks, bilagsopplysninger fra perioden når noen åpner «Analyse» (dato, beløp, konto, beskrivelse, linjetekst og motpartsnavn, ikke selve bilagsfilene), et sammenstilt sammendrag av periodens tall, fordelinger, største motparter, faste kostnader og sammendrag av de største bilagene når noen starter «Dyp KI-analyse» eller «KI-revisor» (for «KI-revisor» også funn fra våre faste regnskapskontroller), og et sammendrag av regnskapet samt relevante bokførte bilag når noen stiller spørsmål i KI-chat. Kan slås helt av per selskap under Innstillinger. Se avsnitt 3d2, 3d4 og /ki/about/':
-    'AI suggestions, "Analysis", "AI auditor", and AI chat: vouchers you upload (the files themselves: PDFs for text extraction, images read by the model), public company information from Enhetsregisteret, an optional sentence you write about the voucher, the sales description you write in the invoice form, images you attach in an AI box, voucher details for the period when someone opens "Analysis" (date, amount, account, description, line text, and counterparty name—not the files themselves), an aggregated summary of the period\'s figures, breakdowns, top counterparties, recurring expenses, and summaries of the largest vouchers when someone runs "Deep AI analysis" or "AI auditor" (plus deterministic check findings for "AI auditor"), and an accounting summary with relevant posted vouchers when asking questions in AI chat. Can be turned off completely per company under Settings. See sections 3d2, 3d4, and /ki/about/',
+    'AI suggestions, "Analysis", "AI auditor", and AI chat: vouchers you upload (the files themselves: PDFs for text extraction, images read by the model), public company information from Enhetsregisteret, an optional sentence you write about the voucher, the sales description you write in the invoice form, images you attach in an AI box, voucher details for the period when someone opens "Analysis" (date, amount, account, description, line text, and counterparty name, not the files themselves), an aggregated summary of the period\'s figures, breakdowns, top counterparties, recurring expenses, and summaries of the largest vouchers when someone runs "Deep AI analysis" or "AI auditor" (plus deterministic check findings for "AI auditor"), and an accounting summary with relevant posted vouchers when asking questions in AI chat. Can be turned off completely per company under Settings. See sections 3d2, 3d4, and /ki/about/',
   'EØS, uten lagring. Nivået «Lite», alle bilder og bakgrunnslesing av bilag for «Analyse» på Løynds egne servere i Norge; «Medium» og «Smart» (også for «Dyp KI-analyse», «KI-revisor» og KI-chat når det velges) der når de er ledige, og ellers hos OVHcloud (AI Endpoints) i Frankrike, som er Løynds underdatabehandler':
     'EEA, with no storage. The "Lite" level, all images, and background voucher reading for "Analysis" run on Løynd\'s own servers in Norway; "Medium" and "Smart" (also for "Deep AI analysis", "AI auditor", and AI chat when chosen) run there when available and otherwise at OVHcloud (AI Endpoints) in France, Løynd\'s sub-processor',
   'Kun når en bruker i et selskap med «KI Pro» eller «KI Ekspert» aktivt velger nivået «Ultra» i KI-chat, bilagsforslag, fakturaforslag, «Dyp KI-analyse» eller «KI-revisor». Mottar bare uthentet tekst (aldri bilder eller rå PDF-er) og ingen data for «Lite», «Medium», «Smart» eller bakgrunnslesing på «Analyse»':
@@ -1048,7 +1067,7 @@ const EXACT: Record<string, string> = {
   'EU (Vertex AI EU-multiregion `eu`), uten modelltrening og med kun kortvarig minnebuffer i RAM (`EPHEMERAL`, aldri lagret på disk). Google lagrer ikke forespørslene dine til vanlig, men automatiske sikkerhetsfiltre kan i unntakstilfeller lagre en flagget forespørsel i EU i inntil 90 dager for misbrukskontroll':
     'EU (Vertex AI EU multi-region `eu`), without model training and with only short-lived in-memory caching in RAM (`EPHEMERAL`, never stored on disk). Google does not ordinarily retain your requests, though automated safety filters may in exceptional cases retain a flagged request in the EU for up to 90 days for abuse review',
   'Tar imot betalingen for en KI-plan, bare når en eier kjøper en. Får beløpet, planens navn og en tilfeldig referanse fra oss, ikke selskapets navn eller noe fra regnskapet. Kort- eller kontoopplysningene gir du til Mollie selv, og for dem er Mollie selv behandlingsansvarlig':
-    'Processes payment for an AI plan, only when an owner purchases one. Receives the amount, plan name, and a random reference from us—never the company name or anything from the books. You provide card or bank details directly to Mollie, for which Mollie is an independent data controller',
+    'Processes payment for an AI plan, only when an owner purchases one. Receives the amount, plan name, and a random reference from us, never the company name or anything from the books. You provide card or bank details directly to Mollie, for which Mollie is an independent data controller',
   'EØS. Selskapet er i Nederland': 'EEA. The company is based in the Netherlands',
   'Databaseleverandør i EØS': 'Database provider in the EEA',
   'PostgreSQL-databasen med konto- og regnskapsdata':
@@ -1058,10 +1077,10 @@ const EXACT: Record<string, string> = {
   'Se leverandørens egen personvernerklæring': 'See the provider\'s own privacy policy',
   'Google Ireland Limited (Google Ads / Google-tagg)':
     'Google Ireland Limited (Google Ads / Google tag)',
-  'Annonsemåling på offentlige sider samt registrering av opprettet konto og første selskap, kun hvis du aktivt godtar det i samtykkebanneret. Lastes aldri på innloggede regnskapssider eller /tilbakemelding/, og mottar aldri e-postadresse, navn, organisasjonsnummer eller regnskapsdata':
-    'Ad measurement on public pages and recording of account creation and first company setup, only if you actively accept in the consent banner. Never loaded on signed-in accounting pages or /tilbakemelding/, and never receives email address, name, organisation number, or accounting data',
-  'EØS (Irland), men Google kan overføre måledata til USA (Google LLC) etter EUs standardkontraktsvilkår og EU–US Data Privacy Framework. Ingenting sendes dit uten ditt samtykke':
-    'EEA (Ireland), though Google may transfer measurement data to the United States (Google LLC) under EU Standard Contractual Clauses and the EU–US Data Privacy Framework. Nothing is sent there without your consent',
+  'Annonsemåling på offentlige sider og ved kontoopprettelse i Google Consent Mode v2 (Advanced-modus): uten samtykke sendes kun anonyme, kapselløse signaler uten informasjonskapsler; først etter «Godta» settes førsteparts annonsekapsler. Lastes aldri på innloggede regnskapssider eller /tilbakemelding/, og mottar aldri e-postadresse, navn, organisasjonsnummer eller regnskapsdata':
+    'Ad measurement on public pages and upon account creation under Google Consent Mode v2 (Advanced mode): without consent, only anonymous cookieless signals are sent with no cookies; first-party advertising cookies are set only after clicking "Accept". Never loaded on signed-in accounting pages or /tilbakemelding/, and never receives email address, name, organisation number, or accounting data',
+  'EØS (Irland), men Google kan overføre måledata til USA (Google LLC) etter EUs standardkontraktsvilkår og EU–US Data Privacy Framework. Gjelder aldri innloggede regnskapssider':
+    'EEA (Ireland), though Google may transfer measurement data to the United States (Google LLC) under EU Standard Contractual Clauses and the EU–US Data Privacy Framework. Never applies to signed-in accounting pages',
   'Idura (Idura ApS, del av Stø AS, som driver BankID)':
     'Idura (Idura ApS, part of Stø AS, which operates BankID)',
   'Innlogging med BankID, kun hvis du velger det. Ser at du logger inn hos Myntos med BankID, og gir oss en fast brukeridentifikator og navnet ditt. Vi ber ikke om fødselsnummeret ditt':
@@ -1079,8 +1098,8 @@ const EXACT: Record<string, string> = {
     'Norway, and they are independent data controllers for what you submit',
   'Utover dette utleverer vi opplysninger bare når vi er rettslig forpliktet til det, for eksempel ved pålegg fra domstol eller politi.':
     'Beyond this, we disclose information only when legally required to do so, such as under a court order or police demand.',
-  'Databasen ligger i en EØS-region, og bilagsarkivet ligger i en R2-bøtte opprettet med jurisdiksjon «eu», som teknisk holder objektene innenfor EØS. API-et, programmet som tar imot og behandler det du gjør i Myntos, kjører på vår egen server i Norge. Dette er valgt fordi norske bokføringsregler stiller krav til hvor regnskapsmateriale kan oppbevares, ikke som en preferanse. Regnskaps- og kontodata overføres ikke ut av EØS for egne formål. Det eneste unntaket for trafikk utenfor EØS er valgfri annonsemåling på offentlige sider via Google dersom du selv samtykker (se avsnitt 2 og 6).':
-    'The database is hosted in an EEA region, and the voucher archive lives in an R2 bucket created with "eu" jurisdiction, technically confining objects to the EEA. The API—the program that receives and processes what you do in Myntos—runs on our own server in Norway. This is chosen because Norwegian bookkeeping rules restrict where accounting material may be stored, not merely as a preference. Accounting and account data are never transferred outside the EEA for our own purposes. The sole exception for traffic outside the EEA is optional ad measurement on public pages via Google if you explicitly consent (see sections 2 and 6).',
+  'Databasen ligger i en EØS-region, og bilagsarkivet ligger i en R2-bøtte opprettet med jurisdiksjon «eu», som teknisk holder objektene innenfor EØS. API-et, programmet som tar imot og behandler det du gjør i Myntos, kjører på vår egen server i Norge. Dette er valgt fordi norske bokføringsregler stiller krav til hvor regnskapsmateriale kan oppbevares, ikke som en preferanse. Regnskaps- og kontodata overføres ikke ut av EØS for egne formål. Det eneste unntaket for trafikk utenfor EØS er annonsemåling på offentlige sider via Google Consent Mode v2 (se avsnitt 2 og 6).':
+    'The database is hosted in an EEA region, and the voucher archive lives in an R2 bucket created with "eu" jurisdiction, technically confining objects to the EEA. The API, the program that receives and processes what you do in Myntos, runs on our own server in Norway. This is chosen because Norwegian bookkeeping rules restrict where accounting material may be stored, not merely as a preference. Accounting and account data are never transferred outside the EEA for our own purposes. The sole exception for traffic outside the EEA is ad measurement on public pages via Google Consent Mode v2 (see sections 2 and 6).',
   'En faktura du sender som EHF, går gjennom tilgangspunktet vårt i EØS til kundens tilgangspunkt. Det har kunden valgt selv, slik kunden også velger hvor e-posten sin ligger.':
     'An invoice you send as EHF passes through our EEA access point to your customer\'s access point. Your customer chose that access point themselves, just as they choose where their email is hosted.',
   'Kontoopplysninger:': 'Account details:',
@@ -1096,7 +1115,7 @@ const EXACT: Record<string, string> = {
     'until you withdraw them, or until one year after we mark them as completed or declined. Items we are still working on are kept until finished. Spam is deleted when seen.',
   'Feil på serveren:': 'Server errors:',
   'når noe går galt hos oss, lagrer vi hva i koden som feilet, hvor ofte og når. Ikke hvem det gjaldt, selskapet, IP-adressen eller hva som sto i forespørselen. Slettes 90 dager etter at feilen sist skjedde.':
-    'when something goes wrong on our end, we record which part of the code failed, how often, and when—never who it affected, the company, the IP address, or the request payload. Deleted 90 days after the error last occurred.',
+    'when something goes wrong on our end, we record which part of the code failed, how often, and when, never who it affected, the company, the IP address, or the request payload. Deleted 90 days after the error last occurred.',
   'Tekniske feil (server og nettleser):': 'Technical errors (server and browser):',
   'når noe går galt i koden vår på serveren eller i nettleseren, lagrer vi hva i koden som feilet, hvilken rute eller side det skjedde på (uten id-er eller parametere), hvor ofte og når. Nettleserfeil sendes uten informasjonskapsler og uten å skrives til tilgangsloggen. Vi lagrer aldri hvem det gjaldt, selskapet, IP-adressen, feilmeldingstekst eller hva som sto i forespørselen. Slettes 90 dager etter at feilen sist skjedde.':
     'when something goes wrong in our code on the server or in the browser, we record which part of the code failed, which route or page it occurred on (without IDs or query parameters), how often, and when. Browser errors are sent without cookies and are excluded from the access log. We never store who was affected, the company, the IP address, error message text, or request content. Deleted 90 days after the error last occurred.',
@@ -1236,7 +1255,7 @@ const EXACT: Record<string, string> = {
   'Et aksjeselskap uten ansatte som leverer skattemeldingen fra Fiken, betaler 4 218 kr i året (219 kr × 12 + 1 590 kr), og 5 046 kr med bankkobling. Med en ansatt på lønn kommer 828 kr i året i tillegg. Alle Fikens priser er uten mva.':
     'A limited company (AS) with no employees filing its tax return from Fiken pays NOK 4,218 per year (NOK 219 × 12 + NOK 1,590), and NOK 5,046 with bank sync. With one employee on payroll, another NOK 828 per year is added. All Fiken prices are excl. VAT.',
   'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timelister, prosjekter, reiseregninger, HR, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.':
-    'In Myntos, the same costs NOK 0—including payroll with a-melding, timesheets, projects, travel expenses, HR, tax returns for AS and ENK, the Shareholder Register Return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret.',
+    'In Myntos, the same costs NOK 0, including payroll with a-melding, timesheets, projects, travel expenses, HR, tax returns for AS and ENK, the Shareholder Register Return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret.',
   'Det Fiken har som Myntos ikke har ennå': 'What Fiken has that Myntos does not have yet',
   'Direkte bankkobling som henter transaksjoner og betaler regninger uten filopplasting':
     'Direct bank sync that fetches transactions and pays bills without file uploads',
@@ -1265,7 +1284,7 @@ const EXACT: Record<string, string> = {
   'Alt Myntos gjør, og det som ikke er bygget ennå, står på':
     'Everything Myntos does, and what has not been built yet, is listed on',
   'Fiken gir deg regnskapet som SAF-T-filer, en per år. Last dem opp i Myntos, så kommer kontoene, kundene og leverandørene, inngående balanse og bilagene med, også for tidligere år.':
-    'Fiken exports your books as SAF-T files, one per year. Upload them to Myntos and your accounts, customers and suppliers, opening balances, and vouchers come along too—including prior years.',
+    'Fiken exports your books as SAF-T files, one per year. Upload them to Myntos and your accounts, customers and suppliers, opening balances, and vouchers come along too, including prior years.',
   'Se flytteguiden for Fiken': 'See the migration guide for Fiken',
   ', med menyveiene og det du bør laste ned før du sier opp.':
     ', with the menu paths and what you should download before cancelling.',
@@ -1305,9 +1324,9 @@ const EXACT: Record<string, string> = {
     'One user included in Pro and Komplett, otherwise NOK 65 per user/mo',
   '129 kr/mnd, med i Pro og Komplett': 'NOK 129/mo, included in Pro and Komplett',
   'Et aksjeselskap uten ansatte på Basis, med årsoppgjøret, betaler 3 378 kr i året (199 kr × 12 + 990 kr), og 3 966 kr med bankintegrasjon, før transaksjonspriser, lønn (65 kr per bruker/mnd) og bilag utover 500. Alle Tripletex sine priser er uten mva.':
-    'A limited company (AS) with no employees on Basis, with the year-end module, pays NOK 3,378 per year (NOK 199 × 12 + NOK 990), and NOK 3,966 with bank integration—before transaction fees, payroll (NOK 65 per user/mo), and vouchers beyond 500. All Tripletex prices are excl. VAT.',
+    'A limited company (AS) with no employees on Basis, with the year-end module, pays NOK 3,378 per year (NOK 199 × 12 + NOK 990), and NOK 3,966 with bank integration, before transaction fees, payroll (NOK 65 per user/mo), and vouchers beyond 500. All Tripletex prices are excl. VAT.',
   'I Myntos koster det samme 0 kr, inkludert lønn med a-melding, timer, prosjekter, reiseregninger, lager, attestering, skattemelding for AS og ENK, aksjonærregisteroppgaven (RF-1086) og årsregnskapet (RR-0002) til Regnskapsregisteret.':
-    'In Myntos, the same costs NOK 0—including payroll with a-melding, time tracking, projects, travel expenses, inventory, purchase approvals, tax returns for AS and ENK, the Shareholder Register Return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret.',
+    'In Myntos, the same costs NOK 0, including payroll with a-melding, time tracking, projects, travel expenses, inventory, purchase approvals, tax returns for AS and ENK, the Shareholder Register Return (RF-1086), and annual accounts (RR-0002) to Regnskapsregisteret.',
   'Det Tripletex har som Myntos ikke har ennå': 'What Tripletex has that Myntos does not have yet',
   'Direkte bankintegrasjon, med automatisk betaling av regninger rett fra programmet uten betalingsfil':
     'Direct bank integration with automatic bill payment straight from the program without a payment file',
@@ -1333,7 +1352,7 @@ const EXACT: Record<string, string> = {
   'du er avhengig av ferdige partnerintegrasjoner eller en egen mobilapp fra Tripletex':
     'you rely on off-the-shelf partner integrations or Tripletex\'s native mobile app',
   'Tripletex gir deg regnskapet som SAF-T-filer, en per år. Last dem opp i Myntos, så kommer kontoene, kundene og leverandørene, inngående balanse og bilagene med, også for tidligere år.':
-    'Tripletex exports your books as SAF-T files, one per year. Upload them to Myntos and your accounts, customers and suppliers, opening balances, and vouchers come along too—including prior years.',
+    'Tripletex exports your books as SAF-T files, one per year. Upload them to Myntos and your accounts, customers and suppliers, opening balances, and vouchers come along too, including prior years.',
   'Se flytteguiden for Tripletex': 'See the migration guide for Tripletex',
   'Prisene er hentet fra Tripletex sine egne sider 22. oktober 2026. Priser endrer seg, så sjekk kildene før du bestemmer deg: de er alltid ferskere enn vi er.':
     'Prices were taken from Tripletex\'s own pages on 22 October 2026. Prices change, so check the sources before deciding: they are always more up to date than we are.',
@@ -1388,7 +1407,7 @@ const EXACT: Record<string, string> = {
   'Inviterer du andre inn i organisasjonen din, er du ansvarlig for hvilke roller de får og for hva de gjør med tilgangen.':
     'If you invite others into your organisation, you are responsible for the roles they are assigned and for what they do with that access.',
   'Kontoer er personlige. Ikke del samme pålogging mellom flere personer. Inviter dem i stedet; det koster ingenting.':
-    'Accounts are personal. Do not share a single login among multiple people. Invite them instead—it costs nothing.',
+    'Accounts are personal. Do not share a single login among multiple people. Invite them instead; it costs nothing.',
   'Myntos er et regnskapsprogram for norske forhold: føring med dobbel bokføring, bilagsarkiv, faktura, lønn med a-melding, merverdiavgift, SAF-T-eksport og innlevering via Altinn. Hva tjenesten omfatter, står på':
     'Myntos is an accounting program built for Norwegian requirements: double-entry bookkeeping, voucher archive, invoicing, payroll with A-melding, VAT, SAF-T export, and filing via Altinn. What the service covers is listed on',
   ', og det som står der under «Det Myntos ikke gjør ennå», er ikke en del av det du får nå.':
@@ -1397,7 +1416,7 @@ const EXACT: Record<string, string> = {
     'We do not promise any uptime, response time, or support. There is no SLA, and the service may be unavailable without prior notice.',
   'Regnskapsprogrammet koster': 'The accounting program costs',
   ', og det skal alltid være gratis. Vi tar ikke betalt for føring, bilagsarkiv, faktura, merverdiavgift, innlevering eller noe annet i regnskapsprogrammet, heller ikke for det som kommer senere, og KI-en på nivået «Lite» er med for alle. Se':
-    ', and it will always remain free. We do not charge for bookkeeping, the voucher archive, invoicing, VAT, filings, or anything else in the accounting program—nor for future accounting features—and AI on the "Lite" level is included for everyone. See',
+    ', and it will always remain free. We do not charge for bookkeeping, the voucher archive, invoicing, VAT, filings, or anything else in the accounting program, nor for future accounting features, and AI on the "Lite" level is included for everyone. See',
   prissiden: 'the pricing page',
   'for hva vi mener med det. Du kan dessuten alltid ta hele regnskapet med deg ut samme dag, fordi eksport er et lovkrav og ikke en funksjon vi kan låse.':
     'for what we mean by that. You can also take your entire set of books out on the same day at any time, because export is a statutory requirement, not a feature we can lock behind a paywall.',
@@ -1408,7 +1427,7 @@ const EXACT: Record<string, string> = {
   'En KI-plan er et månedlig abonnement for ett selskap med en fast ukentlig kvote for «Medium» og «Smart» (og i KI Pro og KI Ekspert også «Ultra»), vist i prosent på':
     'An AI plan is a monthly subscription for one company with a fixed weekly quota for "Medium" and "Smart" (and on AI Pro and AI Expert also "Ultra"), shown as a percentage on',
   '. Ukekvoten gjenspeiler løpende kostnader Myntos har for selskapet, først og fremst bruk av betalte KI-modeller, men også andre direkte integrasjonskostnader som bankintegrasjoner og EHF over Peppol. Ukekvoten nullstilles hver mandag kl. 00:00 norsk tid.':
-    '. The weekly quota reflects ongoing variable costs Myntos incurs for the company—primarily paid AI model usage, as well as other direct integration costs such as bank integrations and EHF over Peppol. The weekly quota resets every Monday at 00:00 Norwegian time.',
+    '. The weekly quota reflects ongoing variable costs Myntos incurs for the company, primarily paid AI model usage, as well as other direct integration costs such as bank integrations and EHF over Peppol. The weekly quota resets every Monday at 00:00 Norwegian time.',
   'Pris og fakturering:': 'Price and billing:',
   'Prisen er den som står ved planen, med 25 % merverdiavgift, og faktureres månedlig på forskudd med 14 dagers forfall fra':
     'The price is the amount shown alongside the plan, plus 25% VAT, billed monthly in advance with 14-day payment terms by',
@@ -1429,7 +1448,7 @@ const EXACT: Record<string, string> = {
   'Bare eieren av selskapet kan inngå, endre eller si opp en KI-plan. Ved bestilling bekrefter eieren fullmakt til å binde selskapet og godtar vilkårene før abonnementet aktiveres.':
     'Only the owner of the company may subscribe to, change, or cancel an AI plan. When ordering, the owner confirms authority to bind the company and accepts the terms before the subscription activates.',
   'Alt du legger inn, enten det er bilag, føringer, kunder eller leverandører, er ditt. Vi tar ikke eierskap til noe av det, og vi bruker det ikke til egne formål: ikke annonser, ikke videresalg, ikke «bransjeinnsikt», ikke modelltrening. For personopplysninger i regnskapsdataene er du behandlingsansvarlig og vi databehandler; se':
-    'Everything you enter—whether vouchers, journal entries, customers, or suppliers—is yours. We claim no ownership over any of it, and we do not use it for our own purposes: no ads, no resale, no "industry insights", no model training. For personal data within accounting records, you are the data controller and we are the data processor; see the',
+    'Everything you enter, whether vouchers, journal entries, customers, or suppliers, is yours. We claim no ownership over any of it, and we do not use it for our own purposes: no ads, no resale, no "industry insights", no model training. For personal data within accounting records, you are the data controller and we are the data processor; see the',
   'Du kan eksportere dataene dine når du vil. Du er selv ansvarlig for':
     'You can export your data whenever you wish. You are yourself responsible for',
   'og for å oppfylle din egen bokførings- og oppbevaringsplikt etter norsk lov.':
@@ -1456,16 +1475,16 @@ const EXACT: Record<string, string> = {
   '. Innlevering krever din egen pålogging med ID-porten eller selskapets godkjente Altinn-systembruker, og du må kontrollere hver innlevering før den sendes. Du er alene ansvarlig for frister, for at det du sender er riktig og fullstendig, og for eventuelle konsekvenser av at det ikke er det.':
     '. Filing requires your own ID-porten login or the company’s approved Altinn system user, and you must review every filing before submitting it. You are solely responsible for deadlines, for ensuring what you submit is accurate and complete, and for any consequences if it is not.',
   'Vi utvikler Myntos fortløpende og kan endre, legge til eller fjerne funksjoner. Fjerner vi noe du er avhengig av, forsøker vi å varsle registrerte brukere i rimelig tid på forhånd. Eksportmulighetene er det siste vi ville fjerne. De er det som gjør at du kan gå.':
-    'We develop Myntos continuously and may change, add, or remove features. If we remove something you depend on, we will try to notify registered users reasonably in advance. Export capabilities are the last thing we would ever remove—they are what make it possible for you to leave.',
+    'We develop Myntos continuously and may change, add, or remove features. If we remove something you depend on, we will try to notify registered users reasonably in advance. Export capabilities are the last thing we would ever remove. They are what make it possible for you to leave.',
   'Du kan slutte når som helst: last ned SAF-T-filene, slett selskapet, og slett kontoen. Det er ingen bindingstid og ingenting å si opp skriftlig. Et selskap med noe ført i oppbevares låst til oppbevaringstiden etter bokføringsloven er ute, og slettes for godt etterpå (se':
     'You can leave at any time: download your SAF-T files, delete the company, and delete your account. There is no lock-in period and nothing to cancel in writing. A company with posted entries is retained in a locked state until the statutory retention period under the Norwegian Bookkeeping Act expires, and permanently deleted afterwards (see the',
   'Vi kan stenge eller begrense en konto ved brudd på avsnitt 6, ved mistanke om misbruk, eller dersom vi må for å oppfylle en rettslig plikt. Vi varsler på e-post når vi kan, og gir deg normalt anledning til å hente ut dataene dine først, med mindre umiddelbar stenging er nødvendig for å beskytte andre.':
     'We may suspend or restrict an account for breaches of section 6, suspected abuse, or where required to comply with a legal obligation. We will notify you by email when possible and normally give you an opportunity to export your data first, unless immediate suspension is necessary to protect others.',
   'Skulle vi legge ned tjenesten, varsler vi i rimelig tid og i alle tilfeller så tidlig at du kan eksportere alt du har.':
-    'Should we discontinue the service, we will provide reasonable advance notice—in every case early enough for you to export everything you have.',
+    'Should we discontinue the service, we will provide reasonable advance notice, in every case early enough for you to export everything you have.',
   'Ansvarsfraskrivelsen og ansvarsbegrensningen': 'The disclaimer and limitation of liability',
   'er en del av disse vilkårene. Kort sagt: tjenesten leveres «som den er», uten garanti; ingenting programmet produserer er regnskaps-, skatte- eller juridisk rådgivning; og så langt loven tillater det er vi ikke ansvarlige for tap, uriktige eller forsinkede innleveringer, tilleggsskatt, tvangsmulkt, gebyrer eller andre sanksjoner. Les hele teksten. Den er kort.':
-    'are part of these terms. In short: the service is provided "as is", without warranty; nothing the software produces constitutes accounting, tax, or legal advice; and to the fullest extent permitted by law we are not liable for losses, inaccurate or late filings, additional tax, enforcement fines, fees, or other sanctions. Read the full text—it is short.',
+    'are part of these terms. In short: the service is provided "as is", without warranty; nothing the software produces constitutes accounting, tax, or legal advice; and to the fullest extent permitted by law we are not liable for losses, inaccurate or late filings, additional tax, enforcement fines, fees, or other sanctions. Read the full text. It is short.',
   'Er du forbruker etter norsk rett, gjelder begrensningene bare så langt forbrukerlovgivningen tillater. Ingenting her begrenser ansvar for forsett eller grov uaktsomhet.':
     'If you are a consumer under Norwegian law, these limitations apply only to the extent permitted by mandatory consumer protection legislation. Nothing here limits liability for wilful misconduct or gross negligence.',
   'Kildekoden til Myntos er offentlig og lisensiert under':
@@ -1526,6 +1545,243 @@ const EXACT: Record<string, string> = {
   'Hent regnskapet fra Kronel': 'Import your books from Kronel',
   'Last opp regnskapsdumpen (ZIP) fra Kronel under «Flytt fra Kronel». Myntos viser alt før noe føres, og kobler PDF-er og kvitteringsbilder rett på bilagene.':
     'Upload the accounting dump (ZIP) from Kronel under "Move from Kronel". Myntos previews everything before posting and binds PDFs and receipt images straight onto each voucher.',
+
+  // ===========================================================================
+  // /selvhosting/ & /ki/selvhosting/ — Self-hosting Myntos tutorial
+  // ===========================================================================
+  'Selvhoste hele Myntos?': 'Self-host all of Myntos?',
+  'Selvhosting av Myntos: steg-for-steg-guide': 'Self-hosting Myntos: step-by-step guide',
+  'Selvhosting av Myntos: steg-for-steg-guide | Myntos':
+    'Self-hosting Myntos: step-by-step guide | Myntos',
+  'Selvhost Myntos på din egen server': 'Self-host Myntos on your own server',
+  'Kjør hele regnskapskjernen, dokumentarkivet, REST-API-et og Remote MCP lokalt eller på egen Linux-server med Docker Compose. Ingen skykonto, ingen e-postserver og ingen betalte tillegg kreves for å komme i gang.':
+    'Run the full accounting core, document archive, REST API, and Remote MCP locally or on your own Linux server with Docker Compose. No cloud account, no mail server, and no paid add-ons are required to get started.',
+  'Hopp til steg-for-steg': 'Jump to step-by-step',
+  'Se kildekoden på GitHub ↗': 'View source code on GitHub ↗',
+  'Selvhoste KI-modell i stedet?': 'Self-host an AI model instead?',
+  'Hva som følger med, og hva som ikke gjør det': 'What is included, and what is not',
+  'Myntos er publisert med offentlig kildekode under':
+    'Myntos is published with public source code under the',
+  'Elastic License 2.0 ↗': 'Elastic License 2.0 ↗',
+  '(source-available). Du kan kjøre, endre og selvhoste programmet gratis for ditt eget eller bedriftens regnskap, men ikke tilby det til andre som en skytjeneste.':
+    '(source-available). You may run, modify, and self-host the software free of charge for your own or your company’s books, but you may not offer it to others as a hosted service.',
+  'Inkludert i selvhostet kjerne': 'Included in the self-hosted core',
+  'Full norsk bokføring:': 'Full Norwegian bookkeeping:',
+  'dobbel bokføring (NS 4102), uforanderlig bilagsarkiv, periodelås, periodisering, anleggsregister og årsavslutning.':
+    'double-entry bookkeeping (NS 4102), immutable voucher archive, period locks, accruals, fixed-asset register, and year-end closing.',
+  'Faktura, leverandør og bank:': 'Invoicing, suppliers, and bank:',
+  'salgsfaktura (§ 5-1), KID, EHF-filer, leverandørreskontro, attestering,':
+    'sales invoices (§ 5-1), KID, EHF files, accounts payable, purchase approvals,',
+  'Lønn, mva og innsending:': 'Payroll, VAT, and filings:',
+  'lønnskjøring, a-melding, mva-melding, AS- og ENK-skattemelding, RF-1086, årsregnskap (RR-0002) og SAF-T Financial.':
+    'payroll runs, A-melding, VAT returns, AS and ENK tax returns, RF-1086, annual accounts (RR-0002), and SAF-T Financial.',
+  'API, Remote MCP og drift:': 'API, Remote MCP, and operations:',
+  'fullt REST-API (': 'complete REST API (',
+  '), OAuth 2.1 + MCP-server (': '), OAuth 2.1 + MCP server (',
+  '), webhooks og': '), webhooks, and',
+  'for egne serverfeil og nøkkeltall.': 'for your own server errors and metrics.',
+  'Kun på skytjenesten myntos.no': 'Hosted myntos.no only',
+  'Innebygd KI-tillegg (privat):': 'Built-in AI add-on (private):',
+  'innebygd KI-chat, automatisk bilagslesing og OCR, «Analyse» og «KI-revisor», og fakturautkast med KI.':
+    'built-in AI chat, automatic receipt reading and OCR, "Analysis" and "AI auditor", and AI invoice drafting.',
+  'Nettappen tilpasser seg automatisk:': 'The web app adapts automatically:',
+  'når kjernen kjører uten KI-tillegg svarer': 'when the core runs without the AI add-on,',
+  'uten': 'responds without',
+  ', og alle innebygde KI-knapper og faner skjules stille uten feilmeldinger.':
+    ', and all built-in AI buttons and tabs stay quietly hidden with no errors.',
+  'Vil du ha KI mot egen server?': 'Want AI against your own server?',
+  'Koble Claude, ChatGPT eller en lokal MCP-agent rett på din egen instans via':
+    'Connect Claude, ChatGPT, or a local MCP agent directly to your own instance via',
+  'Remote MCP og API': 'Remote MCP and API',
+  'under.': 'below.',
+  'Vil du bare selvhoste selve KI-modellen?': 'Only want to self-host the AI model itself?',
+  'Bruk i stedet': 'Use the',
+  'guiden for egen KI-modell': 'custom AI model guide',
+  'mot kontoen din på myntos.no.': 'with your myntos.no account instead.',
+  'Steg-for-steg: velg oppsett': 'Step-by-step: choose your setup',
+  'Docker Compose er den raskeste veien. Caddy står foran både den statiske nettappen og FastAPI-serveren på samme adresse, så innloggingskapsler og CORS fungerer rett ut av boksen.':
+    'Docker Compose is the fastest path. Caddy sits in front of both the static web app and the FastAPI server on the same origin, so login cookies and CORS work out of the box.',
+  'Velg installasjonsmetode': 'Choose installation method',
+  'Docker Compose (anbefalt)': 'Docker Compose (recommended)',
+  'Eget domene med HTTPS': 'Custom domain with HTTPS',
+  'Uten Docker (Ubuntu + Caddy)': 'Without Docker (Ubuntu + Caddy)',
+  'Krav:': 'Requirements:',
+  'Docker, Docker Compose v2, Git og enten': 'Docker, Docker Compose v2, Git, and either',
+  '. Anbefalt minst 2 GB RAM og 10 GB disk.': '. Recommended at least 2 GB RAM and 10 GB disk.',
+  'Hent kildekoden': 'Clone the repository',
+  'Klon repositoriet til serveren eller maskinen du vil kjøre Myntos på.':
+    'Clone the repository onto the server or computer where you want to run Myntos.',
+  'Generer konfigurasjon og krypteringsnøkler': 'Generate configuration and encryption keys',
+  'Skriptet lager en minimal': 'The script creates a minimal',
+  'med eget databasepassord og tre Fernet-nøkler (brukt til 2FA, kryptering av fødselsnummer i lønn og webhooks). Det overskriver aldri en eksisterende':
+    'with a random database password and three Fernet keys (used for 2FA, encrypting national ID numbers in payroll, and webhooks). It never overwrites an existing',
+  'Bygg og start tjenestene': 'Build and start the services',
+  'Dette starter PostgreSQL 17, FastAPI-backend (som kjører':
+    'This starts PostgreSQL 17, the FastAPI backend (which runs',
+  'automatisk ved oppstart) og Caddy med den statiske nettappen. Første bygg tar omtrent 1–2 minutter.':
+    'automatically on startup), and Caddy serving the static web app. The first build takes about 1–2 minutes.',
+  'Kontroller helsen og åpne Myntos': 'Check health and open Myntos',
+  'i nettleseren, opprett din første bruker og sett opp selskapet. E-postserver trengs ikke for å registrere seg eller invitere kolleger (du får en lenke du kan kopiere).':
+    'in your browser, create your first account, and set up your company. No mail server is needed to sign up or invite colleagues (you get a link you can copy).',
+  Verifisering: 'Verification',
+  I: 'In',
+  'krever Myntos HTTPS for innloggingskapsler og nekter å starte med standard passord eller åpen CORS (':
+    ', Myntos requires HTTPS for login cookies and refuses to start with default passwords or open CORS (',
+  "). Caddy ordner TLS-sertifikat fra Let's Encrypt automatisk.":
+    "). Caddy provisions TLS certificates from Let's Encrypt automatically.",
+  'Pek DNS til serveren': 'Point DNS to your server',
+  'Opprett en': 'Create an',
+  '-post (og gjerne': ' record (and ideally',
+  ') for for eksempel': ') for example',
+  'mot IP-adressen til serveren din i Norge eller EØS.':
+    'pointing to the IP address of your server in Norway or the EEA.',
+  'Kjør oppsettsskriptet med HTTPS-adressen': 'Run the setup script with your HTTPS URL',
+  'Når du sender inn en': 'When you pass an',
+  '-adresse, setter skriptet automatisk': ' URL, the script automatically sets',
+  ', riktig': ', the matching',
+  'og port': 'and port',
+  'Åpne port 443 for Caddy (eller bruk eksisterende proxy)':
+    'Open port 443 for Caddy (or use an existing reverse proxy)',
+  'Kjører Myntos direkte på serveren, fjerner du kommentartegnet foran':
+    'If Myntos owns ports 80/443 on the server, uncomment',
+  under: 'under',
+  i: 'in',
+  'og starter stakken med': 'and start the stack with',
+  'Har du allerede Caddy, Nginx eller Traefik på port 80/443? La':
+    'Already running Caddy, Nginx, or Traefik on ports 80/443? Leave',
+  'stå i': 'in',
+  ', behold': ', keep',
+  ', og send trafikken til': ', and proxy traffic to',
+  'Eksisterende Caddy på vertsmaskinen': 'Existing host Caddyfile',
+  'Ubuntu eller Debian med Python 3.12+,': 'Ubuntu or Debian with Python 3.12+,',
+  ', Node 22+,': ', Node 22+,',
+  ', PostgreSQL 16+ og Caddy.': ', PostgreSQL 16+, and Caddy.',
+  'PostgreSQL 16+ og Caddy.': 'PostgreSQL 16+, and Caddy.',
+  'uv ↗': 'uv ↗',
+  'pnpm ↗': 'pnpm ↗',
+  Terminal: 'Terminal',
+  'docker-compose.yml': 'docker-compose.yml',
+  'Backend (Python + uv)': 'Backend (Python + uv)',
+  'Frontend (Astro + pnpm)': 'Frontend (Astro + pnpm)',
+  Caddyfile: 'Caddyfile',
+  'i repositoriet.': 'in the repository.',
+  'Start backend og kjør databasemigreringer': 'Start the backend and run database migrations',
+  'Kjør bak': 'Run under',
+  'i produksjon (se også': 'in production (see also',
+  'i repositoriet).': 'in the repository).',
+  'Bygg nettappen som rene statiske filer': 'Build the web app as plain static files',
+  'Nettappen trenger ingen Node-prosess eller Cloudflare Workers i drift. Bygg med tom':
+    'The web app needs no Node process or Cloudflare Workers in production. Build with an empty',
+  'slik at alle kall går til': 'so all API requests go to',
+  'på samme domene.': 'on the same origin.',
+  'Server filene og proxy bare /api/v1/* med Caddy':
+    'Serve the files and proxy only /api/v1/* with Caddy',
+  'Legg merke til at': 'Note that',
+  'er den statiske utviklersiden, mens alle API-endepunkter ligger under':
+    'is the static developer portal page, while all API endpoints live under',
+  '. Derfor sendes bare': '. That is why only',
+  'videre til uvicorn.': 'is proxied to uvicorn.',
+  'Bruk din egen KI via Remote MCP og REST-API': 'Use your own AI via Remote MCP and REST API',
+  'Selv om det innebygde KI-tillegget ikke følger med i den offentlige kjernen, har selvhostet Myntos full støtte for eksterne KI-agenter rett ut av boksen.':
+    'Even though the built-in AI add-on is not part of the public core, self-hosted Myntos has full out-of-the-box support for external AI agents.',
+  'Slå på API- og agenttilgang under': 'Turn on API and agent access under',
+  'Innstillinger for selskapet → Tilgang': 'Company settings → Access',
+  'Lag en engangsnøkkel (': 'Create a one-time key (',
+  ') eller sett opp OAuth 2.1 + PKCE under': ') or configure OAuth 2.1 + PKCE under',
+  'Pek Claude, ChatGPT, Cursor eller en lokal MCP-klient mot':
+    'Point Claude, ChatGPT, Cursor, or a local MCP client to',
+  'på din egen server.': 'on your own server.',
+  'Alle bokføringer og innsendinger du krever godkjenning for havner i':
+    'Every posting and filing that requires approval waits in',
+  'før noe lagres endelig.': 'before anything is finalized.',
+  'Se API-dokumentasjon og utforsker': 'View API docs & explorer',
+  'Les llms.txt for agenter': 'Read llms.txt for agents',
+  'MCP-klientoppsett': 'MCP client config',
+  'Ferdig adresse og OAuth-oppsett for din egen installasjon vises alltid live på':
+    'The exact URL and OAuth setup for your installation are always shown live on',
+  'Valgfrie integrasjoner i .env': 'Optional integrations in .env',
+  'Alt under er valgfritt og ligger stille til du fyller inn variablene i':
+    'Everything below is optional and stays inactive until you fill in the variables in',
+  '. Full liste med kommentarer står i': '. The full commented list is in',
+  Funksjon: 'Feature',
+  'Hva du får': 'What you get',
+  'Nøkler i .env': 'Keys in .env',
+  'Driftskonsoll (/drift/)': 'Operator console (/drift/)',
+  'Oversikt over serverfeil, nettleserfeil, tilbakemeldinger og nøkkeltall uten persondata':
+    'Overview of server errors, browser errors, feedback, and zero-PII metrics',
+  'Utgående e-post (SMTP)': 'Outbound email (SMTP)',
+  'Bekreftelse av e-post, glemt passord og invitasjoner sendt på e-post':
+    'Email verification, password resets, and invitations delivered by email',
+  'Objektlagring (S3 / R2)': 'Object storage (S3 / R2)',
+  'Bilagsarkiv utenfor lokal disk (støtter Cloudflare R2 EU og MinIO/S3)':
+    'Off-disk voucher archive (supports Cloudflare R2 EU and MinIO/S3)',
+  'Altinn og Skatteetaten': 'Altinn and Skatteetaten',
+  'Direkte levering av mva-melding, skattemelding, a-melding, RF-1086 og årsregnskap':
+    'Direct filing of VAT returns, tax returns, A-melding, RF-1086, and annual accounts',
+  'EHF over Peppol': 'EHF over Peppol',
+  'Automatisk sending og mottak via Ademico (EHF-XML kan alltid lastes ned uten)':
+    'Automatic sending and receiving via Ademico (EHF XML can always be downloaded without it)',
+  'Ekstern innlogging': 'External sign-in',
+  'Logg inn med Google, Microsoft, Apple eller BankID via Idura':
+    'Sign in with Google, Microsoft, Apple, or BankID via Idura',
+  'Slik slår du på /drift/ på egen server': 'How to enable /drift/ on your own server',
+  'Kjør kommandoen under, legg': 'Run the command below, add',
+  'inn i': 'to',
+  ', start backend på nytt og logg inn på': ', restart the backend, and sign in at',
+  'med nøkkelen som skrives ut:': 'with the printed key:',
+  'Lag driftsnøkkel': 'Generate operator key',
+  'Sikkerhetskopi, oppbevaring og oppdatering': 'Backups, retention, and upgrades',
+  'Husk bokføringsloven § 13:': 'Remember the Norwegian Bookkeeping Act § 13:',
+  'Regnskapsdata og primærdokumentasjon (bilag) skal oppbevares trygt i minst':
+    'Accounting data and primary documentation (vouchers) must be stored safely for at least',
+  '5 år': '5 years',
+  '(10 år for enkelte bilag) innenfor Norge eller EØS. Når du selvhoster, har du selv ansvaret for sikkerhetskopier, tilgangskontroll og oppbevaring.':
+    '(10 years for certain documents) inside Norway or the EEA. When you self-host, you are responsible for backups, access control, and retention.',
+  'Ta alltid kopi av alle tre delene sammen': 'Always back up all three parts together',
+  'PostgreSQL inneholder bokføringen,': 'PostgreSQL holds the ledger,',
+  'inneholder alle opplastede PDF-er og kvitteringsbilder, og':
+    'holds every uploaded PDF and receipt image, and',
+  'inneholder Fernet-nøklene som dekrypterer 2FA-hemmeligheter og fødselsnummer i lønnsmodulen. Mister du':
+    'holds the Fernet keys that decrypt 2FA secrets and national ID numbers in payroll. If you lose',
+  ', kan ikke krypterte felter leses tilbake.': ', encrypted fields cannot be read back.',
+  Sikkerhetskopi: 'Backup',
+  'Oppdatere til ny versjon': 'Upgrading to a new version',
+  'Ta alltid en fersk databasekopi før oppgradering. Backend-containeren kjører nye Alembic-migreringer automatisk når den starter opp.':
+    'Always take a fresh database backup before upgrading. The backend container runs new Alembic migrations automatically on startup.',
+  Oppdatering: 'Upgrade',
+  'Trenger du full detaljreferanse eller vil bidra med feilrapporter? Les':
+    'Need the full reference or want to report an issue? Read',
+  'docs/self-hosting.md på GitHub ↗': 'docs/self-hosting.md on GitHub ↗',
+  'meld fra her': 'report it here',
+  'Vil du slippe å drifte server og sikkerhetskopier selv?':
+    'Rather not run servers and backups yourself?',
+  'Myntos på myntos.no er gratis for alltid (0 kr/mnd) med ferdig Altinn-, EHF- og KI-oppsett i Norge og EU/EØS, og du kan når som helst eksportere hele regnskapet som SAF-T eller portabel ZIP.':
+    'Myntos on myntos.no is free forever (NOK 0/mo) with ready-to-use Altinn, EHF, and AI hosting in Norway and the EU/EEA, and you can export your entire books as SAF-T or portable ZIP at any time.',
+  'Opprett gratis konto': 'Create a free account',
+  'Gå til oversikten': 'Go to overview',
+  'Se alle funksjoner': 'See all features',
+
+  // /ki/about/ & /personvern/ — read-only shared company mailbox for KI
+  'kan en eier eller administrator koble til en delt selskapse-postboks (for eksempel':
+    'an owner or administrator can connect a shared company mailbox (for example',
+  ') via Microsoft 365 / Outlook (OAuth 2.0 med kun':
+    ') via Microsoft 365 / Outlook (OAuth 2.0 with read-only',
+  ') eller kryptert IMAP (SSL/TLS port 993 eller STARTTLS port 143).':
+    ') or encrypted IMAP (SSL/TLS port 993 or STARTTLS port 143).',
+  'Myntos laster aldri ned eller lagrer hele innboksen i databasen. Når du stiller et spørsmål i KI-chat eller på forsiden, søker Myntos direkte i postboksen med skrivebeskyttede kall (':
+    'Myntos never downloads or stores the entire inbox in the database. When you ask a question in AI chat or on the overview, Myntos searches the mailbox directly with read-only calls (',
+  '/ IMAP': '/ IMAP',
+  '), slik at meldinger aldri merkes som lest, flyttes eller slettes.':
+    '), so messages are never marked as read, moved, or deleted.',
+  'bare de få matchende e-postene (avsender, emne, dato, vedleggsnavn og avkortet tekstutdrag) sendes til selskapets valgte KI-modell (Løynd / Vertex AI i EØS som standard) for å svare på spørsmålet, og e-postinnhold skrives aldri til driftsloggen.':
+    'only the few matching emails (sender, subject, date, attachment names, and truncated text excerpts) are sent to the company\'s chosen AI model (Løynd / Vertex AI in the EEA by default) to answer the question, and email content is never written to operational logs.',
+  'OAuth-tokens og IMAP-passord lagres kryptert (Fernet) og slettes umiddelbart når postboksen kobles fra eller selskapet lukkes.':
+    'OAuth tokens and IMAP passwords are stored encrypted (Fernet) and deleted immediately when the mailbox is disconnected or the company is closed.',
+  'En eier eller administrator kan under': 'An owner or administrator can, under',
+  'koble til en delt selskapse-postboks via Microsoft 365 / Outlook (':
+    'connect a shared company mailbox via Microsoft 365 / Outlook (',
+  ') eller kryptert IMAP (port 993 eller STARTTLS på port 143). Myntos synkroniserer eller lagrer ikke e-postmeldinger eller vedlegg i databasen: ved spørsmål i KI-chat søker Myntos direkte i postboksen med ren lesetilgang og sender kun avkortede tekstutdrag fra matchende e-poster til selskapets valgte KI-modell (Løynd / Vertex AI i EØS som standard). Påloggingsdata (OAuth-tokens eller IMAP-passord) lagres Fernet-kryptert hos Myntos og slettes umiddelbart ved frakobling eller sletting av selskapet. E-postleverandøren du selv bruker (for eksempel Microsoft, Google eller domeneforhandler) behandler e-posten din etter sin egen avtale og lagringsregion.':
+    ') or encrypted IMAP (port 993 or STARTTLS on port 143). Myntos does not sync or store email messages or attachments in its database: when you ask a question in AI chat, Myntos searches the mailbox directly with read-only access and sends only truncated text excerpts from matching emails to the company\'s chosen AI model (Løynd / Vertex AI in the EEA by default). Credentials (OAuth tokens or IMAP passwords) are stored Fernet-encrypted in Myntos and deleted immediately when disconnected or when the company is deleted. The email provider you use (for example Microsoft, Google, or your domain registrar) processes your email under its own agreement and storage region.',
 };
 
 const bundle: TranslationBundle = {

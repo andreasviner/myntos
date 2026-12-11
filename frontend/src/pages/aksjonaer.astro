@@ -1,6 +1,5 @@
 ---
 import Loader from '../components/Loader.astro';
-import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
 ---
 
@@ -15,20 +14,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1 data-session-company></h1>
       <p class="muted orgnr" id="orgnr"></p>
     </div>
-    <div class="head-actions year-nav" role="group" aria-label="Inntektsår">
-      <button type="button" class="btn btn-ghost btn-small" id="year-prev" aria-label="Året før"
-        >‹</button
+    <div class="head-controls">
+      <a
+        class="btn btn-ghost btn-small"
+        id="aksjeeierbok-pdf"
+        href="#"
+        target="_blank"
+        rel="noopener noreferrer"
+        hidden
       >
-      <span class="year" id="year"></span>
-      <button type="button" class="btn btn-ghost btn-small" id="year-next" aria-label="Året etter"
-        >›</button
-      >
+        Aksjeeierbok PDF
+      </a>
+      <div class="head-actions year-nav" role="group" aria-label="Inntektsår">
+        <button type="button" class="btn btn-ghost btn-small" id="year-prev" aria-label="Året før"
+          >‹</button
+        >
+        <span class="year" id="year"></span>
+        <button
+          type="button"
+          class="btn btn-ghost btn-small"
+          id="year-next"
+          aria-label="Året etter">›</button
+        >
+      </div>
     </div>
   </header>
 
   <p class="lead">
-    Før aksjeeierboken (aksjeloven § 4-5) og send aksjonærregisteroppgaven (RF-1086) direkte til
-    Skatteetaten innen 31. januar.
+    Aksjeeierbok og aksjonærregisteroppgave (RF-1086) til Skatteetaten. Frist 31. januar.
   </p>
 
   <p class="status" id="page-status" role="status" hidden></p>
@@ -47,28 +60,113 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div>
           <h2 class="card-title" id="year-title">Aksjekapital og aksjeklasser</h2>
           <p class="card-hint">
-            Post 1-6 i hovedskjemaet (RF-1086). Aksjekapitalen ved årets slutt avstemmes mot konto
-            2000 i regnskapet.
+            Avstemmes mot konto 2000 i regnskapet per 31.12.
           </p>
         </div>
         <div class="card-actions" id="class-actions" hidden>
-          <button type="button" class="btn btn-ghost btn-small" id="prefill-btn" hidden>
-            Hent fra fjorårets oppgave
-          </button>
           <button type="button" class="btn btn-primary btn-small" id="toggle-class-form">
             Ny aksjeklasse
           </button>
         </div>
       </div>
 
-      <dl class="totals">
-        <dt>Aksjekapital 01.01 (hele selskapet)</dt>
-        <dd id="cap-opening"></dd>
-        <dt>Aksjekapital 31.12 (hele selskapet)</dt>
-        <dd class="grand" id="cap-closing"></dd>
-        <dt>Konto 2000 i regnskapet (31.12)</dt>
-        <dd id="cap-ledger"></dd>
+      <dl class="kpi-strip">
+        <div class="kpi-cell">
+          <dt>Aksjekapital 31.12</dt>
+          <dd class="grand" id="cap-closing"></dd>
+        </div>
+        <div class="kpi-cell">
+          <dt>Aksjekapital 01.01</dt>
+          <dd id="cap-opening"></dd>
+        </div>
+        <div class="kpi-cell">
+          <dt>Konto 2000 (31.12)</dt>
+          <dd id="cap-ledger"></dd>
+        </div>
       </dl>
+
+      <details class="import-panel" id="import-panel" hidden>
+        <summary>Hent fra registre eller fil</summary>
+        <div class="import-body">
+          <div class="import-actions">
+            <button type="button" class="btn btn-ghost btn-small" id="register-fetch-btn" hidden>
+              Hent fra Brønnøysund
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-small"
+              id="prefill-btn"
+              aria-describedby="prefill-reason"
+              hidden
+            >
+              Hent fra fjorårets oppgave
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-small"
+              id="toggle-xml-import-form"
+              hidden
+            >
+              Importer XML/ZIP
+            </button>
+          </div>
+          <p class="prefill-reason" id="prefill-reason" hidden></p>
+          <p class="status" id="prefill-status" role="status" hidden></p>
+
+          <form id="xml-import-form" class="subform" novalidate hidden>
+            <h3>Importer RF-1086 fra XML eller ZIP</h3>
+            <p class="card-hint">
+              Last opp fjorårets hovedskjema (RF-1086) og underskjema (RF-1086-U) som enkeltfiler
+              eller ZIP-arkiv.
+            </p>
+            <div class="form-grid">
+              <label class="field">
+                <span>XML- eller ZIP-filer</span>
+                <input
+                  type="file"
+                  id="xml-import-files"
+                  accept=".xml,.zip,application/xml,text/xml,application/zip"
+                  multiple
+                />
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="xml-import-submit">
+                Importer fra fil
+              </button>
+              <button type="button" class="btn btn-ghost btn-small" id="xml-import-cancel">
+                Avbryt
+              </button>
+            </div>
+          </form>
+        </div>
+      </details>
+
+      <div class="register-prefill" id="register-prefill-box" hidden>
+        <div class="register-prefill-head">
+          <strong class="register-prefill-title">Brønnøysundregistrene</strong>
+          <p class="register-prefill-facts" id="register-prefill-facts"></p>
+        </div>
+        <p class="register-prefill-note" id="register-prefill-note"></p>
+        <div class="form-actions" id="register-prefill-actions" hidden>
+          <button
+            type="button"
+            class="btn btn-primary btn-small"
+            id="register-create-class-btn"
+            hidden
+          >
+            Forhåndsutfyll 01 Ordinære aksjer
+          </button>
+          <a
+            class="btn btn-ghost btn-small"
+            id="altinn-prefill-link"
+            href="/organisasjon/#altinn"
+            hidden
+          >
+            Koble til Altinn for fjorårets oppgave →
+          </a>
+        </div>
+      </div>
 
       <div class="table-scroll" id="classes-wrap" hidden>
         <table class="data">
@@ -86,16 +184,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="classes-body"></tbody>
         </table>
       </div>
-      <div class="empty-box empty-box-compact" id="classes-empty" hidden>
-        <Mascot pose="skatt" width={92} />
-        <p>
-          Ingen aksjeklasse registrert ennå. Legg til 01 Ordinære aksjer, eller hent fra fjorårets
-          oppgave hos Skatteetaten.
-        </p>
-      </div>
+      <p class="empty-inline" id="classes-empty" hidden>
+        <span id="classes-empty-text">
+          Ingen aksjeklasse registrert ennå. Opprett 01 Ordinære aksjer eller hent fra Brønnøysund.
+        </span>
+      </p>
 
       <form id="class-form" class="subform" novalidate hidden>
-        <h3>Ny aksjeklasse</h3>
+        <h3 id="class-form-title">Ny aksjeklasse</h3>
+        <input type="hidden" name="edit_id" id="class-edit-id" value="" />
         <div class="form-grid">
           <label class="field">
             <span>Aksjeklassekode</span>
@@ -110,7 +207,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <input type="text" name="isin" maxlength="35" autocomplete="off" />
           </label>
           <label class="field">
-            <span>Inngående år (fjoråret, la stå tomt for nystiftet)</span>
+            <span>Inngående år (tomt for nystiftet)</span>
             <input type="number" name="opening_year" id="class-opening-year" min="1900" max="2100" />
           </label>
           <label class="field">
@@ -118,7 +215,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <input type="number" name="opening_shares" value="0" min="0" />
           </label>
           <label class="field">
-            <span>Inngående pålydende per aksje (kr)</span>
+            <span>Inngående pålydende (kr)</span>
             <input type="text" name="opening_par_value" value="0" inputmode="decimal" />
           </label>
           <label class="field">
@@ -126,17 +223,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <input type="text" name="opening_share_capital" value="0.00" inputmode="decimal" />
           </label>
           <label class="field">
-            <span>Inngående innbetalt aksjekapital (kr)</span>
+            <span>Inngående innbetalt AK (kr)</span>
             <input type="text" name="opening_paid_in_capital" value="0.00" inputmode="decimal" />
           </label>
           <label class="field">
-            <span>Inngående innbetalt overkurs (kr)</span>
+            <span>Inngående overkurs (kr)</span>
             <input type="text" name="opening_paid_in_premium" value="0.00" inputmode="decimal" />
           </label>
         </div>
         <p class="card-hint">
-          For et nystiftet selskap i året lar du inngående verdier stå på 0 og registrerer
-          stiftelsen som en hendelse under.
+          For et nystiftet selskap lar du inngående verdier stå på 0 og registrerer stiftelsen under.
         </p>
         <div class="form-actions">
           <button type="submit" class="btn btn-primary btn-small" id="class-save">
@@ -146,7 +242,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
         <p class="status" id="class-status" role="status" hidden></p>
       </form>
-      <p class="status" id="prefill-status" role="status" hidden></p>
     </section>
 
     {/* --- Aksjeeierbok (aksjonærer) -------------------------------------- */}
@@ -155,8 +250,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div>
           <h2 class="card-title">Aksjeeierbok</h2>
           <p class="card-hint">
-            Hver aksjonær med beholdning ved årets start eller slutt, eller med hendelser i året,
-            får sitt eget underskjema (RF-1086-U). Fødselsnummer vises maskert i oversikten.
+            Eiere i selskapet. Fødselsnummer vises maskert.
           </p>
         </div>
         <div class="card-actions" id="holder-actions" hidden>
@@ -164,6 +258,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             Legg til aksjonær
           </button>
         </div>
+      </div>
+
+      <div class="role-suggestions" id="role-suggestions" hidden>
+        <p class="card-hint">
+          Forslag fra styret og ledelsen i Brønnøysund – velg bare faktiske eiere og fyll inn
+          fødselsnummer.
+        </p>
+        <div class="role-chips" id="role-chips"></div>
       </div>
 
       <div class="table-scroll" id="holders-wrap" hidden>
@@ -183,12 +285,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <tbody id="holders-body"></tbody>
         </table>
       </div>
-      <div class="empty-box empty-box-compact" id="holders-empty" hidden>
-        <Mascot pose="velkommen" width={92} />
-        <p>
-          Ingen aksjonærer registrert ennå. Legg til eierne av selskapet for å bygge aksjeeierboken.
-        </p>
-      </div>
+      <p class="empty-inline" id="holders-empty" hidden>
+        Ingen aksjonærer registrert ennå. Legg til eierne av selskapet over.
+      </p>
 
       <form id="holder-form" class="subform" novalidate hidden>
         <h3 id="holder-form-title">Ny aksjonær</h3>
@@ -242,34 +341,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               autocomplete="off"
             />
           </label>
-          <label class="field">
-            <span>Landkode (ISO-2)</span>
-            <input type="text" name="country_code" id="holder-country" value="NO" maxlength="2" />
-          </label>
-          <label class="field">
-            <span>Adresse (valgfritt)</span>
-            <input type="text" name="address" id="holder-address" maxlength="105" />
-          </label>
-          <label class="field">
-            <span>Postnummer</span>
-            <input type="text" name="postal_code" id="holder-postal" maxlength="15" />
-          </label>
-          <label class="field">
-            <span>Poststed</span>
-            <input type="text" name="city" id="holder-city" maxlength="35" />
-          </label>
-          <label class="field">
-            <span>E-post (valgfritt)</span>
-            <input type="email" name="email" id="holder-email" maxlength="150" />
-          </label>
         </div>
 
         <div id="holder-openings" class="opening-grid" hidden></div>
 
-        <label class="check">
-          <input type="checkbox" name="is_own_shares" id="holder-own" />
-          <span>Egne aksjer (selskapet eier aksjene selv)</span>
-        </label>
+        <details class="more-fields" id="holder-more-fields">
+          <summary>Adresse, landkode, e-post og egne aksjer (valgfritt)</summary>
+          <div class="more-fields-body">
+            <div class="form-grid">
+              <label class="field">
+                <span>Landkode (ISO-2)</span>
+                <input
+                  type="text"
+                  name="country_code"
+                  id="holder-country"
+                  value="NO"
+                  maxlength="2"
+                />
+              </label>
+              <label class="field">
+                <span>Adresse (valgfritt)</span>
+                <input type="text" name="address" id="holder-address" maxlength="105" />
+              </label>
+              <label class="field">
+                <span>Postnummer</span>
+                <input type="text" name="postal_code" id="holder-postal" maxlength="15" />
+              </label>
+              <label class="field">
+                <span>Poststed</span>
+                <input type="text" name="city" id="holder-city" maxlength="35" />
+              </label>
+              <label class="field">
+                <span>E-post (valgfritt)</span>
+                <input type="email" name="email" id="holder-email" maxlength="150" />
+              </label>
+            </div>
+            <label class="check">
+              <input type="checkbox" name="is_own_shares" id="holder-own" />
+              <span>Egne aksjer (selskapet eier aksjene selv)</span>
+            </label>
+          </div>
+        </details>
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary btn-small" id="holder-save">
@@ -287,11 +399,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div>
           <h2 class="card-title">Hendelser i året</h2>
           <p class="card-hint">
-            Registrer stiftelse, nyemisjon, kjøp og salg, utbytte, splitt, spleis, fondsemisjon,
-            kapitalendringer eller likvidasjon i inntektsåret.
+            Endringer i aksjekapital, eierskap eller utbytte i inntektsåret.
           </p>
         </div>
         <div class="card-actions" id="event-actions" hidden>
+          <button
+            type="button"
+            class="btn btn-primary btn-small"
+            id="prefill-stiftelse-btn"
+            hidden
+          >
+            Forhåndsutfyll stiftelse
+          </button>
           <button type="button" class="btn btn-primary btn-small" id="toggle-event-form">
             Registrer hendelse
           </button>
@@ -299,13 +418,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
 
       <ol class="events" id="events-list" hidden></ol>
-      <div class="empty-box empty-box-compact" id="events-empty" hidden>
-        <Mascot pose="tom" width={88} />
-        <p>
-          Ingen hendelser registrert i dette inntektsåret. Dersom eierforhold og aksjekapital var
-          uendret gjennom året, trengs ingen hendelser.
-        </p>
-      </div>
+      <p class="empty-inline" id="events-empty" hidden>
+        Ingen hendelser registrert i dette året. Trengs bare ved stiftelse, endringer eller utbytte.
+      </p>
 
       <form id="event-form" class="subform" novalidate hidden>
         <h3>Ny aksjehendelse</h3>
@@ -317,16 +432,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <label class="field">
             <span>Hendelsestype</span>
             <select name="event_type" id="ev-type">
-              <option value="stiftelse">Stiftelse</option>
-              <option value="nyemisjon">Nyemisjon</option>
-              <option value="overdragelse">Overdragelse (kjøp/salg/arv/gave)</option>
-              <option value="utbytte">Utbytte</option>
-              <option value="splitt">Aksjesplitt</option>
-              <option value="spleis">Aksjespleis</option>
-              <option value="fondsemisjon">Fondsemisjon</option>
-              <option value="kapitalforhoyelse_palydende">Kapitalforhøyelse (økt pålydende)</option>
-              <option value="kapitalnedsettelse">Kapitalnedsettelse</option>
-              <option value="likvidasjon">Likvidasjon</option>
+              <option value="stiftelse">Stiftelse (kontant, tingsinnskudd NF, omdanning T)</option>
+              <option value="nyemisjon">Nyemisjon (kontant, tingsinnskudd, fordring)</option>
+              <option value="overdragelse">Overdragelse (kjøp/salg/arv/gave/kontinuitet)</option>
+              <option value="utbytte">Utbytte / aksjonærlån (Post 8/21)</option>
+              <option value="splitt">Aksjesplitt (Post 10/24)</option>
+              <option value="spleis">Aksjespleis (Post 12/26)</option>
+              <option value="fondsemisjon">Fondsemisjon (Post 10/14)</option>
+              <option value="kapitalforhoyelse_palydende">Kapitalforhøyelse – økt pålydende (Post 15/29)</option>
+              <option value="kapitalnedsettelse">Kapitalnedsettelse / tilbakebetaling overkurs (Post 13/16/17)</option>
+              <option value="tilbakebetaling_kapital">Tilbakebetaling av innbetalt kapital (Post 22)</option>
+              <option value="utfisjonering_palydende">Skattefri utfisjonering – redusert pålydende (Post 18/30)</option>
+              <option value="fisjon_tilgang">Skattefri fisjon – overtakende selskap (Post 10/24)</option>
+              <option value="fisjon_avgang">Skattefri fisjon med sletting av aksjer (Post 12/26)</option>
+              <option value="fusjon_tilgang">Skattefri fusjon – overtakende selskap (Post 10/24)</option>
+              <option value="fusjon_avgang">Skattefri fusjon / trekantfusjon – avgang (Post 12/26)</option>
+              <option value="klasseendring">Sammenslåing, deling eller korrigering av aksjeklasse (SD/C)</option>
+              <option value="likvidasjon">Likvidasjon / partiell likvidasjon / sletting (Post 11/25)</option>
             </select>
           </label>
           <label class="field" id="ev-subtype-wrap" hidden>
@@ -361,6 +483,79 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <span>Beløp per aksje (kr, valgfritt)</span>
             <input type="text" name="amount_per_share" id="ev-pershare" inputmode="decimal" />
           </label>
+          <label class="field">
+            <span>Klokkeslett (valgfritt, ved flere hendelser samme dag)</span>
+            <input type="text" name="event_time" id="ev-time" placeholder="12:00:00" maxlength="8" />
+          </label>
+        </div>
+
+        <div id="ev-restructure-block" class="lines-block" hidden>
+          <h4>Omorganisering og motpartsselskap (fusjon, fisjon, aksjeklasseendring)</h4>
+          <p class="card-hint">
+            Oppgi overdragende eller overtakende selskap slik Skatteetaten krever i post 10, 12, 15,
+            18, 24, 26, 29 og 30. Ved trekantfusjon eller trekantfisjon fyller du inn både
+            overtakende selskaps org.nr. og overtakende morselskap under, og setter vederlagsaksjene
+            kun på morselskapet.
+          </p>
+          <div class="form-grid">
+            <label class="field">
+              <span id="ev-cp-orgnr-label">Motpartsselskapets org.nr. (9 siffer)</span>
+              <input type="text" name="counterparty_orgnr" id="ev-cp-orgnr" inputmode="numeric" maxlength="12" />
+            </label>
+            <label class="field">
+              <span>Motpartens aksjeklasse (01–13)</span>
+              <select name="counterparty_share_class" id="ev-cp-class">
+                <option value="">Ikke angitt</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Motpartens ISIN (NO + 10 siffer, valgfritt)</span>
+              <input type="text" name="counterparty_isin" id="ev-cp-isin" maxlength="12" placeholder="NO0010000001" />
+            </label>
+            <label class="field" id="ev-cp-shares-wrap">
+              <span>Antall vederlags-/innløste aksjer</span>
+              <input type="number" name="counterparty_shares" id="ev-cp-shares" min="0" />
+            </label>
+            <label class="field" id="ev-cp-par-wrap">
+              <span>Pålydende per motpartsaksje (kr)</span>
+              <input type="text" name="counterparty_par_value" id="ev-cp-par" inputmode="decimal" />
+            </label>
+            <label class="field">
+              <span>Endring skattemessig innbetalt AK (kr, valgfritt)</span>
+              <input type="text" name="paid_in_capital_change" id="ev-paidin-change" inputmode="decimal" />
+            </label>
+            <label class="field">
+              <span>Endring skattemessig overkurs (kr, valgfritt)</span>
+              <input type="text" name="paid_in_premium_change" id="ev-prem-change" inputmode="decimal" />
+            </label>
+          </div>
+          <div id="ev-parent-block" hidden>
+            <p class="card-hint"><strong>Trekantfusjon / trekantfisjon (overtakende morselskap, valgfritt)</strong></p>
+            <div class="form-grid">
+              <label class="field">
+                <span>Overtakende morselskaps org.nr. (9 siffer)</span>
+                <input type="text" name="parent_orgnr" id="ev-parent-orgnr" inputmode="numeric" maxlength="12" />
+              </label>
+              <label class="field">
+                <span>Morselskapets aksjeklasse (01–13)</span>
+                <select name="parent_share_class" id="ev-parent-class">
+                  <option value="">Ikke angitt</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Morselskapets ISIN (NO + 10 siffer, valgfritt)</span>
+                <input type="text" name="parent_isin" id="ev-parent-isin" maxlength="12" />
+              </label>
+              <label class="field">
+                <span>Vederlagsaksjer i morselskap (antall)</span>
+                <input type="number" name="parent_shares" id="ev-parent-shares" min="0" />
+              </label>
+              <label class="field">
+                <span>Pålydende per vederlagsaksje i morselskap (kr)</span>
+                <input type="text" name="parent_par_value" id="ev-parent-par" inputmode="decimal" />
+              </label>
+            </div>
+          </div>
         </div>
 
         <div class="lines-block">
@@ -479,14 +674,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-family: var(--font-numeric);
     font-size: 0.9rem;
   }
+  .head-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
   .year-nav {
     display: inline-flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.5rem;
   }
   .year {
     font-family: var(--font-numeric);
-    font-size: 1.15rem;
+    font-variant-numeric: tabular-nums;
+    font-size: 1.1rem;
     font-weight: 700;
     min-width: 3.5rem;
     text-align: center;
@@ -504,22 +706,112 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     flex-wrap: wrap;
     gap: 0.5rem;
   }
-  .totals {
+  .kpi-strip {
     display: grid;
-    grid-template-columns: minmax(12rem, 20rem) minmax(0, 1fr);
-    gap: 0.35rem 1.25rem;
-    margin: 0.75rem 0 1.25rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 0.75rem 1.5rem;
+    margin: 0.65rem 0 1.15rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
   }
-  .totals dt {
+  .kpi-cell dt {
     color: var(--muted);
-    font-size: 0.92rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin-bottom: 0.15rem;
   }
-  .totals dd {
+  .kpi-cell dd {
     margin: 0;
     font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 1rem;
+    color: var(--fg-strong);
   }
-  .totals dd.grand {
+  .kpi-cell dd.grand {
+    font-size: 1.15rem;
     font-weight: 700;
+  }
+  .import-panel {
+    margin: 0 0 1rem;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .import-panel > summary {
+    cursor: pointer;
+    padding: 0.7rem 0.1rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .import-panel > summary::-webkit-details-marker {
+    display: none;
+  }
+  .import-panel > summary::after {
+    content: '▾';
+    color: var(--muted);
+    font-size: 0.85rem;
+    transition: transform 150ms ease;
+  }
+  .import-panel[open] > summary::after {
+    transform: rotate(180deg);
+  }
+  .import-panel > summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  .import-body {
+    padding: 0 0 0.9rem;
+  }
+  .import-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.15rem;
+  }
+  .prefill-reason {
+    margin: 0.5rem 0 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .import-body > .status {
+    margin: 0.65rem 0 0;
+  }
+  .empty-inline {
+    margin: 0.5rem 0 0.25rem;
+    font-size: 0.92rem;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .more-fields {
+    margin: 0.85rem 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .more-fields > summary {
+    cursor: pointer;
+    padding: 0.65rem 0.85rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .more-fields > summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    border-radius: var(--radius-small);
+  }
+  .more-fields-body {
+    padding: 0.75rem 0.85rem 0.35rem;
+    border-top: 1px solid var(--border);
   }
   .findings {
     margin: 0 0 1.25rem;
@@ -679,9 +971,94 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .review {
     margin-top: 0.75rem;
   }
+  .register-prefill {
+    margin: 0 0 1.25rem;
+    padding: 0.95rem 1.1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--fg);
+  }
+  .register-prefill-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+  }
+  .register-prefill-title {
+    color: var(--fg-strong);
+    font-size: 0.95rem;
+  }
+  .register-prefill-facts {
+    margin: 0;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9rem;
+    color: var(--fg-strong);
+  }
+  .register-prefill-note {
+    margin: 0.45rem 0 0;
+    font-size: 0.9rem;
+    color: var(--fg);
+    text-wrap: pretty;
+  }
+  .role-suggestions {
+    margin: 0 0 1rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .role-suggestions .card-hint {
+    margin: 0 0 0.65rem;
+    text-wrap: pretty;
+  }
+  .role-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  /* Forslagsknappene bygges av skriptet og trenger :global(). */
+  #role-chips :global(.role-chip) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2.35rem;
+    padding: 0.4rem 0.8rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg-strong);
+    font: inherit;
+    font-size: 0.88rem;
+    cursor: pointer;
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+  #role-chips :global(.role-chip:hover) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  #role-chips :global(.role-chip:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  #role-chips :global(.role-chip-role) {
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
   @media (max-width: 40rem) {
-    .totals {
-      grid-template-columns: minmax(0, 1fr);
+    .kpi-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem 1rem;
+    }
+    .kpi-cell:first-child {
+      grid-column: 1 / -1;
+    }
+    #role-chips :global(.role-chip) {
+      min-height: 2.75rem;
     }
   }
 </style>
@@ -689,6 +1066,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 <script>
   import {
     ApiError,
+    aksjeeierbokPdfUrl,
     aksjonaerDocumentUrl,
     aksjonaerXmlUrl,
     createShareClass,
@@ -697,13 +1075,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     deleteShareClass,
     deleteShareEvent,
     deleteShareholder,
+    fetchAksjonaerFromRegister,
     getAksjonaer,
     importAksjonaerPrefill,
+    importAksjonaerXml,
     sendAksjonaer,
+    updateShareClass,
     updateShareholder,
     type AksjonaerFinding,
     type AksjonaerYear,
     type Company,
+    type RegisterRoleCandidate,
+    type ShareClassYear,
     type ShareEventLinePayload,
     type Shareholder,
   } from '../lib/api';
@@ -712,9 +1095,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     eventTypeLabel,
     filingStatusLabel,
     formatShares,
+    registerClassPrefill,
+    registerPrefillFacts,
+    registerStiftelsePrefill,
     shareholderIdentifier,
     shareholderKindLabel,
+    skatteetatenPrefillState,
     submissionStep,
+    unmatchedRoleCandidates,
   } from '../lib/aksjonaer';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
@@ -724,8 +1112,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const pageStatus = el<HTMLParagraphElement>('#page-status');
   const classForm = el<HTMLFormElement>('#class-form');
   const classStatus = el<HTMLParagraphElement>('#class-status');
+  const xmlImportForm = el<HTMLFormElement>('#xml-import-form');
+  const xmlImportFiles = el<HTMLInputElement>('#xml-import-files');
+  const importPanel = el<HTMLDetailsElement>('#import-panel');
+  const prefillReason = el<HTMLParagraphElement>('#prefill-reason');
   const prefillStatus = el<HTMLParagraphElement>('#prefill-status');
   const holderForm = el<HTMLFormElement>('#holder-form');
+  const holderMoreFields = el<HTMLDetailsElement>('#holder-more-fields');
   const holderStatus = el<HTMLParagraphElement>('#holder-status');
   const eventForm = el<HTMLFormElement>('#event-form');
   const eventStatus = el<HTMLParagraphElement>('#ev-status');
@@ -737,6 +1130,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let company: Company;
   let year: number | null = null;
   let view: AksjonaerYear | null = null;
+  const autoFetchedRegister = new Set<number>();
+  const prefillNotFoundYears = new Set<string>();
+  let importPanelKey: string | null = null;
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
 
@@ -797,8 +1193,43 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         : 'Ingen føringer på konto 2000 ennå';
 
     const writable = mayWrite();
+    const pdfBtn = el<HTMLAnchorElement>('#aksjeeierbok-pdf');
+    pdfBtn.href = aksjeeierbokPdfUrl(company.id, data.year);
+    show(pdfBtn, true);
+
     show(el('#class-actions'), writable);
-    show(el('#prefill-btn'), writable && data.submission_available && data.systembruker_approved);
+    show(el('#toggle-class-form'), writable);
+    show(importPanel, writable);
+    show(el('#toggle-xml-import-form'), writable);
+    show(el('#register-fetch-btn'), writable);
+
+    const showSkatteetatenBtn = writable && data.submission_available && data.systembruker_approved;
+    const prefillBtn = el<HTMLButtonElement>('#prefill-btn');
+    show(prefillBtn, showSkatteetatenBtn);
+
+    const pKey = `${company.id}:${data.year}`;
+    const pState = skatteetatenPrefillState({
+      year: data.year,
+      registerPrefill: data.register_prefill,
+      notFoundForYear: prefillNotFoundYears.has(pKey),
+    });
+    prefillBtn.disabled = pState.disabled;
+    prefillBtn.title = pState.reason ?? '';
+    prefillReason.textContent = pState.reason ?? '';
+    show(prefillReason, showSkatteetatenBtn && Boolean(pState.reason));
+
+    if (writable && importPanelKey !== pKey) {
+      importPanelKey = pKey;
+      importPanel.open = data.classes.length === 0 || data.shareholders.length === 0;
+    }
+
+    const regBox = renderRegisterPrefill(data, writable);
+
+    // Hold bare en grønn primærknapp i kortet om gangen.
+    const toggleClassBtn = el<HTMLButtonElement>('#toggle-class-form');
+    const classBtnPrimary = data.classes.length === 0 && !regBox.hasPrimaryCta;
+    toggleClassBtn.classList.toggle('btn-primary', classBtnPrimary);
+    toggleClassBtn.classList.toggle('btn-ghost', !classBtnPrimary);
 
     // Populate share class code options.
     const codeSelect = el<HTMLSelectElement>('#class-code');
@@ -817,6 +1248,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       codeSelect.value = firstAvailable.value;
       el<HTMLInputElement>('#class-name').value =
         data.codes.share_classes[firstAvailable.value] ?? 'Ordinære aksjer';
+    }
+
+    // Populate counterparty & parent share class selectors for restructuring events.
+    for (const selId of ['#ev-cp-class', '#ev-parent-class']) {
+      const sel = el<HTMLSelectElement>(selId);
+      const prevVal = sel.value;
+      const blank = document.createElement('option');
+      blank.value = '';
+      blank.textContent = 'Ikke angitt';
+      sel.replaceChildren(
+        blank,
+        ...Object.entries(data.codes.share_classes).map(([code, label]) => {
+          const opt = document.createElement('option');
+          opt.value = code;
+          opt.textContent = `${code} ${label}`;
+          return opt;
+        }),
+      );
+      if (prevVal) sel.value = prevVal;
     }
 
     const tbody = el('#classes-body');
@@ -841,6 +1291,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           xmlLink.href = aksjonaerXmlUrl(company.id, data.year, sc.code, 'hovedskjema');
           xmlLink.textContent = 'XML';
           wrap.append(xmlLink);
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn btn-ghost btn-small';
+          editBtn.textContent = 'Endre';
+          editBtn.addEventListener('click', () => openClassForm(sc));
+          wrap.append(editBtn);
 
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
@@ -876,7 +1333,133 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }),
     );
     show(el('#classes-wrap'), data.classes.length > 0);
-    show(el('#classes-empty'), data.classes.length === 0);
+    // Ikke vis både Brønnøysund-boksen og tom-tilstandstekst samtidig for 0 aksjeklasser.
+    show(el('#classes-empty'), data.classes.length === 0 && !regBox.showBox);
+  }
+
+  function renderRegisterPrefill(
+    data: AksjonaerYear,
+    writable: boolean,
+  ): { showBox: boolean; hasPrimaryCta: boolean } {
+    const prefill = data.register_prefill;
+    const hasStiftelse = data.events.some((ev) => ev.event_type === 'stiftelse');
+    const facts = registerPrefillFacts(prefill, kroner, isoDate);
+
+    const emptyText = el('#classes-empty-text');
+    if (prefill?.newly_founded_in_year) {
+      emptyText.textContent =
+        `Ingen aksjeklasse registrert ennå. Opprett 01 Ordinære aksjer (0 i inngående balanse) og registrer stiftelsen under.`;
+    } else if (data.submission_available && !data.systembruker_approved) {
+      emptyText.textContent =
+        'Ingen aksjeklasse registrert ennå. Opprett 01 Ordinære aksjer, importer XML/ZIP, eller koble til Altinn.';
+    } else {
+      emptyText.textContent =
+        'Ingen aksjeklasse registrert ennå. Opprett 01 Ordinære aksjer eller hent opplysninger over.';
+    }
+
+    const shouldShowBox =
+      prefill !== null &&
+      facts.length > 0 &&
+      (data.classes.length === 0 || (prefill.newly_founded_in_year && !hasStiftelse));
+    show(el('#register-prefill-box'), shouldShowBox);
+    if (!shouldShowBox || prefill === null) return { showBox: false, hasPrimaryCta: false };
+
+    el('#register-prefill-facts').textContent = facts.join(' · ');
+
+    const createBtn = el<HTMLButtonElement>('#register-create-class-btn');
+    const altinnLink = el<HTMLAnchorElement>('#altinn-prefill-link');
+    let showCreate = false;
+    let showAltinn = false;
+
+    if (prefill.newly_founded_in_year) {
+      if (data.classes.length === 0) {
+        el('#register-prefill-note').textContent =
+          `Stiftet i ${data.year} (0 kr per 01.01). Opprett 01 Ordinære aksjer, legg til eierne og registrer stiftelsen under.`;
+        createBtn.textContent = 'Opprett 01 Ordinære aksjer';
+        showCreate = writable;
+      } else {
+        el('#register-prefill-note').textContent =
+          'Aksjeklassen er klar. Legg til eierne under og bruk «Forhåndsutfyll stiftelse» under Hendelser i året.';
+      }
+    } else {
+      const canPrefillOpening = registerClassPrefill(prefill, data.year) !== null;
+      el('#register-prefill-note').textContent = canPrefillOpening
+        ? `Stiftet før ${data.year}. Hent fjorårets oppgave fra Skatteetaten eller XML/ZIP for full aksjeeierbok, eller forhåndsutfyll aksjeklassen fra Brønnøysund.`
+        : `Stiftet før ${data.year}. Hent fjorårets oppgave fra Skatteetaten eller importer XML/ZIP for full aksjeeierbok.`;
+      createBtn.textContent = 'Forhåndsutfyll 01 Ordinære aksjer';
+      showCreate = writable && data.classes.length === 0 && canPrefillOpening;
+      showAltinn =
+        writable &&
+        data.classes.length === 0 &&
+        data.submission_available &&
+        !data.systembruker_approved;
+    }
+
+    show(createBtn, showCreate);
+    show(altinnLink, showAltinn);
+    show(el('#register-prefill-actions'), showCreate || showAltinn);
+    return { showBox: true, hasPrimaryCta: showCreate };
+  }
+
+  function openClassForm(sc?: ShareClassYear): void {
+    if (!view) return;
+    setStatus(classStatus, '');
+    const codeSelect = el<HTMLSelectElement>('#class-code');
+    el<HTMLInputElement>('#class-edit-id').value = sc ? String(sc.id) : '';
+    el('#class-form-title').textContent = sc
+      ? `Rediger aksjeklasse ${sc.code} ${sc.name}`
+      : 'Ny aksjeklasse';
+    codeSelect.disabled = Boolean(sc);
+    if (sc) {
+      for (const opt of Array.from(codeSelect.options)) {
+        if (opt.value === sc.code) opt.disabled = false;
+      }
+      codeSelect.value = sc.code;
+      el<HTMLInputElement>('#class-name').value = sc.name;
+      (classForm.elements.namedItem('isin') as HTMLInputElement).value = sc.isin ?? '';
+      el<HTMLInputElement>('#class-opening-year').value =
+        sc.opening_year !== null ? String(sc.opening_year) : '';
+      (classForm.elements.namedItem('opening_shares') as HTMLInputElement).value = String(
+        sc.opening_shares,
+      );
+      (classForm.elements.namedItem('opening_par_value') as HTMLInputElement).value =
+        sc.opening_par_value;
+      (classForm.elements.namedItem('opening_share_capital') as HTMLInputElement).value =
+        sc.opening_share_capital;
+      (classForm.elements.namedItem('opening_paid_in_capital') as HTMLInputElement).value =
+        sc.opening_paid_in_capital;
+      (classForm.elements.namedItem('opening_paid_in_premium') as HTMLInputElement).value =
+        sc.opening_paid_in_premium;
+    } else {
+      classForm.reset();
+      const existingCodes = new Set(view.classes.map((c) => c.code));
+      for (const opt of Array.from(codeSelect.options)) {
+        opt.disabled = existingCodes.has(opt.value);
+      }
+      const firstAvailable = Array.from(codeSelect.options).find((o) => !o.disabled);
+      if (firstAvailable) {
+        codeSelect.value = firstAvailable.value;
+        el<HTMLInputElement>('#class-name').value =
+          view.codes.share_classes[firstAvailable.value] ?? 'Ordinære aksjer';
+      }
+      if (view.classes.length === 0) {
+        const regClass = registerClassPrefill(view.register_prefill, view.year);
+        if (regClass) {
+          el<HTMLInputElement>('#class-opening-year').value = regClass.openingYear;
+          (classForm.elements.namedItem('opening_shares') as HTMLInputElement).value =
+            regClass.openingShares;
+          (classForm.elements.namedItem('opening_par_value') as HTMLInputElement).value =
+            regClass.openingParValue;
+          (classForm.elements.namedItem('opening_share_capital') as HTMLInputElement).value =
+            regClass.openingShareCapital;
+          (classForm.elements.namedItem('opening_paid_in_capital') as HTMLInputElement).value =
+            regClass.openingPaidInCapital;
+          (classForm.elements.namedItem('opening_paid_in_premium') as HTMLInputElement).value =
+            regClass.openingPaidInPremium;
+        }
+      }
+    }
+    show(classForm, true);
   }
 
   function openHolderForm(holder?: Shareholder): void {
@@ -896,9 +1479,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el<HTMLInputElement>('#holder-email').value = holder?.email ?? '';
     el<HTMLInputElement>('#holder-own').checked = holder?.is_own_shares ?? false;
 
+    const hasOptionalValues = Boolean(
+      holder &&
+        (holder.kind === 'utenlandsk' ||
+          holder.country_code !== 'NO' ||
+          holder.address ||
+          holder.postal_code ||
+          holder.city ||
+          holder.email ||
+          holder.is_own_shares),
+    );
+    holderMoreFields.open = hasOptionalValues;
+
     syncHolderKindFields();
     renderOpeningInputs(holder);
     show(holderForm, true);
+  }
+
+  function openHolderFormFromCandidate(cand: RegisterRoleCandidate): void {
+    if (!view) return;
+    openHolderForm();
+    el<HTMLSelectElement>('#holder-kind').value = cand.kind;
+    el<HTMLInputElement>('#holder-name').value = cand.name;
+    el<HTMLInputElement>('#holder-orgnr').value = cand.orgnr ?? '';
+    el<HTMLInputElement>('#holder-country').value = 'NO';
+    syncHolderKindFields();
+    const focusTarget =
+      cand.kind === 'selskap'
+        ? el<HTMLInputElement>('#holder-orgnr')
+        : el<HTMLInputElement>('#holder-fnr');
+    focusTarget.focus();
   }
 
   function syncHolderKindFields(): void {
@@ -906,11 +1516,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#holder-fnr-field'), kind === 'person');
     show(el('#holder-org-field'), kind === 'selskap');
     show(el('#holder-utl-field'), kind === 'utenlandsk');
+    if (kind === 'utenlandsk') {
+      holderMoreFields.open = true;
+    }
   }
 
   function renderOpeningInputs(holder?: Shareholder): void {
     const host = el('#holder-openings');
-    if (!view || view.classes.length === 0) {
+    const skipForNewCompany = Boolean(!holder && view?.register_prefill?.newly_founded_in_year);
+    if (!view || view.classes.length === 0 || skipForNewCompany) {
       host.replaceChildren();
       show(host, false);
       return;
@@ -937,27 +1551,57 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const writable = mayWrite();
     show(el('#holder-actions'), writable);
 
-    // Aggregate holdings per shareholder across classes for the main table.
+    const candidates =
+      writable && data.register_prefill
+        ? unmatchedRoleCandidates(data.register_prefill.role_candidates, data.shareholders)
+        : [];
+    const chipsHost = el('#role-chips');
+    chipsHost.replaceChildren(
+      ...candidates.map((cand) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'role-chip';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = `+ ${cand.name}`;
+        const roleSpan = document.createElement('span');
+        roleSpan.className = 'role-chip-role';
+        roleSpan.textContent = `(${cand.role_description})`;
+        btn.append(nameSpan, roleSpan);
+        btn.addEventListener('click', () => openHolderFormFromCandidate(cand));
+        return btn;
+      }),
+    );
+    show(el('#role-suggestions'), candidates.length > 0);
+
+    // Collect per-class stats for each shareholder so A/B share classes never collide.
     const statsByHolder = new Map<
       number,
-      { opening: number; closing: number; pct: string; div: number; classCode: string }
+      {
+        opening: number;
+        closing: number;
+        div: number;
+        perClass: Array<{ code: string; opening: number; closing: number; pct: string }>;
+      }
     >();
+    const totalCompanyClosingShares = data.classes.reduce((acc, sc) => acc + sc.closing.shares, 0);
     for (const sc of data.classes) {
       for (const h of sc.shareholders) {
-        const prev = statsByHolder.get(h.shareholder_id);
-        if (!prev) {
-          statsByHolder.set(h.shareholder_id, {
-            opening: h.opening_shares,
-            closing: h.closing_shares,
-            pct: h.ownership_percent,
-            div: Number(h.dividends_total),
-            classCode: sc.code,
-          });
-        } else {
-          prev.opening += h.opening_shares;
-          prev.closing += h.closing_shares;
-          prev.div += Number(h.dividends_total);
-        }
+        const entry = statsByHolder.get(h.shareholder_id) ?? {
+          opening: 0,
+          closing: 0,
+          div: 0,
+          perClass: [],
+        };
+        entry.opening += h.opening_shares;
+        entry.closing += h.closing_shares;
+        entry.div += Number(h.dividends_total);
+        entry.perClass.push({
+          code: sc.code,
+          opening: h.opening_shares,
+          closing: h.closing_shares,
+          pct: h.ownership_percent,
+        });
+        statsByHolder.set(h.shareholder_id, entry);
       }
     }
 
@@ -966,30 +1610,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ...data.shareholders.map((holder) => {
         const tr = document.createElement('tr');
         const st = statsByHolder.get(holder.id);
+        let pctText = '0,00 %';
+        if (st) {
+          if (st.perClass.length === 1) {
+            pctText = `${st.perClass[0].pct} %`;
+          } else if (totalCompanyClosingShares > 0) {
+            const totalPct = ((st.closing * 100) / totalCompanyClosingShares).toFixed(2);
+            const parts = st.perClass.map((c) => `${c.code}: ${c.pct} %`).join(', ');
+            pctText = `${totalPct} % (${parts})`;
+          }
+        }
         tr.append(
           cell(holder.is_own_shares ? `${holder.name} (egne aksjer)` : holder.name),
           cell(shareholderKindLabel(holder.kind)),
           cell(shareholderIdentifier(holder)),
           cell(formatShares(st?.opening ?? 0), 'num'),
           cell(formatShares(st?.closing ?? 0), 'num'),
-          cell(st ? `${st.pct} %` : '0,00 %', 'num'),
+          cell(pctText, 'num'),
           cell(kroner((st?.div ?? 0).toFixed(2)), 'num'),
         );
         const tdAct = document.createElement('td');
         const wrap = document.createElement('span');
         wrap.className = 'table-actions';
         if (writable && st) {
-          const xmlLink = document.createElement('a');
-          xmlLink.className = 'btn btn-ghost btn-small';
-          xmlLink.href = aksjonaerXmlUrl(
-            company.id,
-            data.year,
-            st.classCode,
-            'underskjema',
-            holder.id,
-          );
-          xmlLink.textContent = 'XML';
-          wrap.append(xmlLink);
+          for (const cls of st.perClass) {
+            const xmlLink = document.createElement('a');
+            xmlLink.className = 'btn btn-ghost btn-small';
+            xmlLink.href = aksjonaerXmlUrl(
+              company.id,
+              data.year,
+              cls.code,
+              'underskjema',
+              holder.id,
+            );
+            xmlLink.textContent = st.perClass.length > 1 ? `XML (${cls.code})` : 'XML';
+            wrap.append(xmlLink);
+          }
         }
         if (writable) {
           const editBtn = document.createElement('button');
@@ -1042,7 +1698,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       overdragelse: view.codes.overdragelse_subtypes,
       utbytte: view.codes.utbytte_subtypes,
       fondsemisjon: view.codes.fondsemisjon_subtypes,
+      kapitalforhoyelse_palydende: view.codes.kapitalforhoyelse_palydende_subtypes,
       kapitalnedsettelse: view.codes.kapitalnedsettelse_subtypes,
+      likvidasjon: view.codes.likvidasjon_subtypes,
+      fusjon_tilgang: view.codes.fusjon_tilgang_subtypes,
+      fisjon_tilgang: view.codes.fisjon_tilgang_subtypes,
+      fusjon_avgang: view.codes.fusjon_avgang_subtypes,
+      fisjon_avgang: view.codes.fisjon_avgang_subtypes,
+      utfisjonering_palydende: view.codes.utfisjonering_subtypes,
+      klasseendring: view.codes.klasseendring_subtypes,
+      tilbakebetaling_kapital: view.codes.tilbakebetaling_kapital_subtypes,
     };
     const choices = subtypeMap[type];
     if (choices) {
@@ -1067,6 +1732,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       'spleis',
       'fondsemisjon',
       'likvidasjon',
+      'fusjon_tilgang',
+      'fisjon_tilgang',
+      'fusjon_avgang',
+      'fisjon_avgang',
+      'klasseendring',
     ].includes(type);
     const needsPar = [
       'stiftelse',
@@ -1076,6 +1746,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       'fondsemisjon',
       'kapitalforhoyelse_palydende',
       'kapitalnedsettelse',
+      'fusjon_tilgang',
+      'fisjon_tilgang',
+      'fusjon_avgang',
+      'fisjon_avgang',
+      'utfisjonering_palydende',
+      'klasseendring',
     ].includes(type);
     const needsAmount = [
       'stiftelse',
@@ -1085,18 +1761,75 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       'kapitalforhoyelse_palydende',
       'kapitalnedsettelse',
       'likvidasjon',
+      'fusjon_tilgang',
+      'fisjon_tilgang',
+      'fusjon_avgang',
+      'fisjon_avgang',
+      'utfisjonering_palydende',
+      'klasseendring',
+      'tilbakebetaling_kapital',
     ].includes(type);
-    const needsPremium = ['stiftelse', 'nyemisjon', 'kapitalforhoyelse_palydende'].includes(type);
-    const needsPerShare = ['utbytte', 'fondsemisjon', 'kapitalforhoyelse_palydende', 'kapitalnedsettelse'].includes(type);
+    const needsPremium = [
+      'stiftelse',
+      'nyemisjon',
+      'kapitalforhoyelse_palydende',
+      'fusjon_tilgang',
+      'fisjon_tilgang',
+    ].includes(type);
+    const needsPerShare = [
+      'utbytte',
+      'fondsemisjon',
+      'kapitalforhoyelse_palydende',
+      'kapitalnedsettelse',
+      'utfisjonering_palydende',
+      'likvidasjon',
+      'fusjon_avgang',
+      'fisjon_avgang',
+    ].includes(type);
+    const needsRestructure = [
+      'fusjon_tilgang',
+      'fisjon_tilgang',
+      'fusjon_avgang',
+      'fisjon_avgang',
+      'utfisjonering_palydende',
+      'kapitalforhoyelse_palydende',
+      'klasseendring',
+    ].includes(type);
+    const needsParent = [
+      'fusjon_tilgang',
+      'fisjon_tilgang',
+      'fusjon_avgang',
+      'fisjon_avgang',
+      'utfisjonering_palydende',
+    ].includes(type);
 
     show(el('#ev-shares-wrap'), needsShares);
     show(el('#ev-par-wrap'), needsPar);
     show(el('#ev-amount-wrap'), needsAmount);
     show(el('#ev-premium-wrap'), needsPremium);
     show(el('#ev-pershare-wrap'), needsPerShare);
+    show(el('#ev-restructure-block'), needsRestructure);
+    show(el('#ev-parent-block'), needsParent);
+
+    const isOutgoing = ['fusjon_avgang', 'fisjon_avgang', 'utfisjonering_palydende'].includes(type);
+    el('#ev-cp-orgnr-label').textContent = isOutgoing
+      ? 'Overtakende selskaps org.nr. (9 siffer)'
+      : 'Overdragende selskaps org.nr. (9 siffer)';
   }
 
-  function addEventLineRow(): void {
+  function closingSharesForHolder(holderId: number): number {
+    if (!view) return 0;
+    const classId = Number(el<HTMLSelectElement>('#ev-class').value);
+    const sc = view.classes.find((c) => c.id === classId) ?? view.classes[0];
+    const h = sc?.shareholders.find((item) => item.shareholder_id === holderId);
+    return h?.closing_shares ?? 0;
+  }
+
+  function addEventLineRow(preset?: {
+    shareholderId?: number;
+    shares?: string;
+    amount?: string;
+  }): void {
     if (!view) return;
     const type = el<HTMLSelectElement>('#ev-type').value;
     const row = document.createElement('div');
@@ -1116,6 +1849,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return opt;
       }),
     );
+    if (preset?.shareholderId !== undefined) {
+      holderSel.value = String(preset.shareholderId);
+    }
     holderWrap.append(holderLbl, holderSel);
     row.append(holderWrap);
 
@@ -1140,14 +1876,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const sharesWrap = document.createElement('label');
     sharesWrap.className = 'field';
     const sharesLbl = document.createElement('span');
-    sharesLbl.textContent = 'Antall aksjer';
+    sharesLbl.textContent = type === 'utbytte' ? 'Antall aksjer (for utbyttet)' : 'Antall aksjer';
     const sharesInp = document.createElement('input');
     sharesInp.type = 'number';
     sharesInp.min = '0';
-    sharesInp.value = '0';
+    sharesInp.value =
+      preset?.shares !== undefined
+        ? preset.shares
+        : type === 'utbytte' && holderSel.value
+          ? String(closingSharesForHolder(Number(holderSel.value)))
+          : '0';
     sharesInp.dataset.field = 'shares';
     sharesWrap.append(sharesLbl, sharesInp);
     row.append(sharesWrap);
+
+    if (type === 'utbytte') {
+      holderSel.addEventListener('change', () => {
+        const known = closingSharesForHolder(Number(holderSel.value));
+        if (known > 0) sharesInp.value = String(known);
+      });
+    }
 
     const amtWrap = document.createElement('label');
     amtWrap.className = 'field';
@@ -1156,9 +1904,51 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const amtInp = document.createElement('input');
     amtInp.type = 'text';
     amtInp.inputMode = 'decimal';
+    if (preset?.amount !== undefined) amtInp.value = preset.amount;
     amtInp.dataset.field = 'amount';
     amtWrap.append(amtLbl, amtInp);
     row.append(amtWrap);
+
+    if (['stiftelse', 'nyemisjon', 'kapitalforhoyelse_palydende'].includes(type)) {
+      const premWrap = document.createElement('label');
+      premWrap.className = 'field';
+      const premLbl = document.createElement('span');
+      premLbl.textContent = 'Overkurs (kr, valgfri)';
+      const premInp = document.createElement('input');
+      premInp.type = 'text';
+      premInp.inputMode = 'decimal';
+      premInp.dataset.field = 'paid_in_premium';
+      premWrap.append(premLbl, premInp);
+      row.append(premWrap);
+    }
+
+    if (type === 'overdragelse') {
+      const cpFnrWrap = document.createElement('label');
+      cpFnrWrap.className = 'field';
+      const cpFnrLbl = document.createElement('span');
+      cpFnrLbl.textContent = 'Motparts FNR (kontinuitet)';
+      const cpFnrInp = document.createElement('input');
+      cpFnrInp.type = 'text';
+      cpFnrInp.inputMode = 'numeric';
+      cpFnrInp.maxLength = 15;
+      cpFnrInp.placeholder = '11 siffer (GK/OK/ES)';
+      cpFnrInp.dataset.field = 'counterparty_national_id';
+      cpFnrWrap.append(cpFnrLbl, cpFnrInp);
+      row.append(cpFnrWrap);
+
+      const cpOrgWrap = document.createElement('label');
+      cpOrgWrap.className = 'field';
+      const cpOrgLbl = document.createElement('span');
+      cpOrgLbl.textContent = 'Motparts org.nr. (kontinuitet)';
+      const cpOrgInp = document.createElement('input');
+      cpOrgInp.type = 'text';
+      cpOrgInp.inputMode = 'numeric';
+      cpOrgInp.maxLength = 12;
+      cpOrgInp.placeholder = '9 siffer (GK/OK)';
+      cpOrgInp.dataset.field = 'counterparty_orgnr';
+      cpOrgWrap.append(cpOrgLbl, cpOrgInp);
+      row.append(cpOrgWrap);
+    }
 
     if (type === 'utbytte') {
       const wtWrap = document.createElement('label');
@@ -1171,6 +1961,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       wtInp.dataset.field = 'withholding_tax';
       wtWrap.append(wtLbl, wtInp);
       row.append(wtWrap);
+
+      const wtRateWrap = document.createElement('label');
+      wtRateWrap.className = 'field';
+      const wtRateLbl = document.createElement('span');
+      wtRateLbl.textContent = 'Kildeskatt (%)';
+      const wtRateInp = document.createElement('input');
+      wtRateInp.type = 'number';
+      wtRateInp.min = '0';
+      wtRateInp.max = '100';
+      wtRateInp.placeholder = '15';
+      wtRateInp.dataset.field = 'withholding_tax_rate';
+      wtRateWrap.append(wtRateLbl, wtRateInp);
+      row.append(wtRateWrap);
+
+      const wtCountryWrap = document.createElement('label');
+      wtCountryWrap.className = 'field';
+      const wtCountryLbl = document.createElement('span');
+      wtCountryLbl.textContent = 'Kildeskatt land (ISO-2)';
+      const wtCountryInp = document.createElement('input');
+      wtCountryInp.type = 'text';
+      wtCountryInp.maxLength = 2;
+      wtCountryInp.placeholder = 'SE';
+      wtCountryInp.dataset.field = 'withholding_tax_country';
+      wtCountryWrap.append(wtCountryLbl, wtCountryInp);
+      row.append(wtCountryWrap);
     }
 
     const removeBtn = document.createElement('button');
@@ -1183,9 +1998,58 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     el('#ev-lines').append(row);
   }
 
+  let stiftelsePrefilled = false;
+
+  function clearStiftelseDefaults(): void {
+    if (!stiftelsePrefilled) return;
+    el<HTMLInputElement>('#ev-shares').value = '';
+    el<HTMLInputElement>('#ev-par').value = '';
+    el<HTMLInputElement>('#ev-amount').value = '';
+    stiftelsePrefilled = false;
+  }
+
+  function applyStiftelseDefaults(): void {
+    if (!view) return;
+    const stiftelse = registerStiftelsePrefill(view.register_prefill, view.year);
+    el('#ev-lines').replaceChildren();
+    if (stiftelse) {
+      el<HTMLInputElement>('#ev-date').value = stiftelse.eventDate;
+      el<HTMLInputElement>('#ev-shares').value = stiftelse.totalShares;
+      el<HTMLInputElement>('#ev-par').value = stiftelse.parValueAfter;
+      el<HTMLInputElement>('#ev-amount').value = stiftelse.totalAmount;
+      stiftelsePrefilled = true;
+      if (view.shareholders.length === 1) {
+        addEventLineRow({
+          shareholderId: view.shareholders[0].id,
+          shares: stiftelse.totalShares || '0',
+          amount: stiftelse.totalAmount,
+        });
+        return;
+      }
+      if (view.shareholders.length > 1) {
+        for (const holder of view.shareholders) {
+          addEventLineRow({ shareholderId: holder.id, shares: '0' });
+        }
+        return;
+      }
+    }
+    stiftelsePrefilled = false;
+    addEventLineRow();
+  }
+
   function renderEvents(data: AksjonaerYear): void {
     const writable = mayWrite();
-    show(el('#event-actions'), writable && data.classes.length > 0 && data.shareholders.length > 0);
+    const canAddEvent = writable && data.classes.length > 0 && data.shareholders.length > 0;
+    show(el('#event-actions'), canAddEvent);
+    const hasStiftelse = data.events.some((ev) => ev.event_type === 'stiftelse');
+    const showStiftelseBtn =
+      canAddEvent &&
+      !hasStiftelse &&
+      registerStiftelsePrefill(data.register_prefill, data.year) !== null;
+    show(el('#prefill-stiftelse-btn'), showStiftelseBtn);
+    const toggleEvBtn = el<HTMLButtonElement>('#toggle-event-form');
+    toggleEvBtn.classList.toggle('btn-primary', !showStiftelseBtn);
+    toggleEvBtn.classList.toggle('btn-ghost', showStiftelseBtn);
 
     const classSel = el<HTMLSelectElement>('#ev-class');
     classSel.replaceChildren(
@@ -1383,6 +2247,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderShareholders(data);
     renderEvents(data);
     renderSubmission(data);
+
+    // Hent opplysninger fra Brønnøysundregistrene automatisk en gang hvis de ikke er lagret ennå.
+    if (data.register_prefill === null && mayWrite() && !autoFetchedRegister.has(company.id)) {
+      const targetCompanyId = company.id;
+      const targetYear = data.year;
+      autoFetchedRegister.add(targetCompanyId);
+      void fetchAksjonaerFromRegister(targetCompanyId, targetYear, false)
+        .then((res) => {
+          if (!view || view.company_id !== targetCompanyId || view.year !== targetYear) return;
+          view = { ...view, register_prefill: res.register_prefill };
+          renderClasses(view);
+          renderShareholders(view);
+          renderEvents(view);
+        })
+        .catch(() => {
+          // Brønnøysund er et hjelpemiddel, aldri en sperre for å føre aksjeeierboken.
+        });
+    }
   }
 
   // --- Event wiring ---------------------------------------------------------------
@@ -1395,23 +2277,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#toggle-class-form').addEventListener('click', () => {
-    setStatus(classStatus, '');
-    show(classForm, classForm.hidden);
+    if (classForm.hidden) {
+      openClassForm();
+    } else {
+      show(classForm, false);
+    }
   });
   el('#class-cancel').addEventListener('click', () => show(classForm, false));
 
   classForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const fd = new FormData(classForm);
+    const editId = el<HTMLInputElement>('#class-edit-id').value.trim();
     const openingYearRaw = String(fd.get('opening_year') ?? '').trim();
+    const isinRaw = String(fd.get('isin') ?? '').trim();
     const saveBtn = el<HTMLButtonElement>('#class-save');
     saveBtn.disabled = true;
     setStatus(classStatus, '');
-    void createShareClass(company.id, {
-      code: String(fd.get('code') ?? '01'),
+    const commonPayload = {
       name: String(fd.get('name') ?? '').trim(),
-      isin: String(fd.get('isin') ?? '').trim() || null,
+      isin: isinRaw || null,
+      clear_isin: Boolean(editId && !isinRaw),
       opening_year: openingYearRaw ? Number(openingYearRaw) : null,
+      clear_opening_year: Boolean(editId && !openingYearRaw),
       opening_shares: Number(fd.get('opening_shares') ?? 0),
       opening_par_value: String(fd.get('opening_par_value') ?? '0').replace(',', '.'),
       opening_share_capital: String(fd.get('opening_share_capital') ?? '0.00').replace(',', '.'),
@@ -1423,16 +2311,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ',',
         '.',
       ),
-    })
+    };
+    const req = editId
+      ? updateShareClass(company.id, Number(editId), commonPayload)
+      : createShareClass(company.id, {
+          code: el<HTMLSelectElement>('#class-code').value || '01',
+          ...commonPayload,
+        });
+    void req
       .then(async () => {
         show(classForm, false);
         classForm.reset();
+        el<HTMLInputElement>('#class-edit-id').value = '';
+        el<HTMLSelectElement>('#class-code').disabled = false;
         await refresh();
       })
       .catch((error: unknown) => {
         setStatus(
           classStatus,
-          error instanceof ApiError ? error.message : 'Klarte ikke å opprette aksjeklassen.',
+          error instanceof ApiError ? error.message : 'Klarte ikke å lagre aksjeklassen.',
         );
       })
       .finally(() => {
@@ -1440,12 +2337,62 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
+  el('#toggle-xml-import-form').addEventListener('click', () => {
+    show(xmlImportForm, xmlImportForm.hidden);
+    if (!xmlImportForm.hidden) {
+      setStatus(prefillStatus, '');
+      xmlImportFiles.value = '';
+    }
+  });
+  el('#xml-import-cancel').addEventListener('click', () => {
+    show(xmlImportForm, false);
+    xmlImportFiles.value = '';
+  });
+
+  xmlImportForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (year === null) return;
+    const files = Array.from(xmlImportFiles.files ?? []);
+    if (files.length === 0) {
+      setStatus(prefillStatus, 'Velg minst en RF-1086 XML- eller ZIP-fil først.');
+      return;
+    }
+    const submitBtn = el<HTMLButtonElement>('#xml-import-submit');
+    submitBtn.disabled = true;
+    setStatus(prefillStatus, 'Importerer RF-1086 fra XML …', 'ok');
+    void importAksjonaerXml(company.id, year, files)
+      .then(async (res) => {
+        show(xmlImportForm, false);
+        xmlImportFiles.value = '';
+        setStatus(
+          prefillStatus,
+          `Importerte ${res.share_classes_imported} aksjeklasse(r) og ${res.shareholders_imported} aksjonær(er) fra RF-1086 XML.`,
+          'ok',
+        );
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          prefillStatus,
+          error instanceof ApiError ? error.message : 'Klarte ikke å importere RF-1086 XML.',
+        );
+      })
+      .finally(() => {
+        submitBtn.disabled = false;
+      });
+  });
+
   el('#prefill-btn').addEventListener('click', () => {
     if (year === null) return;
+    const targetYear = year;
     const btn = el<HTMLButtonElement>('#prefill-btn');
+    if (btn.disabled) return;
+    const origText = btn.textContent ?? 'Hent fra fjorårets oppgave';
     btn.disabled = true;
+    btn.textContent = 'Henter fra Skatteetaten …';
+    importPanel.open = true;
     setStatus(prefillStatus, 'Henter fjorårets aksjonærregisteroppgave fra Skatteetaten …', 'ok');
-    void importAksjonaerPrefill(company.id, year)
+    void importAksjonaerPrefill(company.id, targetYear)
       .then(async (res) => {
         setStatus(
           prefillStatus,
@@ -1455,6 +2402,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         await refresh();
       })
       .catch((error: unknown) => {
+        if (
+          error instanceof ApiError &&
+          (error.code === 'aksjonaer_prefill_not_found' || error.status === 409)
+        ) {
+          prefillNotFoundYears.add(`${company.id}:${targetYear}`);
+          if (view && view.year === targetYear) {
+            renderClasses(view);
+          }
+        }
         setStatus(
           prefillStatus,
           error instanceof ApiError
@@ -1463,8 +2419,58 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
       })
       .finally(() => {
+        btn.textContent = origText;
+        const pState = skatteetatenPrefillState({
+          year: targetYear,
+          registerPrefill: view?.register_prefill ?? null,
+          notFoundForYear: prefillNotFoundYears.has(`${company.id}:${targetYear}`),
+        });
+        btn.disabled = pState.disabled;
+      });
+  });
+
+  function runRegisterPrefill(createShareClass: boolean, btn: HTMLButtonElement): void {
+    if (year === null) return;
+    const origText = btn.textContent ?? 'Hent fra Brønnøysund';
+    btn.disabled = true;
+    btn.textContent = 'Henter fra Brønnøysund …';
+    importPanel.open = true;
+    setStatus(
+      prefillStatus,
+      createShareClass
+        ? 'Henter fra Brønnøysundregistrene og oppretter aksjeklasse …'
+        : 'Henter aksjekapital og roller fra Brønnøysundregistrene …',
+      'ok',
+    );
+    void fetchAksjonaerFromRegister(company.id, year, createShareClass)
+      .then(async (res) => {
+        const facts = registerPrefillFacts(res.register_prefill, kroner, isoDate);
+        const factSuffix = facts.length > 0 ? `: ${facts.join(' · ')}.` : '.';
+        const msg = res.share_class_created
+          ? `Opprettet 01 Ordinære aksjer fra Brønnøysund${factSuffix}`
+          : `Oppdatert fra Brønnøysund${factSuffix}`;
+        setStatus(prefillStatus, msg, 'ok');
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          prefillStatus,
+          error instanceof ApiError
+            ? error.message
+            : 'Klarte ikke å hente opplysninger fra Brønnøysundregistrene.',
+        );
+      })
+      .finally(() => {
+        btn.textContent = origText;
         btn.disabled = false;
       });
+  }
+
+  el('#register-fetch-btn').addEventListener('click', () => {
+    runRegisterPrefill(false, el<HTMLButtonElement>('#register-fetch-btn'));
+  });
+  el('#register-create-class-btn').addEventListener('click', () => {
+    runRegisterPrefill(true, el<HTMLButtonElement>('#register-create-class-btn'));
   });
 
   el('#toggle-holder-form').addEventListener('click', () => {
@@ -1533,20 +2539,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setStatus(eventStatus, '');
     if (eventForm.hidden) {
       syncEventFormFields();
-      el('#ev-lines').replaceChildren();
-      addEventLineRow();
+      const hasStiftelse = Boolean(view?.events.some((ev) => ev.event_type === 'stiftelse'));
+      if (el<HTMLSelectElement>('#ev-type').value === 'stiftelse' && !hasStiftelse) {
+        applyStiftelseDefaults();
+      } else {
+        el('#ev-lines').replaceChildren();
+        addEventLineRow();
+      }
       show(eventForm, true);
     } else {
       show(eventForm, false);
     }
   });
-  el('#ev-cancel').addEventListener('click', () => show(eventForm, false));
+  el('#prefill-stiftelse-btn').addEventListener('click', () => {
+    setStatus(eventStatus, '');
+    el<HTMLSelectElement>('#ev-type').value = 'stiftelse';
+    syncEventFormFields();
+    applyStiftelseDefaults();
+    show(eventForm, true);
+  });
+  el('#ev-cancel').addEventListener('click', () => {
+    clearStiftelseDefaults();
+    show(eventForm, false);
+  });
   el('#ev-type').addEventListener('change', () => {
     syncEventFormFields();
-    el('#ev-lines').replaceChildren();
-    addEventLineRow();
+    const hasStiftelse = Boolean(view?.events.some((ev) => ev.event_type === 'stiftelse'));
+    if (el<HTMLSelectElement>('#ev-type').value === 'stiftelse' && !hasStiftelse) {
+      applyStiftelseDefaults();
+    } else {
+      clearStiftelseDefaults();
+      el('#ev-lines').replaceChildren();
+      addEventLineRow();
+    }
   });
-  el('#ev-add-line').addEventListener('click', addEventLineRow);
+  el('#ev-add-line').addEventListener('click', () => addEventLineRow());
 
   eventForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1568,15 +2595,54 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const roleSel = row.querySelector<HTMLSelectElement>('[data-field="role"]');
       const sharesInp = row.querySelector<HTMLInputElement>('[data-field="shares"]');
       const amtInp = row.querySelector<HTMLInputElement>('[data-field="amount"]');
+      const premInp = row.querySelector<HTMLInputElement>('[data-field="paid_in_premium"]');
       const wtInp = row.querySelector<HTMLInputElement>('[data-field="withholding_tax"]');
+      const wtRateInp = row.querySelector<HTMLInputElement>('[data-field="withholding_tax_rate"]');
+      const wtCountryInp = row.querySelector<HTMLInputElement>(
+        '[data-field="withholding_tax_country"]',
+      );
+      const cpFnrInp = row.querySelector<HTMLInputElement>(
+        '[data-field="counterparty_national_id"]',
+      );
+      const cpOrgInp = row.querySelector<HTMLInputElement>('[data-field="counterparty_orgnr"]');
       if (!holderSel) continue;
+      const wtRateRaw = wtRateInp?.value.trim() ?? '';
       lines.push({
         shareholder_id: Number(holderSel.value),
         role: (roleSel?.value as 'mottaker' | 'avgiver') ?? 'mottaker',
         shares: Number(sharesInp?.value || '0'),
         amount: amtInp?.value.trim() ? amtInp.value.trim().replace(',', '.') : null,
+        paid_in_premium: premInp?.value.trim() ? premInp.value.trim().replace(',', '.') : null,
         withholding_tax: wtInp?.value.trim() ? wtInp.value.trim().replace(',', '.') : null,
+        withholding_tax_rate: wtRateRaw ? Number(wtRateRaw) : null,
+        withholding_tax_country: wtCountryInp?.value.trim().toUpperCase() || null,
+        counterparty_national_id: cpFnrInp?.value.trim() || null,
+        counterparty_orgnr: cpOrgInp?.value.trim() || null,
       });
+    }
+
+    const details: Record<string, unknown> = {};
+    const strField = (name: string): string | null => {
+      const raw = String(fd.get(name) ?? '').trim();
+      return raw || null;
+    };
+    const detailPairs: Array<[string, unknown]> = [
+      ['counterparty_orgnr', strField('counterparty_orgnr')],
+      ['counterparty_share_class', strField('counterparty_share_class')],
+      ['counterparty_isin', strField('counterparty_isin')?.toUpperCase() ?? null],
+      ['counterparty_shares', intVal('counterparty_shares')],
+      ['counterparty_par_value', dec('counterparty_par_value')],
+      ['parent_orgnr', strField('parent_orgnr')],
+      ['parent_share_class', strField('parent_share_class')],
+      ['parent_isin', strField('parent_isin')?.toUpperCase() ?? null],
+      ['parent_shares', intVal('parent_shares')],
+      ['parent_par_value', dec('parent_par_value')],
+      ['paid_in_capital_change', dec('paid_in_capital_change')],
+      ['paid_in_premium_change', dec('paid_in_premium_change')],
+      ['event_time', strField('event_time')],
+    ];
+    for (const [k, v] of detailPairs) {
+      if (v !== null && v !== '') details[k] = v;
     }
 
     const saveBtn = el<HTMLButtonElement>('#ev-save');
@@ -1593,6 +2659,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       total_amount: dec('total_amount'),
       premium_amount: dec('premium_amount'),
       amount_per_share: dec('amount_per_share'),
+      details: Object.keys(details).length > 0 ? details : null,
       lines,
     })
       .then(async () => {

@@ -165,10 +165,11 @@ class ProviderConfig:
     client_id: str
     redirect_uri: str
     well_known_url: str
-    # The client credential: a secret, or a key for ``private_key_jwt``. At
-    # least one; the key wins when both are set, because the point of having
-    # one is that no shared secret crosses the wire.
+    # The client credential: a static secret, a dynamic secret factory (Sign in
+    # with Apple mints a short-lived ES256 JWT per token request), or a signing
+    # key for ``private_key_jwt``. At least one is required.
     client_secret: str | None = None
+    client_secret_factory: Callable[[], str] | None = None
     signing_key: SigningKey | None = None
     # Provider-specific query parameters on the authorization request.
     authorization_params: dict[str, str] = field(default_factory=dict)
@@ -181,9 +182,17 @@ class ProviderConfig:
     # an account by address is then off, and the callback follows
     # myntos.domain.identity.provider_signup instead.
     asserts_email: bool = True
+    # Whether to include RFC 7636 PKCE parameters. True for Google, Microsoft,
+    # and BankID; False for Sign in with Apple (which does not advertise PKCE
+    # and binds authorization codes via state + nonce + ES256 client_secret).
+    send_pkce: bool = True
 
     def __post_init__(self) -> None:
-        if self.client_secret is None and self.signing_key is None:
+        if (
+            self.client_secret is None
+            and self.client_secret_factory is None
+            and self.signing_key is None
+        ):
             raise ProviderNotConfiguredError(
                 f"{self.code} has neither a client secret nor a signing key"
             )
@@ -300,10 +309,11 @@ class OidcClient:
             "scope": self._config.scope,
             "state": state,
             "nonce": nonce,
-            "code_challenge": code_challenge,
-            "code_challenge_method": "S256",
             **self._config.authorization_params,
         }
+        if self._config.send_pkce:
+            query["code_challenge"] = code_challenge
+            query["code_challenge_method"] = "S256"
         if ui_locales is not None and "ui_locales" in query:
             query["ui_locales"] = ui_locales
         if max_age is not None:
@@ -327,7 +337,9 @@ class OidcClient:
                     audience=issuer,
                 ),
             }
-        # Only reachable with a secret: ProviderConfig refuses neither.
+        if self._config.client_secret_factory is not None:
+            return {"client_secret": self._config.client_secret_factory()}
+        # Only reachable with a secret: ProviderConfig refuses none.
         return {"client_secret": str(self._config.client_secret)}
 
     async def exchange_code(
@@ -345,9 +357,10 @@ class OidcClient:
             "code": code,
             "redirect_uri": self._config.redirect_uri,
             "client_id": self._config.client_id,
-            "code_verifier": code_verifier,
             **self._client_authentication(issuer=str(metadata["issuer"])),
         }
+        if self._config.send_pkce:
+            form["code_verifier"] = code_verifier
         try:
             async with _http() as http:
                 response = await http.post(

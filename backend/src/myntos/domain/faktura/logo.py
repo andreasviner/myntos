@@ -1,17 +1,21 @@
-"""Company logo upload, normalisation, loading, and cleanup for invoice PDFs.
+"""Company logo upload, normalisation, loading, and cleanup for invoice PDFs and UI.
 
-Logos are optional presentation assets stored in :class:`DocumentStorage` as
-normalised baseline RGB JPEGs so :mod:`myntos.domain.faktura.pdf` can embed
-them directly as pure-Python ``/DCTDecode`` Image XObjects without loading
-native image libraries in the PDF renderer.
+Logos are optional company branding assets stored in :class:`DocumentStorage` as
+normalised baseline RGB JPEGs so :mod:`myntos.domain.faktura.pdf` (and quote,
+packing slip, and payment reminder PDFs) can embed them directly as pure-Python
+``/DCTDecode`` Image XObjects without loading native image libraries in the PDF
+renderer, while the web frontend reuses the same asset in the company selector.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import logging
 import sys
 import weakref
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -23,12 +27,17 @@ from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 logger = logging.getLogger(__name__)
 
-MAX_LOGO_BYTES: Final = 512 * 1024  # 512 KB
+# Generous enough for crisp exported PNG/WebP logos from design tools while
+# still bounded before decoding in the isolated child process.
+MAX_LOGO_BYTES: Final = 2 * 1024 * 1024  # 2 MB
 LOGO_CONTENT_TYPE: Final = "image/jpeg"
 _CHILD_TIMEOUT_SECONDS: Final = 20.0
+_BATCH_LOAD_CONCURRENCY: Final = 6
 
 _PNG_MAGIC: Final = b"\x89PNG\r\n\x1a\n"
 _JPEG_MAGIC: Final = b"\xff\xd8\xff"
+_RIFF_MAGIC: Final = b"RIFF"
+_WEBP_BRAND: Final = b"WEBP"
 
 # JPEG Start-Of-Frame markers that carry (height, width) at payload offset +1..+5.
 _SOF_MARKERS: Final = frozenset(
@@ -45,17 +54,41 @@ class LogoImage:
     height_px: int
 
 
+@dataclass(frozen=True)
+class CompanyLogoData:
+    """One company's logo packaged for multi-company UI display (company selector)."""
+
+    company_id: int
+    logo_version: str
+    content_type: str
+    data_url: str
+
+
+def logo_version(company: Company) -> str | None:
+    """Return an opaque cache-busting tag for ``company``'s current logo, or ``None``.
+
+    Derived deterministically from ``logo_storage_key`` (without exposing the raw
+    storage key), so replacing a logo immediately invalidates browser caches with
+    no extra database column.
+    """
+    if not company.logo_storage_key:
+        return None
+    return hashlib.sha256(company.logo_storage_key.encode("utf-8")).hexdigest()[:12]
+
+
 def sniff_logo_content_type(content: bytes) -> str:
     """Validate magic bytes and return the MIME type, or raise :class:`InvalidLogoError`."""
     if not content:
         raise InvalidLogoError("logofilen er tom")
     if len(content) > MAX_LOGO_BYTES:
-        raise InvalidLogoError("firmalogoen kan være maks 512 KB")
+        raise InvalidLogoError("firmalogoen kan være maks 2 MB")
     if content.startswith(_PNG_MAGIC):
         return "image/png"
     if content.startswith(_JPEG_MAGIC):
         return "image/jpeg"
-    raise InvalidLogoError("firmalogoen må være en gyldig PNG- eller JPEG-fil")
+    if len(content) >= 12 and content[:4] == _RIFF_MAGIC and content[8:12] == _WEBP_BRAND:
+        return "image/webp"
+    raise InvalidLogoError("firmalogoen må være en gyldig PNG-, JPEG- eller WebP-fil")
 
 
 def jpeg_dimensions(data: bytes) -> tuple[int, int]:
@@ -141,7 +174,7 @@ async def _normalize_in_child(content: bytes) -> bytes:
             process.returncode,
             stderr.decode(errors="replace").strip()[:80],
         )
-        raise InvalidLogoError("kunne ikke lese bildefilen som PNG eller JPEG")
+        raise InvalidLogoError("kunne ikke lese bildefilen som PNG, JPEG eller WebP")
     return stdout
 
 
@@ -203,6 +236,49 @@ async def get_logo_bytes(storage: DocumentStorage, *, company: Company) -> tuple
         logger.exception("Missing stored logo blob for company %s", company.id)
         raise LogoNotFoundError("firmalogoen ble ikke funnet i lagringen") from error
     return raw, company.logo_content_type or LOGO_CONTENT_TYPE
+
+
+async def load_company_logos_batch(
+    storage: DocumentStorage, *, companies: Sequence[Company]
+) -> list[CompanyLogoData]:
+    """Load logos for multiple companies in bounded parallel for the company selector.
+
+    Missing or unreadable storage blobs are logged and skipped rather than failing
+    the whole company selector for an account with multiple companies.
+    """
+    candidates = [company for company in companies if company.logo_storage_key]
+    if not candidates:
+        return []
+
+    semaphore = asyncio.Semaphore(_BATCH_LOAD_CONCURRENCY)
+
+    async def _fetch_one(company: Company) -> CompanyLogoData | None:
+        key = company.logo_storage_key
+        version = logo_version(company)
+        if not key or not version:
+            return None
+        async with semaphore:
+            try:
+                raw = await storage.load(key)
+            except ObjectNotFoundError:
+                logger.warning("Missing stored logo blob for company %s", company.id)
+                return None
+            except Exception:
+                logger.exception("Could not load stored logo blob for company %s", company.id)
+                return None
+        content_type = company.logo_content_type or LOGO_CONTENT_TYPE
+        if content_type not in {"image/jpeg", "image/png"}:
+            content_type = LOGO_CONTENT_TYPE
+        encoded = base64.b64encode(raw).decode("ascii")
+        return CompanyLogoData(
+            company_id=company.id,
+            logo_version=version,
+            content_type=content_type,
+            data_url=f"data:{content_type};base64,{encoded}",
+        )
+
+    results = await asyncio.gather(*(_fetch_one(company) for company in candidates))
+    return [item for item in results if item is not None]
 
 
 async def delete_logo(

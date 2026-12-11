@@ -25,7 +25,7 @@ straight into a customer invoice draft alongside your unbilled hours.
 - The project must already exist under «Prosjekter» on `/timer/` and have a
   «Kunde (kreves for fakturering)» selected.
 - Remember to book the original supplier receipt or supplier invoice in the
-  ledger as usual (via «Betaling» or «Leverandørfakturaer») — logging an expense
+  ledger as usual (via «Betaling» or «Leverandørfakturaer»); logging an expense
   on `/timer/` prepares it for customer billing and does not book the purchase.
 
 ## Steps

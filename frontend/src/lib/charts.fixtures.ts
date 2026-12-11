@@ -1,6 +1,5 @@
 /**
- * One chart spec of each view, written from docs/analyse.md («The chart
- * pipeline») before the backend that sends them existed.
+ * One chart spec of each view, matching `backend/src/myntos/domain/analyse/charts.py`.
  *
  * They are the contract seen from this side: the tests in charts.test.ts draw
  * each of them, and the scratch page used to look at the kit in light and dark

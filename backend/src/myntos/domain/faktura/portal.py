@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import html
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -30,12 +31,19 @@ from myntos.core.doc_mail import (
     DocumentMailNotConfiguredError,
     is_eea_doc_mail_configured,
 )
-from myntos.domain.bilag.models import PDF_CONTENT_TYPE, sniff_content_type
+from myntos.domain.bilag.models import PDF_CONTENT_TYPE
+from myntos.domain.faktura import ehf as faktura_ehf
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as payment_service
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura import reminders_pdf
 from myntos.domain.faktura import service as faktura_service
+from myntos.domain.faktura.ehf import (
+    CSV_CONTENT_TYPE,
+    ODS_CONTENT_TYPE,
+    XLSX_CONTENT_TYPE,
+    sniff_ehf_attachment_type,
+)
 from myntos.domain.faktura.errors import ReminderNotFoundError
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
@@ -46,6 +54,7 @@ from myntos.domain.faktura.portal_errors import (
     InvalidInvoiceAttachmentError,
     InvalidPortalRequestError,
     InvoiceExtraAttachmentNotFoundError,
+    LockedEhfAttachmentError,
     QuoteResponseNotAllowedError,
     ShareLinkInactiveError,
     ShareLinkNotFoundError,
@@ -59,6 +68,7 @@ from myntos.domain.faktura.portal_models import (
 )
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.faktura.vat import percent
+from myntos.domain.ledger.bankkonto import format_iban
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.tilbud import pdf as tilbud_pdf
@@ -68,13 +78,35 @@ from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 logger = logging.getLogger(__name__)
 
-MAX_EXTRA_ATTACHMENT_BYTES: Final = 10 * 1024 * 1024  # 10 MB
+# Re-exported from domain.faktura.ehf so callers and tests share one source of truth.
+__all_mime_exports__ = (CSV_CONTENT_TYPE, XLSX_CONTENT_TYPE, ODS_CONTENT_TYPE)
+
+MAX_EXTRA_ATTACHMENT_BYTES: Final = 10 * 1024 * 1024  # 10 MB per file
+MAX_EHF_ATTACHMENTS_TOTAL_BYTES: Final = faktura_ehf.MAX_EHF_ATTACHMENTS_TOTAL_BYTES  # 15 MB total
 MAX_EXTRA_ATTACHMENTS_PER_INVOICE: Final = 10
+# All six Peppol BIS Billing 3.0 MIME codes (PEPPOL-EN16931-CL001) are supported
+# for EHF embedding; WebP remains accepted for portal/email-only attachments.
 ALLOWED_EXTRA_ATTACHMENT_TYPES: Final[frozenset[str]] = frozenset(
-    {PDF_CONTENT_TYPE, "image/png", "image/jpeg", "image/webp"}
+    faktura_ehf.EHF_ALLOWED_MIME_TYPES | {"image/webp"}
 )
 DEFAULT_SHARE_LINK_EXPIRY_DAYS: Final = 30
 MAX_SHARE_LINK_EXPIRY_DAYS: Final = 365
+
+
+def is_ehf_compatible_type(content_type: str) -> bool:
+    """Whether ``content_type`` is allowed inside Peppol BIS Billing 3.0 EHF XML."""
+    return content_type in faktura_ehf.EHF_ALLOWED_MIME_TYPES
+
+
+def sniff_invoice_attachment_type(content: bytes, filename: str = "") -> str | None:
+    """Sniff invoice attachment MIME type from file bytes without trusting HTTP headers.
+
+    Supports PDF, PNG, JPEG, WebP (header magic), XLSX/ODS (central-directory
+    inspection of ZIP containers without inflating arbitrary payloads), and CSV
+    (plain text with ``.csv`` extension, refusing binary, HTML/SVG/XML, or NUL
+    bytes).
+    """
+    return sniff_ehf_attachment_type(content, filename, allow_webp=True)
 
 
 @dataclass(frozen=True)
@@ -185,9 +217,11 @@ def portal_url_for_token(raw_token: str) -> str:
     return f"{base}/vis-dokument/#token={raw_token}"
 
 
-def _format_nok(value: Decimal, currency_code: str = "NOK") -> str:
+def _format_nok(value: Decimal, currency_code: str = "NOK", *, language: str = "nb") -> str:
     formatted = f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
-    return f"{formatted} kr" if currency_code == "NOK" else f"{currency_code} {formatted}"
+    if currency_code == "NOK":
+        return f"NOK {formatted}" if language == "en" else f"{formatted} kr"
+    return f"{currency_code} {formatted}"
 
 
 # --- Share Links (company-scoped) -------------------------------------------------------
@@ -363,7 +397,11 @@ async def _build_public_view(
             )
         )
 
-        subtitle = "Kreditnota" if document.is_credit_note else "Faktura"
+        doc_language = document.language or DEFAULT_LANGUAGE
+        if doc_language == "en":
+            subtitle = "Credit note" if document.is_credit_note else "Invoice"
+        else:
+            subtitle = "Kreditnota" if document.is_credit_note else "Faktura"
         payment_status = settlement.state.value if settlement is not None else None
         return PublicDocumentView(
             document_kind=ShareDocumentKind.FAKTURA,
@@ -591,7 +629,15 @@ async def get_public_document_pdf(
         document = await faktura_service.get_document(
             db, company=company, document_pk=link.sales_document_id
         )
-        return faktura_pdf.render(document, logo=logo), faktura_pdf.filename_for(document)
+        extras = await list_extra_attachments(db, company=company, document_pk=document.id)
+        return (
+            faktura_pdf.render(
+                document,
+                logo=logo,
+                attachment_names=[item.filename for item in extras],
+            ),
+            faktura_pdf.filename_for(document),
+        )
 
     assert link.quote_id is not None  # noqa: S101
     quote = await tilbud_service.get_quote(db, company=company, quote_id=link.quote_id)
@@ -721,6 +767,30 @@ async def list_extra_attachments(
     return list(rows)
 
 
+async def list_extra_attachments_for_documents(
+    db: AsyncSession,
+    *,
+    company: Company,
+    document_pks: Sequence[int],
+) -> dict[int, list[InvoiceExtraAttachment]]:
+    """Batch-load supplementary attachments for a page of invoices in one query."""
+    ids = list(dict.fromkeys(document_pks))
+    if not ids:
+        return {}
+    rows = await db.scalars(
+        select(InvoiceExtraAttachment)
+        .where(
+            InvoiceExtraAttachment.company_id == company.id,
+            InvoiceExtraAttachment.sales_document_id.in_(ids),
+        )
+        .order_by(InvoiceExtraAttachment.sales_document_id, InvoiceExtraAttachment.id)
+    )
+    grouped: dict[int, list[InvoiceExtraAttachment]] = {}
+    for row in rows:
+        grouped.setdefault(row.sales_document_id, []).append(row)
+    return grouped
+
+
 async def upload_extra_attachment(
     db: AsyncSession,
     storage: DocumentStorage,
@@ -729,19 +799,26 @@ async def upload_extra_attachment(
     document_pk: int,
     filename: str,
     content: bytes,
+    description: str | None = None,
     uploaded_by_user_id: int | None = None,
 ) -> InvoiceExtraAttachment:
-    """Attach a supplementary PDF or image (timesheet, contract, spec) to a sales invoice."""
+    """Attach a supplementary file (timesheet, receipt, spreadsheet) to a sales invoice.
+
+    Files with a Peppol-allowed MIME type (PDF, PNG, JPEG, CSV, XLSX, ODS)
+    attached to a draft are automatically embedded in the frozen EHF XML when
+    the invoice is issued.
+    """
     document = await faktura_service.get_document(db, company=company, document_pk=document_pk)
     if not content:
         raise InvalidInvoiceAttachmentError("vedleggsfilen er tom")
     if len(content) > MAX_EXTRA_ATTACHMENT_BYTES:
         raise InvalidInvoiceAttachmentError("vedlegget kan være maks 10 MB")
 
-    detected_type = sniff_content_type(content)
+    detected_type = sniff_invoice_attachment_type(content, filename)
     if detected_type not in ALLOWED_EXTRA_ATTACHMENT_TYPES:
         raise InvalidInvoiceAttachmentError(
-            "ugyldig filformat for fakturavedlegg: bare PDF, PNG, JPEG og WebP er støttet"
+            "ugyldig filformat for fakturavedlegg: bare PDF, PNG, JPEG, CSV, XLSX, ODS og WebP "
+            "er støttet"
         )
 
     existing = await list_extra_attachments(db, company=company, document_pk=document.id)
@@ -750,10 +827,21 @@ async def upload_extra_attachment(
             f"en faktura kan ha maks {MAX_EXTRA_ATTACHMENTS_PER_INVOICE} ekstra vedlegg"
         )
 
+    if not document.is_issued and is_ehf_compatible_type(detected_type):
+        existing_ehf_bytes = sum(
+            item.size_bytes for item in existing if is_ehf_compatible_type(item.content_type)
+        )
+        if existing_ehf_bytes + len(content) > MAX_EHF_ATTACHMENTS_TOTAL_BYTES:
+            max_mb = MAX_EHF_ATTACHMENTS_TOTAL_BYTES // (1024 * 1024)
+            raise InvalidInvoiceAttachmentError(
+                f"samlet størrelse på vedlegg til EHF-faktura kan være maks {max_mb} MB"
+            )
+
     clean_filename = (filename or "vedlegg.pdf").replace("\\", "/").rsplit("/", 1)[-1].strip()
     if not clean_filename:
         clean_filename = "vedlegg.pdf"
     clean_filename = clean_filename[:255]
+    clean_description = (description or "").strip()[:255] or None
 
     storage_key = await storage.save(
         content=content,
@@ -768,6 +856,8 @@ async def upload_extra_attachment(
         size_bytes=len(content),
         storage_key=storage_key,
         sha256=hashlib.sha256(content).hexdigest(),
+        description=clean_description,
+        included_in_ehf=False,
         uploaded_by_user_id=uploaded_by_user_id,
         created_at=utc_now(),
     )
@@ -822,6 +912,10 @@ async def delete_extra_attachment(
     )
     if attachment is None:
         raise InvoiceExtraAttachmentNotFoundError("finner ikke fakturavedlegget")
+    if attachment.included_in_ehf:
+        raise LockedEhfAttachmentError(
+            "vedlegget er innebygd i den utstedte EHF-fakturaen og kan ikke slettes"
+        )
     key = attachment.storage_key
     await db.delete(attachment)
     await db.flush()
@@ -841,13 +935,22 @@ def _compose_email_bodies(
     summary_lines: list[str],
     custom_message: str | None,
     portal_url: str | None,
+    language: str = "nb",
 ) -> tuple[str, str]:
+    is_en = language == "en"
+    portal_prefix = (
+        "View and download the document here:" if is_en else "Se og last ned dokumentet her:"
+    )
+    cta_label = "Open document" if is_en else "Åpne dokumentet"
+    sign_off = "Best regards," if is_en else "Med vennlig hilsen,"
+    html_lang = "en" if is_en else "nb"
+
     text_parts = [heading, "", *summary_lines]
     if custom_message:
         text_parts.extend(["", custom_message.strip()])
     if portal_url:
-        text_parts.extend(["", f"Se og last ned dokumentet her: {portal_url}"])
-    text_parts.extend(["", f"Med vennlig hilsen,\n{seller_name}"])
+        text_parts.extend(["", f"{portal_prefix} {portal_url}"])
+    text_parts.extend(["", f"{sign_off}\n{seller_name}"])
     text_body = "\n".join(text_parts)
 
     html_summary = "".join(
@@ -862,17 +965,17 @@ def _compose_email_bodies(
         f"<p style='margin:20px 0'><a href='{html.escape(portal_url)}' "
         "style='display:inline-block;padding:10px 18px;background:#0b7a61;color:#ffffff;"
         "text-decoration:none;border-radius:8px;font-weight:600'>"
-        "Åpne dokumentet</a></p>"
+        f"{cta_label}</a></p>"
         if portal_url
         else ""
     )
     html_body = (
-        "<!doctype html><html lang='nb'><body style='font-family:system-ui,sans-serif;"
+        f"<!doctype html><html lang='{html_lang}'><body style='font-family:system-ui,sans-serif;"
         "color:#10201c;line-height:1.5'>"
         f"<h2 style='margin:0 0 12px'>{html.escape(heading)}</h2>"
         f"<ul style='padding-left:18px;margin:0 0 12px'>{html_summary}</ul>"
         f"{html_custom}{html_cta}"
-        f"<p style='color:#52645d;margin-top:20px'>Med vennlig hilsen,<br>"
+        f"<p style='color:#52645d;margin-top:20px'>{sign_off}<br>"
         f"{html.escape(seller_name)}</p></body></html>"
     )
     return text_body, html_body
@@ -899,13 +1002,14 @@ async def send_company_document_email(
     creating any share link when no EEA provider is configured.
     """
     if not is_eea_doc_mail_configured():
-        raise DocumentMailNotConfiguredError()
+        raise DocumentMailNotConfiguredError
 
     attachments: list[DocumentAttachment] = []
     portal_url: str | None = None
     summary_lines: list[str] = []
     default_subject = ""
     heading = ""
+    email_language = "nb"
     pending_quote_send: Quote | None = None
 
     if document_kind is DocumentEmailKind.FAKTURA:
@@ -917,23 +1021,51 @@ async def send_company_document_email(
                 "fakturaen er et utkast og må utstedes før den kan sendes på e-post"
             )
         computed = invoice_totals(document)
-        doc_label = "Kreditnota" if document.is_credit_note else "Faktura"
+        email_language = "en" if (document.language or DEFAULT_LANGUAGE) == "en" else "nb"
+        currency_code = (document.currency_code or "NOK").upper()
         doc_no = document.document_number or str(document.id)
-        default_subject = f"{doc_label} {doc_no} fra {company.name}"
-        heading = f"{doc_label} {doc_no} fra {company.name}"
-        summary_lines.append(
-            f"Beløp: {_format_nok(computed.payable, document.currency_code or 'NOK')}"
-        )
-        if document.due_date is not None and not document.is_credit_note:
-            summary_lines.append(f"Forfallsdato: {document.due_date.isoformat()}")
-        if document.seller_bank_account and not document.is_credit_note:
-            summary_lines.append(f"Kontonummer: {document.seller_bank_account}")
-        if document.payment_reference and not document.is_credit_note:
-            summary_lines.append(f"KID: {document.payment_reference}")
+        if email_language == "en":
+            doc_label = "Credit note" if document.is_credit_note else "Invoice"
+            default_subject = f"{doc_label} {doc_no} from {company.name}"
+            heading = f"{doc_label} {doc_no} from {company.name}"
+            summary_lines.append(
+                f"Amount: {_format_nok(computed.payable, currency_code, language='en')}"
+            )
+            if document.due_date is not None and not document.is_credit_note:
+                summary_lines.append(f"Due date: {document.due_date.isoformat()}")
+            if document.seller_bank_account and not document.is_credit_note:
+                summary_lines.append(f"Account number: {document.seller_bank_account}")
+            if document.seller_iban and not document.is_credit_note:
+                summary_lines.append(f"IBAN: {format_iban(document.seller_iban)}")
+            if document.seller_bic and not document.is_credit_note:
+                summary_lines.append(f"BIC/SWIFT: {document.seller_bic}")
+            if document.payment_reference and not document.is_credit_note:
+                summary_lines.append(f"KID: {document.payment_reference}")
+        else:
+            doc_label = "Kreditnota" if document.is_credit_note else "Faktura"
+            default_subject = f"{doc_label} {doc_no} fra {company.name}"
+            heading = f"{doc_label} {doc_no} fra {company.name}"
+            summary_lines.append(f"Beløp: {_format_nok(computed.payable, currency_code)}")
+            if document.due_date is not None and not document.is_credit_note:
+                summary_lines.append(f"Forfallsdato: {document.due_date.isoformat()}")
+            if document.seller_bank_account and not document.is_credit_note:
+                summary_lines.append(f"Kontonummer: {document.seller_bank_account}")
+            if currency_code != "NOK" and not document.is_credit_note:
+                if document.seller_iban:
+                    summary_lines.append(f"IBAN: {format_iban(document.seller_iban)}")
+                if document.seller_bic:
+                    summary_lines.append(f"BIC/SWIFT: {document.seller_bic}")
+            if document.payment_reference and not document.is_credit_note:
+                summary_lines.append(f"KID: {document.payment_reference}")
 
+        extras = await list_extra_attachments(db, company=company, document_pk=document.id)
         if include_pdf:
             logo = await logo_service.load_logo(storage, company=company)
-            pdf_bytes = faktura_pdf.render(document, logo=logo)
+            pdf_bytes = faktura_pdf.render(
+                document,
+                logo=logo,
+                attachment_names=[item.filename for item in extras],
+            )
             attachments.append(
                 DocumentAttachment(
                     filename=faktura_pdf.filename_for(document),
@@ -942,7 +1074,6 @@ async def send_company_document_email(
                 )
             )
         if include_extra_attachments:
-            extras = await list_extra_attachments(db, company=company, document_pk=document.id)
             for item in extras:
                 try:
                     raw = await storage.load(item.storage_key)
@@ -1060,6 +1191,7 @@ async def send_company_document_email(
         summary_lines=summary_lines,
         custom_message=message,
         portal_url=portal_url,
+        language=email_language,
     )
     result = await doc_mail.send_document_email(
         db,

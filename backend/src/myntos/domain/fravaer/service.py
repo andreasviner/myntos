@@ -825,7 +825,7 @@ async def delete_absence(db: AsyncSession, *, company: Company, absence_id: int)
     record = await get_absence(db, company, absence_id)
     if record.status == AbsenceStatus.GODKJENT.value:
         raise AbsenceStateError(
-            "godkjente fravær kan ikke slettes direkte — sett status til «kansellert» i stedet"
+            "godkjente fravær kan ikke slettes direkte; sett status til «kansellert» i stedet"
         )
     if record.nav_refund_claim_id is not None:
         raise AbsenceStateError("fraværet er koblet til et NAV-refusjonskrav og kan ikke slettes")
@@ -1446,7 +1446,7 @@ async def create_nav_refund_from_absence(
         )
         if capped_monthly <= ZERO or nav_workdays <= ZERO:
             raise InvalidAbsenceDataError(
-                "kunne ikke beregne refusjonsbeløp automatisk — oppgi refusjonsbeløp manuelt"
+                "kunne ikke beregne refusjonsbeløp automatisk; oppgi refusjonsbeløp manuelt"
             )
         resolved_refund = quantize_money(
             capped_monthly * nav_workdays / STANDARD_WORKDAYS_PER_MONTH

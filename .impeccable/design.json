@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T13:20:00.000Z",
+  "title": "Design System: Myntos",
+  "extensions": {
+    "colorMeta": {
+      "ledger-green": {
+        "role": "primary",
+        "displayName": "Ledger Green",
+        "canonical": "#0b7a61",
+        "tonalRamp": ["#04211a", "#063b2f", "#085745", "#0b7a61", "#169c7e", "#2ed3a5", "#9be8cf", "#e3f3ed"]
+      },
+      "caution-ochre": {
+        "role": "secondary",
+        "displayName": "Caution Ochre",
+        "canonical": "#8a5f04",
+        "tonalRamp": ["#2c2310", "#574318", "#7a5404", "#8a5f04", "#c69214", "#f0b429", "#f7dc94", "#fbf2db"]
+      },
+      "ultra-royal": {
+        "role": "tertiary",
+        "displayName": "Ultra Royal",
+        "canonical": "#1d5fd6",
+        "tonalRamp": ["#061838", "#112442", "#124096", "#1d5fd6", "#3d7ce8", "#5c9bff", "#b4cdfa", "#e8f1ff"]
+      },
+      "danger-crimson": {
+        "role": "tertiary",
+        "displayName": "Danger Crimson",
+        "canonical": "#a4201f",
+        "tonalRamp": ["#2a0807", "#55231f", "#7d1817", "#a4201f", "#c93836", "#ff8f8a", "#f0c4c2", "#fdeceb"]
+      },
+      "canvas-frost": {
+        "role": "neutral",
+        "displayName": "Canvas Frost",
+        "canonical": "#f6f9f8",
+        "tonalRamp": ["#0a100f", "#121c19", "#21302b", "#4b5e57", "#576a63", "#c4d3cd", "#edf3f1", "#f6f9f8"]
+      },
+      "ink-forest": {
+        "role": "neutral",
+        "displayName": "Ink Forest",
+        "canonical": "#10201c",
+        "tonalRamp": ["#061310", "#10201c", "#1c332d", "#334c45", "#4b5e57", "#9eb0aa", "#dfe8e4", "#ffffff"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Public marketing hero headlines only." },
+      "headline": { "displayName": "Headline", "purpose": "Authenticated working page headings and active company titles." },
+      "title": { "displayName": "Title", "purpose": "Card headings, accordion rows, and dialog headers." },
+      "body": { "displayName": "Body", "purpose": "Primary editorial and workspace copy, capped at 65ch for prose." },
+      "label": { "displayName": "Label", "purpose": "Uppercase eyebrows, table column headers, and KPI labels." },
+      "numeric": { "displayName": "Numeric", "purpose": "Tabular amounts, account numbers, org numbers, and hours." }
+    },
+    "shadows": [
+      {
+        "name": "card-rest",
+        "value": "0 1px 2px rgb(10 26 22 / 4%), 0 8px 24px -16px rgb(10 26 22 / 14%)",
+        "purpose": "Quiet ambient elevation for cards resting on the cool-sage canvas."
+      },
+      {
+        "name": "floating-lifted",
+        "value": "0 4px 12px rgb(10 26 22 / 6%), 0 24px 48px -20px rgb(10 26 22 / 22%)",
+        "purpose": "Dropdown panels, quick-search dialogs, and interactive card hover states."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-control",
+        "value": "130ms ease",
+        "purpose": "Fast tactile state feedback on buttons, inputs, and nav items."
+      },
+      {
+        "name": "ease-surface",
+        "value": "160ms ease",
+        "purpose": "Card hover elevation, disclosure chevrons, and subtle state reveals."
+      }
+    ],
+    "breakpoints": [
+      { "name": "mobile", "value": "36rem" },
+      { "name": "split-collapse", "value": "46rem" },
+      { "name": "tablet-nav", "value": "62rem" },
+      { "name": "desktop-wide", "value": "86.25rem" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main ledger-green action button for primary conversions and form submissions.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Lagre og fortsett</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; background: var(--accent, #0b7a61); color: var(--accent-fg, #ffffff); border: 1px solid transparent; border-radius: var(--radius-small, 10px); padding: 0.65rem 1.2rem; font-weight: 620; font-size: 0.95rem; cursor: pointer; box-shadow: 0 1px 2px rgb(10 26 22 / 14%); transition: background-color 130ms ease, transform 130ms ease; } .ds-btn-primary:hover { background: var(--accent-hover, #08634e); } .ds-btn-primary:active { transform: translateY(1px); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #0b7a61); outline-offset: 2px; }"
+    },
+    {
+      "name": "Soft Button",
+      "kind": "button",
+      "refersTo": "button-soft",
+      "description": "Tinted mint action button for prominent secondary tasks.",
+      "html": "<button class=\"ds-btn-soft\" type=\"button\">Legg til bilag</button>",
+      "css": ".ds-btn-soft { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; background: var(--accent-soft, #e3f3ed); color: var(--accent, #0b7a61); border: 1px solid var(--accent-line, #b7dcd0); border-radius: var(--radius-small, 10px); padding: 0.65rem 1.2rem; font-weight: 620; font-size: 0.95rem; cursor: pointer; transition: background-color 130ms ease, border-color 130ms ease; } .ds-btn-soft:hover { border-color: var(--accent, #0b7a61); } .ds-btn-soft:focus-visible { outline: 2px solid var(--accent, #0b7a61); outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Quiet bordered button for secondary navigation, filters, and cancel actions.",
+      "html": "<button class=\"ds-btn-ghost\" type=\"button\">Se funksjonene</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; background: var(--surface, #ffffff); color: var(--fg, #10201c); border: 1px solid var(--border-strong, #c4d3cd); border-radius: var(--radius-small, 10px); padding: 0.65rem 1.2rem; font-weight: 620; font-size: 0.95rem; cursor: pointer; transition: background-color 130ms ease, border-color 130ms ease; } .ds-btn-ghost:hover { background: var(--surface-2, #f1f6f4); border-color: var(--faint, #576a63); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--accent, #0b7a61); outline-offset: 2px; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Crisp bordered input with soft ledger-green focus ring.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-label\">Organisasjonsnummer</span><input class=\"ds-input\" type=\"text\" placeholder=\"938 193 045\" /></label>",
+      "css": ".ds-field { display: grid; gap: 0.35rem; font-size: 0.9rem; } .ds-label { font-weight: 600; color: var(--fg, #10201c); } .ds-input { width: 100%; background: var(--surface, #ffffff); color: var(--fg, #10201c); border: 1px solid var(--border-strong, #c4d3cd); border-radius: var(--radius-small, 10px); padding: 0.62rem 0.82rem; font-size: 0.95rem; transition: border-color 130ms ease, box-shadow 130ms ease; } .ds-input:hover { border-color: var(--faint, #576a63); } .ds-input:focus-visible { outline: none; border-color: var(--accent, #0b7a61); box-shadow: 0 0 0 3px var(--accent-soft, #e3f3ed); }"
+    },
+    {
+      "name": "Status Pill",
+      "kind": "chip",
+      "refersTo": "badge-pill",
+      "description": "High-contrast capsule badge for ledger status, tax state, and portal markers.",
+      "html": "<span class=\"ds-pill\">Levert til Altinn</span>",
+      "css": ".ds-pill { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.24rem 0.68rem; border-radius: var(--radius-pill, 999px); border: 1px solid var(--accent-line, #b7dcd0); background: var(--accent-soft, #e3f3ed); color: var(--accent, #0b7a61); font-size: 0.76rem; font-weight: 700; letter-spacing: 0.04em; }"
+    },
+    {
+      "name": "Ledger Card",
+      "kind": "card",
+      "refersTo": "card-surface",
+      "description": "Primary surface container for KPI summaries, forms, and feature blocks.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-eyebrow\">RESULTAT HITTIL I ÅR</div><div class=\"ds-card-val\">248 500,00 kr</div></div>",
+      "css": ".ds-card { background: var(--surface, #ffffff); border: 1px solid var(--border, #dfe8e4); border-radius: var(--radius, 16px); padding: 1.4rem 1.6rem; box-shadow: var(--shadow, 0 1px 2px rgb(10 26 22 / 4%), 0 8px 24px -16px rgb(10 26 22 / 14%)); } .ds-card-eyebrow { font-size: 0.74rem; font-weight: 700; letter-spacing: 0.06em; color: var(--muted, #4b5e57); } .ds-card-val { margin-top: 0.3rem; font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--fg-strong, #061310); }"
+    },
+    {
+      "name": "Navigation Item",
+      "kind": "nav",
+      "description": "Quiet text nav link with soft mint active state.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-nav-link ds-nav-active\" href=\"#\">Oversikt</a><a class=\"ds-nav-link\" href=\"#\">Inn og ut</a><a class=\"ds-nav-link\" href=\"#\">Faktura</a></nav>",
+      "css": ".ds-nav { display: inline-flex; gap: 0.25rem; } .ds-nav-link { padding: 0.38rem 0.68rem; border-radius: var(--radius-small, 10px); color: var(--muted, #4b5e57); font-weight: 560; font-size: 0.92rem; text-decoration: none; transition: color 120ms ease, background-color 120ms ease; } .ds-nav-link:hover { background: var(--surface-2, #f1f6f4); color: var(--fg-strong, #061310); } .ds-nav-active { background: var(--accent-soft, #e3f3ed); color: var(--accent, #0b7a61); font-weight: 620; } .ds-nav-link:focus-visible { outline: 2px solid var(--accent, #0b7a61); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Calm Norwegian Ledger",
+    "overview": "Myntos feels like an authoritative, modern Scandinavian financial instrument: crisp cool-sage paper surfaces, deep pine-charcoal ink, and a disciplined ledger-green accent that signals real actions without shouting. It avoids the loud gradients, novelty dashboards, and anxious upsell banners of commercial accounting SaaS. Instead, trust is earned through optical calm, generous breathing room on marketing surfaces, and crisp tabular precision inside working ledgers and employee portals.\n\nEvery surface respects its mode. Public pages (/ signed out, /priser/, /funksjoner/) welcome visitors with warm clarity, concrete facts, and the parametric green-coin mascot «Mynt». Authenticated accounting screens (frontend/) and the isolated employee portals (ansatt/, timelister/) recede into high-scanability workbenches where active company identity, numbers, status notices, and legal checks always lead.",
+    "keyCharacteristics": [
+      "Cool mint-tinted paper neutrals (#f6f9f8 canvas, #ffffff cards) paired with deep forest-charcoal ink (#10201c) in light mode, inverting cleanly to deep pine-black (#0a100f) and bright mint (#2ed3a5) in dark mode.",
+      "Strict semantic color discipline: ledger green for action/positive, warm ochre for caution, royal blue exclusively for Ultra AI plans, Nordic indigo exclusively for Kronel, crimson exclusively for errors and destructive deletion.",
+      "Tabular numeric alignment (tabular-nums) and crisp monospace fallbacks for amounts, organization numbers, account codes, and hours.",
+      "Unified token-driven SVG identity (Logo, Mascot, Loader, and colorblind-safe charts) that switches light/dark automatically with zero JavaScript."
+    ],
+    "rules": [
+      {
+        "name": "The Reserve-Red Rule",
+        "body": "Crimson (--danger) is used solely for errors, negative accounting amounts, pending notification dots, and destructive deletion (account/company removal). Routine costs and expenses are never painted red.",
+        "section": "colors"
+      },
+      {
+        "name": "The Logo-vs-Action Rule",
+        "body": "The brand ring uses charcoal ink (--logo-ring) rather than --accent so the mark does not compete with interactive buttons.",
+        "section": "colors"
+      },
+      {
+        "name": "The One-Default-Theme Rule",
+        "body": "Light mode lives in :root (absence of data-theme); dark mode is a single :root[data-theme='dark'] override applied before first paint.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Ledger Rule",
+        "body": "Every currency amount, hour count, org number, and table number column MUST use font-variant-numeric: tabular-nums and right-alignment inside data tables.",
+        "section": "typography"
+      },
+      {
+        "name": "The Calm Workspace Scale Rule",
+        "body": "Working application pages (.page-head h1) step down from marketing poster scale so tables, KPIs, and primary actions lead above the fold.",
+        "section": "typography"
+      },
+      {
+        "name": "The Quiet Border Rule",
+        "body": "Every card, input, and floating surface carries a crisp 1px border (--border or --border-strong) so structure remains legible in dark mode and high-glare environments without relying on heavy drop shadows.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use CSS custom properties (--bg, --surface, --fg, --accent, --border, etc.) exclusively so light and dark themes stay synchronized.",
+      "Do pair font-variant-numeric: tabular-nums with every numeric KPI, date, orgnr, hour total, and currency cell.",
+      "Do keep every interactive control keyboard-focusable with a visible :focus-visible indicator and >= 44px touch targets on mobile.",
+      "Do control dynamic visibility exclusively with the hidden attribute and place styles for JS-built DOM nodes in global layout CSS or :global().",
+      "Do keep Norwegian Bokmål copy free of em dashes (—), stress accents (én/étt), and «åpen kildekode»."
+    ],
+    "donts": [
+      "Don't apply gradient text (background-clip: text) to headings or metrics; use solid high-contrast ink or --accent.",
+      "Don't use 3px side-tab accent borders (border-left / top pseudo-stripes) on rounded cards or notices; use full borders, subtle tints, or crisp leading labels.",
+      "Don't use red (--danger) for ordinary costs, expenses, or promotional badges.",
+      "Don't ship empty <img src=\"\"> elements or external third-party font/CDN links on accounting surfaces.",
+      "Don't let portal topbars (ansatt/, timelister/) collapse into multi-row wrapped button piles on narrow viewports."
+    ]
+  }
+}

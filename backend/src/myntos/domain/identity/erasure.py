@@ -49,6 +49,7 @@ from enum import StrEnum
 from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos import ext
 from myntos.aarsregnskap.models import AarsregnskapDraft, AarsregnskapFiling
 from myntos.aksjonaer.models import AksjonaerFiling, ShareClass, ShareEvent
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
@@ -60,7 +61,6 @@ from myntos.auth.passkey_models import (
 )
 from myntos.core.clock import utc_now
 from myntos.domain.altinn.models import CompanySystemUser
-from myntos.domain.analyse.models import KiFindingDismissal, KiRun
 from myntos.domain.anlegg.models import (
     FixedAsset,
     FixedAssetAccountingEvent,
@@ -144,15 +144,6 @@ from myntos.domain.identity.models import (
     UserTotp,
 )
 from myntos.domain.identity.service import _unique_slug, normalise_email
-from myntos.domain.ki.chat_actions import KiChatActionRecord
-from myntos.domain.ki.models import (
-    KiChatMessage,
-    KiChatScope,
-    KiChatThread,
-    KiCustomBackend,
-    KiPeriod,
-    KiSubscription,
-)
 from myntos.domain.klima.models import ClimateActivityOverride
 from myntos.domain.konsern.models import (
     AdvancedTaxSchedule,
@@ -221,6 +212,7 @@ from myntos.saft.models import ImportedDocument, SaftImport
 from myntos.skattemelding.models import (
     SkattemeldingAttachment,
     SkattemeldingFiling,
+    SkattemeldingGrunnlag,
     SkattemeldingValidationJob,
 )
 from myntos.storage.base import DocumentStorage
@@ -317,6 +309,7 @@ async def has_books(db: AsyncSession, company_id: int) -> bool:
         # Annual accounts (regnskapsloven § 3-1) and RR-0002 filings are statutory records.
         exists().where(AarsregnskapDraft.company_id == company_id),
         exists().where(AarsregnskapFiling.company_id == company_id),
+        exists().where(SkattemeldingGrunnlag.company_id == company_id),
         # Accrual schedules document planned and posted periodisering allocations.
         exists().where(AccrualSchedule.company_id == company_id),
         # Recurring invoice templates reference a customer party and billing terms.
@@ -408,6 +401,7 @@ async def is_named_by_records(db: AsyncSession, user_id: int) -> bool:
         exists().where(AksjonaerFiling.submitted_by_user_id == user_id),
         # Who updated annual accounts drafts or prepared/signed RR-0002 filings.
         exists().where(AarsregnskapDraft.updated_by_user_id == user_id),
+        exists().where(SkattemeldingGrunnlag.updated_by_user_id == user_id),
         exists().where(
             or_(
                 AarsregnskapFiling.created_by_user_id == user_id,
@@ -656,23 +650,8 @@ async def erase_account(
         .values(body=None, form=None)
     )
 
-    # Employee-scoped AI chat threads are strictly private personal data of the
-    # employee (separate from the company's books): delete threads, messages,
-    # and action proposals outright on account erasure (SEC-30).
-    employee_thread_ids = select(KiChatThread.id).where(
-        KiChatThread.scope == KiChatScope.EMPLOYEE.value,
-        KiChatThread.created_by_user_id == user_id,
-    )
-    await db.execute(
-        delete(KiChatActionRecord).where(KiChatActionRecord.thread_id.in_(employee_thread_ids))
-    )
-    await db.execute(delete(KiChatMessage).where(KiChatMessage.thread_id.in_(employee_thread_ids)))
-    await db.execute(
-        delete(KiChatThread).where(
-            KiChatThread.scope == KiChatScope.EMPLOYEE.value,
-            KiChatThread.created_by_user_id == user_id,
-        )
-    )
+    # Let installed plugins erase personal records and detach operational actor FKs.
+    await ext.on_user_erasure(db, user_id=user_id)
 
     # Recurring invoice templates, commercial quotes, bank rules, time tracking
     # records, and webhook endpoints are operational configuration rather than
@@ -764,7 +743,6 @@ async def erase_account(
         (CardTransaction, CardTransaction.created_by_user_id),
         (AutopostSettings, AutopostSettings.updated_by_user_id),
         (SupplierCodingRule, SupplierCodingRule.created_by_user_id),
-        (KiChatActionRecord, KiChatActionRecord.executed_by_user_id),
         (AmlKycCheck, AmlKycCheck.reviewed_by_user_id),
         (EngagementLetter, EngagementLetter.created_by_user_id),
         (ClientChecklist, ClientChecklist.created_by_user_id),
@@ -791,19 +769,13 @@ async def erase_account(
         (CompanyContract, CompanyContract.created_by_user_id),
         (ControlChecklist, ControlChecklist.created_by_user_id),
         (ClimateActivityOverride, ClimateActivityOverride.created_by_user_id),
-        # Remaining operational, AI, budget, calendar, and transient actor FKs (SEC-30).
-        (KiChatThread, KiChatThread.created_by_user_id),
-        (KiChatMessage, KiChatMessage.created_by_user_id),
-        (KiRun, KiRun.requested_by_user_id),
-        (KiFindingDismissal, KiFindingDismissal.dismissed_by_user_id),
-        (KiPeriod, KiPeriod.bought_by_user_id),
-        (KiSubscription, KiSubscription.activated_by_user_id),
-        (KiCustomBackend, KiCustomBackend.updated_by_user_id),
+        # Remaining operational, budget, calendar, and transient actor FKs (SEC-30).
         (CompanySystemUser, CompanySystemUser.requested_by_user_id),
         (Budget, Budget.created_by_user_id),
         (CompanyCalendarFeed, CompanyCalendarFeed.created_by_user_id),
         (AgentApproval, AgentApproval.decided_by_user_id),
         (SkattemeldingValidationJob, SkattemeldingValidationJob.created_by_user_id),
+        (SkattemeldingGrunnlag, SkattemeldingGrunnlag.updated_by_user_id),
     ):
         await db.execute(update(model_cls).where(fk_col == user_id).values({fk_col.key: None}))
 

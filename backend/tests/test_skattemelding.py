@@ -30,7 +30,17 @@ from myntos.auth.digdir_check import sample_grunnlag
 from myntos.domain.anlegg.rules import Saldogruppe
 from myntos.domain.anlegg.saldo import GainLossYear, SaldoSpecification, SaldoYear
 from myntos.domain.arsoppgjor.findings import Severity
-from myntos.skattemelding import codes, envelope, personlig, schema, upersonlig, xmlwriter
+from myntos.domain.server_errors.recorder import RECORDER
+from myntos.skattemelding import (
+    codes,
+    envelope,
+    forhaandsfastsetting,
+    personlig,
+    schema,
+    upersonlig,
+    xmlwriter,
+)
+from myntos.skattemelding.errors import SkattemeldingYearNotSupportedError
 from myntos.skattemelding.naeringsspesifikasjon import (
     FORDELT_ID,
     GENERAL_RULES,
@@ -1301,3 +1311,169 @@ def test_enk_request_envelope_omits_tin_and_validates() -> None:
     assert b"<tin>" not in request
     assert b"<innsendingstype>ikkeKomplett</innsendingstype>" in request
     assert b"<type>skattemeldingPersonlig</type>" in request
+
+
+# --- Forhåndsfastsetting in last year's format (fjoraaretsSkattemelding) -------------------
+
+
+def _utkast_forhaandsfastsetting(
+    *, income_year: int, schema_year: int, format_type: str
+) -> envelope.FetchedMelding:
+    ns = schema.skattemelding_upersonlig(schema_year).namespace
+    content = (
+        f'<?xml version="1.0" encoding="UTF-8"?><skattemelding xmlns="{ns}">'
+        f"<partsnummer>{PARTSNUMMER}</partsnummer><inntektsaar>{income_year}</inntektsaar>"
+        "<gjelderForhaandsfastsetting><innsendingsformat>"
+        f"<forhaandsfastsettingsformattype>{format_type}</forhaandsfastsettingsformattype>"
+        "</innsendingsformat></gjelderForhaandsfastsetting></skattemelding>"
+    ).encode()
+    return envelope.FetchedMelding("SKI:755:99", "skattemeldingUpersonligUtkast", content)
+
+
+def test_forhaandsfastsetting_2026_in_fjoraarets_skattemelding_validates_against_2025_xsds() -> (
+    None
+):
+    melding = _utkast_forhaandsfastsetting(
+        income_year=2026,
+        schema_year=2025,
+        format_type=envelope.LAST_YEARS_FORMAT,
+    )
+    assessment = forhaandsfastsetting.resolve_format(melding, final=True, year=2026)
+    assert assessment == forhaandsfastsetting.AssessmentFormat(
+        early=True, schema_year=2025, format_type=envelope.LAST_YEARS_FORMAT
+    )
+
+    grunnlag = replace(
+        sample_grunnlag(2026),
+        end=date(2026, 7, 21),
+        wound_up=True,
+        schema_year=assessment.schema_year,
+    )
+    nsp = build(grunnlag)
+    assert not nsp.blocked, nsp.findings
+    assert nsp.year == 2026
+    assert nsp.effective_schema_year == 2025
+
+    nsp_xml = xmlwriter.write(
+        schema.naeringsspesifikasjon(assessment.schema_year),
+        document(nsp, partsreferanse=PARTSNUMMER),
+    )
+    completed, _ = upersonlig.complete(
+        melding,
+        nsp,
+        upersonlig.Answers(
+            benefits_with_shareholders=False,
+            wound_up=True,
+            liquidation_payout=29500,
+        ),
+    )
+    request = envelope.request_xml(
+        year=2026,
+        melding=replace(melding, content=completed),
+        naeringsspesifikasjon=nsp_xml,
+        innsendingstype=envelope.Innsendingstype.KOMPLETT,
+        tin="314067630",
+        forhaandsfastsetting=True,
+    )
+
+    assert_valid(schema.NAERINGSSPESIFIKASJON[2025], nsp_xml)
+    assert_valid(schema.SKATTEMELDING_UPERSONLIG[2025], completed)
+    assert_valid(schema.REQUEST, request)
+
+    nsp_root = _root(nsp_xml)
+    nsp_ns = {"n": schema.naeringsspesifikasjon(2025).namespace}
+    assert nsp_root.findtext("n:inntektsaar", namespaces=nsp_ns) == "2026"
+    assert (
+        nsp_root.findtext("n:virksomhet/n:regnskapsperiode/n:slutt/n:dato", namespaces=nsp_ns)
+        == "2026-07-21"
+    )
+
+    melding_root = _root(completed)
+    melding_ns = {"m": schema.skattemelding_upersonlig(2025).namespace}
+    assert melding_root.findtext("m:inntektsaar", namespaces=melding_ns) == "2026"
+    assert (
+        melding_root.findtext(
+            "m:opplysningOmSkattesubjekt/m:erFulltAvvikletIInntektsaaret/m:boolsk",
+            namespaces=melding_ns,
+        )
+        == "true"
+    )
+    assert (
+        melding_root.findtext(
+            "m:verdsettingAvAksje/m:likvidasjonsvederlagVedForhaandsfastsetting/m:beloepSomHeltall",
+            namespaces=melding_ns,
+        )
+        == "29500"
+    )
+
+    req_root = _root(request)
+    req_ns = {"r": schema.load(schema.REQUEST).namespace}
+    assert req_root.findtext("r:inntektsaar", namespaces=req_ns) == "2026"
+    navnerom = [
+        d.findtext("r:navneromVedForhaandsfastsetting", namespaces=req_ns)
+        for d in req_root.iterfind("r:dokumenter/r:dokument", req_ns)
+    ]
+    assert navnerom == [
+        schema.skattemelding_upersonlig(2025).namespace,
+        schema.naeringsspesifikasjon(2025).namespace,
+    ]
+
+
+def test_forhaandsfastsetting_uses_schema_year_code_lists_for_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_posts = codes.posts
+    # Simulate a post existing in 2026 but absent in 2025.
+    posts_2025 = {k: v for k, v in real_posts(2025).items() if k != ("annenDriftskostnad", "6300")}
+    monkeypatch.setattr(
+        codes,
+        "posts",
+        lambda year: posts_2025 if year == 2025 else real_posts(year),
+    )
+    nsp_2026 = build(sample_grunnlag(2026))
+    assert not nsp_2026.blocked
+
+    nsp_on_2025 = build(replace(sample_grunnlag(2026), schema_year=2025))
+    assert nsp_on_2025.blocked
+    finding = next(f for f in nsp_on_2025.findings if f.code == "ukjent_post")
+    assert "2025" in finding.message
+    assert "2026" in finding.message
+
+
+def test_forhaandsfastsetting_unsupported_and_unknown_formats_log_error() -> None:
+    RECORDER.take()
+    # 2025 fjoraaretsSkattemelding needs 2024 schemas (not vendored).
+    melding_2025 = _utkast_forhaandsfastsetting(
+        income_year=2025, schema_year=2025, format_type=envelope.LAST_YEARS_FORMAT
+    )
+    with pytest.raises(SkattemeldingYearNotSupportedError) as err_missing:
+        forhaandsfastsetting.resolve_format(melding_2025, final=True, year=2025)
+    assert "skatteetaten.no" not in str(err_missing.value).lower()
+    assert "årsoppgjørsprogram" in str(err_missing.value)
+    assert "utsatt frist" in str(err_missing.value)
+
+    # Unknown format string from Skatteetaten.
+    melding_unknown = _utkast_forhaandsfastsetting(
+        income_year=2026, schema_year=2026, format_type="ukjentFormat"
+    )
+    with pytest.raises(SkattemeldingYearNotSupportedError) as err_unknown:
+        forhaandsfastsetting.resolve_format(melding_unknown, final=True, year=2026)
+    assert "skatteetaten.no" not in str(err_unknown.value).lower()
+    assert "ukjentFormat" in str(err_unknown.value)
+
+    # 2027 aaretsSkattemelding before 2027 schemas are vendored.
+    melding_2027 = _utkast_forhaandsfastsetting(
+        income_year=2027, schema_year=2026, format_type=envelope.THIS_YEARS_FORMAT
+    )
+    with pytest.raises(SkattemeldingYearNotSupportedError) as err_future:
+        forhaandsfastsetting.resolve_format(melding_2027, final=True, year=2027)
+    assert "skatteetaten.no" not in str(err_future.value).lower()
+
+    recorded = RECORDER.take()
+    templates = {item.template for item in recorded}
+    assert len(recorded) == 2  # same template for both missing-schema cases (count=2) + unknown
+    assert (
+        "Skatteetaten requested forhåndsfastsetting format %s requiring unsupported "
+        "schema year %s for income year %s"
+    ) in templates
+    assert "Skatteetaten served forhåndsfastsetting in unknown format %s for year %s" in templates

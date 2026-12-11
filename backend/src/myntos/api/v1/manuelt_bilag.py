@@ -70,7 +70,10 @@ def _today() -> date:
 class ManualLineRequest(BaseModel):
     """One line as typed."""
 
-    account_number: str = Field(min_length=1, max_length=32)
+    # Default rather than min_length=1, so a line typed with an amount but no
+    # account comes back as a finding in the review beside the others instead of
+    # a bare Pydantic 422 (which answers in English and logs at ERROR to /drift/).
+    account_number: str = Field(default="", max_length=32)
     debit: Decimal = Decimal("0.00")
     credit: Decimal = Decimal("0.00")
     description: str | None = Field(default=None, max_length=255)
@@ -411,7 +414,8 @@ async def review_manual_voucher(
     ``for_faa_linjer``, ``for_mange_linjer``, ``mangler_tekst``,
     ``mangler_begrunnelse``, ``begrunnelse_for_lang``, ``aar_avsluttet`` (the
     year is closed: reopen it under årsavslutning, or post in the open year),
-    ``foer_forste_aar``, ``ukjent_konto`` (add it to the kontoplan),
+    ``foer_forste_aar``, ``mangler_konto``, ``ukjent_konto`` (add it to the
+    kontoplan),
     ``deaktivert_konto``, ``mva_konto`` (a line on 2700/2710: use a VAT code
     instead), ``aarsavslutningskonto`` (8300, 8800, 8960 and 8990 are posted by
     the year-end close itself), ``ukjent_part``, ``part_paa_feil_konto``,

@@ -421,7 +421,7 @@ export const startISteg: Steg[] = [
 export const importStatus = {
   tittel: 'Støttede eksportformater',
   tekst:
-    'Slipp eksportfilene under «Hent regnskapet fra et annet program» — Myntos gjenkjenner formatet automatisk og henter kontoer, parter, inngående balanse og bilag for hvert år. Tripletex-utskrifter (PDF) og bilagsarkiv (ZIP) kobles rett på bilagene etterpå.',
+    'Slipp eksportfilene under «Hent regnskapet fra et annet program». Myntos gjenkjenner formatet automatisk og henter kontoer, parter, inngående balanse og bilag for hvert år. Tripletex-utskrifter (PDF) og bilagsarkiv (ZIP) kobles rett på bilagene etterpå.',
   formater: [
     'Regnskapsdump (Kronel / Myntos ZIP)',
     'SAF-T (XML / ZIP)',

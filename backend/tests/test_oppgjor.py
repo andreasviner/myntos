@@ -13,7 +13,7 @@ from myntos.domain.ledger.chart import OPPGJOR_ACCOUNTS, OPPGJOR_JOURNAL_ID
 from myntos.domain.oppgjor.errors import UnsupportedSettlementFormatError
 from myntos.domain.oppgjor.parsers import PaymentProvider, parse_settlement_csv
 from myntos.saft import codes as saft_codes
-from tests.conftest import agent_header, register, write
+from tests.conftest import agent_header, register, verify_latest_email, write
 
 ORGNR = "910000004"
 
@@ -68,6 +68,7 @@ def _invite_user(
     token = invited.json()["invite_url"].split("token=", maxsplit=1)[1]
     other = TestClient(owner_client.app, base_url=str(owner_client.base_url))
     register(other, email=email)
+    verify_latest_email(other, email=email)
     accepted = write(other, "POST", "/api/v1/auth/invitations/accept", json={"token": token})
     assert accepted.status_code == 200, accepted.text
     return other

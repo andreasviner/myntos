@@ -1,11 +1,11 @@
 [project]
 name = "myntos"
-version = "0.1.0"
+version = "1.0.0"
 description = "Myntos backend — Norwegian accounting with Skatteetaten integrations (skattemelding, MVA-melding, SAF-T)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Elastic-2.0"
-authors = [{ name = "Andreas Lindeman", email = "andreas.e.lindeman@gmail.com" }]
+authors = [{ name = "Andreas Lindeman", email = "andreas@lindemantechnologies.no" }]
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
@@ -61,6 +61,7 @@ dev = [
     # only: a document that fails them is a generator bug, not a runtime case.
     "saxonche>=13.0.0",
     "lxml>=6.1.3",
+    "pytest-xdist>=3.8.0",
 ]
 
 [build-system]
@@ -85,13 +86,22 @@ select = [
     "UP",  # pyupgrade
     "B",   # bugbear
     "S",   # bandit (security)
-    "C4",  # comprehensions
-    "SIM", # simplify
-    "RUF", # ruff-specific
+    "C4",      # comprehensions
+    "SIM",     # simplify
+    "PIE",     # flake8-pie (redundant/unnecessary idioms)
+    "RSE",     # flake8-raise (unnecessary parens on raised exceptions)
+    "RET504",  # unnecessary assignment right before return
+    "PLR1716", # chained boolean comparisons
+    "PLR5501", # collapsible else-if
+    "PLW0108", # unnecessary lambdas
+    "PLW2901", # overwritten loop variables
+    "PT006",   # pytest parametrize argnames style
+    "PT022",   # pytest fixture yield without teardown
+    "RUF",     # ruff-specific
     # Every log line a template with its values as arguments, never an f-string
     # or a concatenation: the error log keeps the template and drops the values
     # (myntos.domain.server_errors), which only works if the values are apart.
-    "G",   # logging-format
+    "G",       # logging-format
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -108,6 +118,10 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+tmp_path_retention_policy = "failed"
+# Run across all CPU cores by default; worksteal splits the large OpenAPI
+# boundary test files across workers. Pass `-n 0` to run serially (e.g. --pdb).
+addopts = ["-n", "auto", "--dist=worksteal"]
 
 # Test-only validators (tests/test_faktura_ehf_validation.py). Neither ships
 # type information, and stubs for lxml would be a third dev dependency to type

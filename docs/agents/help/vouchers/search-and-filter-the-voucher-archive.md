@@ -7,7 +7,7 @@ skill: myntos-bilag
 
 # Search and filter the voucher archive (Bilag)
 
-«Bilag» is the complete chronological archive of every posted voucher in the company's books — whether entered under «Betaling», issued on «Faktura», posted from «Lønn», imported from SAF-T, or entered as a manual voucher. Filtering lets you locate any posting in seconds.
+«Bilag» is the complete chronological archive of every posted voucher in the company's books, whether entered under «Betaling», issued on «Faktura», posted from «Lønn», imported from SAF-T, or entered as a manual voucher. Filtering lets you locate any posting in seconds.
 
 ## They might ask
 

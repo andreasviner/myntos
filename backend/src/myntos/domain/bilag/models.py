@@ -57,10 +57,10 @@ PDF_MAGIC = b"%PDF-"
 # whoever is uploading, and neither is evidence. The magic numbers below are the
 # first bytes of each format's own header.
 #
-# Every format accepted here has to be one Løynd can read, either as it is (see
-# myntos.integrations.loynd.IMAGE_CONTENT_TYPES) or through a copy we make for
-# it (READ_AS below). A format accepted here and readable nowhere is a bilag
-# that can be filed and never read; the test suite asserts the two line up.
+# Every format accepted here has to be one the optional KI document-reading
+# plugin (``myntos-ki`` / Løynd) can read, either as it is or through a copy we
+# make for it (READ_AS below). A format accepted here and readable nowhere is a
+# bilag that can be filed and never read; the test suite asserts the two line up.
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 JPEG_MAGIC = b"\xff\xd8\xff"
 GIF_MAGIC = (b"GIF87a", b"GIF89a")

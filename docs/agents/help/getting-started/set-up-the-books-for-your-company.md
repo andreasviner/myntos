@@ -48,9 +48,12 @@ client the same way, and each company's books are separate.
    company at the same time.
    - **From Altinn**, when the card «Selskapene dine i Altinn» is shown:
      press «Hent selskapene mine» and log in with ID-porten. Back on the page,
-     the card lists the companies they have rights for in Altinn. Press one,
-     and the page moves straight to step 2. A company marked «Allerede satt
-     opp» is already in their Myntos and cannot be picked again. One marked
+     the card lists the companies they have rights for in Altinn (including
+     deleted ones marked «Slettet»). Press one, and the page moves straight to
+     step 2. A company marked «Allerede satt opp» is already in their Myntos
+     and offers «Åpne» to switch straight into its books and «Innstillinger» to
+     manage or delete it (and if they only have access through another account,
+     «Allerede tilgang» offers both «Åpne» and «Sett opp eget»). One marked
      «Registrert av en annen» has books somebody else has set up and
      confirmed: pressing it opens the window «Selskapet er allerede
      registrert», which asks «Er du sikker på at du vil fortsette?». «Ja»
@@ -68,10 +71,14 @@ client the same way, and each company's books are separate.
 
 3. **Step 2, «Regnskapet».** A card at the top shows the company they chose,
    with «Bytt selskap» to go back. Under «Litt om regnskapet»:
-   - «Første regnskapsår i Myntos»: filled in with this year. The page warns:
-     «Du kan ikke føre på datoer før dette året, og mva-satsene vi setter opp
-     gjelder fra da.» Choose the first year whose entries will be made in
-     Myntos.
+   - «Første regnskapsår i Myntos»: filled in with this year. The hint reads:
+     «Velg første år du skal føre regnskap i Myntos, ikke selskapets
+     stiftelsesår (velg for eksempel i fjor hvis du skal fullføre fjorårets
+     regnskap). Kan endres senere under Innstillinger for selskapet → Selskapet
+     så lenge ingen tidligere føringer eller avslutninger hindrer det. Standard
+     mva-satser gjelder fra 2022.» If they pick the wrong year, an
+     administrator can adjust it later:
+     [Change the first financial year](https://myntos.no/llms/help/company-and-access/change-first-financial-year.md).
    - «Kontonummer» (optional): the account customers pay invoices to, eleven
      digits. No invoice can be issued until one is there. Further accounts
      are added later on the company's settings page.
@@ -156,6 +163,7 @@ client the same way, and each company's books are separate.
 ## Related
 
 - [After setting up the books: what to do next](https://myntos.no/llms/help/getting-started/what-to-do-after-setup.md)
+- [Change the first financial year](https://myntos.no/llms/help/company-and-access/change-first-financial-year.md)
 - [Move your books to Myntos from another program](https://myntos.no/llms/help/getting-started/move-your-books-to-myntos.md)
 - [Switch between companies](https://myntos.no/llms/help/overview/switch-company.md)
 - [Add another company](https://myntos.no/llms/help/company-and-access/add-another-company.md),

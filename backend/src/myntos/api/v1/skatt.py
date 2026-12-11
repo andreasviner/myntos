@@ -44,11 +44,16 @@ And one endpoint that spends the login rather than creating it:
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import logging
 from datetime import timedelta
 from typing import Any, cast
+from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request, status
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import CursorResult, select, update
@@ -60,9 +65,15 @@ from myntos.auth.idporten.client import (
     is_configured,
     new_pkce_pair,
 )
-from myntos.auth.idporten.vault import TokenVaultError, open_sealed, seal
+from myntos.auth.idporten.vault import (
+    TokenVaultError,
+    derive_domain_fernet_key,
+    open_sealed,
+    seal,
+)
 from myntos.auth.idporten.vault import is_configured as vault_is_configured
 from myntos.auth.tokens import generate_token
+from myntos.core import brand as core_brand
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.domain.altinn.errors import ClientDelegationsScopeMissingError
@@ -93,6 +104,22 @@ router = APIRouter(prefix="/skatt", tags=["skatt"])
 # sign-in flow's window: this one ends at a BankID prompt the person is already
 # holding their phone for, and a narrower window is a smaller replay target.
 ATTEMPT_LIFETIME = timedelta(minutes=10)
+
+# Mobile ID-porten handoff sentinels stored in ``redirect_to``. Because
+# ``_safe_redirect_path`` only accepts paths starting with ``/``, no web caller
+# can forge either sentinel.
+_MOBILE_PENDING = "mobile:idporten:pending"
+_MOBILE_LAUNCHED = "mobile:idporten:launched"
+_MOBILE_LAUNCH_LIFETIME = timedelta(minutes=2)
+_MOBILE_LAUNCH_HKDF_INFO = b"myntos.idporten.mobile_launch.v1"
+
+
+class MobileIdPortenStartResponse(BaseModel):
+    """One-time launch URL for completing ID-porten in a mobile auth sheet."""
+
+    launch_url: str
+    callback_url: str
+    expires_at: str
 
 
 class GovernmentLoginStatus(BaseModel):
@@ -160,6 +187,69 @@ def _frontend_url(path: str) -> str:
     return f"{get_settings().frontend_base_url.rstrip('/')}{path}"
 
 
+def _is_mobile_redirect(redirect_to: str | None) -> bool:
+    return redirect_to in (_MOBILE_PENDING, _MOBILE_LAUNCHED)
+
+
+def _mobile_failed(marker: str) -> RedirectResponse:
+    return RedirectResponse(
+        f"{core_brand.mobile_idporten_callback_uri()}?error={marker}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+def _mobile_launch_cipher() -> Fernet:
+    key = get_settings().government_token_key.strip()
+    if not key:
+        raise _unavailable()
+    derived = derive_domain_fernet_key(key.encode(), info=_MOBILE_LAUNCH_HKDF_INFO)
+    return Fernet(derived)
+
+
+def _seal_mobile_launch(state: str, user_id: int, ui_locales: str) -> str:
+    payload = json.dumps({"s": state, "u": user_id, "l": ui_locales}, separators=(",", ":"))
+    return _mobile_launch_cipher().encrypt(payload.encode("utf-8")).decode("ascii")
+
+
+def _open_mobile_launch(token: str) -> tuple[str, int, str] | None:
+    try:
+        raw = _mobile_launch_cipher().decrypt(
+            token.encode("ascii"), ttl=int(_MOBILE_LAUNCH_LIFETIME.total_seconds())
+        )
+        data = json.loads(raw.decode("utf-8"))
+    except (InvalidToken, UnicodeError, ValueError, HTTPException):
+        return None
+    if not isinstance(data, dict):
+        return None
+    state = data.get("s")
+    user_id = data.get("u")
+    ui_locales = data.get("l")
+    if (
+        not isinstance(state, str)
+        or not state
+        or not isinstance(user_id, int)
+        or isinstance(user_id, bool)
+        or not isinstance(ui_locales, str)
+    ):
+        return None
+    return state, user_id, ui_locales
+
+
+def _pkce_challenge(verifier: str) -> str:
+    return (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .decode("ascii")
+        .rstrip("=")
+    )
+
+
+def _public_api_base(request: Request) -> str:
+    settings = get_settings()
+    if settings.environment == "production":
+        return core_brand.active_brand().public_api_url.rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
 def _failed(marker: str, *, redirect_to: str | None = None) -> RedirectResponse:
     """Back to the frontend with our own error code, never ID-porten's text.
 
@@ -168,6 +258,8 @@ def _failed(marker: str, *, redirect_to: str | None = None) -> RedirectResponse:
     confirming a company onto an unrelated page, holding a message about
     something they had not done.
     """
+    if _is_mobile_redirect(redirect_to):
+        return _mobile_failed(marker)
     path, _, fragment = (redirect_to or DEFAULT_RETURN_PATH).partition("#")
     # The fragment has to stay last, or the browser keeps it and drops the query.
     query = "&" if "?" in path else "?"
@@ -287,9 +379,12 @@ class AuthorizedPartyResponse(BaseModel):
     - **Parties with no organisasjonsnummer.** Myntos keeps books for entities
       that have one. Everything else in the list is a person, and a person's
       skattemelding is not a set of books.
-    - **Parties the person cannot actually act for** — deleted ones, and the
-      hierarchy placeholders Altinn includes so a tree can be drawn. Offering
-      those would be offering a 403 dressed up as a choice.
+    - **Parties the person cannot actually act for** — the hierarchy
+      placeholders Altinn includes solely so a tree can be drawn
+      (``onlyHierarchyElementWithNoAccess``). Offering those would be offering
+      a 403 dressed up as a choice. Deleted organizations the person still
+      holds rights for *are* kept, marked with ``is_deleted=True``, because a
+      dissolved company still owes its final skattemelding (forhåndsfastsetting).
 
     ``roles`` is passed on as Altinn's own role codes (``DAGL``, ``REGN``,
     ``LEDE``...), kept for backward compatibility alongside Altinn 3
@@ -330,6 +425,14 @@ class AuthorizedPartyResponse(BaseModel):
             "access_packages even when roles is empty."
         ),
     )
+    is_deleted: bool = Field(
+        default=False,
+        description=(
+            "True when Altinn marks this company as deleted (isDeleted). Kept "
+            "so dissolved companies can still be set up and confirmed for "
+            "their final tax return, while being clearly marked in the picker."
+        ),
+    )
     # True when another organization has already confirmed ownership of this
     # orgnr: the "selskapet har allerede et regnskap registrert" case. Said
     # here, next to the choice, so the person is warned when they pick it
@@ -350,6 +453,7 @@ def _authorized_party_response(
         parent_orgnr=parent_orgnr,
         roles=list(party.authorized_roles),
         access_packages=list(party.authorized_access_packages),
+        is_deleted=party.is_deleted,
         claimed=claimed,
     )
 
@@ -619,6 +723,124 @@ async def idporten_start(
     return response
 
 
+@router.post("/idporten/mobile/start")
+async def idporten_mobile_start(
+    request: Request,
+    response: Response,
+    user: CurrentUser,
+    db: DbSession,
+) -> MobileIdPortenStartResponse:
+    """Start a mobile ID-porten flow for Bearer-authenticated native app clients.
+
+    Returns a single-use, 2-minute encrypted ``launch_url`` that the mobile app
+    opens inside ``ASWebAuthenticationSession`` / Chrome Custom Tabs. Opening
+    ``launch_url`` binds the browser-side flow cookie to ``attempt.state`` and
+    redirects to ID-porten; the existing ``/idporten/callback`` then stores the
+    government token on ``user.id`` and redirects back to ``<scheme>://idporten/callback``.
+
+    Closed to agent keys (403 ``not_for_agent_keys``). Returns 503 when
+    ID-porten or the token vault is unconfigured.
+    """
+    if not is_configured() or not vault_is_configured():
+        raise _unavailable()
+
+    from myntos.core.i18n import pick_language
+
+    pkce = new_pkce_pair()
+    now = utc_now()
+    attempt = GovernmentLoginAttempt(
+        user_id=user.id,
+        state=generate_token(),
+        nonce=generate_token(),
+        code_verifier=pkce.verifier,
+        redirect_to=_MOBILE_PENDING,
+        created_at=now,
+        expires_at=now + ATTEMPT_LIFETIME,
+    )
+    db.add(attempt)
+    await db.flush()
+
+    ui_locales = pick_language(user_language=user.preferred_language)
+    ticket = _seal_mobile_launch(attempt.state, user.id, ui_locales)
+    base = _public_api_base(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return MobileIdPortenStartResponse(
+        launch_url=f"{base}/api/v1/skatt/idporten/mobile/launch?t={quote(ticket, safe='')}",
+        callback_url=core_brand.mobile_idporten_callback_uri(),
+        expires_at=(now + _MOBILE_LAUNCH_LIFETIME).isoformat(),
+    )
+
+
+@router.get("/idporten/mobile/launch")
+async def idporten_mobile_launch(
+    db: DbSession,
+    t: str | None = None,
+) -> RedirectResponse:
+    """Consume a one-time mobile launch ticket, bind the flow cookie, and redirect to ID-porten.
+
+    A browser auth sheet is looking at this URL, so missing, short, overlong, or
+    tampered tickets redirect back to the mobile callback with an error marker
+    instead of triggering FastAPI's 422 ``RequestValidationError`` (which renders
+    raw JSON in the auth sheet and logs an ERROR to ``/drift/``).
+    """
+    if not is_configured() or not vault_is_configured():
+        return _mobile_failed("innlogging_ikke_mulig")
+
+    if not t or not (16 <= len(t) <= 2048):
+        return _mobile_failed("innlogging_utlopt")
+
+    opened = _open_mobile_launch(t)
+    if opened is None:
+        return _mobile_failed("innlogging_utlopt")
+    state, user_id, ui_locales = opened
+
+    now = utc_now()
+    claimed = await db.execute(
+        update(GovernmentLoginAttempt)
+        .where(
+            GovernmentLoginAttempt.state == state,
+            GovernmentLoginAttempt.user_id == user_id,
+            GovernmentLoginAttempt.redirect_to == _MOBILE_PENDING,
+            GovernmentLoginAttempt.consumed_at.is_(None),
+            GovernmentLoginAttempt.expires_at > now,
+        )
+        .values(redirect_to=_MOBILE_LAUNCHED)
+        .execution_options(synchronize_session=False)
+    )
+    if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
+        return _mobile_failed("innlogging_utlopt")
+
+    attempt = await db.scalar(
+        select(GovernmentLoginAttempt).where(GovernmentLoginAttempt.state == state)
+    )
+    if attempt is None:
+        return _mobile_failed("innlogging_utlopt")
+
+    challenge = _pkce_challenge(attempt.code_verifier)
+    try:
+        if ui_locales != "nb":
+            url = await get_client().authorization_url(
+                state=attempt.state,
+                nonce=attempt.nonce,
+                code_challenge=challenge,
+                ui_locales=ui_locales,
+            )
+        else:
+            url = await get_client().authorization_url(
+                state=attempt.state,
+                nonce=attempt.nonce,
+                code_challenge=challenge,
+            )
+    except IdPortenError:
+        logger.exception("ID-porten mobile launch failed to build authorization URL")
+        return _mobile_failed("innlogging_ikke_mulig")
+
+    redirect = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
+    redirect.headers["Cache-Control"] = "private, no-store"
+    bind_flow(redirect, attempt.state, ATTEMPT_LIFETIME)
+    return redirect
+
+
 @router.get("/idporten/callback")
 async def idporten_callback(
     request: Request,
@@ -722,10 +944,11 @@ async def idporten_callback(
     # checks, because each covers what the other cannot: the cookie that the
     # browser is the one that started (deps.bind_flow), the session that the
     # browser is still signed in as the account the token will be stored on.
+    is_mobile = attempt.redirect_to == _MOBILE_LAUNCHED
     if not started_here(request, state):
         logger.warning("ID-porten login finished in a browser that did not start it")
         return _failed("innlogging_annen_nettleser", redirect_to=attempt.redirect_to)
-    if signed_in is None or signed_in.id != attempt.user_id:
+    if not is_mobile and (signed_in is None or signed_in.id != attempt.user_id):
         logger.warning("ID-porten login finished in a browser not signed in as its starter")
         return _failed("innlogging_annen_konto", redirect_to=attempt.redirect_to)
 
@@ -777,6 +1000,12 @@ async def idporten_callback(
         acr=login.acr,
     )
     await db.flush()
+
+    if is_mobile:
+        return RedirectResponse(
+            f"{core_brand.mobile_idporten_callback_uri()}?status=ok",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
 
     return RedirectResponse(
         _frontend_url(attempt.redirect_to or DEFAULT_RETURN_PATH),

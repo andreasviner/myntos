@@ -112,7 +112,7 @@ const accountClasses = [
       </p>
 
       <form id="kh-ama-form" class="kh-ama" novalidate>
-        <KiInput id="kontohjelp-ama" attachLabel="Legg ved bilde" showLevelsByDefault>
+        <KiInput id="kontohjelp-ama" attachMode="context" showLevelsByDefault>
           <label class="visually-hidden" for="kh-ama-input">
             Still et spørsmål eller søk etter konto, mva eller hjelpeartikkel
           </label>
@@ -120,7 +120,7 @@ const accountClasses = [
             id="kh-ama-input"
             rows="2"
             maxlength="4000"
-            placeholder="Spør om konto, mva, frister — eller søk på f.eks. 7770, EHF …"
+            placeholder="Spør om konto, mva og frister, eller søk på f.eks. 7770, EHF …"
           ></textarea>
           <button type="submit" class="btn btn-primary btn-small" slot="actions" id="kh-ama-send">
             Spør
@@ -519,8 +519,15 @@ const accountClasses = [
     type KontohjelpScenario,
   } from '../lib/api';
   import { renderChart } from '../lib/charts';
+  import {
+    createPdfUrlRegistry,
+    renderBuildingPdfCard,
+    renderChatPdfCard,
+  } from '../lib/chatpdf';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
+  import { defaultAttachmentQuestion, renderMessageAttachments } from '../lib/kiattachments';
   import { chartPeriodLabel, renderMarkdown } from '../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../lib/kiinput';
   import { createLiveThinkingBlock, createSavedThinkingBlock } from '../lib/kithinking';
@@ -594,6 +601,7 @@ const accountClasses = [
   let kiInputs: KiInputs | null = null;
   let amaThreadId: number | null = null;
   let amaSending = false;
+  const amaPdfUrls = createPdfUrlRegistry();
   let useCompanyContext = false;
   let activeTab: TabId | null = null;
   let showAllScenarios = false;
@@ -1106,14 +1114,25 @@ const accountClasses = [
       }
     }
 
-    const bubble = document.createElement('div');
-    bubble.className = 'kh-ama-bubble';
+    const docs = msg.documents ?? [];
     if (msg.role === 'user') {
-      bubble.textContent = msg.content;
-    } else {
-      bubble.append(renderMarkdown(msg.content));
+      const attEl = renderMessageAttachments(msg.attachments);
+      if (attEl !== null) wrap.append(attEl);
     }
-    wrap.append(bubble);
+    if (
+      msg.role === 'user' ||
+      msg.content.trim() !== '' ||
+      (msg.charts.length === 0 && docs.length === 0)
+    ) {
+      const bubble = document.createElement('div');
+      bubble.className = 'kh-ama-bubble';
+      if (msg.role === 'user') {
+        bubble.textContent = msg.content;
+      } else {
+        bubble.append(renderMarkdown(msg.content));
+      }
+      wrap.append(bubble);
+    }
 
     if (msg.charts.length > 0) {
       const chartsWrap = document.createElement('div');
@@ -1122,6 +1141,21 @@ const accountClasses = [
         chartsWrap.append(renderChartCard(chart));
       }
       wrap.append(chartsWrap);
+    }
+
+    if (msg.role !== 'user' && docs.length > 0) {
+      const docsWrap = document.createElement('div');
+      docsWrap.className = 'chat-pdfs';
+      for (const doc of docs) {
+        docsWrap.append(
+          renderChatPdfCard(doc, {
+            companyId: activeCompany?.id ?? null,
+            threadId: amaThreadId,
+            urlRegistry: amaPdfUrls,
+          }),
+        );
+      }
+      wrap.append(docsWrap);
     }
 
     if (msg.role === 'assistant' && msg.level !== null) {
@@ -1149,15 +1183,32 @@ const accountClasses = [
   }
 
   async function askKi(rawText: string): Promise<void> {
-    const text = rawText.trim();
-    if (text === '') return;
+    if (amaSending) return;
+    if (kiInputs?.isReadingFiles('kontohjelp-ama')) {
+      amaSending = true;
+      amaSendBtn.disabled = true;
+      kiInputs.setAttachmentsDisabled('kontohjelp-ama', true);
+      amaSendBtn.textContent = t('Leser …', 'Reading …');
+      clearStatus(amaError);
+      await kiInputs.waitForPendingReads('kontohjelp-ama');
+      amaSending = false;
+      amaSendBtn.disabled = false;
+      kiInputs.setAttachmentsDisabled('kontohjelp-ama', false);
+      amaSendBtn.textContent = t('Spør', 'Ask');
+    }
+    const attachments = kiInputs?.attachments('kontohjelp-ama') ?? [];
+    const summaries = kiInputs?.attachmentSummaries('kontohjelp-ama') ?? [];
+    const trimmed = rawText.trim();
+    if (trimmed === '' && attachments.length === 0) return;
+    const text = trimmed !== '' ? trimmed : defaultAttachmentQuestion(attachments.length);
 
     // Uten innlogging eller med KI av: vis umiddelbare treff i oppslagsverket og hjelpeartiklene.
     if (!canUseLiveKi() || activeCompany === null) {
-      searchInput.value = text;
-      articleSearchInput.value = text;
+      if (trimmed === '') return;
+      searchInput.value = trimmed;
+      articleSearchInput.value = trimmed;
       filterArticleLinks();
-      await refreshSearch(text);
+      await refreshSearch(trimmed);
       instantSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       return;
     }
@@ -1165,6 +1216,7 @@ const accountClasses = [
     if (amaSending) return;
     amaSending = true;
     amaSendBtn.disabled = true;
+    kiInputs?.setAttachmentsDisabled('kontohjelp-ama', true);
     amaSendBtn.textContent = 'Svarer …';
     clearStatus(amaError);
     show(amaZone, true);
@@ -1181,6 +1233,7 @@ const accountClasses = [
     } catch (error) {
       amaSending = false;
       amaSendBtn.disabled = false;
+      kiInputs?.setAttachmentsDisabled('kontohjelp-ama', false);
       amaSendBtn.textContent = 'Spør';
       setStatus(
         amaError,
@@ -1191,6 +1244,7 @@ const accountClasses = [
 
     amaInput.value = '';
     amaInput.style.height = '';
+    kiInputs?.clearAttachments('kontohjelp-ama');
 
     const userEl = createAmaMessageEl({
       id: 0,
@@ -1200,6 +1254,7 @@ const accountClasses = [
       requested_level: null,
       notices: [],
       charts: [],
+      attachments: summaries,
       created_at: new Date().toISOString(),
     });
 
@@ -1215,20 +1270,37 @@ const accountClasses = [
     const liveCharts = document.createElement('div');
     liveCharts.className = 'kh-ama-charts';
     liveCharts.hidden = true;
-    assistantWrap.append(liveThink.element, liveBubble, liveCharts);
+    const livePdfs = document.createElement('div');
+    livePdfs.className = 'chat-pdfs';
+    livePdfs.hidden = true;
+    assistantWrap.append(liveThink.element, liveBubble, liveCharts, livePdfs);
     amaMessages.append(userEl, assistantWrap);
     amaZone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
     let streamedText = '';
     let streamedCharts = 0;
+    let streamedDocs = 0;
+    let buildingPdfEl: HTMLElement | null = null;
     const level = kiInputs?.level('kontohjelp-ama') ?? 'free';
+    let userPersisted = false;
 
     try {
       const turn = await streamKiChatMessage(activeCompany.id, targetThreadId, text, level, {
         currentPage: '/kontohjelp/',
         surface: 'help',
+        attachments,
+        onStart: () => {
+          userPersisted = true;
+        },
         onStatus: (statusEvent) => {
-          liveThink.setPhase(statusEvent.fase);
+          liveThink.setPhase(statusEvent.fase, statusEvent.detalj);
+          if (statusEvent.fase === 'bygger_pdf' && (streamedText !== '' || streamedDocs > 0)) {
+            if (buildingPdfEl === null) {
+              buildingPdfEl = renderBuildingPdfCard(statusEvent.detalj);
+              livePdfs.append(buildingPdfEl);
+            }
+            show(livePdfs, true);
+          }
         },
         onThinking: (piece) => {
           liveThink.appendThinking(piece);
@@ -1242,14 +1314,47 @@ const accountClasses = [
           liveBubble.classList.add('kh-streaming');
           liveBubble.replaceChildren(renderMarkdown(streamedText));
         },
+        onReset: () => {
+          streamedText = '';
+          streamedCharts = 0;
+          streamedDocs = 0;
+          buildingPdfEl = null;
+          liveBubble.replaceChildren();
+          liveBubble.classList.remove('kh-streaming');
+          show(liveBubble, false);
+          liveCharts.replaceChildren();
+          show(liveCharts, false);
+          livePdfs.replaceChildren();
+          show(livePdfs, false);
+          liveThink.resume();
+        },
         onChart: (chart) => {
-          if (streamedText === '' && streamedCharts === 0) {
+          if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
             liveThink.finish();
           }
           streamedCharts += 1;
           if (streamedText === '') show(liveBubble, false);
           show(liveCharts, true);
           liveCharts.append(renderChartCard(chart));
+        },
+        onDocument: (doc) => {
+          if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
+            liveThink.finish();
+          }
+          if (buildingPdfEl !== null) {
+            buildingPdfEl.remove();
+            buildingPdfEl = null;
+          }
+          streamedDocs += 1;
+          if (streamedText === '') show(liveBubble, false);
+          show(livePdfs, true);
+          livePdfs.append(
+            renderChatPdfCard(doc, {
+              companyId: activeCompany?.id ?? null,
+              threadId: targetThreadId,
+              urlRegistry: amaPdfUrls,
+            }),
+          );
         },
       });
       const thought = liveThink.finish();
@@ -1267,7 +1372,10 @@ const accountClasses = [
     } catch (error) {
       liveThink.finish();
       liveBubble.classList.remove('kh-streaming');
-      if (streamedText === '' && streamedCharts === 0) {
+      if (!userPersisted) {
+        userEl.remove();
+      }
+      if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
         assistantWrap.remove();
       }
       setStatus(
@@ -1277,6 +1385,7 @@ const accountClasses = [
     } finally {
       amaSending = false;
       amaSendBtn.disabled = false;
+      kiInputs?.setAttachmentsDisabled('kontohjelp-ama', false);
       amaSendBtn.textContent = 'Spør';
       amaInput.focus();
     }
@@ -1395,6 +1504,7 @@ const accountClasses = [
 
   amaResetBtn.addEventListener('click', () => {
     amaThreadId = null;
+    amaPdfUrls.revokeAll();
     amaMessages.replaceChildren();
     clearStatus(amaError);
     show(amaZone, false);

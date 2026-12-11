@@ -128,14 +128,15 @@ const { variant = 'default', class: className } = Astro.props;
     min-width: 0;
   }
 
-  .kronel-banner-logo {
+  /* KronelLogo er en barnekomponent, så skopet CSS må bruke :global() for å treffe <svg>-en. */
+  .kronel-banner-left :global(.kronel-banner-logo) {
     width: 2.5rem;
     height: 2.5rem;
     flex-shrink: 0;
     margin-top: 0.1rem;
   }
 
-  .kronel-banner--compact .kronel-banner-logo {
+  .kronel-banner--compact .kronel-banner-left :global(.kronel-banner-logo) {
     width: 2.15rem;
     height: 2.15rem;
   }

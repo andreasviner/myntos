@@ -32,7 +32,7 @@ When an employee or owner uses a private car for business trips, they can claim 
 ## Good to know
 
 - Mileage allowance is always **VAT-free**; fuel and parking on a private car covered by km allowance are not additionally deducted with VAT.
-- Under Statens reiseregulativ (`5,30 kr/km`), the `1,80 kr/km` above Skatteetaten's `3,50 kr/km` tax-free rate is taxable salary and triggers AGA — Myntos splits the two amounts automatically.
+- Under Statens reiseregulativ (`5,30 kr/km`), the `1,80 kr/km` above Skatteetaten's `3,50 kr/km` tax-free rate is taxable salary and triggers AGA. Myntos splits the two amounts automatically.
 
 ## Related
 

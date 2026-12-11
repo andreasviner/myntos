@@ -44,6 +44,14 @@ from datetime import date
 
 from myntos.domain.ledger.chart import NO_VAT_CODE, STANDARD_TAX_CODES
 from myntos.domain.ledger.models import Company
+from myntos.domain.mva.codes import Meldingskategori
+from myntos.domain.mva.periods import PeriodType, UnknownPeriodError, parse_period_type, termin_for
+
+#: SAF-T code for turnover outside the scope of the Value Added Tax Act (0 % VAT).
+#: Allowed on pre-registration dates inside a company's first registered MVA
+#: termin so mid-termin registrations can report pre-threshold turnover on the
+#: first MVA-melding without claiming deductions or charging output VAT.
+OUTSIDE_VAT_ACT_CODE = "6"
 
 #: Codes an unregistered business may post with. Everything else either claims
 #: a deduction or charges output VAT, and both belong to registered businesses.
@@ -147,9 +155,84 @@ def was_registered_during(
     return until is None or until >= start
 
 
+def _company_period_type(company: Company) -> PeriodType:
+    """Return ``company``'s configured VAT termin length, falling back to two-monthly."""
+    raw = getattr(company, "vat_period_type", None) or PeriodType.TO_MAANEDER.value
+    try:
+        return parse_period_type(raw)
+    except UnknownPeriodError:
+        return PeriodType.TO_MAANEDER
+
+
+def is_pre_registration_in_first_termin(company: Company, day: date) -> bool:
+    """Whether ``day`` is before ``vat_registered_from`` yet inside the first registered termin.
+
+    When a company crosses the 50 000 kr threshold and registers mid-termin
+    (for instance ``vat_registered_from = 2026-10-15`` inside 5. termin
+    September-October, or mid-year on an annual termin), the company files an
+    ordinary MVA-melding for that whole termin. Pre-threshold sales earlier in
+    the same termin carry no VAT (0 %) and may be reported under SAF-T code 6
+    («Omsetning utenfor merverdiavgiftsloven») without claiming deductions or
+    charging output VAT.
+
+    Returns False for ``omvendtAvgiftsplikt`` companies (whose quarterly
+    melding forbids code 6) and for dates in earlier termins before
+    registration (which must not receive reportable code-6 lines because no
+    MVA-melding is filed for those termins).
+    """
+    if not company.vat_registered and company.vat_registered_until is None:
+        return False
+    since = company.vat_registered_from
+    if since is None or day >= since:
+        return False
+    if getattr(company, "vat_category", None) == Meldingskategori.OMVENDT_AVGIFTSPLIKT.value:
+        return False
+    first_termin = termin_for(_company_period_type(company), since)
+    return first_termin.start <= day < since
+
+
 def allowed_tax_codes(registered: bool) -> frozenset[str] | None:
     """The codes a new entry may carry, or ``None`` for "any the company has"."""
     return None if registered else UNREGISTERED_TAX_CODES
+
+
+def allowed_tax_codes_on(company: Company, day: date) -> frozenset[str] | None:
+    """The codes a new entry dated ``day`` may carry, or ``None`` for any code.
+
+    Extends :func:`allowed_tax_codes` with SAF-T code ``6`` (0 %, outside the
+    VAT act) for dates before ``vat_registered_from`` that fall inside the
+    company's first registered MVA termin.
+    """
+    if registered_on(company, day):
+        return None
+    if is_pre_registration_in_first_termin(company, day):
+        return UNREGISTERED_TAX_CODES | {OUTSIDE_VAT_ACT_CODE}
+    return UNREGISTERED_TAX_CODES
+
+
+def code_refusal_reason(company: Company, code: str, day: date) -> str:
+    """Norwegian explanation for why ``code`` cannot be used on ``day``."""
+    if code == OUTSIDE_VAT_ACT_CODE:
+        since = company.vat_registered_from
+        if (
+            (company.vat_registered or company.vat_registered_until is not None)
+            and since is not None
+            and day < since
+        ):
+            return (
+                f"selskapet var ikke mva-registrert i terminen {day.isoformat()} tilhører "
+                f"(registrert fra {since.isoformat()}), så mva-kode 6 hører ikke hjemme i "
+                "en mva-melding for denne datoen. Før uten mva-kode (eller kode 0), eller "
+                "omposter til kode 6 i første mva-termin under MVA-justeringer"
+            )
+        return (
+            f"selskapet var ikke mva-registrert {day.isoformat()}, så det leveres ingen "
+            "alminnelig mva-melding å rapportere mva-kode 6 i. Før uten mva-kode (eller kode 0)"
+        )
+    return (
+        f"selskapet var ikke mva-registrert {day.isoformat()}, så mva-kode {code} kan ikke "
+        "brukes: den gir fradrag eller krever inn mva"
+    )
 
 
 def default_tax_code(type_default: str, registered: bool) -> str:

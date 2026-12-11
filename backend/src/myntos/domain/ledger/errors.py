@@ -27,6 +27,10 @@ class InvalidOrgnrError(LedgerError):
     """The organization number is not nine digits with a valid check digit."""
 
 
+class InvalidCountryCodeError(LedgerError):
+    """The country code is not a two-letter ISO 3166-1 alpha-2 code."""
+
+
 class DuplicateCompanyError(LedgerError):
     """This organization already keeps books for that orgnr."""
 
@@ -39,6 +43,36 @@ class CompanyOrgnrLockedError(LedgerError):
     through Altinn that they may act for exactly that number, and the proof
     belongs to the number rather than to the row. Letting it move would carry
     the confirmation across to a company nobody has shown any right to.
+    """
+
+
+class InvalidFirstFinancialYearError(LedgerError):
+    """The requested first financial year is outside the supported range (2000-2100)."""
+
+
+class FirstFinancialYearChangeBlockedError(LedgerError):
+    """The company's first financial year cannot be changed in its current state."""
+
+
+class FirstFinancialYearClosedYearError(FirstFinancialYearChangeBlockedError):
+    """A closed financial year blocks moving the company's first financial year.
+
+    Reopen closed years under Årsavslutning before changing the start year.
+    """
+
+
+class FirstFinancialYearOpeningExistsError(FirstFinancialYearChangeBlockedError):
+    """An existing opening balance blocks moving the first financial year earlier.
+
+    Withdraw the standing opening balance (or fixed-asset opening balances) first so
+    the reversal is explicit and auditable.
+    """
+
+
+class FirstFinancialYearEntriesExistError(FirstFinancialYearChangeBlockedError):
+    """Existing accounting records before the requested year prevent moving the start year later.
+
+    Bokføringsloven forbids hiding or deleting financial years that already hold entries.
     """
 
 

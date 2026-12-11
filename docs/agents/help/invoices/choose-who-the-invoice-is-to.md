@@ -40,9 +40,10 @@ an address or an organisation number; a name alone is not enough.
      the number shows the registered name and form, and says «slettet fra
      Enhetsregisteret …», «registrert konkurs» or «under avvikling» if that is
      the case. A deleted company no longer exists to pay the invoice.
-   - For a private person, type «Navn», «Adresse», «Postnummer» and
-     «Poststed», and untick «Kjøperen er bokføringspliktig
-     (næringsdrivende)».
+   - For a private person or foreign customer, type «Navn», «Adresse»,
+     «Postnummer», «Poststed» and choose «Land» (defaults to «Norge (NO)»).
+     Untick «Kjøperen er bokføringspliktig (næringsdrivende)» for private
+     persons.
    - Tick «Lagre som kunde, så står den i listen neste gang» to register the
      buyer as a customer when the draft is saved.
 4. Carry on with the rest of the invoice:

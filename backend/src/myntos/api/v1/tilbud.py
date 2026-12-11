@@ -129,6 +129,7 @@ class CreateQuoteRequest(BaseModel):
     buyer_address_line: str | None = Field(default=None, max_length=255)
     buyer_postal_code: str | None = Field(default=None, max_length=16)
     buyer_city: str | None = Field(default=None, max_length=128)
+    buyer_country: str | None = Field(default=None, max_length=8)
     buyer_is_business: bool = True
     buyer_reference: str | None = Field(default=None, max_length=128)
     issue_date: date | None = None
@@ -150,6 +151,7 @@ class UpdateQuoteRequest(BaseModel):
     buyer_address_line: str | None = Field(default=None, max_length=255)
     buyer_postal_code: str | None = Field(default=None, max_length=16)
     buyer_city: str | None = Field(default=None, max_length=128)
+    buyer_country: str | None = Field(default=None, max_length=8)
     buyer_is_business: bool | None = None
     buyer_reference: str | None = Field(default=None, max_length=128)
     issue_date: date | None = None
@@ -324,6 +326,7 @@ async def create_tilbud(
         buyer_address_line=payload.buyer_address_line,
         buyer_postal_code=payload.buyer_postal_code,
         buyer_city=payload.buyer_city,
+        buyer_country=payload.buyer_country,
         buyer_is_business=payload.buyer_is_business,
         buyer_reference=payload.buyer_reference,
         issue_date=payload.issue_date,
@@ -392,6 +395,7 @@ async def update_tilbud(
             payload.buyer_postal_code if "buyer_postal_code" in fields else tilbud_service.UNSET
         ),
         buyer_city=payload.buyer_city if "buyer_city" in fields else tilbud_service.UNSET,
+        buyer_country=payload.buyer_country if "buyer_country" in fields else tilbud_service.UNSET,
         buyer_is_business=(
             payload.buyer_is_business
             if "buyer_is_business" in fields and payload.buyer_is_business is not None

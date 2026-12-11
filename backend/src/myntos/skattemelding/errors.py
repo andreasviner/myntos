@@ -78,3 +78,7 @@ class SkattemeldingAttachmentInvalidError(SkattemeldingError):
 
 class SkattemeldingValidationJobNotFoundError(SkattemeldingError):
     """No such asynchronous validation job in this company."""
+
+
+class InvalidSkattemeldingImportError(SkattemeldingError):
+    """Invalid prior-year skattemelding/næringsspesifikasjon import file or input."""

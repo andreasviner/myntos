@@ -5,7 +5,7 @@ real register is somebody else's uptime, and a suite that reaches it would fail
 for reasons that have nothing to do with this code.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -139,7 +139,7 @@ Handler = Callable[[httpx.Request], httpx.Response]
 
 
 @pytest.fixture
-def brreg_answers(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Handler], list[str]]]:
+def brreg_answers(monkeypatch: pytest.MonkeyPatch) -> Callable[[Handler], list[str]]:
     """Install a stub register, and record the paths it was asked for."""
     requested: list[str] = []
 
@@ -155,7 +155,7 @@ def brreg_answers(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Handler
         )
         return requested
 
-    yield install
+    return install
 
 
 def signed_in(client: TestClient) -> TestClient:

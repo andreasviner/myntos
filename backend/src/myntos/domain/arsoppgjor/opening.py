@@ -335,8 +335,9 @@ async def review(
     total_credit = ZERO
     by_account: dict[str, list[bool]] = defaultdict(list)
     for number, line in enumerate(lines, start=1):
-        where = f"Linje {number} (konto {line.account_number})"
-        account = accounts.get(line.account_number)
+        account_number = line.account_number.strip()
+        where = f"Linje {number} (konto {account_number})" if account_number else f"Linje {number}"
+        account = accounts.get(account_number) if account_number else None
         party = parties.get(line.party_pk) if line.party_pk is not None else None
         problem = _amount_problem(line)
         if problem is not None:
@@ -344,7 +345,14 @@ async def review(
         else:
             total_debit += line.debit
             total_credit += line.credit
-        if account is None:
+        if not account_number:
+            findings.append(
+                feil(
+                    "mangler_konto",
+                    f"{where}: mangler kontonummer. Velg en konto fra kontoplanen.",
+                )
+            )
+        elif account is None:
             findings.append(
                 feil(
                     "ukjent_konto",
@@ -396,10 +404,11 @@ async def review(
                         f"{account.account_number}. Åpne poster føres på kontoen parten hører til.",
                     )
                 )
-        by_account[line.account_number].append(line.party_pk is not None)
+        if account_number:
+            by_account[account_number].append(line.party_pk is not None)
         resolved.append(
             ReviewLine(
-                account_number=line.account_number,
+                account_number=account_number,
                 account_description=account.description if account is not None else None,
                 debit=line.debit,
                 credit=line.credit,

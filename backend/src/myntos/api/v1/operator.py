@@ -1,12 +1,16 @@
 """The operator's page, ``/drift/``: deployment statistics, every stranger's feedback,
 and the server's failures.
 
-Five routes, all behind the operator key (:func:`myntos.api.deps.require_operator`)
+Five core routes, all behind the operator key (:func:`myntos.api.deps.require_operator`)
 and none reachable with a person's session or an agent's key. What they show
 belongs to no company: aggregate usage counts across the deployment (naming no
 company, person or amount), the words strangers sent through the feedback box,
 and what failed on the server, recorded without anybody's data
 (:mod:`myntos.domain.server_errors`). See docs/operator.md.
+
+Optional plugins (such as Myntos KI) enrich ``/drift/statistikk`` via
+:mod:`myntos.ext` and mount plugin-specific routes (such as
+``/drift/ki-sporsmal``) alongside this router.
 
 What they may change is chosen for a key that has leaked. The status of a
 feedback item and whether a failure is resolved: wrong values there cost the
@@ -18,20 +22,22 @@ and a stolen key should be able to do none of them.
 
 from __future__ import annotations
 
+import json
+import os
+from datetime import UTC, datetime, timedelta
 from datetime import date as calendar_date
-from datetime import datetime
 from enum import StrEnum
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
+from myntos import ext
 from myntos.api.deps import DbSession, require_operator
 from myntos.core.clock import as_utc
 from myntos.domain.feedback import service as feedback
 from myntos.domain.feedback.models import Feedback, FeedbackKind, FeedbackSource, FeedbackStatus
-from myntos.domain.ki_questions import service as ki_questions
-from myntos.domain.ki_questions.models import KiQuestionLog, KiQuestionSurface
 from myntos.domain.operator import stats as operator_stats
 from myntos.domain.server_errors import service as server_errors
 from myntos.domain.server_errors.models import ServerError
@@ -77,6 +83,98 @@ class ServerErrorFrame(BaseModel):
     code: str | None = Field(description="The source line, read from the code.")
 
 
+AgentWorkState = Literal["idle", "queued", "working", "blocked"]
+
+_WATCHER_DISPATCH_TTL = timedelta(minutes=10)
+_WATCHER_WORKING_TTL = timedelta(minutes=60)
+
+
+def _default_watcher_state_path() -> Path | None:
+    """Resolve optional sibling ``.error-watcher/state.json`` outside the repo root.
+
+    When ``ERROR_WATCHER_STATE_FILE`` is unset, check one directory above the
+    repository root (for deployments managed from a workspace parent directory)
+    without embedding any host-specific path.
+    """
+    here = Path(__file__).resolve()
+    if len(here.parents) > 6:
+        return here.parents[6] / ".error-watcher" / "state.json"
+    return None
+
+
+class AgentWorkStatus(BaseModel):
+    """Live unattended model-worker status for one recorded error (zero PII)."""
+
+    state: AgentWorkState = "idle"
+    updated_at: datetime | None = None
+    note: str | None = None
+
+
+def _parse_watcher_iso(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _load_watcher_state() -> dict[str, Any] | None:
+    raw_path = os.environ.get("ERROR_WATCHER_STATE_FILE", "").strip()
+    path = Path(raw_path) if raw_path else _default_watcher_state_path()
+    if path is None or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _resolve_agent_status(
+    watcher_state: dict[str, Any] | None,
+    *,
+    program: str,
+    number: int,
+    status: ServerErrorStatus,
+    now: datetime,
+) -> AgentWorkStatus:
+    if status != ServerErrorStatus.OPEN or not watcher_state:
+        return AgentWorkStatus(state="idle")
+    errors_map = watcher_state.get("errors")
+    if not isinstance(errors_map, dict):
+        return AgentWorkStatus(state="idle")
+    rec = errors_map.get(f"{program}#{number}")
+    if not isinstance(rec, dict):
+        return AgentWorkStatus(state="idle")
+    st = str(rec.get("state") or "")
+    note = str(rec.get("note")).strip()[:240] if rec.get("note") else None
+    finished = bool(rec.get("run_finished_at"))
+    if st == "read" and not finished:
+        ts = _parse_watcher_iso(rec.get("read_at")) or _parse_watcher_iso(rec.get("dispatched_at"))
+        if ts is not None and (now - ts) < _WATCHER_WORKING_TTL:
+            return AgentWorkStatus(state="working", updated_at=ts, note=note)
+        return AgentWorkStatus(state="idle")
+    if st == "dispatched" and not finished:
+        ts = _parse_watcher_iso(rec.get("dispatched_at"))
+        if ts is not None and (now - ts) < _WATCHER_DISPATCH_TTL:
+            return AgentWorkStatus(state="queued", updated_at=ts, note=note)
+        return AgentWorkStatus(state="idle")
+    if st == "blocked":
+        return AgentWorkStatus(
+            state="blocked",
+            updated_at=_parse_watcher_iso(rec.get("blocked_at")),
+            note=note,
+        )
+    return AgentWorkStatus(state="idle")
+
+
 class ServerErrorView(BaseModel):
     """One kind of failure: which code, how often, when. No message and no value from it."""
 
@@ -97,6 +195,7 @@ class ServerErrorView(BaseModel):
     last_seen_at: datetime
     resolved_at: datetime | None
     frames: list[ServerErrorFrame] = Field(description="The latest traceback, innermost last.")
+    agent_status: AgentWorkStatus = Field(default_factory=AgentWorkStatus)
 
 
 class ServerErrorStatusChange(BaseModel):
@@ -133,6 +232,44 @@ class OperatorTierStats(BaseModel):
     companies: int = Field(description="Open companies currently on this tier.")
     canceling: int = Field(
         description="Of those companies, how many have a monthly subscription ending at period end."
+    )
+
+
+class OperatorLoginMethodCount(BaseModel):
+    code: str = Field(
+        description="Sign-in method code: `email`, `google`, `microsoft`, `apple`, or `bankid`."
+    )
+    name: str = Field(description="Display name in Norwegian: «E-post», «Google», etc.")
+    total: int = Field(description="Active users who sign in with this method.")
+    confirmed: int = Field(
+        description="Of those users, how many belong to at least one open Altinn-confirmed company."
+    )
+    unconfirmed: int = Field(
+        description=(
+            "Of those users, how many have no open Altinn-confirmed company "
+            "(either only unconfirmed companies or no company yet)."
+        )
+    )
+
+
+class OperatorLoginMethodStats(BaseModel):
+    """Active users grouped by sign-in method and Altinn confirmation status."""
+
+    total: int = Field(description="Distinct active users (equals `companies.users`).")
+    confirmed: int = Field(
+        description="Distinct active users belonging to at least one open Altinn-confirmed company."
+    )
+    unconfirmed: int = Field(
+        description="Distinct active users without an open Altinn-confirmed company."
+    )
+    multi_method: int = Field(
+        description=(
+            "Distinct active users holding more than one sign-in method "
+            "(counted under each method they hold)."
+        )
+    )
+    methods: list[OperatorLoginMethodCount] = Field(
+        description="Per-method counts split by Altinn confirmation status."
     )
 
 
@@ -231,54 +368,20 @@ class OperatorStatsView(BaseModel):
     )
     tiers: list[OperatorTierStats] = Field(
         description=(
-            "Open companies grouped by current KI tier. Sums to `companies.active`: an active "
-            "monthly subscription outranks a legacy running one-off period."
+            "Open companies grouped by current tier. Sums to `companies.active`: on self-hosted "
+            "deployments without a plan plugin, all open companies appear under `free`."
+        )
+    )
+    login_methods: OperatorLoginMethodStats = Field(
+        description=(
+            "Active users grouped by sign-in method (`email`, `google`, `microsoft`, `apple`, "
+            "`bankid`) and whether they belong to an open Altinn-confirmed company."
         )
     )
     invoices: OperatorInvoiceStats
     ehf: OperatorEhfStats
     activity: OperatorActivityStats
     ki_analyse: OperatorKiAnalysisStats
-
-
-class OperatorKiQuestion(BaseModel):
-    """One anonymous, PII-redacted question asked to a Myntos AI."""
-
-    number: int
-    surface: KiQuestionSurface
-    question: str = Field(
-        description="PII-redacted question text (names, emails, orgnrs, accounts, amounts masked)."
-    )
-    outcome: str | None = Field(
-        description=(
-            "How the AI handled the prompt (e.g. `inline_answer`, `ki_chat`, `navigate`, "
-            "`faktura_fyll`, `answered`, `chart`, `action_proposal`, `draft`, `followup`)."
-        )
-    )
-    route_href: str | None = Field(
-        description="Normalized static Myntos page path associated with the question, if any."
-    )
-    ki_level: str | None = Field(description="KI level that handled the request, if known.")
-    ki_used: bool = Field(description="Whether an LLM ran (false for deterministic fallback).")
-    language: str = Field(description="Request language (`nb` or `en`).")
-    redacted: bool = Field(
-        description="True when the PII scrubber replaced at least one sensitive token."
-    )
-    created_at: datetime
-
-
-class OperatorKiQuestionsView(BaseModel):
-    """Anonymous AI questions and 7/30-day counts across every Myntos AI surface."""
-
-    total_7d: int = Field(description="Total logged AI questions in the last 7 days.")
-    total_30d: int = Field(description="Total logged AI questions in the last 30 days.")
-    by_surface: dict[str, int] = Field(
-        description="Last 30 days question count grouped by AI surface."
-    )
-    by_outcome: dict[str, int] = Field(
-        description="Last 30 days question count grouped by handling outcome."
-    )
-    items: list[OperatorKiQuestion] = Field(description="Matching logged questions, newest first.")
 
 
 def _feedback_view(item: Feedback) -> OperatorFeedback:
@@ -297,10 +400,19 @@ def _feedback_view(item: Feedback) -> OperatorFeedback:
     )
 
 
-def _error_view(row: ServerError) -> ServerErrorView:
+def _error_view(
+    row: ServerError,
+    *,
+    watcher_state: dict[str, Any] | None = None,
+    program: str | None = None,
+    now: datetime | None = None,
+) -> ServerErrorView:
+    row_status = server_errors.status_of(row)
+    active_program = program or ext.brand().name.strip().lower()
+    active_now = now or datetime.now(UTC)
     return ServerErrorView(
         number=row.id,
-        status=server_errors.status_of(row),
+        status=row_status,
         exception=row.exception,
         causes=list(row.causes),
         logger=row.logger,
@@ -311,57 +423,13 @@ def _error_view(row: ServerError) -> ServerErrorView:
         last_seen_at=as_utc(row.last_seen_at),
         resolved_at=as_utc(row.resolved_at) if row.resolved_at else None,
         frames=[ServerErrorFrame(**frame) for frame in row.frames],
-    )
-
-
-def _ki_question_view(row: KiQuestionLog) -> OperatorKiQuestion:
-    return OperatorKiQuestion(
-        number=row.id,
-        surface=KiQuestionSurface(row.surface),
-        question=row.question,
-        outcome=row.outcome,
-        route_href=row.route_href,
-        ki_level=row.ki_level,
-        ki_used=row.ki_used,
-        language=row.language,
-        redacted=row.redacted,
-        created_at=as_utc(row.created_at),
-    )
-
-
-@router.get("/ki-sporsmal")
-async def list_ki_questions_for_operator(
-    db: DbSession,
-    surface: Annotated[KiQuestionSurface | _All, Query()] = _All.ALL,
-    outcome: Annotated[str | None, Query(max_length=32)] = None,
-    q: Annotated[str | None, Query(max_length=120)] = None,
-    limit: Annotated[int, Query(ge=1, le=500)] = 200,
-) -> OperatorKiQuestionsView:
-    """Anonymous, PII-redacted questions asked to Myntos's AIs, newest first, for the operator.
-
-    Operator key only (``Authorization: Bearer myntos_op_…``); no session or
-    agent key opens it. Every question is scrubbed of company names, user names,
-    counterparty names, emails, orgnrs, national IDs, bank accounts/IBANs,
-    phone numbers, external URLs, and monetary amounts before storage, carries
-    no company or user reference, and is purged automatically after 30 days.
-
-    Refusals: 404 ``operator_page_off`` when this deployment has no operator
-    key; 401 ``not_the_operator`` for a missing or wrong one.
-    """
-    chosen_surface = None if surface is _All.ALL else KiQuestionSurface(surface)
-    summary = await ki_questions.listing(
-        db,
-        surface=chosen_surface,
-        outcome=outcome,
-        q=q,
-        limit=limit,
-    )
-    return OperatorKiQuestionsView(
-        total_7d=summary.total_7d,
-        total_30d=summary.total_30d,
-        by_surface=summary.by_surface,
-        by_outcome=summary.by_outcome,
-        items=[_ki_question_view(item) for item in summary.items],
+        agent_status=_resolve_agent_status(
+            watcher_state,
+            program=active_program,
+            number=row.id,
+            status=row_status,
+            now=active_now,
+        ),
     )
 
 
@@ -423,7 +491,13 @@ async def list_server_errors(
     key; 401 ``not_the_operator`` for a missing or wrong one.
     """
     chosen = None if status is _All.ALL else ServerErrorStatus(status)
-    return [_error_view(row) for row in await server_errors.listing(db, status=chosen)]
+    watcher_state = _load_watcher_state()
+    program = ext.brand().name.strip().lower()
+    now = datetime.now(UTC)
+    return [
+        _error_view(row, watcher_state=watcher_state, program=program, now=now)
+        for row in await server_errors.listing(db, status=chosen)
+    ]
 
 
 @router.put("/feil/{number}/status")
@@ -440,20 +514,21 @@ async def set_server_error_status(
     """
     row = await server_errors.get(db, number)
     server_errors.set_status(row, body.status)
-    return _error_view(row)
+    return _error_view(
+        row,
+        watcher_state=_load_watcher_state(),
+        program=ext.brand().name.strip().lower(),
+        now=datetime.now(UTC),
+    )
 
 
 @router.get("/statistikk")
 async def get_operator_stats(db: DbSession) -> OperatorStatsView:
-    """Aggregate deployment statistics: companies, KI tiers, invoices, EHF, filings and KI analysis.
+    """Aggregate deployment statistics: companies, logins, tiers, invoices, EHF and filings.
 
     Operator key only (``Authorization: Bearer myntos_op_…``); no session or
     agent key opens it. Returns deployment-wide counts only: never a company
     name, organisation number, person, prompt or monetary amount.
-
-    Open companies (``closed_at IS NULL``) are grouped across ``free``
-    («Gratis») and every active KI plan (monthly subscriptions outrank legacy
-    one-off months), so the tier counts always sum to ``companies.active``.
 
     Refusals: 404 ``operator_page_off`` when this deployment has no operator
     key; 401 ``not_the_operator`` for a missing or wrong one.
@@ -497,6 +572,22 @@ async def get_operator_stats(db: DbSession) -> OperatorStatsView:
             )
             for tier in summary.tiers
         ],
+        login_methods=OperatorLoginMethodStats(
+            total=summary.login_methods.total,
+            confirmed=summary.login_methods.confirmed,
+            unconfirmed=summary.login_methods.unconfirmed,
+            multi_method=summary.login_methods.multi_method,
+            methods=[
+                OperatorLoginMethodCount(
+                    code=method.code,
+                    name=method.name,
+                    total=method.total,
+                    confirmed=method.confirmed,
+                    unconfirmed=method.unconfirmed,
+                )
+                for method in summary.login_methods.methods
+            ],
+        ),
         invoices=OperatorInvoiceStats(
             issued=summary.invoices.issued,
             credit_notes=summary.invoices.credit_notes,

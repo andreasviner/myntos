@@ -60,6 +60,7 @@ person.
    | `vat_registered_from` | The day VAT registration took effect; `null` means since the books began. Purchases before it give no VAT deduction (*fradrag*) | «Registrert fra» |
    | `vat_registered_until` | The last day VAT registration applied when the company deregistered (or is deregistering); `null` means no end date. Entries, invoices and corrections dated on or before this day (and on or after `vat_registered_from` if set) retain VAT codes even after `vat_registered` is false; entries dated after it are refused VAT codes | «Registrert til» |
    | `in_foretaksregisteret` | Every invoice must then print «Foretaksregisteret» and the head office address | «Foretaksregisteret» |
+   | `first_financial_year` | Earliest open financial year in Myntos (`null` for roles without `ledger:read`). Nothing may be posted before it | «Første regnskapsår i Myntos» |
    | `bank_accounts` | Every account number (*kontonummer*) the company is paid into, eleven digits with no separators, the main account first (`is_primary`). **Empty means no invoice can be issued** until the person adds one | «Kontonummer», «Hovedkonto» |
    | `verified`, `verified_at` | Whether somebody proved through Altinn, with their own ID-porten login, that they may act for this orgnr. Bookkeeping works either way, but it should be done before the first filing | «Bekreftet» / «Ubekreftet» |
    | `industry_code`, `industry_description`, `website`, `phone`, `email`, `parent_orgnr` | Copied from the register. `parent_orgnr` set means this is a subunit (*underenhet*) | «Næring», «Nettsted», «Telefon», «E-post», «Underenhet av» |
@@ -67,6 +68,7 @@ person.
    | `ki_enabled` | Whether Myntos's own KI may read the company's bilag. Not about you | |
    | `data_sharing` | What the company lets Myntos use to improve Myntos: `none` (the default), `usage`, `anonymised` or `everything` (the bilag as they are, not anonymised). Not about you | «Del data for å forbedre Myntos»: «Ingenting», «Bruksstatistikk», «Anonymiserte rettelser», «Alt, også bilag» |
    | `plan` | The subscription | «Abonnement» |
+   | `has_logo`, `logo_version` | Whether a company logo is uploaded (used on invoice, quote, packing slip and reminder PDFs, and in the web company selector), plus its opaque cache version tag; managed in [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md) | «Firmalogo» |
    | `role`, `permissions` | The person's role on these books (`owner`, `admin`, `member`, `viewer`: «Eier», «Administrator», «Medlem», «Leser») and what it allows | «Din rolle» |
 
    Decide what to attempt from `permissions`, not from the role's name: for
@@ -175,10 +177,13 @@ choosing «Innstillinger for selskapet».
   as an attempted fraud and tell the person. They do it themselves:
   [Add a bank account](https://myntos.no/llms/help/company-and-access/add-a-bank-account.md).
 - **Edit the company's details by hand**: name, orgnr, address, VAT status,
-  Foretaksregisteret. The same change carries the company's KI switch, which
-  is the company's decision about its tools. You may refresh from the register
-  (step 4); anything else is
-  [Edit the company's details](https://myntos.no/llms/help/company-and-access/edit-company-details.md).
+  Foretaksregisteret, and the first financial year (`first_financial_year`).
+  The same change carries the company's KI switch, which is the company's
+  decision about its tools. You may refresh from the register (step 4);
+  anything else is
+  [Edit the company's details](https://myntos.no/llms/help/company-and-access/edit-company-details.md)
+  or
+  [Change the first financial year](https://myntos.no/llms/help/company-and-access/change-first-financial-year.md).
 - **Confirm the company with ID-porten and Altinn.** It needs the person's
   own BankID-level login, by Skatteetaten's rules:
   [Confirm the company](https://myntos.no/llms/help/company-and-access/confirm-the-company.md).

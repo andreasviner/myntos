@@ -465,10 +465,8 @@ def _clean_orgnr_input(raw: str) -> str | None:
     cleaned = raw.strip().upper()
     if not cleaned:
         return None
-    if cleaned.startswith("NO"):
-        cleaned = cleaned[2:]
-    if cleaned.endswith("MVA"):
-        cleaned = cleaned[:-3]
+    cleaned = cleaned.removeprefix("NO")
+    cleaned = cleaned.removesuffix("MVA")
     digits = "".join(ch for ch in cleaned if ch.isdigit())
     return digits or None
 
@@ -1243,7 +1241,7 @@ async def import_bilag_zip(
                             content_type=sniffed,
                             byte_size=len(content),
                             status="archived_unmatched",
-                            message="ingen bilagsmatch — lagres i uavhengig bilagsarkiv",
+                            message="ingen bilagsmatch; lagres i uavhengig bilagsarkiv",
                         )
                     )
                     continue

@@ -6,10 +6,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 /**
  * Bruksvilkårene: avtalen om å bruke Myntos som tjeneste hos oss.
  *
- * Arbeidsdelingen mellom de tre juridiske sidene er verdt å holde fast på:
- *   /vilkar     = avtalen (konto, bruk, oppsigelse, lovvalg)   ← denne
- *   /ansvar     = ansvarsfraskrivelsen og ansvarsbegrensningen
- *   /personvern = hva vi lagrer om deg
+ * Arbeidsdelingen mellom de fire juridiske sidene er verdt å holde fast på:
+ *   /vilkar               = avtalen (konto, bruk, oppsigelse, lovvalg)   ← denne
+ *   /databehandleravtale  = databehandleravtalen etter GDPR art. 28
+ *   /ansvar               = ansvarsfraskrivelsen og ansvarsbegrensningen
+ *   /personvern           = hva vi lagrer om deg
  * Ansvarsavsnittet nedenfor gjentar derfor ikke /ansvar, det inkorporerer den.
  */
 const oppdatert = '30. november 2026';
@@ -191,7 +192,9 @@ const toc = [
     Alt du legger inn, enten det er bilag, føringer, kunder eller leverandører, er ditt. Vi tar
     ikke eierskap til noe av det, og vi bruker det ikke til egne formål: ikke annonser, ikke videresalg, ikke
     «bransjeinnsikt», ikke modelltrening. For personopplysninger i regnskapsdataene er du
-    behandlingsansvarlig og vi databehandler; se <a href="/personvern/">personvernerklæringen</a>.
+    behandlingsansvarlig og vi databehandler; se
+    <a href="/databehandleravtale/">databehandleravtalen</a> og
+    <a href="/personvern/">personvernerklæringen</a>.
   </p>
   <p>
     Du kan eksportere dataene dine når du vil. Du er selv ansvarlig for
@@ -304,7 +307,8 @@ const toc = [
   <h2 id="kontakt">14. Kontakt</h2>
   <p>
     <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>. Det er også adressen for innsyn,
-    sletting og alt annet som står i <a href="/personvern/">personvernerklæringen</a>.
+    sletting og alt annet som står i <a href="/personvern/">personvernerklæringen</a> og
+    <a href="/databehandleravtale/">databehandleravtalen</a>.
   </p>
 
   <KronelBanner />

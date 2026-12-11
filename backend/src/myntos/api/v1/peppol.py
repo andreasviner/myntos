@@ -39,6 +39,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Respons
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from myntos import ext
 from myntos.api.deps import (
     FAKTURA_INTEGRATION,
     KEY_READ,
@@ -57,7 +58,6 @@ from myntos.core.config import get_settings
 from myntos.domain.faktura.models import DocumentType
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError, NotForIntegrationKeysError
-from myntos.domain.ki import service as ki_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
@@ -66,6 +66,7 @@ from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.errors import (
     AccessPointRefusedError,
     AccessPointUnavailableError,
+    IncomingInvoiceNotFoundError,
     PeppolNotAvailableError,
     ReceivingConflictError,
     RecipientNotOnPeppolError,
@@ -183,6 +184,24 @@ class IncomingTaxSubtotalResponse(BaseModel):
     percent: str | None
 
 
+class IncomingAttachmentResponse(BaseModel):
+    index: int
+    doc_id: str | None
+    filename: str
+    content_type: str
+    size_bytes: int
+    description: str | None
+    is_invoice_pdf: bool
+
+
+class IncomingAllowanceChargeResponse(BaseModel):
+    is_charge: bool
+    amount: str
+    reason: str | None
+    vat_category: str | None
+    vat_percent: str | None
+
+
 class IncomingInvoiceSummaryResponse(BaseModel):
     id: int
     document_type: IncomingDocumentType
@@ -202,6 +221,7 @@ class IncomingInvoiceSummaryResponse(BaseModel):
     voucher_id: int | None
     supplier_invoice_id: int | None = None
     has_embedded_pdf: bool
+    attachment_count: int = 0
     received_at: datetime
     booked_at: datetime | None
     dismissed_at: datetime | None
@@ -216,6 +236,10 @@ class IncomingInvoiceDetailResponse(IncomingInvoiceSummaryResponse):
     order_reference: str | None
     note: str | None
     ehf_sha256: str
+    credited_invoice_number: str | None = None
+    delivery_date: date | None = None
+    allowances_charges: list[IncomingAllowanceChargeResponse] = Field(default_factory=list)
+    attachments: list[IncomingAttachmentResponse] = Field(default_factory=list)
     lines: list[IncomingLineResponse]
     tax_subtotals: list[IncomingTaxSubtotalResponse]
 
@@ -227,9 +251,11 @@ class BookIncomingRequest(BaseModel):
     type_code: str = Field(min_length=1, max_length=64)
     # Payment or booking date (YYYY-MM-DD). Defaults to the invoice's issue_date.
     occurred_on: date | None = None
-    # Gross amount in NOK (VAT included), as a decimal string. Optional for NOK
-    # invoices (defaults to the invoice's gross_amount); required for foreign
-    # currency invoices.
+    # Gross amount (VAT included), as a decimal string. Optional for NOK
+    # invoices and for supported foreign-currency invoices when
+    # ``as_supplier_invoice=true`` (books in the invoice's own currency using
+    # Norges Bank midkurs unless ``exchange_rate`` is given); required in NOK
+    # for foreign-currency paid cash-flow bookings.
     gross_amount: Decimal | None = Field(default=None, gt=0)
     # Voucher text. Defaults to "<Leverandør>, faktura <nr>".
     description: str | None = Field(default=None, min_length=1, max_length=255)
@@ -250,6 +276,11 @@ class BookIncomingRequest(BaseModel):
     due_date: date | None = None
     payment_reference: str | None = Field(default=None, max_length=64)
     supplier_bank_account: str | None = Field(default=None, max_length=32)
+    # Optional manual exchange rate (NOK per 1 unit of invoice currency) and
+    # rate date when booking a foreign-currency EHF onto 2400 in its original
+    # currency. Omit to fetch Norges Bank's official midkurs automatically.
+    exchange_rate: Decimal | None = Field(default=None, gt=0)
+    exchange_rate_date: date | None = None
 
 
 def transmission_response(transmission: PeppolTransmission) -> TransmissionResponse:
@@ -293,7 +324,13 @@ def _incoming_summary(
     vat_registered: bool,
     supplier_by_orgnr: dict[str, int],
     supplier_invoice_by_voucher: dict[int, int] | None = None,
+    attachment_count: int | None = None,
 ) -> IncomingInvoiceSummaryResponse:
+    resolved_attachment_count = (
+        attachment_count
+        if attachment_count is not None
+        else len(ubl_reader.extract_embedded_attachments(doc.ehf_xml))
+    )
     return IncomingInvoiceSummaryResponse(
         id=doc.id,
         document_type=doc.document_type,
@@ -317,6 +354,7 @@ def _incoming_summary(
             else None
         ),
         has_embedded_pdf=doc.has_embedded_pdf,
+        attachment_count=resolved_attachment_count,
         received_at=doc.received_at,
         booked_at=doc.booked_at,
         dismissed_at=doc.dismissed_at,
@@ -334,11 +372,14 @@ def _incoming_detail(
     supplier_by_orgnr: dict[str, int],
     supplier_invoice_by_voucher: dict[int, int] | None = None,
 ) -> IncomingInvoiceDetailResponse:
+    embedded_attachments = ubl_reader.extract_embedded_attachments(doc.ehf_xml)
+    extras = ubl_reader.extract_document_extras(doc.ehf_xml)
     summary = _incoming_summary(
         doc,
         vat_registered=vat_registered,
         supplier_by_orgnr=supplier_by_orgnr,
         supplier_invoice_by_voucher=supplier_invoice_by_voucher,
+        attachment_count=len(embedded_attachments),
     )
     try:
         raw_lines = json.loads(doc.lines_json)
@@ -376,12 +417,38 @@ def _incoming_detail(
         for item in raw_subtotals
         if isinstance(item, dict)
     ]
+    allowances_charges = [
+        IncomingAllowanceChargeResponse(
+            is_charge=ac.is_charge,
+            amount=format(ac.amount, "f"),
+            reason=ac.reason,
+            vat_category=ac.vat_category,
+            vat_percent=format(ac.vat_percent, "f") if ac.vat_percent is not None else None,
+        )
+        for ac in extras.allowances_charges
+    ]
+    attachments = [
+        IncomingAttachmentResponse(
+            index=att.index,
+            doc_id=att.doc_id,
+            filename=att.filename,
+            content_type=att.mime_type,
+            size_bytes=att.size_bytes,
+            description=att.description,
+            is_invoice_pdf=att.is_invoice_pdf,
+        )
+        for att in embedded_attachments
+    ]
     return IncomingInvoiceDetailResponse(
         **summary.model_dump(),
         buyer_reference=doc.buyer_reference,
         order_reference=doc.order_reference,
         note=doc.note,
         ehf_sha256=doc.ehf_sha256,
+        credited_invoice_number=extras.credited_invoice_number,
+        delivery_date=extras.delivery_date,
+        allowances_charges=allowances_charges,
+        attachments=attachments,
         lines=lines,
         tax_subtotals=subtotals,
     )
@@ -555,6 +622,10 @@ async def set_peppol_receiving(
     try:
         remote, registration = await _ensure_remote_entity(context, db, initial_receiving=False)
         if remote.peppol_registration_id is None:
+            logger.error(
+                "Ademico legal entity %s has no peppolRegistrationId",
+                remote.legal_entity_id,
+            )
             raise AccessPointUnavailableError(_UNAVAILABLE)
         if (
             remote.receiving_enabled != payload.enabled
@@ -711,7 +782,7 @@ async def send_faktura(
         failure_message=sent.delivery.failure_message,
     )
     if transmission.status != TransmissionStatus.FAILED:
-        await ki_service.record_peppol_ehf_usage(db, company_id=context.company.id)
+        await ext.record_peppol_ehf_usage(db, company_id=context.company.id)
     await webhook_service.schedule_event(
         db,
         request,
@@ -752,7 +823,13 @@ async def faktura_transmission(
         try:
             delivery = await ademico.delivery(latest.remote_document_id)
         except ademico.AdemicoError as error:
-            if not getattr(error, "logged", False):
+            if getattr(error, "logged", False):
+                logger.warning(
+                    "Could not refresh Peppol delivery status for transmission %s (%s)",
+                    latest.id,
+                    type(error).__name__,
+                )
+            else:
                 logger.error(
                     "Could not refresh Peppol delivery status for transmission %s (%s)",
                     latest.id,
@@ -851,6 +928,11 @@ async def ademico_webhook(request: Request, sessions: SyncSessions) -> Response:
 
     result = await peppol_sync.handle_push(sessions, notifications)
     if result.retry:
+        logger.warning(
+            "Answering 503 to Ademico webhook so %d event(s) are retried (handled=%d)",
+            len(notifications),
+            result.handled,
+        )
         return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     return Response(status_code=status.HTTP_200_OK)
 
@@ -1003,6 +1085,36 @@ async def download_incoming_ehf_pdf(
     )
 
 
+@router.get(
+    "/companies/{company_id}/peppol/innkommende/{incoming_id}/vedlegg/{index}",
+    openapi_extra=KEY_READ,
+)
+async def download_incoming_ehf_attachment(
+    incoming_id: int, index: int, context: CurrentCompany, db: DbSession
+) -> Response:
+    """Download one embedded attachment (PDF, image, CSV, XLSX or ODS) from a received EHF.
+
+    ``index`` is the zero-based position reported in ``attachments`` on
+    ``GET …/peppol/innkommende/{incoming_id}``. Bytes are decoded and validated
+    against magic headers/container rules directly from the frozen UBL XML.
+    Returns 404 ``incoming_invoice_not_found`` when the incoming EHF does not
+    belong to this company or ``index`` is out of range.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    doc = await peppol_service.get_incoming(db, company=context.company, incoming_id=incoming_id)
+    attachments = ubl_reader.extract_embedded_attachments(doc.ehf_xml)
+    if index < 0 or index >= len(attachments):
+        raise IncomingInvoiceNotFoundError("finner ikke vedlegget på denne e-fakturaen")
+    att = attachments[index]
+    return file_response(
+        att.content,
+        media_type=att.mime_type,
+        filename=att.filename,
+        disposition="attachment",
+        fallback=f"ehf-{doc.id}-vedlegg-{index}",
+    )
+
+
 @router.post(
     "/companies/{company_id}/peppol/innkommende/{incoming_id}/bokfor",
     status_code=status.HTTP_201_CREATED,
@@ -1061,6 +1173,8 @@ async def book_incoming_ehf(
         due_date=payload.due_date,
         payment_reference=payload.payment_reference,
         supplier_bank_account=payload.supplier_bank_account,
+        exchange_rate=payload.exchange_rate,
+        exchange_rate_date=payload.exchange_rate_date,
         created_by_user_id=user.id,
         created_via_agent_key_id=context.agent_key.id if context.agent_key is not None else None,
     )

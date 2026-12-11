@@ -6,7 +6,10 @@
  * - Shows «Leser regnskapet …» ONLY when the server reports
  *   `phase === 'leser_regnskapet'` (i.e. while actually querying the company's
  *   ledger/vouchers).
- * - Otherwise displays «Tenker …» with the animated «Kjerne» mascot mark.
+ * - Shows «Leser norsk lovverk …» / «Reading Norwegian laws …» while
+ *   `phase === 'leser_lovverk'` (reading statutory rules via `regelverk`).
+ * - Shows «Bygger PDF …» / «Building PDF …» while `phase === 'bygger_pdf'`.
+ * - Otherwise displays «Tenker …» with the animated Myntos loader mark.
  * - Clicking the summary expands a live `<details>` panel showing the active
  *   step and any streamed reasoning text (`textContent` only, never `innerHTML`).
  */
@@ -30,11 +33,13 @@ export interface FinishedThinking {
   wasOpen: boolean;
   label: string;
   readBooks: boolean;
+  readLaws: boolean;
 }
 
 export interface LiveThinkingController {
   readonly element: HTMLDetailsElement;
-  setPhase(phase: KiStatusPhase): void;
+  setPhase(phase: KiStatusPhase, detail?: string | null): void;
+  resume(phase?: KiStatusPhase, detail?: string | null): void;
   appendThinking(piece: string): void;
   finish(): FinishedThinking;
   isOpen(): boolean;
@@ -95,10 +100,19 @@ function createChevronSvg(): SVGSVGElement {
   return svg;
 }
 
-export function thinkingPhaseLabel(phase: KiStatusPhase): string {
-  return phase === 'leser_regnskapet'
-    ? t('Leser regnskapet …', 'Reading the accounts …')
-    : t('Tenker …', 'Thinking …');
+export function thinkingPhaseLabel(phase: KiStatusPhase, detail?: string | null): string {
+  const cleanedDetail = detail?.trim() ?? '';
+  if (cleanedDetail !== '') return cleanedDetail;
+  if (phase === 'leser_regnskapet') {
+    return t('Leser regnskapet …', 'Reading the accounts …');
+  }
+  if (phase === 'leser_lovverk') {
+    return t('Leser norsk lovverk …', 'Reading Norwegian laws …');
+  }
+  if (phase === 'bygger_pdf') {
+    return t('Bygger PDF …', 'Building PDF …');
+  }
+  return t('Tenker …', 'Thinking …');
 }
 
 export function thinkingFinishedLabel(elapsedMs: number): string {
@@ -112,9 +126,11 @@ export function thinkingFinishedLabel(elapsedMs: number): string {
 export function thinkingStepCopy(state: {
   phase: KiStatusPhase;
   readBooks: boolean;
+  readLaws?: boolean;
   hasThinking: boolean;
   finished: boolean;
 }): string | null {
+  const readLaws = state.readLaws ?? false;
   if (!state.finished) {
     if (state.phase === 'leser_regnskapet') {
       return t(
@@ -122,22 +138,81 @@ export function thinkingStepCopy(state: {
         'Fetching income statement, balance sheet, invoices, deadlines, and relevant vouchers …',
       );
     }
-    if (state.hasThinking) {
-      return state.readBooks ? t('Leste regnskapet.', 'Read the accounts.') : null;
+    if (state.phase === 'leser_lovverk') {
+      return t(
+        'Leser relevante norske lover, satser og grenser …',
+        'Reading relevant Norwegian laws, rates, and thresholds …',
+      );
     }
-    return state.readBooks
-      ? t('Leste regnskapet. Vurderer svaret …', 'Read the accounts. Working out the answer …')
-      : t('Vurderer spørsmålet …', 'Working out the answer …');
+    if (state.phase === 'bygger_pdf') {
+      return t(
+        'Setter sammen og genererer PDF-dokumentet …',
+        'Composing and generating the PDF document …',
+      );
+    }
+    if (state.hasThinking) {
+      if (state.readBooks && readLaws) {
+        return t(
+          'Leste regnskapet og norsk lovverk.',
+          'Read the accounts and Norwegian laws.',
+        );
+      }
+      if (state.readBooks) {
+        return t('Leste regnskapet.', 'Read the accounts.');
+      }
+      if (readLaws) {
+        return t('Leste norsk lovverk.', 'Read Norwegian laws.');
+      }
+      return null;
+    }
+    if (state.readBooks && readLaws) {
+      return t(
+        'Leste regnskapet og norsk lovverk. Vurderer svaret …',
+        'Read the accounts and Norwegian laws. Working out the answer …',
+      );
+    }
+    if (state.readBooks) {
+      return t('Leste regnskapet. Vurderer svaret …', 'Read the accounts. Working out the answer …');
+    }
+    if (readLaws) {
+      return t(
+        'Leste norsk lovverk. Vurderer svaret …',
+        'Read Norwegian laws. Working out the answer …',
+      );
+    }
+    return t('Vurderer spørsmålet …', 'Working out the answer …');
   }
   if (state.hasThinking) {
-    return state.readBooks ? t('Leste regnskapet.', 'Read the accounts.') : null;
-  }
-  return state.readBooks
-    ? t('Leste regnskapet og svarte direkte.', 'Read the accounts and answered directly.')
-    : t(
-        'Svarte direkte uten egen tankeprosess.',
-        'Answered directly without a separate thought trace.',
+    if (state.readBooks && readLaws) {
+      return t(
+        'Leste regnskapet og norsk lovverk.',
+        'Read the accounts and Norwegian laws.',
       );
+    }
+    if (state.readBooks) {
+      return t('Leste regnskapet.', 'Read the accounts.');
+    }
+    if (readLaws) {
+      return t('Leste norsk lovverk.', 'Read Norwegian laws.');
+    }
+    return null;
+  }
+  if (state.readBooks && readLaws) {
+    return t(
+      'Leste regnskapet og norsk lovverk, og svarte direkte.',
+      'Read the accounts and Norwegian laws, and answered directly.',
+    );
+  }
+  if (state.readBooks) {
+    return t('Leste regnskapet og svarte direkte.', 'Read the accounts and answered directly.');
+  }
+  if (readLaws) {
+    return t('Leste norsk lovverk og svarte direkte.', 'Read Norwegian laws and answered directly.');
+  }
+  return t(
+    'Svarte direkte uten egen tankeprosess.',
+    'Answered directly without a separate thought trace.',
+  );
 }
 
 /**
@@ -151,7 +226,9 @@ export function createLiveThinkingBlock(
   const startedAt = now();
   const loaderSize = options.loaderSize ?? 30;
   let phase: KiStatusPhase = options.initialPhase ?? 'tenker';
+  let activeDetail: string | null = null;
   let readBooks = phase === 'leser_regnskapet';
+  let readLaws = phase === 'leser_lovverk';
   let thinking = '';
   let finished = false;
   let finalLabel = t('Tankeprosess', 'Thought process');
@@ -196,13 +273,18 @@ export function createLiveThinkingBlock(
 
   function syncActiveCopy(): void {
     details.dataset.phase = phase;
-    labelEl.textContent = thinkingPhaseLabel(phase);
-    const stepText = thinkingStepCopy({
-      phase,
-      readBooks,
-      hasThinking: thinking.trim() !== '',
-      finished: false,
-    });
+    labelEl.textContent = thinkingPhaseLabel(phase, activeDetail);
+    const defaultLabel = thinkingPhaseLabel(phase);
+    const hasCustomDetail = activeDetail !== null && activeDetail !== defaultLabel;
+    const stepText = hasCustomDetail
+      ? activeDetail
+      : thinkingStepCopy({
+          phase,
+          readBooks,
+          readLaws,
+          hasThinking: thinking.trim() !== '',
+          finished: false,
+        });
     stepEl.textContent = stepText ?? '';
     show(stepEl, stepText !== null);
   }
@@ -212,11 +294,31 @@ export function createLiveThinkingBlock(
   return {
     element: details,
 
-    setPhase(nextPhase: KiStatusPhase): void {
+    setPhase(nextPhase: KiStatusPhase, detail?: string | null): void {
       if (finished) return;
       phase = nextPhase;
+      activeDetail = detail?.trim() ? detail.trim() : null;
       if (nextPhase === 'leser_regnskapet') {
         readBooks = true;
+      } else if (nextPhase === 'leser_lovverk') {
+        readLaws = true;
+      }
+      syncActiveCopy();
+    },
+
+    resume(nextPhase: KiStatusPhase = 'tenker', detail?: string | null): void {
+      if (finished) {
+        finished = false;
+        details.dataset.active = 'true';
+        iconSlot.replaceChildren(createLoaderMarkSvg({ size: loaderSize, shadow: false, label: '' }));
+        show(details, true);
+      }
+      phase = nextPhase;
+      activeDetail = detail?.trim() ? detail.trim() : null;
+      if (nextPhase === 'leser_regnskapet') {
+        readBooks = true;
+      } else if (nextPhase === 'leser_lovverk') {
+        readLaws = true;
       }
       syncActiveCopy();
     },
@@ -227,8 +329,13 @@ export function createLiveThinkingBlock(
       contentEl.textContent = thinking;
       show(contentEl, true);
       if (!finished) {
-        if (phase === 'leser_regnskapet') {
+        if (
+          phase !== 'bygger_pdf' &&
+          phase !== 'leser_lovverk' &&
+          (phase === 'leser_regnskapet' || activeDetail !== null)
+        ) {
           phase = 'tenker';
+          activeDetail = null;
         }
         syncActiveCopy();
       }
@@ -250,6 +357,7 @@ export function createLiveThinkingBlock(
         const stepText = thinkingStepCopy({
           phase,
           readBooks,
+          readLaws,
           hasThinking,
           finished: true,
         });
@@ -272,6 +380,7 @@ export function createLiveThinkingBlock(
         wasOpen: details.open,
         label: finalLabel,
         readBooks,
+        readLaws,
       };
     },
 

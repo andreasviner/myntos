@@ -140,21 +140,46 @@ def is_maskinporten_configured(settings: Settings | None = None) -> bool:
     return bool((cfg.maskinporten_client_id or "").strip() and has_key)
 
 
+def _has_maskinporten_scope(scope: str, settings: Settings) -> bool:
+    """Whether ``scope`` is explicitly listed in ``MASKINPORTEN_SCOPES``."""
+    return scope in settings.maskinporten_scopes.split()
+
+
 def is_register_configured(settings: Settings | None = None) -> bool:
-    """Whether Maskinporten and a register lookup URL are configured."""
+    """Whether Maskinporten and ``mvaregisteravgiftssubjekt`` lookup are explicitly enabled.
+
+    Requires Maskinporten credentials plus either the dedicated
+    ``SKATTEETATEN_MVA_REGISTER_API_BASE_URL`` override or
+    :data:`REGISTER_SCOPE` listed in ``MASKINPORTEN_SCOPES`` alongside
+    ``SKATTEETATEN_API_BASE_URL``. The shared ``SKATTEETATEN_API_BASE_URL``
+    alone must not enable this lookup, because ``mvaregisteravgiftssubjekt``
+    is a restricted sharing API requiring statutory legal basis and requesting
+    it without a grant triggers Maskinporten ``400 invalid_scope``.
+    """
     cfg = settings or get_settings()
-    return is_maskinporten_configured(cfg) and bool(
-        (cfg.skatteetaten_mva_register_api_base_url or "").strip()
-        or (cfg.skatteetaten_api_base_url or "").strip()
+    if not is_maskinporten_configured(cfg):
+        return False
+    if (cfg.skatteetaten_mva_register_api_base_url or "").strip():
+        return True
+    return bool((cfg.skatteetaten_api_base_url or "").strip()) and _has_maskinporten_scope(
+        REGISTER_SCOPE, cfg
     )
 
 
 def is_status_configured(settings: Settings | None = None) -> bool:
-    """Whether Maskinporten and a submission-status lookup URL are configured."""
+    """Whether Maskinporten and ``mvameldinginnsendingstatus`` lookup are explicitly enabled.
+
+    Requires Maskinporten credentials plus either the dedicated
+    ``SKATTEETATEN_MVA_STATUS_API_BASE_URL`` override or :data:`STATUS_SCOPE`
+    listed in ``MASKINPORTEN_SCOPES`` alongside ``SKATTEETATEN_API_BASE_URL``.
+    """
     cfg = settings or get_settings()
-    return is_maskinporten_configured(cfg) and bool(
-        (cfg.skatteetaten_mva_status_api_base_url or "").strip()
-        or (cfg.skatteetaten_api_base_url or "").strip()
+    if not is_maskinporten_configured(cfg):
+        return False
+    if (cfg.skatteetaten_mva_status_api_base_url or "").strip():
+        return True
+    return bool((cfg.skatteetaten_api_base_url or "").strip()) and _has_maskinporten_scope(
+        STATUS_SCOPE, cfg
     )
 
 

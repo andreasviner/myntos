@@ -1,0 +1,201 @@
+---
+import Mascot from '../../components/Mascot.astro';
+import {
+  ordbokBegreper,
+  ordbokKategorier,
+  ordbokMetaBeskrivelse,
+  type OrdbokBegrep,
+} from '../../data/ordbok';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+
+/**
+ * En side per begrep i regnskapsordboken (/ordbok/<slug>/).
+ * Strukturerte data (DefinedTerm og BreadcrumbList) bygges direkte fra
+ * data/ordbok.ts.
+ */
+export function getStaticPaths() {
+  return ordbokBegreper.map((begrep) => ({ params: { slug: begrep.slug }, props: { begrep } }));
+}
+
+interface Props {
+  begrep: OrdbokBegrep;
+}
+
+const { begrep } = Astro.props;
+const kategori = ordbokKategorier.find((k) => k.id === begrep.kategori);
+const relaterte = ordbokBegreper
+  .filter((b) => b.kategori === begrep.kategori && b.slug !== begrep.slug)
+  .slice(0, 6);
+const url = `https://myntos.no/ordbok/${begrep.slug}/`;
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Regnskapsordbok', item: 'https://myntos.no/ordbok/' },
+      { '@type': 'ListItem', position: 3, name: begrep.begrep, item: url },
+    ],
+  },
+  {
+    '@type': 'DefinedTerm',
+    '@id': `${url}#term`,
+    name: begrep.begrep,
+    description: begrep.definisjon,
+    inDefinedTermSet: 'https://myntos.no/ordbok/#termset',
+    url,
+  },
+];
+---
+
+<BaseLayout
+  title={`${begrep.begrep} – ordbok | Myntos`}
+  description={ordbokMetaBeskrivelse(begrep)}
+  width="narrow"
+  schema={schema}
+>
+  <nav class="crumbs" aria-label="Brødsmuler">
+    <a href="/ordbok/">Regnskapsordbok</a>
+    <span aria-hidden="true">/</span>
+    <span>{begrep.begrep}</span>
+  </nav>
+
+  <header class="term-head">
+    {kategori && <p class="pill">{kategori.tittel}</p>}
+    <h1>{begrep.begrep}</h1>
+    <p class="lead">{begrep.definisjon}</p>
+  </header>
+
+  <section class="card example-card">
+    <h2>Praktisk eksempel</h2>
+    <p>{begrep.eksempel}</p>
+  </section>
+
+  <section class="card myntos-card">
+    <h2>Slik fungerer det i Myntos</h2>
+    <p class="card-hint">
+      Myntos er et gratis norsk regnskapsprogram (0 kr for alltid) for AS og ENK, bygget rundt
+      norske bokføringsregler, NS 4102 og direkte innlevering til Altinn og Skatteetaten.
+    </p>
+    <div class="action-links">
+      <a class="btn btn-primary" href={begrep.funksjonLenke}>Se funksjonen i Myntos</a>
+      <a class="btn btn-ghost" href="/kontohjelp/">Søk i Kontohjelp</a>
+      <a class="btn btn-ghost" href="/gratis-regnskapsprogram/">Gratis regnskapsprogrammer</a>
+    </div>
+  </section>
+
+  {
+    relaterte.length > 0 && (
+      <section class="related-section">
+        <h2>Relaterte regnskapsbegreper</h2>
+        <div class="related-chips">
+          {relaterte.map((other) => (
+            <a class="chip" href={`/ordbok/${other.slug}/`}>
+              {other.begrep}
+            </a>
+          ))}
+          <a class="chip chip-all" href="/ordbok/">
+            Alle begreper i ordboken →
+          </a>
+        </div>
+      </section>
+    )
+  }
+
+  <div class="cta cta-banner card">
+    <div class="cta-banner-lead">
+      <Mascot pose="kaffe" width={88} />
+      <div class="cta-banner-copy">
+        <h2 class="cta-title">Prøv Myntos gratis</h2>
+        <p class="card-hint">
+          0 kr for alltid for både AS og ENK, uten kort og uten bindingstid.
+        </p>
+      </div>
+    </div>
+    <a class="btn btn-primary" href="/registrer/">Opprett konto</a>
+  </div>
+</BaseLayout>
+
+<style>
+  .crumbs {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.86rem;
+    color: var(--faint);
+    padding-top: 0.5rem;
+  }
+  .crumbs a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--fg-strong);
+  }
+  .term-head {
+    padding: 1rem 0 0.5rem;
+  }
+  .term-head h1 {
+    margin: 0.5rem 0 0.65rem;
+  }
+  .example-card h2,
+  .myntos-card h2 {
+    margin: 0 0 0.45rem;
+    font-size: 1.12rem;
+  }
+  .example-card p {
+    margin: 0;
+    line-height: 1.65;
+  }
+  .action-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1rem;
+  }
+  .related-section {
+    margin-top: 2.2rem;
+  }
+  .related-section h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.12rem;
+  }
+  .related-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.4rem 0.85rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.9rem;
+    text-decoration: none;
+  }
+  .chip:hover {
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .chip-all {
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+  .cta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    margin-top: 2.5rem;
+    background: linear-gradient(140deg, var(--accent-soft), var(--surface) 60%);
+    border-color: var(--accent-line);
+  }
+  .cta-title {
+    margin: 0 0 0.2rem;
+    font-size: 1.2rem;
+  }
+</style>

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { fileSize, isoDate, kontonummer, kroner, orgnummer } from './format';
+import { fileSize, formatIban, isoDate, kontonummer, kroner, orgnummer } from './format';
 import { LANG_STORAGE_KEY } from './i18n';
 
 describe('format helpers', () => {
@@ -42,7 +42,10 @@ describe('format helpers', () => {
       expect(kroner('1234.50')).toContain('234,50');
       expect(kroner('invalid')).toBe('invalid kr');
       expect(kontonummer('15062033158')).toBe('1506.20.33158');
+      expect(kontonummer('DE89370400440532013000')).toBe('DE89 3704 0044 0532 0130 00');
       expect(kontonummer('1234')).toBe('1234');
+      expect(formatIban('no9386011117947')).toBe('NO93 8601 1117 947');
+      expect(formatIban('not-iban')).toBe('not-iban');
       expect(orgnummer('938193045')).toBe('938 193 045');
       expect(orgnummer('123')).toBe('123');
       expect(fileSize(512)).toBe('512 B');

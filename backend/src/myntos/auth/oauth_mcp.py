@@ -706,8 +706,8 @@ EMPLOYEE_MCP_TOOLS: Final[list[dict[str, Any]]] = [
         "name": "list_my_projects",
         "description": (
             "List active projects and activity presets the signed-in user is allowed to log hours "
-            "on in the pinned company. Returns project id, code, name, and activities only — zero "
-            "billing rates, budgets, or customer financials."
+            "on in the pinned company. Returns project id, code, name, and activities only, with "
+            "zero billing rates, budgets, or customer financials."
         ),
         "inputSchema": {
             "type": "object",
@@ -719,7 +719,7 @@ EMPLOYEE_MCP_TOOLS: Final[list[dict[str, Any]]] = [
         "name": "get_my_week",
         "description": (
             "Return the signed-in user's own ISO weekly timesheet (Mon-Sun), Norwegian public "
-            "holidays, flexitime balance, arbeidsmiljøloven § 10-4 warnings, and period status — "
+            "holidays, flexitime balance, arbeidsmiljøloven § 10-4 warnings, and period status, "
             "strictly non-financial and scoped to the caller alone."
         ),
         "inputSchema": {
@@ -896,7 +896,7 @@ def _parse_mcp_clock_or_iso(raw: Any, *, worked_on: date) -> datetime | None:
         return datetime.combine(
             worked_on, time(int(match.group(1)), int(match.group(2))), tzinfo=_OSLO_TZ
         )
-    dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    dt = datetime.fromisoformat(text)
     return dt.replace(tzinfo=_OSLO_TZ) if dt.tzinfo is None else dt
 
 
@@ -1742,7 +1742,7 @@ async def handle_mcp_jsonrpc(
             else (
                 f"Tilkoblet Myntos Timelister & Ansattportal for {access.company_name} "
                 f"(selskap #{access.key.company_id}). Kun tilgang til egne timer, tildelte "
-                "prosjekter og egne ansattdata — intet innsyn i regnskap eller kolleger."
+                "prosjekter og egne ansattdata, uten innsyn i regnskap eller kolleger."
             )
         )
         return _jsonrpc_ok(

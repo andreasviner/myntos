@@ -53,7 +53,7 @@ agent key, so neither can open them.
 import hmac
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, Literal, NoReturn
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -759,16 +759,11 @@ async def get_company_context(
         subpath = normalized_path.removeprefix(company_prefix)
         allowed_employee = (
             (request.method == "GET" and subpath in ("", "/sikkerhet/2fa-policy"))
-            or subpath == "/timelister/meg"
-            or subpath.startswith("/timelister/meg/")
-            or subpath == "/ansatt"
-            or subpath.startswith("/ansatt/")
-            or subpath == "/min-lonn"
-            or subpath.startswith("/min-lonn/")
-            or subpath == "/agent-keys"
-            or subpath.startswith("/agent-keys/")
-            or subpath == "/godkjenninger"
-            or subpath.startswith("/godkjenninger/")
+            or subpath
+            in ("/timelister/meg", "/ansatt", "/min-lonn", "/agent-keys", "/godkjenninger")
+            or subpath.startswith(
+                ("/timelister/meg/", "/ansatt/", "/min-lonn/", "/agent-keys/", "/godkjenninger/")
+            )
         )
         if not allowed_employee:
             from myntos.domain.identity.errors import PermissionDeniedError
@@ -859,22 +854,28 @@ def _flow_cookie(digest: str) -> str:
     return f"{prefix}myntos_flow_{digest[:16]}"
 
 
-def bind_flow(response: Response, state: str, lifetime: timedelta) -> None:
+def bind_flow(
+    response: Response, state: str, lifetime: timedelta, *, cross_site_post: bool = False
+) -> None:
     """Mark this browser as the one that started the flow with ``state``.
 
-    Host-only on the API and lax, so it comes back on the provider's top-level
-    redirect to the callback and goes nowhere else. Holds a digest rather than
-    the state itself, which the callback URL already carries in the clear.
+    Host-only on the API. Uses ``SameSite=Lax`` for GET callbacks (Google,
+    Microsoft, BankID) and ``SameSite=None; Secure`` when ``cross_site_post`` is
+    True (Sign in with Apple ``response_mode=form_post``), because browsers do
+    not send ``SameSite=Lax`` cookies on cross-site POST requests. Holds a
+    digest rather than the state itself, which the callback URL already carries
+    in the clear.
     """
     digest = hash_token(state)
     secure = get_settings().session_cookie_secure
+    samesite: Literal["lax", "none"] = "none" if (cross_site_post and secure) else "lax"
     response.set_cookie(
         key=_flow_cookie(digest),
         value=digest,
         max_age=int(lifetime.total_seconds()),
         httponly=True,
         secure=secure,
-        samesite="lax",
+        samesite=samesite,
         # __Host- cookies require Path=/ and no Domain attribute.
         path="/" if secure else "/api/v1/",
     )

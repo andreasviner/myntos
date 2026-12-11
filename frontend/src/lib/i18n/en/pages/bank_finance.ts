@@ -260,6 +260,21 @@ const EXACT: Record<string, string> = {
   'Mottakers navn': 'Recipient name',
   'F.eks. Skatteetaten': 'E.g. Skatteetaten',
   'Kontonummer eller IBAN': 'Account number or IBAN',
+  'Kontonummer eller IBAN (valgfritt)': 'Account number or IBAN (optional)',
+  '7694.05.24802 eller DE89370400440532013000': '7694.05.24802 or DE89370400440532013000',
+  'BIC/SWIFT (valgfritt)': 'BIC/SWIFT (optional)',
+  'F.eks. DNBANOKK eller COBADEFFXXX': 'E.g. DNBANOKK or COBADEFFXXX',
+  'F.eks. COBADEFFXXX': 'E.g. COBADEFFXXX',
+  'Oppgi kontonummer eller IBAN': 'Enter account number or IBAN',
+  Mottakerland: 'Recipient country',
+  'Konto / IBAN': 'Account / IBAN',
+  'BIC / Land': 'BIC / Country',
+  'IBAN-nummeret har ugyldig format eller kontrollsiffer (mod-97).':
+    'The IBAN has an invalid format or check digit (mod-97).',
+  'BIC/SWIFT-koden må være 8 eller 11 tegn (f.eks. DNBANOKK).':
+    'The BIC/SWIFT code must be 8 or 11 characters (e.g. DNBANOKK).',
+  'BIC/SWIFT-koden må være 8 eller 11 tegn (f.eks. COBADEFFXXX).':
+    'The BIC/SWIFT code must be 8 or 11 characters (e.g. COBADEFFXXX).',
   'Beløp (kr)': 'Amount (NOK)',
   'Brukes i stedet for melding': 'Used instead of payment message',
   'Melding (hvis uten KID)': 'Message (if without KID)',

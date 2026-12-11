@@ -20,6 +20,7 @@ from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.config import get_settings
 from myntos.domain.identity import closure
 from myntos.domain.ledger.models import Company
+from myntos.integrations import brreg
 from myntos.integrations.altinn import systemregister, systemuser
 from myntos.integrations.skatteetaten import aksjonaer as ske_aksjonaer
 from tests.conftest import agent_header, join_company, register, write
@@ -797,3 +798,280 @@ def test_purge_expired_deletes_archived_rf1086_documents(
     xml_keys = [k for k in keys_before if k.endswith(".xml")]
     assert len(xml_keys) == 3  # hovedskjema + 2 underskjemaer
     assert purged == [cid]
+
+
+def test_aksjeeierbok_pdf_and_restructuring_event_via_api(client: TestClient) -> None:
+    company = _as_company(client)
+    cid = company["id"]
+    sc_id, h1_id, _h2_id = _seed_register(client, cid)
+
+    # Record a tax-free utfisjonering (Post 18 + Post 30) with structured details.
+    ev = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/hendelser",
+        json={
+            "share_class_id": sc_id,
+            "event_type": "utfisjonering_palydende",
+            "subtype": "IR",
+            "event_date": "2026-06-15",
+            "total_amount": "15000.00",
+            "par_value_after": "15",
+            "details": {
+                "counterparty_orgnr": "910000012",
+                "counterparty_share_class": "01",
+                "counterparty_shares": 1000,
+                "counterparty_par_value": "15",
+            },
+            "lines": [
+                {"shareholder_id": h1_id, "role": "mottaker", "shares": 600, "amount": "9000.00"},
+                {"shareholder_id": _h2_id, "role": "mottaker", "shares": 400, "amount": "6000.00"},
+            ],
+        },
+    )
+    assert ev.status_code == 201, ev.text
+    assert ev.json()["details"]["counterparty_orgnr"] == "910000012"
+
+    overview = client.get(f"/api/v1/companies/{cid}/aksjonaer", params={"aar": 2026})
+    assert overview.status_code == 200
+    body = overview.json()
+    assert not body["blocked"], body["classes"][0]["findings"]
+    assert body["company_closing_capital"] == "15000.00"
+    assert "utfisjonering_subtypes" in body["codes"]
+
+    pdf_res = client.get(
+        f"/api/v1/companies/{cid}/aksjonaer/aksjeeierbok.pdf", params={"aar": 2026}
+    )
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"] == "application/pdf"
+    assert pdf_res.content.startswith(b"%PDF-1.4")
+    assert TENOR_FNR_1.encode("ascii") not in pdf_res.content
+
+
+def _stub_brreg(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    orgnr: str,
+    name: str,
+    established_on: str | None,
+    capital_amount: str | None,
+    capital_shares: int | None,
+    capital_currency: str = "NOK",
+    roles: list[brreg.Role] | None = None,
+) -> list[str]:
+    """Stub Enhetsregisteret lookup and roles, recording every called orgnr."""
+    calls: list[str] = []
+
+    async def fake_lookup(target: str) -> brreg.RegisteredUnit:
+        calls.append(f"unit:{target}")
+        cap = (
+            brreg.Capital(
+                amount=capital_amount,
+                currency=capital_currency,
+                shares=capital_shares,
+            )
+            if capital_amount is not None
+            else None
+        )
+        return brreg.RegisteredUnit(
+            orgnr=target,
+            name=name,
+            organisation_form="AS",
+            organisation_form_description="Aksjeselskap",
+            address_line="Magnus den Godes gate 8",
+            postal_code="7030",
+            city="TRONDHEIM",
+            registered_in_vat_register=True,
+            registered_in_foretaksregisteret=True,
+            bankrupt=False,
+            under_liquidation=False,
+            established_on=established_on,
+            registered_in_foretaksregisteret_on="2026-09-01",
+            capital=cap,
+        )
+
+    async def fake_roles(target: str, *, parent_orgnr: str | None = None) -> list[brreg.Role]:
+        calls.append(f"roles:{parent_orgnr or target}")
+        return list(roles or [])
+
+    monkeypatch.setattr(brreg, "lookup_unit", fake_lookup)
+    monkeypatch.setattr(brreg, "fetch_roles", fake_roles)
+    return calls
+
+
+def test_register_prefill_newly_founded_as_and_role_candidates(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company = _as_company(client, name="Dialga Test AS")
+    cid = company["id"]
+
+    # Before any register snapshot exists, GET /aksjonaer stays local and returns null.
+    before = client.get(f"/api/v1/companies/{cid}/aksjonaer", params={"aar": 2026})
+    assert before.status_code == 200
+    assert before.json()["register_prefill"] is None
+
+    calls = _stub_brreg(
+        monkeypatch,
+        orgnr=ORGNR,
+        name="Dialga Test AS",
+        established_on="2026-08-24",
+        capital_amount="30000.00",
+        capital_shares=30000,
+        roles=[
+            brreg.Role("STYR", "Styre", "LEDE", "Styrets leder", "Andreas Edvardsen Lindeman"),
+            brreg.Role(
+                "DAGL", "Daglig leder", "DAGL", "Daglig leder", "Andreas Edvardsen Lindeman"
+            ),
+            brreg.Role("STYR", "Styre", "MEDL", "Styremedlem", "Jacob Fjørstad Hansson"),
+            brreg.Role(
+                "REVI", "Revisor", "REVI", "Revisor", "Nord Revisjon AS", orgnr=SIBLING_ORGNR
+            ),
+        ],
+    )
+
+    fetched = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/hent-fra-register",
+        json={"aar": 2026, "opprett_aksjeklasse": False},
+    )
+    assert fetched.status_code == 200, fetched.text
+    fbody = fetched.json()
+    assert fbody["share_class_created"] is False
+    assert fbody["share_class"] is None
+    prefill = fbody["register_prefill"]
+    assert prefill["share_capital"] == "30000.00"
+    assert prefill["currency"] == "NOK"
+    assert prefill["shares"] == 30000
+    assert prefill["par_value"] == "1.00"
+    assert prefill["par_value_exact"] is True
+    assert prefill["established_on"] == "2026-08-24"
+    assert prefill["newly_founded_in_year"] is True
+    # Deduplicated leadership candidates: chair+dagl merged once, auditor excluded.
+    assert [c["name"] for c in prefill["role_candidates"]] == [
+        "Andreas Edvardsen Lindeman",
+        "Jacob Fjørstad Hansson",
+    ]
+    assert prefill["role_candidates"][0]["role_description"] == "Styrets leder, Daglig leder"
+    assert len(calls) == 2
+
+    # Subsequent GET reads the cached snapshot without hitting Brreg again.
+    after_get = client.get(f"/api/v1/companies/{cid}/aksjonaer", params={"aar": 2026})
+    assert after_get.status_code == 200
+    assert after_get.json()["register_prefill"]["par_value"] == "1.00"
+    assert len(calls) == 2
+
+    # Creating class 01 for a newly founded AS leaves opening balances at 0 (for Stiftelse).
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/hent-fra-register",
+        json={"aar": 2026, "opprett_aksjeklasse": True},
+    )
+    assert created.status_code == 200, created.text
+    cbody = created.json()
+    assert cbody["share_class_created"] is True
+    assert cbody["share_class"]["code"] == "01"
+    assert cbody["share_class"]["opening_year"] is None
+    assert cbody["share_class"]["opening_shares"] == 0
+    assert cbody["share_class"]["opening_share_capital"] == "0.00"
+
+    # Second call is idempotent and does not duplicate class 01.
+    repeat = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/hent-fra-register",
+        json={"aar": 2026, "opprett_aksjeklasse": True},
+    )
+    assert repeat.status_code == 200, repeat.text
+    assert repeat.json()["share_class_created"] is False
+    assert repeat.json()["share_class"]["id"] == cbody["share_class"]["id"]
+
+
+def test_register_prefill_existing_as_populates_opening_balances(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company = _as_company(client, name="Etablert AS")
+    cid = company["id"]
+
+    _stub_brreg(
+        monkeypatch,
+        orgnr=ORGNR,
+        name="Etablert AS",
+        established_on="2023-05-10",
+        capital_amount="30000.00",
+        capital_shares=3000,
+    )
+
+    res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/hent-fra-register",
+        json={"aar": 2026, "opprett_aksjeklasse": True},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["register_prefill"]["newly_founded_in_year"] is False
+    assert body["register_prefill"]["par_value"] == "10.00"
+    assert body["register_prefill"]["par_value_exact"] is True
+    assert body["share_class_created"] is True
+    sc = body["share_class"]
+    assert sc["opening_year"] == 2025
+    assert sc["opening_shares"] == 3000
+    assert sc["opening_par_value"] == "10.00"
+    assert sc["opening_share_capital"] == "30000.00"
+    assert sc["opening_paid_in_capital"] == "30000.00"
+    assert sc["opening_paid_in_premium"] == "0.00"
+
+
+def test_register_prefill_non_exact_par_value_and_viewer_boundary(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company = _as_company(client, name="Flere Klasser AS")
+    cid = company["id"]
+
+    # 100 000 / 700 000 does not round cleanly back to 100 000.00 at 6 decimals.
+    _stub_brreg(
+        monkeypatch,
+        orgnr=ORGNR,
+        name="Flere Klasser AS",
+        established_on="2022-03-01",
+        capital_amount="100000.00",
+        capital_shares=700000,
+    )
+
+    res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/hent-fra-register",
+        json={"aar": 2026, "opprett_aksjeklasse": True},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["register_prefill"]["par_value_exact"] is False
+    # Refuses to write broken opening math when par value is not exact.
+    assert body["share_class"]["opening_shares"] == 0
+    assert body["share_class"]["opening_share_capital"] == "0.00"
+
+    # An agent key with approval_scopes=("write",) is held (202 approval_pending).
+    headers = agent_header(client, cid, scopes=(), approval_scopes=("write",))
+    held = client.post(
+        f"/api/v1/companies/{cid}/aksjonaer/hent-fra-register",
+        headers=headers,
+        json={"aar": 2026},
+    )
+    assert held.status_code == 202, held.text
+    assert held.json()["code"] == "approval_pending"
+
+    # A read-only viewer cannot trigger a register refresh, but can read the overview.
+    join_company(client, cid, role="viewer", email="leser@example.com")
+    forbidden = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/aksjonaer/hent-fra-register",
+        json={"aar": 2026},
+    )
+    assert forbidden.status_code == 403
+    readable = client.get(f"/api/v1/companies/{cid}/aksjonaer", params={"aar": 2026})
+    assert readable.status_code == 200
+    assert readable.json()["register_prefill"]["share_capital"] == "100000.00"

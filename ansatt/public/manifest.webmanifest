@@ -1,7 +1,7 @@
 {
   "name": "Myntos Ansattportal",
   "short_name": "Ansattportal",
-  "description": "Min lønn, vaktplan, ferie, utlegg og personlig ansatt-KI — helt adskilt fra regnskapet.",
+  "description": "Min lønn, vaktplan, ferie, utlegg og personlig ansatt-KI, helt adskilt fra regnskapet.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f6f9f8",

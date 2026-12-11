@@ -7,7 +7,6 @@ voucher review comments, agent key scopes, and strict cross-company 404 isolatio
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from datetime import date, timedelta
 from typing import Any
 
@@ -45,9 +44,9 @@ def setup_company(
 
 
 @pytest.fixture
-def byraa_client(client: TestClient) -> Iterator[TestClient]:
+def byraa_client(client: TestClient) -> TestClient:
     """Return the standard test client (byraa router is wired in router.py)."""
-    yield client
+    return client
 
 
 def _second_company(client: TestClient, *, email: str, orgnr: str, name: str) -> tuple[int, str]:
@@ -483,3 +482,21 @@ def test_byraa_agent_key_scopes(byraa_client: TestClient) -> None:
         headers=write_headers,
     )
     assert created.status_code == 201, created.text
+
+
+def test_lonn_checklist_reflects_2026_direct_forskuddstrekk_payment(
+    byraa_client: TestClient,
+) -> None:
+    """Finding 7: GRFS payroll checklist no longer references abolished 1950 skattetrekkskonto."""
+    register(byraa_client, email="lonn-chk@example.no")
+    company_id = setup_company(byraa_client)
+    res = write(
+        byraa_client,
+        "POST",
+        f"/api/v1/companies/{company_id}/byraa/sjekklister",
+        json={"period_label": "2026-06", "checklist_kind": "lonn"},
+    )
+    assert res.status_code == 201, res.text
+    labels = [item["title"] for item in res.json()["items"]]
+    assert not any("1950" in label or "Skattetrekkskonto" in label for label in labels)
+    assert any("7694 05 24802" in label and "direkte betaling" in label for label in labels)

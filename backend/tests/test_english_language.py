@@ -22,7 +22,6 @@ from myntos.auth.oidc.client import OidcClient, ProviderConfig
 from myntos.core import i18n
 from myntos.core.clock import utc_now
 from myntos.core.error_messages_en import translate_error_detail, translate_http_detail
-from myntos.domain.analyse import report as analyse_report
 from myntos.domain.faktura.models import ReminderKind, SalesDocument
 from myntos.domain.faktura.reminders_pdf import render_reminder
 from myntos.domain.identity.account_mail import (
@@ -41,16 +40,7 @@ from myntos.domain.identity.agent_key_mail import (
 )
 from myntos.domain.identity.invitation_mail import ROLE_WORDS_EN, invitation_mail
 from myntos.domain.identity.models import AgentKeyStop, OrganizationRole
-from myntos.domain.ki.chat_context import _extract_lookup_signals
-from myntos.domain.ki.invoice_mail import compose_invoice_mail
-from myntos.domain.ki.service import (
-    REFUSED,
-    format_day,
-    level_name,
-    localize_notice,
-)
 from myntos.domain.lonn.payslip_pdf import PayslipData, render_payslip_pdf
-from myntos.integrations.loynd import Level
 from tests.conftest import PASSWORD, register, write
 
 # --- Core i18n parsing and precedence --------------------------------------------
@@ -337,30 +327,6 @@ def test_agent_and_integration_key_emails_in_english() -> None:
     assert "stopped" in m5.subject.lower()
 
 
-def test_ki_invoice_mail_in_english() -> None:
-    mail = compose_invoice_mail(
-        to="billing@example.no",
-        buyer_name="Fjord Tech AS",
-        seller_name="Myntos AS",
-        plan_name="Pro",
-        invoice_number="2026-0042",
-        period_start=date(2026, 5, 1),
-        period_end=date(2026, 5, 31),
-        amount_incl_vat=Decimal("499.00"),
-        due_date=date(2026, 6, 14),
-        payment_reference="0000421",
-        bank_account="12345678901",
-        ehf_sent=False,
-        pdf_bytes=b"%PDF-1.4\n",
-        pdf_filename="invoice-2026-0042.pdf",
-        portal_url="https://myntos.no/planer/",
-        language="en",
-    )
-    assert "Invoice No. 2026-0042" in mail.subject
-    assert "NOK 499.00 (incl. VAT)" in mail.text
-    assert "2026-06-14" in mail.text
-
-
 # --- BankID & ID-porten ui_locales -----------------------------------------------
 
 
@@ -408,31 +374,6 @@ async def test_oidc_and_idporten_authorization_urls_carry_english_ui_locales() -
         state="s2", nonce="n2", code_challenge="c2", ui_locales="en"
     )
     assert "ui_locales=en" in idp_en
-
-
-# --- KI voucher lookup signals, notices, and deep analysis -----------------------
-
-
-def test_ki_lookup_signals_notices_and_analyse_system_prompt_in_english() -> None:
-    _accounts, _years, months, _vnos, keywords, want_largest, want_recent = _extract_lookup_signals(
-        "Find the largest Telenor invoice from March"
-    )
-    assert 3 in months
-    assert want_largest is True
-    assert want_recent is False
-    assert "telenor" in keywords
-
-    _a, _y, months2, _v, _kw, _lg, want_recent2 = _extract_lookup_signals(
-        "Show the latest expense in December"
-    )
-    assert 12 in months2
-    assert want_recent2 is True
-
-    assert level_name(Level.FREE, language="en") == "Lite"
-    assert level_name(Level.THINKING, language="en") == "Smart"
-    assert format_day(date(2026, 3, 14), language="en") == "14 March"
-    assert "'lite'" in (localize_notice(REFUSED, language="en") or "").lower()
-    assert "English" in analyse_report.SYSTEM_EN
 
 
 # --- PDFs: Payslip & Payment Reminder in English ---------------------------------

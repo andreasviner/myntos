@@ -57,6 +57,8 @@ const CANVAS = 32;
 
 /** Multiples of 48, per Google Search's favicon requirement. */
 const SIZES = [48, 96, 144, 192];
+/** Sizes packed into favicon.ico for crawlers and clients that fetch /favicon.ico directly. */
+const ICO_SIZES = [16, 32, 48];
 
 /**
  * The raster tile, matching --surface and the theme-color meta in BaseLayout,
@@ -160,6 +162,31 @@ console.log(
     `aspect ${(ink.w / ink.h).toFixed(3)}`,
 );
 
+/** Pack PNG frames into a standard multi-resolution ICO binary (PNG-in-ICO). */
+function buildIco(frames) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0); // reserved
+  header.writeUInt16LE(1, 2); // type 1 = icon
+  header.writeUInt16LE(frames.length, 4);
+
+  const entries = [];
+  let offset = 6 + frames.length * 16;
+  for (const { size, data } of frames) {
+    const entry = Buffer.alloc(16);
+    entry.writeUInt8(size >= 256 ? 0 : size, 0);
+    entry.writeUInt8(size >= 256 ? 0 : size, 1);
+    entry.writeUInt8(0, 2); // color palette
+    entry.writeUInt8(0, 3); // reserved
+    entry.writeUInt16LE(1, 4); // color planes
+    entry.writeUInt16LE(32, 6); // bits per pixel
+    entry.writeUInt32LE(data.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    entries.push(entry);
+    offset += data.length;
+  }
+  return Buffer.concat([header, ...entries, ...frames.map((f) => f.data)]);
+}
+
 for (const size of SIZES) {
   const file = join(PUBLIC_DIR, `favicon-${size}.png`);
   // density scales the SVG rasteriser so the render is sharp rather than an
@@ -172,3 +199,15 @@ for (const size of SIZES) {
     .toFile(file);
   console.log(`favicon-${size}.png`);
 }
+
+const icoFrames = [];
+for (const size of ICO_SIZES) {
+  const data = await sharp(Buffer.from(pngSvg), { density: (72 * size) / CANVAS })
+    .resize(size, size, { background: BACKGROUND })
+    .flatten({ background: BACKGROUND })
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+  icoFrames.push({ size, data });
+}
+await writeFile(join(PUBLIC_DIR, 'favicon.ico'), buildIco(icoFrames));
+console.log(`favicon.ico (${ICO_SIZES.join(', ')}px)`);

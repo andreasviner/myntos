@@ -8,6 +8,7 @@ without duplicating invoice logic or touching posted history.
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -20,9 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import as_utc, utc_now
+from myntos.domain.bilag.models import Attachment as BilagAttachment
+from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura import totals as faktura_totals
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
+from myntos.domain.faktura.portal_errors import InvalidInvoiceAttachmentError
 from myntos.domain.identity.models import User
 from myntos.domain.ledger import dimensions as dimension_service
 from myntos.domain.ledger import parties as party_service
@@ -56,6 +60,9 @@ from myntos.domain.timer.models import (
     TimeEntryKind,
     TimesheetPeriod,
 )
+from myntos.storage.base import DocumentStorage, ObjectNotFoundError
+
+logger = logging.getLogger(__name__)
 
 ZERO = Decimal("0.00")
 _TWO_DECIMALS = Decimal("0.01")
@@ -114,6 +121,7 @@ class BilledDraftSummary:
     vat_total: Decimal
     gross_total: Decimal
     line_count: int
+    attached_receipt_count: int = 0
 
 
 def _quantize_2(value: Decimal, *, field: str) -> Decimal:
@@ -1071,6 +1079,9 @@ async def bill_project_to_draft(
     delivery_date: date | None = None,
     due_date: date | None = None,
     note: str | None = None,
+    storage: DocumentStorage | None = None,
+    include_outlay_attachments: bool = True,
+    uploaded_by_user_id: int | None = None,
 ) -> BilledDraftSummary:
     """Create a draft sales invoice from unbilled project hours and outlays.
 
@@ -1286,6 +1297,69 @@ async def bill_project_to_draft(
                 "ett eller flere utlegg ble fakturert av en annen forespørsel"
             )
 
+    # 6. Carry over EHF-compatible receipt attachments from linked outlay vouchers
+    # onto the draft invoice as InvoiceExtraAttachment rows (best-effort so
+    # missing blobs or EHF attachment caps never block project billing).
+    attached_receipt_count = 0
+    if storage is not None and include_outlay_attachments and selected_expenses:
+        tx_to_expense: dict[int, ProjectRebillExpense] = {}
+        for expense in selected_expenses:
+            if expense.transaction_pk is not None and expense.transaction_pk not in tx_to_expense:
+                tx_to_expense[expense.transaction_pk] = expense
+        if tx_to_expense:
+            bilag_rows = list(
+                await db.scalars(
+                    select(BilagAttachment)
+                    .where(
+                        BilagAttachment.company_id == company.id,
+                        BilagAttachment.transaction_pk.in_(list(tx_to_expense.keys())),
+                    )
+                    .order_by(BilagAttachment.id)
+                )
+            )
+            seen_sha256: set[str] = set()
+            for bilag_att in bilag_rows:
+                if not portal_service.is_ehf_compatible_type(bilag_att.content_type):
+                    continue
+                if bilag_att.sha256 in seen_sha256:
+                    continue
+                try:
+                    raw_content = await storage.load(bilag_att.storage_key)
+                except (ObjectNotFoundError, OSError):
+                    logger.warning(
+                        "Skipped missing outlay receipt attachment %s when billing project %s",
+                        bilag_att.id,
+                        project.id,
+                    )
+                    continue
+                linked_expense = tx_to_expense.get(bilag_att.transaction_pk)
+                att_desc = (
+                    f"Utlegg: {linked_expense.description}"[:255]
+                    if linked_expense is not None
+                    else None
+                )
+                try:
+                    async with db.begin_nested():
+                        await portal_service.upload_extra_attachment(
+                            db,
+                            storage,
+                            company=company,
+                            document_pk=document.id,
+                            filename=bilag_att.filename,
+                            content=raw_content,
+                            description=att_desc,
+                            uploaded_by_user_id=uploaded_by_user_id,
+                        )
+                except InvalidInvoiceAttachmentError:
+                    logger.warning(
+                        "Skipped outlay receipt attachment %s on draft invoice %s due to EHF cap",
+                        bilag_att.id,
+                        document.id,
+                    )
+                    continue
+                seen_sha256.add(bilag_att.sha256)
+                attached_receipt_count += 1
+
     await db.flush()
     doc_totals = faktura_totals.totals(document)
     billed_hours = sum((entry.hours for entry in selected_entries), ZERO).quantize(_TWO_DECIMALS)
@@ -1305,4 +1379,5 @@ async def bill_project_to_draft(
         vat_total=doc_totals.tax_total,
         gross_total=doc_totals.payable,
         line_count=len(document.lines),
+        attached_receipt_count=attached_receipt_count,
     )

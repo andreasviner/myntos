@@ -1,6 +1,6 @@
 {
   "name": "myntos-frontend",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "license": "Elastic-2.0",
   "type": "module",
@@ -13,7 +13,7 @@
     "check:seo": "node scripts/check-seo.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
     "test": "vitest run",
-    "deploy": "astro build && wrangler deploy --config dist/client/wrangler.json",
+    "deploy": "astro build && wrangler deploy --config wrangler.deploy.jsonc",
     "favicons": "node scripts/generate-favicons.mjs",
     "og-image": "node scripts/generate-og-image.mjs"
   },
@@ -32,6 +32,9 @@
   "pnpm": {
     "executionEnv": {
       "nodeVersion": "22.23.5"
+    },
+    "overrides": {
+      "css-what": ">=8.1.0"
     },
     "onlyBuiltDependencies": [
       "esbuild",

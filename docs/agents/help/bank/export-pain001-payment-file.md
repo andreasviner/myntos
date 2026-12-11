@@ -43,14 +43,18 @@ uploaded to the nettbank.
    - Choose «Betales fra bankkonto», «Utførelsesdato (forfall i bank)», and an
      optional «Notat (valgfritt)».
    - Under «Leverandørfakturaer (konto 2400)», tick the unpaid supplier
-     invoices to include.
+     invoices to include. Ticking an invoice reveals optional fields for
+     «Kontonummer eller IBAN (valgfritt)», «BIC/SWIFT (valgfritt)» and
+     «Mottakerland» when you need to enter international payment details or
+     override the registered account (requires «Administrator» or «Eier»).
    - Under «Lønnskjøring (nettolønn og forskuddstrekk)», optionally select a
      posted payroll run. Leave «Ta med forskuddstrekk til Skatteetaten
      (7694.05.24802)» ticked to include the tax withholding transfer, and enter
      «KID til Skatteetaten (valgfritt)» if you have the KID from A-melding.
    - Under «Manuell betaling (skatt, MVA eller annet)», optionally add manual
-     MVA, tax or custom transfers by filling in «Type», «Mottakers navn»,
-     «Kontonummer eller IBAN», «Beløp (kr)», and either «KID (valgfritt)» or
+     MVA, tax, domestic or international transfers by filling in «Type»,
+     «Mottakers navn», «Kontonummer eller IBAN», «BIC/SWIFT (valgfritt)»,
+     «Valuta», «Mottakerland», «Beløp», and either «KID (valgfritt)» or
      «Melding (hvis uten KID)», then pressing «Legg til manuell linje».
 3. Keep «Krev to-personers godkjenning» checked for four-eyes control, or
    uncheck it if you are the only user in the company.
@@ -85,7 +89,7 @@ uploaded to the nettbank.
   settle the outgoing lines on «Bankavstemming» (or mark the supplier invoices
   paid under «Leverandørfakturaer»).
 - An AI agent with an API key can draft a payment batch and upload `pain.002`
-  feedback, but **can never approve an outgoing payment batch** — «Godkjenn
+  feedback, but **can never approve an outgoing payment batch**: «Godkjenn
   bunt» is strictly human-only.
 
 ## Related

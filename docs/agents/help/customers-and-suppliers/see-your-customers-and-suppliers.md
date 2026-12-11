@@ -29,7 +29,9 @@ The number never changes, because entries in the books refer to it.
    top right (`https://myntos.no/parter/`). From the «Betaling» page, «Se
    motpartene dine» goes to the same place.
 2. The table shows «Nr.» (the number), «Navn», «Type» («Kunde» or
-   «Leverandør»), «Orgnr», «Sted» (postcode and town), and «Registerkontroll».
+   «Leverandør», plus an `EN` badge when English invoice language is set),
+   «Orgnr», «Adresse og land» (street address, postcode, town and country),
+   and «Registerkontroll».
 3. To check whether customers or suppliers are bankrupt, deleted, under
    liquidation, or charging VAT without being registered in
    Merverdiavgiftsregisteret, press «Registerkontroll (Brreg / MVA)» above the

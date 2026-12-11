@@ -169,7 +169,10 @@ def test_the_words_do_not_promise_more_than_the_role_carries() -> None:
     """
     for role, (_word, blurb) in ROLE_WORDS.items():
         held = permissions_for(role)
-        assert ("ikke endre" in blurb) == (Permission.LEDGER_WRITE not in held), role
+        if Permission.LEDGER_READ not in held:
+            assert "uten innsyn i regnskapet" in blurb, role
+        else:
+            assert ("ikke endre" in blurb) == (Permission.LEDGER_WRITE not in held), role
         assert ("medlemmer" in blurb) == (Permission.MEMBER_MANAGE in held), role
         assert ("abonnement" in blurb) == (Permission.BILLING_MANAGE in held), role
 
@@ -488,9 +491,9 @@ async def test_a_rejected_address_is_reported_as_not_sent(
 async def test_a_refusal_says_which_one_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
     """`success: false` under a 200, which is how Cloudflare reports a bad request.
 
-    The message is kept because it names the cause — an unverified sender domain
-    reads very differently from a malformed address, and the log line is the
-    only place anybody will see it.
+    Provider error codes are kept so the cause is still diagnosable, while raw
+    provider error text is omitted so recipient email addresses can never leak
+    into ERROR logs or ``/drift/``.
     """
     refused = httpx.Response(
         200,
@@ -504,7 +507,7 @@ async def test_a_refusal_says_which_one_it_was(monkeypatch: pytest.MonkeyPatch) 
     delivery = await _cloudflare(monkeypatch, lambda _request: refused).send(_sample())
 
     assert delivery.sent is False
-    assert delivery.error == "Sender domain not verified"
+    assert delivery.error == "codes=1000"
 
 
 @pytest.mark.parametrize(

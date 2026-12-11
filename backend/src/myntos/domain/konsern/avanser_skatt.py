@@ -380,7 +380,7 @@ def calculate_rentebegrensning(payload: Mapping[str, Any]) -> dict[str, Any]:
             field="Netto renter til nærstående",
         )
     )
-    if related_interest > net_interest and net_interest > ZERO:
+    if related_interest > net_interest > ZERO:
         related_interest = net_interest
 
     # Allow passing tax_ebitda_nok directly or deriving from ordinary income + depreciation.

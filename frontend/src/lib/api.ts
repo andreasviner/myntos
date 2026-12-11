@@ -17,7 +17,14 @@
 
 import { reportClientError } from './clienterrors';
 import type { FeedbackKind, FeedbackStatus } from './feedback';
-import { applyLanguageHeader, currentLanguage, isEnglish, t, type AppLanguage } from './i18n';
+import {
+  applyLanguageHeader,
+  currentLanguage,
+  isEnglish,
+  registerAccountLanguageSync,
+  t,
+  type AppLanguage,
+} from './i18n';
 import { activeCompanyId } from './tenant';
 
 const configured = import.meta.env.PUBLIC_API_BASE_URL;
@@ -192,11 +199,13 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 
   const text = await response.text();
   let body: unknown = null;
+  let invalidJson = false;
   if (text) {
     try {
       body = JSON.parse(text);
     } catch {
       body = null;
+      invalidJson = true;
     }
   }
 
@@ -211,7 +220,10 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     }
     throw err;
   }
-  if (text && body === null) {
+  // Valid JSON `null` (for instance a nullable GET or a 202 Accepted without a
+  // payload) parses to `null` without throwing; only genuine parse failures are
+  // invalid JSON.
+  if (text && invalidJson) {
     const err = new ApiError(
       response.status,
       t('Uventet svar fra serveren. Prøv igjen om litt.', 'Unexpected server response. Please try again.'),
@@ -314,9 +326,18 @@ export interface User {
   preferred_language?: AppLanguage;
 }
 
+export interface HealthStatus {
+  status: string;
+  version: string;
+  environment: string;
+  features: Record<string, boolean>;
+}
+
 export interface Session {
   user: User;
   memberships: Membership[];
+  /** Optional plugin capabilities reported by the backend (e.g. `{ ki: true }`). */
+  features?: Record<string, boolean>;
 }
 
 /** Returned by POST /auth/login when the account requires a second factor. */
@@ -351,6 +372,9 @@ export interface Providers {
    */
   email_delivery: boolean;
 }
+
+export const getHealth = (): Promise<HealthStatus> =>
+  request<HealthStatus>('/api/v1/health', { credentials: 'omit' });
 
 export const getSession = (): Promise<Session> => request<Session>('/api/v1/auth/me');
 
@@ -602,6 +626,8 @@ export const updateAccountPreferences = (payload: {
   preferred_language: AppLanguage;
 }): Promise<{ preferred_language: AppLanguage }> =>
   json<{ preferred_language: AppLanguage }>('/api/v1/account/preferences', 'PATCH', payload);
+
+registerAccountLanguageSync((lang) => updateAccountPreferences({ preferred_language: lang }));
 
 // --- The signed-in person's own account ---------------------------------------------
 
@@ -905,8 +931,10 @@ export interface Company {
   verified: boolean;
   /** When ownership was confirmed. ISO 8601, or null while unconfirmed. */
   verified_at: string | null;
-  /** Whether the company has an uploaded invoice logo for PDFs. */
+  /** Whether the company has an uploaded logo for PDFs and the company selector. */
   has_logo?: boolean;
+  /** Opaque cache-busting tag for the company's logo, or null when unset. */
+  logo_version?: string | null;
   /** Unhandled (`ny`) incoming EHF + e-mail invoices waiting in Mottatt. */
   unbooked_incoming_count?: number;
 
@@ -926,6 +954,11 @@ export interface Company {
    * /arsavslutning/ (`windUp`).
    */
   wound_up_on?: string | null;
+  /**
+   * Earliest open financial year in Myntos («Første regnskapsår i Myntos»),
+   * or null for zero-books roles without `ledger:read`.
+   */
+  first_financial_year?: number | null;
   /**
    * What *this* caller may do with *these* books.
    *
@@ -993,6 +1026,8 @@ export const updateCompany = (
     in_foretaksregisteret?: boolean;
     organisation_form?: string | null;
     ki_enabled?: boolean;
+    /** Earliest financial year in Myntos (2000–2100). */
+    first_financial_year?: number;
   },
 ): Promise<Company> => json<Company>(`/api/v1/companies/${companyId}`, 'PATCH', payload);
 
@@ -1086,6 +1121,12 @@ export const ALREADY_CLAIMED = 'company_already_claimed';
 
 /** The code a 409 from `updateCompany` carries when the orgnr is settled. */
 export const ORGNR_LOCKED = 'company_orgnr_locked';
+
+/** Codes a 409 from `updateCompany` carries when `first_financial_year` cannot move. */
+export const FIRST_FINANCIAL_YEAR_CLOSED = 'first_financial_year_closed_year';
+export const FIRST_FINANCIAL_YEAR_OPENING_EXISTS = 'first_financial_year_opening_exists';
+export const FIRST_FINANCIAL_YEAR_ENTRIES_EXIST = 'first_financial_year_entries_exist';
+export const FIRST_FINANCIAL_YEAR_CHANGE_BLOCKED = 'first_financial_year_change_blocked';
 
 // --- Enhetsregisteret --------------------------------------------------------------
 
@@ -1340,6 +1381,12 @@ export interface AuthorizedParty {
    * this may be populated even when `roles` is empty.
    */
   access_packages?: string[];
+  /**
+   * True when Altinn marks this company as deleted (`isDeleted`). Kept so
+   * dissolved companies can still be picked and confirmed for their final tax
+   * return (forhåndsfastsetting), while being clearly marked in the picker.
+   */
+  is_deleted?: boolean;
   /**
    * True when another organization has already confirmed ownership of this
    * orgnr, so confirming it here asks «Er du sikker?» first.
@@ -1768,6 +1815,7 @@ export interface Party {
   address_line: string | null;
   postal_code: string | null;
   city: string | null;
+  country: string;
   invoice_language?: InvoiceLanguage | null;
   balance_account_id: number;
 }
@@ -1786,6 +1834,8 @@ export const createParty = (
     address_line?: string | null;
     postal_code?: string | null;
     city?: string | null;
+    country?: string | null;
+    invoice_language?: InvoiceLanguage | null;
   },
 ): Promise<Party> => json<Party>(`/api/v1/companies/${companyId}/parties`, 'POST', payload);
 
@@ -1798,6 +1848,8 @@ export const updateParty = (
     address_line?: string | null;
     postal_code?: string | null;
     city?: string | null;
+    country?: string | null;
+    invoice_language?: InvoiceLanguage | null;
   },
 ): Promise<Party> =>
   json<Party>(`/api/v1/companies/${companyId}/parties/${partyPk}`, 'PATCH', payload);
@@ -1836,6 +1888,11 @@ export interface CashFlowType {
    * «Mva-kode» offers the codes of this side (lib/taxcodes.ts).
    */
   books_as: Direction;
+  /**
+   * Whether posting under this category normally requires an attached
+   * document (receipt or invoice) under bokføringsloven.
+   */
+  requires_bilag?: boolean;
 }
 
 export type AccountType = 'eiendel' | 'gjeld' | 'egenkapital' | 'inntekt' | 'kostnad';
@@ -2318,6 +2375,13 @@ export interface InvoiceSuggestion {
    * company's registered formål and aktivitet, and the sentence the user typed.
    */
   context_used: boolean;
+  /**
+   * True when the request was text-only (no files attached) and the model or
+   * bookkeeping rules say a receipt or invoice is required before posting.
+   */
+  bilag_required?: boolean;
+  /** Actionable explanation shown when `bilag_required` is true. */
+  bilag_warning?: string | null;
 }
 
 /** Something the documents did not settle. */
@@ -2835,6 +2899,55 @@ export const uploadDocument = (
 export const documentUrl = (companyId: number, attachmentId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/dokument/${attachmentId}`;
 
+const PREVIEWABLE_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+]);
+
+/**
+ * Fetch a voucher attachment (`application/pdf` or safe raster `image/*`) as a
+ * Blob for inline preview inside a page (docs/frontend-conventions.md).
+ *
+ * Runs the company-wall check first and returns `null` unless the response
+ * carries an expected non-scriptable media type (rejects HTML and SVG so an
+ * object URL on the site's origin can never run scripts).
+ */
+export const fetchDocumentBlob = async (
+  companyId: number,
+  attachmentId: number,
+  signal?: AbortSignal,
+): Promise<Blob | null> => {
+  const path = `/api/v1/companies/${companyId}/dokument/${attachmentId}`;
+  const active = activeCompanyId();
+  if (active !== null && companyId !== active) {
+    throw new WrongCompanyError(
+      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
+      active,
+      companyId,
+    );
+  }
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
+      signal,
+    });
+    if (!response.ok) return null;
+    const rawType = (response.headers.get('Content-Type') ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+    if (rawType !== 'application/pdf' && !PREVIEWABLE_IMAGE_TYPES.has(rawType)) {
+      return null;
+    }
+    return await response.blob();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    return null;
+  }
+};
+
 /**
  * The thumbnail of a photographed bilag, or null when there is none.
  *
@@ -2971,6 +3084,17 @@ export interface ExchangeRate {
   source: string;
 }
 
+export interface InvoiceAttachmentSummary {
+  id: number;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  description?: string | null;
+  ehf_compatible: boolean;
+  included_in_ehf: boolean;
+  created_at: string;
+}
+
 export interface Faktura {
   id: number;
   document_type: DocumentType;
@@ -2984,6 +3108,7 @@ export interface Faktura {
   buyer_address_line: string | null;
   buyer_postal_code: string | null;
   buyer_city: string | null;
+  buyer_country?: string;
   buyer_is_business: boolean;
 
   seller_name: string;
@@ -3045,6 +3170,8 @@ export interface Faktura {
   credited_amount?: string;
   remaining_creditable?: string | null;
   has_ehf: boolean;
+  /** Supplementary attachments (PDF, images, spreadsheets); draft EHF-compatible files are embedded in EHF at issue. */
+  attachments?: InvoiceAttachmentSummary[];
   /** The latest send of the EHF over Peppol, as last stored; null if never sent. */
   ehf_sending: EhfSending | null;
 
@@ -3244,6 +3371,7 @@ export interface FakturaPayload {
   buyer_address_line?: string | null;
   buyer_postal_code?: string | null;
   buyer_city?: string | null;
+  buyer_country?: string | null;
   buyer_is_business?: boolean;
   delivery_date?: string | null;
   delivery_place?: string | null;
@@ -3282,9 +3410,21 @@ export interface CreditNotePayload {
 
 export interface LogoStatus {
   has_logo: boolean;
+  logo_version?: string | null;
   content_type: string | null;
   width_px: number | null;
   height_px: number | null;
+}
+
+export interface CompanyLogoItem {
+  company_id: number;
+  logo_version: string;
+  content_type: string;
+  data_url: string;
+}
+
+export interface CompanyLogosResponse {
+  logos: CompanyLogoItem[];
 }
 
 export interface Product {
@@ -3562,6 +3702,21 @@ export const deleteFakturaLogo = (companyId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/faktura/logo`, {
     method: 'DELETE',
   });
+
+/**
+ * Fetch logos for one or more companies on the signed-in account in a single request.
+ *
+ * Uses the user-level `/api/v1/companies/logos` endpoint rather than per-company
+ * `/companies/{id}/...` paths so the multi-company selector and `/klienter/` can
+ * display sibling company logos without weakening the single-company tenant wall.
+ */
+export const getCompanyLogos = (companyIds?: readonly number[]): Promise<CompanyLogosResponse> => {
+  const qs =
+    companyIds !== undefined && companyIds.length > 0
+      ? `?company_ids=${encodeURIComponent(companyIds.join(','))}`
+      : '';
+  return request<CompanyLogosResponse>(`/api/v1/companies/logos${qs}`);
+};
 
 // --- Products register (produktregister) ----------------------------------------
 
@@ -3910,6 +4065,24 @@ export interface IncomingEhfTaxSubtotal {
   percent: string | null;
 }
 
+export interface IncomingEhfAttachment {
+  index: number;
+  doc_id: string | null;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  description: string | null;
+  is_invoice_pdf: boolean;
+}
+
+export interface IncomingEhfAllowanceCharge {
+  is_charge: boolean;
+  amount: string;
+  reason: string | null;
+  vat_category: string | null;
+  vat_percent: string | null;
+}
+
 export interface IncomingEhfSummary {
   id: number;
   document_type: 'faktura' | 'kreditnota';
@@ -3929,6 +4102,7 @@ export interface IncomingEhfSummary {
   voucher_id: number | null;
   supplier_invoice_id: number | null;
   has_embedded_pdf: boolean;
+  attachment_count: number;
   received_at: string;
   booked_at: string | null;
   dismissed_at: string | null;
@@ -3941,6 +4115,10 @@ export interface IncomingEhfDetail extends IncomingEhfSummary {
   order_reference: string | null;
   note: string | null;
   ehf_sha256: string;
+  credited_invoice_number: string | null;
+  delivery_date: string | null;
+  allowances_charges: IncomingEhfAllowanceCharge[];
+  attachments: IncomingEhfAttachment[];
   lines: IncomingEhfLine[];
   tax_subtotals: IncomingEhfTaxSubtotal[];
 }
@@ -3960,6 +4138,8 @@ export interface BookIncomingEhfPayload {
   due_date?: string | null;
   payment_reference?: string | null;
   supplier_bank_account?: string | null;
+  exchange_rate?: string | null;
+  exchange_rate_date?: string | null;
 }
 
 export const listIncomingEhf = (
@@ -3981,6 +4161,13 @@ export const incomingEhfXmlUrl = (companyId: number, incomingId: number): string
 
 export const incomingEhfPdfUrl = (companyId: number, incomingId: number): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/peppol/innkommende/${incomingId}/pdf`;
+
+export const incomingEhfAttachmentUrl = (
+  companyId: number,
+  incomingId: number,
+  index: number,
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/peppol/innkommende/${incomingId}/vedlegg/${index}`;
 
 export const bookIncomingEhf = (
   companyId: number,
@@ -4360,6 +4547,8 @@ export interface MvaOverview {
   naering: string;
   naeringer: MvaNaering[];
   periods: MvaPeriodRow[];
+  register_lookup_available?: boolean;
+  status_lookup_available?: boolean;
 }
 
 export interface MvaPeriod {
@@ -4467,8 +4656,10 @@ export interface Frist {
   naering: string | null;
   /** Where the date came from: statutory calculation or Skatteetaten's Frister API. */
   kilde: 'beregnet' | 'skatteetaten';
-  /** Original statutory date when Skatteetaten granted a moved or extended deadline. */
+  /** Original statutory date when moved off a weekend/holiday or extended by Skatteetaten. */
   opprinnelig_frist: string | null;
+  /** Norwegian name of the weekend day or public holiday that shifted `opprinnelig_frist`. */
+  flyttet_grunn: string | null;
 }
 
 export interface Frister {
@@ -4918,6 +5109,53 @@ export function isSkattemeldingValidationJob(
   return 'job_id' in result && typeof result.job_id === 'string';
 }
 
+export interface SkattemeldingTempDiffOption {
+  code: string;
+  name: string;
+  tilleggskategori: string | null;
+  adds: boolean;
+}
+
+export interface SkattemeldingTemporaryDifference {
+  type: string;
+  name: string;
+  tilleggskategori: string | null;
+  adds: boolean;
+  regnskapsmessig: string | null;
+  skattemessig: string | null;
+  regnskapsmessig_forrige: string | null;
+  skattemessig_forrige: string | null;
+  beskrivelse: string | null;
+  forskjell: string;
+  forskjell_forrige: string;
+  endring: string;
+}
+
+export interface SaveSkattemeldingPriorPayload {
+  aar: number;
+  fremfoert_underskudd?: string | null;
+  inngaaende_egenkapital_overstyring?: string | null;
+  midlertidige_forskjeller?: {
+    type: string;
+    regnskapsmessig?: string | null;
+    skattemessig?: string | null;
+    regnskapsmessig_forrige?: string | null;
+    skattemessig_forrige?: string | null;
+    beskrivelse?: string | null;
+  }[];
+}
+
+export interface SkattemeldingPriorImportResult {
+  source: string;
+  source_year: number | null;
+  saldi_imported: number;
+  temp_diffs_imported: number;
+  fremfoert_underskudd: string | null;
+  inngaaende_egenkapital: string | null;
+  notes: string[];
+  overview: SkattemeldingYear;
+}
+
 export interface SkattemeldingYear {
   company_id: number;
   year: number;
@@ -4973,12 +5211,51 @@ export interface SkattemeldingYear {
   formue_valuations?: SkattemeldingFormueValuationSummary[];
   fritaksmetoden?: SkattemeldingFritaksmetodenSummary | null;
   async_threshold_bytes?: number;
+  fremfoert_underskudd?: string | null;
+  midlertidige_forskjeller?: SkattemeldingTemporaryDifference[];
+  midlertidig_forskjell_endring?: string;
+  inngaaende_egenkapital_overstyring?: string | null;
+  midlertidig_forskjellstyper?: SkattemeldingTempDiffOption[];
+  prior_import_source?: Record<string, unknown>;
 }
 
 /** The year as the books have it now, or last year when `year` is left out. */
 export const getSkattemeldingYear = (companyId: number, year?: number): Promise<SkattemeldingYear> =>
   request<SkattemeldingYear>(
     `/api/v1/companies/${companyId}/skattemelding${year === undefined ? '' : `?aar=${year}`}`,
+  );
+
+/** Save prior-year carry-forward values (fremførbart underskudd, midlertidige forskjeller, IB EK). */
+export const saveSkattemeldingPriorValues = (
+  companyId: number,
+  payload: SaveSkattemeldingPriorPayload,
+): Promise<SkattemeldingYear> =>
+  json<SkattemeldingYear>(`/api/v1/companies/${companyId}/skattemelding/fjoraret`, 'PUT', payload);
+
+/** Import prior-year skattemelding / næringsspesifikasjon XML or ZIP files. */
+export const importSkattemeldingPriorFiles = (
+  companyId: number,
+  year: number,
+  files: readonly File[],
+): Promise<SkattemeldingPriorImportResult> => {
+  const form = new FormData();
+  form.append('aar', String(year));
+  for (const file of files) form.append('files', file);
+  return request<SkattemeldingPriorImportResult>(
+    `/api/v1/companies/${companyId}/skattemelding/importer-fjoraret`,
+    { method: 'POST', body: form },
+  );
+};
+
+/** Fetch last year's assessed skattemelding from Skatteetaten (requires ID-porten login). */
+export const fetchSkattemeldingPriorFromSkatteetaten = (
+  companyId: number,
+  year: number,
+): Promise<SkattemeldingPriorImportResult> =>
+  json<SkattemeldingPriorImportResult>(
+    `/api/v1/companies/${companyId}/skattemelding/hent-fjoraret`,
+    'POST',
+    { aar: year },
   );
 
 /** What only the person can say about a wound-up or deleted company. */
@@ -5638,6 +5915,7 @@ export interface SupplierInvoice {
   party_id: number;
   supplier_name: string;
   supplier_orgnr: string | null;
+  supplier_country?: string;
   invoice_number: string;
   invoice_date: string;
   due_date: string;
@@ -6435,10 +6713,12 @@ function uploadWithProgress<T>(
     );
     xhr.addEventListener('load', () => {
       let body: unknown = null;
+      let invalidJson = false;
       try {
         body = xhr.responseText ? JSON.parse(xhr.responseText) : null;
       } catch {
         body = null;
+        invalidJson = true;
       }
       if (xhr.status < 200 || xhr.status >= 300) {
         const code =
@@ -6452,7 +6732,7 @@ function uploadWithProgress<T>(
         reject(err);
         return;
       }
-      if (xhr.responseText && body === null) {
+      if (xhr.responseText && invalidJson) {
         const err = new ApiError(
           xhr.status,
           t(
@@ -7504,6 +7784,114 @@ export const reverseAdjustment = (companyId: number, adjustmentId: number): Prom
     {},
   );
 
+export interface TransferCodeOption {
+  code: string;
+  description: string;
+  side: string;
+  rate_percent: string;
+  default_account: string;
+}
+
+export interface TermTransfer {
+  company_id: number;
+  id: number;
+  from_voucher_id: number;
+  from_voucher_no: string;
+  from_date: string;
+  from_termin_label: string;
+  to_voucher_id: number;
+  to_voucher_no: string;
+  to_date: string;
+  to_termin_label: string;
+  tax_code: string;
+  side: string;
+  basis: string;
+  vat_amount: string;
+  account_number: string;
+  account_description: string;
+  description: string;
+  is_reversed: boolean;
+  reversed_by_from_id: number | null;
+  reversed_by_to_id: number | null;
+}
+
+export interface Code6Reclassification {
+  company_id: number;
+  id: number;
+  voucher_no: string;
+  occurred_on: string;
+  termin_label: string;
+  tax_code: string;
+  basis: string;
+  account_number: string;
+  account_description: string;
+  description: string;
+  is_reversal: boolean;
+  reversed_by_id: number | null;
+}
+
+export interface ReclassificationList {
+  company_id: number;
+  year: number;
+  transfer_codes: TransferCodeOption[];
+  term_transfers: TermTransfer[];
+  code6_reclassifications: Code6Reclassification[];
+}
+
+export const listVatReclassifications = (
+  companyId: number,
+  year: number,
+): Promise<ReclassificationList> =>
+  request<ReclassificationList>(`/api/v1/companies/${companyId}/mva/omposteringer?aar=${year}`);
+
+export const recordVatTermTransfer = (
+  companyId: number,
+  payload: {
+    from_date: string;
+    to_date: string;
+    tax_code: string;
+    basis: string;
+    description: string;
+    account_number?: string | null;
+  },
+): Promise<TermTransfer> =>
+  json<TermTransfer>(`/api/v1/companies/${companyId}/mva/terminflytting`, 'POST', payload);
+
+export const reverseVatTermTransfer = (
+  companyId: number,
+  transferId: number,
+): Promise<TermTransfer> =>
+  json<TermTransfer>(
+    `/api/v1/companies/${companyId}/mva/terminflytting/${transferId}/reversering`,
+    'POST',
+    {},
+  );
+
+export const recordCode6Reclassification = (
+  companyId: number,
+  payload: {
+    occurred_on: string;
+    amount: string;
+    description: string;
+    account_number?: string | null;
+  },
+): Promise<Code6Reclassification> =>
+  json<Code6Reclassification>(
+    `/api/v1/companies/${companyId}/mva/omsetning-kode6`,
+    'POST',
+    payload,
+  );
+
+export const reverseCode6Reclassification = (
+  companyId: number,
+  reclassificationId: number,
+): Promise<Code6Reclassification> =>
+  json<Code6Reclassification>(
+    `/api/v1/companies/${companyId}/mva/omsetning-kode6/${reclassificationId}/reversering`,
+    'POST',
+    {},
+  );
+
 // --- Anlegg og avskrivning -------------------------------------------------------
 //
 // The anleggsregister and the year's depreciation voucher. The register is data
@@ -7960,6 +8348,14 @@ export interface ServerErrorFrame {
 }
 
 /** One kind of failure, kept without anybody's data. */
+export type AgentWorkState = 'idle' | 'queued' | 'working' | 'blocked';
+
+export interface AgentWorkStatus {
+  state: AgentWorkState;
+  updated_at: string | null;
+  note: string | null;
+}
+
 export interface ServerErrorEntry {
   number: number;
   status: ServerErrorStatus;
@@ -7974,6 +8370,7 @@ export interface ServerErrorEntry {
   resolved_at: string | null;
   /** The latest traceback, innermost last. */
   frames: ServerErrorFrame[];
+  agent_status?: AgentWorkStatus;
 }
 
 export interface OperatorCompanyStats {
@@ -7998,6 +8395,22 @@ export interface OperatorTierStats {
   name: string;
   companies: number;
   canceling: number;
+}
+
+export interface OperatorLoginMethodCount {
+  code: string;
+  name: string;
+  total: number;
+  confirmed: number;
+  unconfirmed: number;
+}
+
+export interface OperatorLoginMethodStats {
+  total: number;
+  confirmed: number;
+  unconfirmed: number;
+  multi_method: number;
+  methods: OperatorLoginMethodCount[];
 }
 
 export interface OperatorInvoiceStats {
@@ -8053,6 +8466,7 @@ export interface OperatorStats {
   companies: OperatorCompanyStats;
   companies_over_time: OperatorCompanyHistoryPoint[];
   tiers: OperatorTierStats[];
+  login_methods: OperatorLoginMethodStats;
   invoices: OperatorInvoiceStats;
   ehf: OperatorEhfStats;
   activity: OperatorActivityStats;
@@ -8111,10 +8525,18 @@ export type KiQuestionSurface =
   | 'faktura'
   | 'bilag';
 
+export interface OperatorKiQuestionTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 export interface OperatorKiQuestion {
   number: number;
   surface: KiQuestionSurface;
   question: string;
+  answer: string | null;
+  previous_messages: OperatorKiQuestionTurn[];
+  skills_used: string[];
   outcome: string | null;
   route_href: string | null;
   ki_level: string | null;
@@ -8293,6 +8715,7 @@ export interface KiStatus {
   current: KiPeriod | null;
   upcoming: KiPeriod[];
   custom_backend?: KiCustomBackendSummary | null;
+  connected_mailboxes_count?: number;
 }
 
 export type KiCustomBackendProvider = 'loynd' | 'custom';
@@ -8401,6 +8824,138 @@ export const testKiBackend = (
 export const deleteKiBackend = (companyId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/ki/backend`, { method: 'DELETE' });
 
+export type KiMailboxProvider = 'microsoft' | 'imap';
+
+export interface KiImapPreset {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  use_ssl: boolean;
+  note: string;
+}
+
+export interface KiMailbox {
+  id: number;
+  company_id: number;
+  provider: KiMailboxProvider;
+  label: string;
+  email_address: string;
+  enabled: boolean;
+  imap_host: string | null;
+  imap_port: number | null;
+  imap_username: string | null;
+  imap_use_ssl: boolean;
+  imap_folder: string | null;
+  credential_hint: string | null;
+  microsoft_tenant_id: string | null;
+  token_expires_at: string | null;
+  privacy_acknowledged_at: string | null;
+  last_checked_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KiMailboxesList {
+  company_id: number;
+  encryption_available: boolean;
+  microsoft_configured: boolean;
+  max_mailboxes: number;
+  mailboxes: KiMailbox[];
+  imap_presets: KiImapPreset[];
+}
+
+export interface CreateImapMailboxPayload {
+  email_address: string;
+  imap_host: string;
+  imap_port: number;
+  imap_use_ssl: boolean;
+  imap_username?: string;
+  password: string;
+  imap_folder?: string;
+  label?: string | null;
+  enabled?: boolean;
+  privacy_acknowledged: boolean;
+}
+
+export interface UpdateKiMailboxPayload {
+  label?: string | null;
+  enabled?: boolean;
+  imap_host?: string | null;
+  imap_port?: number | null;
+  imap_use_ssl?: boolean;
+  imap_username?: string | null;
+  password?: string | null;
+  imap_folder?: string | null;
+  privacy_acknowledged?: boolean;
+}
+
+export interface StartMicrosoftMailboxPayload {
+  label?: string | null;
+  redirect_to?: string | null;
+  privacy_acknowledged: boolean;
+}
+
+export interface StartMicrosoftMailboxResponse {
+  authorize_url: string;
+}
+
+export interface KiMailboxTestResponse {
+  company_id: number;
+  mailbox_id: number;
+  ok: boolean;
+  provider: KiMailboxProvider;
+  email_address: string;
+  folder: string | null;
+  message_count: number | null;
+  latency_ms: number;
+  detail: string;
+}
+
+/** List connected read-only company mailboxes for KI (admin/owner only). */
+export const listKiMailboxes = (companyId: number): Promise<KiMailboxesList> =>
+  request<KiMailboxesList>(`/api/v1/companies/${companyId}/ki/epost`);
+
+/** Connect an encrypted IMAP mailbox for read-only KI search (admin/owner only). */
+export const connectImapMailbox = (
+  companyId: number,
+  payload: CreateImapMailboxPayload,
+): Promise<KiMailbox> =>
+  json<KiMailbox>(`/api/v1/companies/${companyId}/ki/epost/imap`, 'POST', payload);
+
+/** Update label, active toggle, or IMAP settings on a connected mailbox (admin/owner only). */
+export const updateKiMailbox = (
+  companyId: number,
+  mailboxId: number,
+  payload: UpdateKiMailboxPayload,
+): Promise<KiMailbox> =>
+  json<KiMailbox>(`/api/v1/companies/${companyId}/ki/epost/${mailboxId}`, 'PATCH', payload);
+
+/** Run a live read-only test connection against a saved mailbox (admin/owner only). */
+export const testKiMailbox = (
+  companyId: number,
+  mailboxId: number,
+): Promise<KiMailboxTestResponse> =>
+  request<KiMailboxTestResponse>(`/api/v1/companies/${companyId}/ki/epost/${mailboxId}/test`, {
+    method: 'POST',
+  });
+
+/** Disconnect a company mailbox and erase its encrypted credentials (admin/owner only). */
+export const disconnectKiMailbox = (companyId: number, mailboxId: number): Promise<void> =>
+  request<void>(`/api/v1/companies/${companyId}/ki/epost/${mailboxId}`, { method: 'DELETE' });
+
+/** Start Microsoft 365 / Outlook OAuth 2.0 Mail.Read connection flow (admin/owner only). */
+export const startMicrosoftMailboxOAuth = (
+  companyId: number,
+  payload: StartMicrosoftMailboxPayload,
+): Promise<StartMicrosoftMailboxResponse> =>
+  json<StartMicrosoftMailboxResponse>(
+    `/api/v1/companies/${companyId}/ki/epost/microsoft/start`,
+    'POST',
+    payload,
+  );
+
 /** Activate or switch the company's monthly invoiced KI subscription (owner only). */
 export const setKiSubscription = (
   companyId: number,
@@ -8444,14 +8999,39 @@ export const getKiPurchase = (companyId: number, reference: string): Promise<KiP
     `/api/v1/companies/${companyId}/ki/betaling/${encodeURIComponent(reference)}`,
   );
 
+export interface ReadKiFileResult {
+  text: string;
+  empty: boolean;
+  filename?: string;
+  content_type?: string;
+  page_count?: number | null;
+  truncated?: boolean;
+}
+
+export interface KiChatAttachmentInput {
+  filename: string;
+  text: string;
+  content_type?: string | null;
+  page_count?: number | null;
+  truncated?: boolean;
+  /** Ephemeral base64 image data URI sent directly to multimodal chat models on the active turn. */
+  image_data_uri?: string | null;
+}
+
+export interface KiChatAttachmentSummary {
+  filename: string;
+  content_type: string | null;
+  page_count: number | null;
+  char_count: number;
+  truncated?: boolean;
+}
+
 /**
- * Read a picture or a PDF into text for a KI text box. Always Løynd's own
- * model, whatever the level, and stores nothing.
+ * Read a picture, PDF, or text/CSV/JSON/XML file into plain text for a KI text
+ * box. Uses Løynd's Norwegian extractor/vision model (with local PDF fallback),
+ * stores nothing, and counts against no weekly quota.
  */
-export const readKiFile = (
-  companyId: number,
-  file: File,
-): Promise<{ text: string; empty: boolean }> => {
+export const readKiFile = (companyId: number, file: File): Promise<ReadKiFileResult> => {
   const form = new FormData();
   form.append('file', file);
   return request(`/api/v1/companies/${companyId}/ki/les`, { method: 'POST', body: form });
@@ -8524,11 +9104,18 @@ export interface ManueltBilagPrefill {
   lines: ManueltBilagPrefillLine[];
 }
 
-export type KiStatusPhase = 'leser_regnskapet' | 'tenker';
+export type KiStatusPhase = 'leser_regnskapet' | 'tenker' | 'bygger_pdf' | 'leser_lovverk';
 
 export interface KiStatusEvent {
   fase: KiStatusPhase;
   leser_regnskapet: boolean;
+  detalj?: string | null;
+  ferdigheter?: string[];
+}
+
+export interface KiRouteFollowupContext {
+  previous_question: string;
+  previous_answer: string;
 }
 
 export interface KiRouteDecision {
@@ -8553,6 +9140,7 @@ export interface KiRouteStreamHandlers {
   onStatus?: (status: KiStatusEvent) => void;
   onThinking?: (text: string) => void;
   onDelta?: (text: string) => void;
+  onReset?: () => void;
 }
 
 /**
@@ -8563,8 +9151,20 @@ export const routeKiIntent = (
   companyId: number,
   text: string,
   level: KiLevel = 'free',
+  context?: KiRouteFollowupContext | null,
+  attachments?: KiChatAttachmentInput[],
 ): Promise<KiRouteDecision> =>
-  json<KiRouteDecision>(`/api/v1/companies/${companyId}/ki/ruter`, 'POST', { text, level });
+  json<KiRouteDecision>(`/api/v1/companies/${companyId}/ki/ruter`, 'POST', {
+    text,
+    level,
+    ...(context !== undefined && context !== null
+      ? {
+          previous_question: context.previous_question,
+          previous_answer: context.previous_answer,
+        }
+      : {}),
+    ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
+  });
 
 /**
  * Stream a front-page KI intent decision over Server-Sent Events (`status`,
@@ -8577,6 +9177,8 @@ export const streamRouteKiIntent = async (
   level: KiLevel = 'free',
   handlers: KiRouteStreamHandlers = {},
   signal?: AbortSignal,
+  context?: KiRouteFollowupContext | null,
+  attachments?: KiChatAttachmentInput[],
 ): Promise<KiRouteDecision> => {
   const path = `/api/v1/companies/${companyId}/ki/ruter/strom`;
   const scope = companyInPath(path);
@@ -8598,7 +9200,17 @@ export const streamRouteKiIntent = async (
       credentials: 'include',
       ...withLanguageInit({
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, level }),
+        body: JSON.stringify({
+          text,
+          level,
+          ...(context !== undefined && context !== null
+            ? {
+                previous_question: context.previous_question,
+                previous_answer: context.previous_answer,
+              }
+            : {}),
+          ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
+        }),
         signal,
       }),
     });
@@ -8659,6 +9271,7 @@ export const streamRouteKiIntent = async (
     if (name === 'status') handlers.onStatus?.(payload as KiStatusEvent);
     else if (name === 'tenker') handlers.onThinking?.((payload as { tekst: string }).tekst);
     else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
+    else if (name === 'nullstill') handlers.onReset?.();
     else if (name === 'ferdig') state.decision = payload as KiRouteDecision;
     else if (name === 'feil') state.failure = (payload as { melding: string }).melding;
   };
@@ -8708,6 +9321,21 @@ export interface KiChatThreadSummary {
   updated_at: string;
 }
 
+export type ChatPdfDisplayMode = 'forhandsvisning' | 'nedlasting';
+
+export type ChatPdfKind = 'dokument' | 'rapport';
+
+export interface ChatPdfDocument {
+  document_id: number | null;
+  title: string;
+  subtitle: string | null;
+  filename: string;
+  display_mode: ChatPdfDisplayMode;
+  doc_kind: ChatPdfKind;
+  page_count: number;
+  byte_size: number;
+}
+
 export interface KiChatMessage {
   id: number;
   role: 'user' | 'assistant' | string;
@@ -8717,6 +9345,8 @@ export interface KiChatMessage {
   requested_level: KiLevel | null;
   notices: string[];
   charts: Chart[];
+  documents?: ChatPdfDocument[];
+  attachments?: KiChatAttachmentSummary[];
   created_at: string;
 }
 
@@ -8751,6 +9381,8 @@ export interface KiChatContextOptions {
   currentPage?: string;
   /** Optional UI surface (`help` for the help window / Kontohjelp, `chat` for full KI chat). */
   surface?: KiChatSurface;
+  /** Optional extracted file context attached to this user message. */
+  attachments?: KiChatAttachmentInput[];
 }
 
 export interface KiChatStreamHandlers extends KiChatContextOptions {
@@ -8758,7 +9390,9 @@ export interface KiChatStreamHandlers extends KiChatContextOptions {
   onStatus?: (status: KiStatusEvent) => void;
   onThinking?: (text: string) => void;
   onDelta?: (text: string) => void;
+  onReset?: () => void;
   onChart?: (chart: Chart) => void;
+  onDocument?: (doc: ChatPdfDocument) => void;
 }
 
 export interface KiChatInitialTurn {
@@ -8768,6 +9402,7 @@ export interface KiChatInitialTurn {
   requested_level?: KiLevel | null;
   thinking?: string | null;
   notices?: string[];
+  user_attachments?: KiChatAttachmentInput[];
 }
 
 export interface CreateKiChatThreadOptions {
@@ -8796,6 +9431,51 @@ export const getKiChatThread = (
 export const deleteKiChatThread = (companyId: number, threadId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/ki/samtaler/${threadId}`, { method: 'DELETE' });
 
+/** Direct attachment download URL for an AI-generated PDF inside a KI chat thread. */
+export const kiChatDocumentPdfUrl = (
+  companyId: number,
+  threadId: number,
+  documentId: number,
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/ki/samtaler/${threadId}/dokumenter/${documentId}/pdf`;
+
+/**
+ * Fetch an AI-generated chat PDF as a verified `application/pdf` Blob for
+ * inline preview inside the chat window (docs/frontend-conventions.md).
+ *
+ * Refuses with `WrongCompanyError` if `companyId` disagrees with the active
+ * company, and returns `null` unless the response is genuinely `application/pdf`
+ * so an object URL can never frame HTML on the page's origin.
+ */
+export const fetchKiChatDocumentPdf = async (
+  companyId: number,
+  threadId: number,
+  documentId: number,
+  signal?: AbortSignal,
+): Promise<Blob | null> => {
+  const path = `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/dokumenter/${documentId}/pdf`;
+  const active = activeCompanyId();
+  if (active !== null && companyId !== active) {
+    throw new WrongCompanyError(
+      'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.',
+      active,
+      companyId,
+    );
+  }
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
+      signal,
+    });
+    const type = response.headers.get('Content-Type') ?? '';
+    if (!response.ok || !type.startsWith('application/pdf')) return null;
+    return await response.blob();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    return null;
+  }
+};
+
 export const sendKiChatMessage = (
   companyId: number,
   threadId: number,
@@ -8809,6 +9489,9 @@ export const sendKiChatMessage = (
   }
   if (options.surface !== undefined) {
     payload.surface = options.surface;
+  }
+  if (options.attachments !== undefined && options.attachments.length > 0) {
+    payload.attachments = options.attachments;
   }
   return json<KiChatTurn>(
     `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/meldinger`,
@@ -8848,6 +9531,9 @@ export const streamKiChatMessage = async (
   }
   if (handlers.surface !== undefined) {
     payload.surface = handlers.surface;
+  }
+  if (handlers.attachments !== undefined && handlers.attachments.length > 0) {
+    payload.attachments = handlers.attachments;
   }
 
   let response: Response;
@@ -8919,7 +9605,9 @@ export const streamKiChatMessage = async (
     else if (name === 'status') handlers.onStatus?.(payload as KiStatusEvent);
     else if (name === 'tenker') handlers.onThinking?.((payload as { tekst: string }).tekst);
     else if (name === 'delta') handlers.onDelta?.((payload as { tekst: string }).tekst);
+    else if (name === 'nullstill') handlers.onReset?.();
     else if (name === 'diagram') handlers.onChart?.(payload as Chart);
+    else if (name === 'dokument') handlers.onDocument?.(payload as ChatPdfDocument);
     else if (name === 'ferdig') state.doneTurn = payload as KiChatTurn;
     else if (name === 'feil') state.failure = (payload as { melding: string }).melding;
   };
@@ -8955,7 +9643,7 @@ export const streamKiChatMessage = async (
   return state.doneTurn;
 };
 
-// --- Analyse: the chart spec (docs/analyse.md, «The chart pipeline») ----------------
+// --- Analyse: the chart spec (backend/src/myntos/domain/analyse/charts.py) -----------
 
 /**
  * How a chart is drawn. A dataset names the views it may be drawn as, and the
@@ -9002,8 +9690,8 @@ export interface ChartSlice {
 /**
  * One chart, whoever asked for it: the default page picks datasets in code, a
  * model picks a dataset, a view and a period, and the backend fills the
- * numbers either way. It carries no colour, font or markup (rule 11 in
- * docs/analyse.md); `lib/charts.ts` draws it with the site's tokens.
+ * numbers either way. It carries no colour, font or markup; `lib/charts.ts`
+ * draws it with the site's tokens.
  *
  * Amounts are decimal strings, as everywhere in the API. With `unit: 'prosent'`
  * a value is a fraction like `share` (`"0.125"` is 12,5 %).
@@ -9031,7 +9719,7 @@ export interface Chart {
   dataset: { name: string; params: Record<string, string> };
 }
 
-// --- Analyse: the figures (docs/analyse.md, «The API», «Figures response») ----------
+// --- Analyse: the figures (optional `myntos-ki` plugin responses) --------------------
 
 export interface AnalysisPeriod {
   /** ISO dates, both included. */
@@ -9402,6 +10090,7 @@ export interface ShareEvent {
   total_amount: string | null;
   premium_amount: string | null;
   amount_per_share: string | null;
+  details?: Record<string, unknown> | null;
   lines: ShareEventLine[];
 }
 
@@ -9507,7 +10196,38 @@ export interface AksjonaerCodes {
   emisjon_subtypes: Record<string, string>;
   overdragelse_subtypes: Record<string, string>;
   fondsemisjon_subtypes: Record<string, string>;
+  kapitalforhoyelse_palydende_subtypes: Record<string, string>;
   kapitalnedsettelse_subtypes: Record<string, string>;
+  likvidasjon_subtypes: Record<string, string>;
+  fusjon_tilgang_subtypes: Record<string, string>;
+  fisjon_tilgang_subtypes: Record<string, string>;
+  fusjon_avgang_subtypes: Record<string, string>;
+  fisjon_avgang_subtypes: Record<string, string>;
+  utfisjonering_subtypes: Record<string, string>;
+  klasseendring_subtypes: Record<string, string>;
+  tilbakebetaling_kapital_subtypes: Record<string, string>;
+}
+
+export interface RegisterRoleCandidate {
+  name: string;
+  role_code: string;
+  role_description: string;
+  group: string;
+  orgnr: string | null;
+  kind: 'person' | 'selskap';
+}
+
+export interface RegisterPrefill {
+  fetched_at: string;
+  established_on: string | null;
+  registered_in_foretaksregisteret_on: string | null;
+  share_capital: string | null;
+  currency: string | null;
+  shares: number | null;
+  par_value: string | null;
+  par_value_exact: boolean;
+  newly_founded_in_year: boolean;
+  role_candidates: RegisterRoleCandidate[];
 }
 
 export interface AksjonaerYear {
@@ -9530,6 +10250,7 @@ export interface AksjonaerYear {
   blocked: boolean;
   filings: AksjonaerFiling[];
   codes: AksjonaerCodes;
+  register_prefill: RegisterPrefill | null;
 }
 
 export interface AksjonaerPrefillResult {
@@ -9538,6 +10259,14 @@ export interface AksjonaerPrefillResult {
   oppgave_status: string | null;
   share_classes_imported: number;
   shareholders_imported: number;
+}
+
+export interface RegisterPrefillImportResult {
+  company_id: number;
+  year: number;
+  register_prefill: RegisterPrefill;
+  share_class_created: boolean;
+  share_class: ShareClass | null;
 }
 
 export interface ShareClassPayload {
@@ -9593,6 +10322,7 @@ export interface ShareEventPayload {
   total_amount?: string | null;
   premium_amount?: string | null;
   amount_per_share?: string | null;
+  details?: Record<string, unknown> | null;
   lines: ShareEventLinePayload[];
 }
 
@@ -9664,6 +10394,34 @@ export const importAksjonaerPrefill = (
     aar: year,
   });
 
+export const fetchAksjonaerFromRegister = (
+  companyId: number,
+  year: number,
+  createShareClass = false,
+): Promise<RegisterPrefillImportResult> =>
+  json<RegisterPrefillImportResult>(
+    `/api/v1/companies/${companyId}/aksjonaer/hent-fra-register`,
+    'POST',
+    {
+      aar: year,
+      opprett_aksjeklasse: createShareClass,
+    },
+  );
+
+export const importAksjonaerXml = (
+  companyId: number,
+  year: number,
+  files: readonly File[],
+): Promise<AksjonaerPrefillResult> => {
+  const form = new FormData();
+  form.append('aar', String(year));
+  for (const file of files) form.append('files', file);
+  return request<AksjonaerPrefillResult>(
+    `/api/v1/companies/${companyId}/aksjonaer/importer-xml`,
+    { method: 'POST', body: form },
+  );
+};
+
 export const sendAksjonaer = (
   companyId: number,
   payload: {
@@ -9697,6 +10455,9 @@ export const aksjonaerDocumentUrl = (
 ): string =>
   `${API_BASE_URL}/api/v1/companies/${companyId}/aksjonaer/innsendinger/${filingId}/dokument?type=${encodeURIComponent(documentType)}`;
 
+export const aksjeeierbokPdfUrl = (companyId: number, year: number): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/aksjonaer/aksjeeierbok.pdf?aar=${year}`;
+
 // --- Årsregnskap til Regnskapsregisteret (RR-0002) --------------------------------
 
 export interface AarsregnskapFinding {
@@ -9716,6 +10477,30 @@ export interface AarsregnskapLine {
   prior: number | null;
   note_ref: string | null;
   editable_prior: boolean;
+  accounts?: string[];
+}
+
+export interface AarsregnskapAccountAssignment {
+  account_number: string;
+  description: string;
+  statement: 'resultat' | 'balanse';
+  default_key: string;
+  mapped_key: string;
+  is_custom: boolean;
+  amount: number;
+}
+
+export interface AarsregnskapLineOption {
+  key: string;
+  label: string;
+}
+
+export interface AarsregnskapPriorImportResult {
+  source: string;
+  source_year: number | null;
+  lines_imported: number;
+  notes: string[];
+  overview: AarsregnskapOverview;
 }
 
 export interface AarsregnskapShareholderSummary {
@@ -9822,6 +10607,7 @@ export interface AarsregnskapDraftSettings {
   general_meeting_cosigner: string | null;
   dividend_proposed: string;
   prior_year_overrides: Record<string, number>;
+  account_mapping?: Record<string, string>;
 }
 
 export interface AarsregnskapFilingDocument {
@@ -9897,6 +10683,9 @@ export interface AarsregnskapOverview {
   balance_asset_lines: AarsregnskapLine[];
   balance_equity_liability_lines: AarsregnskapLine[];
   off_balance_lines: AarsregnskapLine[];
+  account_assignments?: AarsregnskapAccountAssignment[];
+  available_result_lines?: AarsregnskapLineOption[];
+  available_balance_lines?: AarsregnskapLineOption[];
   draft: AarsregnskapDraftSettings;
   notes: AarsregnskapNotes;
   findings: AarsregnskapFinding[];
@@ -9930,6 +10719,7 @@ export interface SaveAarsregnskapDraftPayload {
   general_meeting_cosigner?: string | null;
   dividend_proposed?: string;
   prior_year_overrides?: Record<string, number | null>;
+  account_mapping?: Record<string, string | null>;
   notes?: Record<string, unknown>;
 }
 
@@ -9946,6 +10736,30 @@ export const saveAarsregnskapDraft = (
   payload: SaveAarsregnskapDraftPayload,
 ): Promise<AarsregnskapOverview> =>
   json<AarsregnskapOverview>(`/api/v1/companies/${companyId}/aarsregnskap`, 'PUT', payload);
+
+export const fetchAarsregnskapFromBrreg = (
+  companyId: number,
+  year: number,
+): Promise<AarsregnskapPriorImportResult> =>
+  json<AarsregnskapPriorImportResult>(
+    `/api/v1/companies/${companyId}/aarsregnskap/hent-brreg`,
+    'POST',
+    { aar: year },
+  );
+
+export const importAarsregnskapPriorFiles = (
+  companyId: number,
+  year: number,
+  files: readonly File[],
+): Promise<AarsregnskapPriorImportResult> => {
+  const form = new FormData();
+  form.append('aar', String(year));
+  for (const file of files) form.append('files', file);
+  return request<AarsregnskapPriorImportResult>(
+    `/api/v1/companies/${companyId}/aarsregnskap/importer-fjoraret`,
+    { method: 'POST', body: form },
+  );
+};
 
 export const prepareAarsregnskapSystembruker = (
   companyId: number,
@@ -10565,6 +11379,8 @@ export interface ClientOverviewRow {
   overdue_payables_count: number;
   last_voucher_date: string | null;
   locked_through: string | null;
+  has_logo?: boolean;
+  logo_version?: string | null;
 }
 
 export interface ClientOverviewSummary {
@@ -10966,6 +11782,7 @@ export interface CreateQuotePayload {
   buyer_address_line?: string | null;
   buyer_postal_code?: string | null;
   buyer_city?: string | null;
+  buyer_country?: string | null;
   buyer_is_business?: boolean;
   buyer_reference?: string | null;
   issue_date?: string | null;
@@ -10987,6 +11804,7 @@ export interface UpdateQuotePayload {
   buyer_address_line?: string | null;
   buyer_postal_code?: string | null;
   buyer_city?: string | null;
+  buyer_country?: string | null;
   buyer_is_business?: boolean;
   buyer_reference?: string | null;
   issue_date?: string;
@@ -11501,6 +12319,7 @@ export interface InvoiceProjectPayload {
   entry_ids?: number[] | null;
   expense_ids?: number[] | null;
   include_expenses?: boolean;
+  include_outlay_attachments?: boolean;
   party_id?: number | null;
   delivery_date?: string | null;
   due_date?: string | null;
@@ -11522,6 +12341,7 @@ export interface InvoiceProjectResult {
   vat_total: string;
   gross_total: string;
   line_count: number;
+  attached_receipt_count?: number;
 }
 
 export const listTimeProjects = (

@@ -1168,3 +1168,131 @@ def test_agent_key_send_email_holds_for_approval_and_openapi_is_clean(
             assert extra.get(KEY_SCOPE_EXTENSION) in {"read", "write", "post"}
             if path.endswith("/epost/send"):
                 assert extra.get(KEY_SEND_EXTENSION) is True
+
+
+def test_english_invoice_portal_view_email_localization_and_pdf_attachments(
+    portal_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Findings 5 & 8: English portal subtitle, email labels, IBAN/BIC, and PDF attachments."""
+    from myntos.domain.ledger.models import CompanyBankAccount
+
+    monkeypatch.setenv("EEA_DOC_MAIL_SMTP_HOST", "smtp.eea-relay.eu")
+    monkeypatch.setenv("EEA_DOC_MAIL_SMTP_PORT", "587")
+    monkeypatch.setenv("EEA_DOC_MAIL_SMTP_USERNAME", "faktura-user")
+    monkeypatch.setenv("EEA_DOC_MAIL_SMTP_PASSWORD", "hemmelig")
+    monkeypatch.setenv("EEA_DOC_MAIL_SMTP_FROM", "faktura@myntos-eea.no")
+    monkeypatch.setenv("EEA_DOC_MAIL_SMTP_USE_TLS", "true")
+
+    captured: list[EmailMessage] = []
+    monkeypatch.setattr(doc_mail, "_deliver_smtp", lambda msg, _s: captured.append(msg))
+
+    _, cid = _setup_company(portal_client, email="en-portal@example.no")
+
+    # Add IBAN/BIC to the company's main bank account so English/EUR email prints them.
+    async def set_iban_bic(db: AsyncSession) -> None:
+        acct = await db.scalar(
+            select(CompanyBankAccount).where(CompanyBankAccount.company_id == cid)
+        )
+        assert acct is not None
+        acct.iban = "NO9386011117947"
+        acct.bic = "DNBANOKKXXX"
+
+    _run_db(portal_client, set_iban_bic)
+
+    # Create draft in English + EUR with manual rate, attach a supporting PDF before issuing.
+    draft = create_draft(
+        portal_client,
+        cid,
+        buyer_name="Acme UK Ltd",
+        buyer_is_business=False,
+        language="en",
+        currency_code="EUR",
+        exchange_rate="11.500000",
+        exchange_rate_date=TODAY.isoformat(),
+        delivery_date=TODAY.isoformat(),
+        delivery_place="London",
+        due_date=(TODAY + timedelta(days=14)).isoformat(),
+    )
+    up = write(
+        portal_client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{draft['id']}/vedlegg",
+        files={"file": ("timesheet.pdf", MINIMAL_PDF, "application/pdf")},
+    )
+    assert up.status_code == 201, up.text
+    issued_res = issue(portal_client, cid, draft["id"])
+    assert issued_res.status_code == 201, issued_res.text
+    inv = issued_res.json()
+
+    # Direct invoice PDF download includes "Attachments: timesheet.pdf".
+    dl_pdf = portal_client.get(f"/api/v1/companies/{cid}/faktura/{inv['id']}/pdf")
+    assert dl_pdf.status_code == 200
+    assert b"Attachments: timesheet.pdf" in dl_pdf.content
+
+    # Share link public portal view returns English subtitle "Invoice" and PDF with Attachments.
+    link = write(
+        portal_client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/delingslenker",
+        json={"document_kind": "faktura", "sales_document_id": inv["id"]},
+    ).json()
+    pub = portal_client.get(f"/api/v1/vis-dokument/{link['token']}")
+    assert pub.status_code == 200, pub.text
+    assert pub.json()["document_subtitle"] == "Invoice"
+    assert pub.json()["language"] == "en"
+    pub_pdf = portal_client.get(f"/api/v1/vis-dokument/{link['token']}/pdf")
+    assert pub_pdf.status_code == 200
+    assert b"Attachments: timesheet.pdf" in pub_pdf.content
+
+    # Outbound email uses English labels, lang='en', IBAN/BIC, and English sign-off.
+    sent = write(
+        portal_client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/epost/send",
+        json={
+            "document_kind": "faktura",
+            "document_ref_id": inv["id"],
+            "recipient_email": "ap@acme.example.co.uk",
+        },
+    )
+    assert sent.status_code == 201, sent.text
+    assert len(captured) == 1
+    msg = captured[0]
+    assert msg["Subject"].startswith(f"Invoice {inv['document_number']} from ")
+    plain = msg.get_body(preferencelist=("plain",))
+    html_part = msg.get_body(preferencelist=("html",))
+    assert plain is not None and html_part is not None
+    plain_text = plain.get_content()
+    html_text = html_part.get_content()
+    assert "Amount: EUR" in plain_text
+    assert "Due date:" in plain_text
+    assert "IBAN: NO93 8601 1117 947" in plain_text
+    assert "BIC/SWIFT: DNBANOKKXXX" in plain_text
+    assert "View and download the document here:" in plain_text
+    assert "Best regards," in plain_text
+    assert "Med vennlig hilsen" not in plain_text
+    assert "<html lang='en'>" in html_text
+    assert "Open document" in html_text
+
+    # Attached invoice PDF inside the email also lists Attachments: timesheet.pdf.
+    att_parts = list(msg.iter_attachments())
+    invoice_pdf_part = next(p for p in att_parts if p.get_filename() != "timesheet.pdf")
+    assert b"Attachments: timesheet.pdf" in invoice_pdf_part.get_content()
+
+    # English credit note uses subtitle "Credit note" in public portal.
+    cn = write(
+        portal_client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{inv['id']}/kreditnota",
+        json={"note": "Full refund"},
+    )
+    assert cn.status_code == 201, cn.text
+    cn_link = write(
+        portal_client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/delingslenker",
+        json={"document_kind": "faktura", "sales_document_id": cn.json()["id"]},
+    ).json()
+    cn_pub = portal_client.get(f"/api/v1/vis-dokument/{cn_link['token']}")
+    assert cn_pub.status_code == 200
+    assert cn_pub.json()["document_subtitle"] == "Credit note"

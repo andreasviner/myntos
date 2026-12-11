@@ -305,8 +305,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function lineRow(line: OpeningLine): HTMLTableRowElement {
     const tr = document.createElement('tr');
+    const account =
+      line.account_number === ''
+        ? '(mangler konto)'
+        : `${line.account_number} ${line.account_description ?? '(ukjent konto)'}`;
     tr.append(
-      cell(`${line.account_number} ${line.account_description ?? '(ukjent konto)'}`),
+      cell(account),
       cell(line.description ?? ''),
       cell(line.party_name ?? ''),
       cell(amount(line.debit), true),
@@ -339,6 +343,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     node.value = value;
     node.setAttribute('aria-label', label);
     if (className === 'debit' || className === 'credit') node.inputMode = 'decimal';
+    if (className === 'account') node.maxLength = 32;
+    if (className === 'description') node.maxLength = 255;
     return node;
   }
 

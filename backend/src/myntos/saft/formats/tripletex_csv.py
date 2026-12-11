@@ -197,7 +197,7 @@ def parse_tripletex_dump(
             else:
                 bilag_rows.extend((name, r) for r in rows)
 
-    primary_rows = konto_rows if konto_rows else bilag_rows
+    primary_rows = konto_rows or bilag_rows
     if not primary_rows:
         raise InvalidSaftFileError(
             "fant ingen bilagslinjer i Tripletex-eksporten "

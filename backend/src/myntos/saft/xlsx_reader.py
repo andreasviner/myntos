@@ -404,12 +404,11 @@ def _parse_sheet_rows(
                         already_stripped = True
                     elif cell_type in {"str", "e"}:
                         value = raw_val[:MAX_XLSX_CELL_CHARS]
+                    elif style_idx is not None and style_idx in date_styles and raw_val.strip():
+                        iso = _excel_serial_to_iso(raw_val, date1904=date1904)
+                        value = iso if iso is not None else _clean_numeric_text(raw_val)
                     else:
-                        if style_idx is not None and style_idx in date_styles and raw_val.strip():
-                            iso = _excel_serial_to_iso(raw_val, date1904=date1904)
-                            value = iso if iso is not None else _clean_numeric_text(raw_val)
-                        else:
-                            value = _clean_numeric_text(raw_val)
+                        value = _clean_numeric_text(raw_val)
                 cleaned_val = value if already_stripped else value.strip()
                 char_budget[0] -= len(cleaned_val)
                 if char_budget[0] < 0:

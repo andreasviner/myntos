@@ -30,9 +30,10 @@ nothing at all.
 from __future__ import annotations
 
 import re
+import shutil
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -50,28 +51,30 @@ from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.altinn import dialoger as dialoger_domain
-from myntos.integrations import ademico, loynd
+from myntos.domain.server_errors.recorder import RECORDER
+from myntos.integrations import ademico
 from myntos.integrations.altinn import dialogporten
 from myntos.main import create_app
 from tests.conftest import (
+    RecordingMailer,
     agent_header,
+    app_openapi_schema,
     assert_key_refused,
+    block_register_lookups,
     insert_aarsregnskap_filing,
     insert_aksjonaer_filing,
     insert_imported_document,
     insert_incoming_ehf,
     insert_incoming_mail,
-    insert_ki_invoice,
-    insert_ki_period,
-    insert_ki_report,
-    insert_ki_run,
     insert_mva_filing,
     insert_skattemelding_filing,
     insert_skattemelding_validation_job,
     insert_system_user,
     insert_webhook_delivery,
     is_send,
+    open_test_client,
     register,
+    schema_template_db,
     write,
 )
 
@@ -184,7 +187,7 @@ def dialogporten_stub(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         return httpx.Response(200, json=payload)
 
     monkeypatch.setattr(dialoger_domain, "is_dialogporten_available", lambda _cfg=None: True)
-    monkeypatch.setattr(dialoger_domain, "get_token_provider", lambda: _BoundaryTokenProvider())
+    monkeypatch.setattr(dialoger_domain, "get_token_provider", _BoundaryTokenProvider)
     monkeypatch.setattr(
         dialogporten,
         "_client",
@@ -231,6 +234,116 @@ def _two_companies(client: TestClient) -> tuple[dict[str, Any], dict[str, Any]]:
     mine = _company(client, organization_id, MINE, "Klient En AS")
     theirs = _company(client, organization_id, SIBLING, "Klient To AS")
     return mine, theirs
+
+
+@dataclass(frozen=True)
+class _SiblingTemplate:
+    """Per-worker SQLite snapshot pre-seeded with ``mine``, ``theirs`` and an agent key.
+
+    Cloning this file per sub-resource test preserves full per-test database
+    isolation while avoiding ~700 redundant repetitions of registration,
+    NS 4102 chart-of-accounts seeding for two companies, and agent-key issuance.
+    """
+
+    db_path: Path
+    mine: dict[str, Any]
+    theirs: dict[str, Any]
+    cookies: tuple[tuple[str, str], ...]
+    header: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _SiblingEnv:
+    client: TestClient
+    mine: dict[str, Any]
+    theirs: dict[str, Any]
+    header: dict[str, str]
+
+
+_SIBLING_TEMPLATE_CACHE: list[_SiblingTemplate] = []
+
+
+def _get_sibling_template(tmp_path_factory: pytest.TempPathFactory) -> _SiblingTemplate:
+    if _SIBLING_TEMPLATE_CACHE and _SIBLING_TEMPLATE_CACHE[0].db_path.exists():
+        return _SIBLING_TEMPLATE_CACHE[0]
+    seed_dir = tmp_path_factory.mktemp("sibling-template")
+    db_path = seed_dir / "seeded.db"
+    shutil.copyfile(schema_template_db(tmp_path_factory), db_path)
+    with (
+        open_test_client(
+            f"sqlite+aiosqlite:///{db_path}",
+            seed_dir,
+            RecordingMailer(),
+            app=create_app(),
+        ) as seed_client,
+        block_register_lookups(),
+    ):
+        mine, theirs = _two_companies(seed_client)
+        header = agent_header(seed_client, mine["id"])
+        cookies = tuple(seed_client.cookies.items())
+    RECORDER.take()
+    template = _SiblingTemplate(
+        db_path=db_path,
+        mine=mine,
+        theirs=theirs,
+        cookies=cookies,
+        header=header,
+    )
+    _SIBLING_TEMPLATE_CACHE[:] = [template]
+    return template
+
+
+@pytest.fixture
+def _sibling_env(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    outbox: RecordingMailer,
+) -> Iterator[_SiblingEnv]:
+    """Fresh isolated SQLite copy per sub-resource test, pre-seeded with two companies."""
+    template = _get_sibling_template(tmp_path_factory)
+    db_path = tmp_path / "myntos-test.db"
+    shutil.copyfile(template.db_path, db_path)
+    try:
+        with open_test_client(f"sqlite+aiosqlite:///{db_path}", tmp_path, outbox) as test_client:
+            for name, value in template.cookies:
+                test_client.cookies.set(name, value)
+            yield _SiblingEnv(
+                client=test_client,
+                mine=template.mine,
+                theirs=template.theirs,
+                header=template.header,
+            )
+    finally:
+        db_path.unlink(missing_ok=True)
+
+
+@pytest.fixture(scope="module")
+def _sibling_key_wall(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_SiblingEnv]:
+    """Shared two-company setup for pure-refusal key-pinning boundary sweeps.
+
+    Every parametrized check in ``test_a_key_opens_no_company_but_its_own`` is
+    refused at the agent-key company gate before any route body runs. A
+    dedicated ``FastAPI`` instance keeps ``dependency_overrides`` isolated from
+    function-scoped ``client`` tests in this module.
+    """
+    template = _get_sibling_template(tmp_path_factory)
+    wall_dir = tmp_path_factory.mktemp("sibling-key-wall")
+    db_path = wall_dir / "key-wall.db"
+    shutil.copyfile(template.db_path, db_path)
+    with open_test_client(
+        f"sqlite+aiosqlite:///{db_path}",
+        wall_dir,
+        RecordingMailer(),
+        app=create_app(),
+    ) as wall_client:
+        for name, value in template.cookies:
+            wall_client.cookies.set(name, value)
+        yield _SiblingEnv(
+            client=wall_client,
+            mine=template.mine,
+            theirs=template.theirs,
+            header=template.header,
+        )
 
 
 # --- Building a real sub-resource under the *other* company ---------------------------
@@ -627,6 +740,62 @@ def _an_adjustment(client: TestClient, company_id: int) -> tuple[int, Callable[[
     return adjustment_id, readable
 
 
+def _a_code6_reclassification(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A code-6 pre-registration turnover reclassification in the sibling's books."""
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/mva/omsetning-kode6",
+        json={
+            "occurred_on": f"{THIS_YEAR}-03-14",
+            "amount": "10000.00",
+            "description": "Omsetning før mva-registrering",
+        },
+    )
+    assert response.status_code == 201, response.text
+    reclassification_id = int(response.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/mva/omposteringer", params={"aar": THIS_YEAR}
+        )
+        assert owner.status_code == 200, owner.text
+        assert reclassification_id in {
+            item["id"] for item in owner.json()["code6_reclassifications"]
+        }
+
+    return reclassification_id, readable
+
+
+def _a_term_transfer(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A VAT termin transfer in the sibling's books, which a reversal would undo."""
+    response = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/mva/terminflytting",
+        json={
+            "from_date": f"{THIS_YEAR}-05-15",
+            "to_date": f"{THIS_YEAR}-04-30",
+            "tax_code": "3",
+            "basis": "5000.00",
+            "description": "Flytter mva til riktig termin",
+        },
+    )
+    assert response.status_code == 201, response.text
+    transfer_id = int(response.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/mva/omposteringer", params={"aar": THIS_YEAR}
+        )
+        assert owner.status_code == 200, owner.text
+        assert transfer_id in {item["id"] for item in owner.json()["term_transfers"]}
+
+    return transfer_id, readable
+
+
 def _a_dimension(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A dimension the other company sorts its books by, with nothing posted to it.
 
@@ -911,65 +1080,6 @@ def _a_writedown_event(client: TestClient, company_id: int) -> tuple[int, Callab
     return event_id, readable
 
 
-@contextmanager
-def _a_model() -> Iterator[None]:
-    """A Løynd that reads every file as one receipt and answers every question.
-
-    Only for as long as the block runs: a reading is kept only when a model was
-    asked, so building one needs a model, and nothing after the block should
-    find one there by accident.
-    """
-
-    async def extract(*, content: bytes, filename: str, content_type: str) -> Any:
-        del content, filename, content_type
-        return loynd.ExtractedDocument(text="Kvittering\nSkjermkort\nTotalt 4 990,00 kr")
-
-    async def complete(**_: Any) -> str:
-        return "1"
-
-    async def stream(**_: Any) -> Any:
-        yield "DATO: UKJENT\nVALUTA: NOK\nMOTPART: UKJENT\nBESKRIVELSE: Skjermkort\n"
-        yield "SPØRSMÅL: Er skjermkortet til selskapets drift?"
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(loynd, "is_configured", lambda: True)
-        patch.setattr(loynd, "extract_file", extract)
-        patch.setattr(loynd, "complete", complete)
-        patch.setattr(loynd, "stream", stream)
-        yield
-
-
-def _a_reading(client: TestClient, company_id: int) -> tuple[str, Callable[[], None]]:
-    """A bilag the sibling has read and is answering questions about.
-
-    The reading is the documents' text and the model's conversation about them,
-    and answering through this company's URL would continue the other client's
-    conversation and hand back what their bilag says.
-    """
-    with _a_model():
-        read = write(
-            client,
-            "POST",
-            f"/api/v1/companies/{company_id}/cashflow/forslag",
-            files=[("files", ("kvittering.pdf", PDF_BYTES, "application/pdf"))],
-        )
-    assert read.status_code == 200, read.text
-    reading_id = read.json()["reading_id"]
-    assert isinstance(reading_id, str)
-
-    def readable() -> None:
-        with _a_model():
-            owner = write(
-                client,
-                "POST",
-                f"/api/v1/companies/{company_id}/cashflow/forslag/{reading_id}/svar",
-                json={"answers": []},
-            )
-        assert owner.status_code == 200, owner.text
-
-    return reading_id, readable
-
-
 def _an_incoming_invoice(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """A supplier's EHF invoice received into the sibling's inbox.
 
@@ -985,6 +1095,13 @@ def _an_incoming_invoice(client: TestClient, company_id: int) -> tuple[int, Call
     return incoming_id, readable
 
 
+def _an_incoming_attachment_index(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    del client, company_id
+    return 0, lambda: None
+
+
 def _an_incoming_mail(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """An emailed supplier PDF received into the sibling's @myntos.no inbox.
 
@@ -998,120 +1115,6 @@ def _an_incoming_mail(client: TestClient, company_id: int) -> tuple[int, Callabl
         assert owner.status_code == 200, owner.text
 
     return mail_id, readable
-
-
-def _a_ki_purchase(client: TestClient, company_id: int) -> tuple[str, Callable[[], None]]:
-    """A month of KI the sibling paid for.
-
-    Reading it through this company's URL would say what the other client
-    bought and how much of it is left; settling it would ask Mollie about the
-    other client's payment.
-    """
-    reference = insert_ki_period(client, company_id)
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/ki/betaling/{reference}")
-        assert owner.status_code == 200, owner.text
-
-    return reference, readable
-
-
-def _an_analysis_run(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A background KI reading run on the sibling's books.
-
-    Reading it through this company's URL would reveal the other client's
-    voucher count and reading state; the run id is sequential, so only the
-    company filter keeps it behind the wall.
-    """
-    run_id = insert_ki_run(client, company_id)
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/analyse/kjoringer/{run_id}")
-        assert owner.status_code == 200, owner.text
-
-    return run_id, readable
-
-
-def _an_analysis_report(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A finished deep KI analysis report on the sibling's books.
-
-    Reading it through this company's URL would leak the other client's
-    narrative and figures; the report id is sequential, so only the company
-    filter keeps it behind the wall.
-    """
-    report_id = insert_ki_report(client, company_id)
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/analyse/rapporter/{report_id}")
-        assert owner.status_code == 200, owner.text
-
-    return report_id, readable
-
-
-def _a_ki_invoice(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A monthly KI subscription invoice belonging to the sibling company."""
-    invoice_id = insert_ki_invoice(client, company_id)
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/ki/fakturaer/{invoice_id}/pdf")
-        assert owner.status_code == 200, owner.text
-
-    return invoice_id, readable
-
-
-def _a_ki_chat_thread(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A saved KI chat conversation belonging to the sibling company."""
-    created = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/ki/samtaler",
-        json={"title": "Hemmelig samtale"},
-    )
-    assert created.status_code == 201, created.text
-    thread_id = int(created.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/ki/samtaler/{thread_id}")
-        assert owner.status_code == 200, owner.text
-
-    return thread_id, readable
-
-
-def _an_employee_ki_thread(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A private employee KI chat thread belonging to the sibling company."""
-    created = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/ansatt/ki/samtaler",
-        json={"title": "Privat ansatt-samtale"},
-    )
-    assert created.status_code == 201, created.text
-    thread_id = int(created.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/ansatt/ki/samtaler/{thread_id}")
-        assert owner.status_code == 200, owner.text
-
-    return thread_id, readable
-
-
-def _an_activity_preset(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A reusable timelister activity preset belonging to the sibling company."""
-    created = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/timer/aktiviteter",
-        json={"name": "Utvikling", "default_billable": True},
-    )
-    assert created.status_code == 201, created.text
-    preset_id = int(created.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/timer/aktiviteter")
-        assert owner.status_code == 200, owner.text
-        assert any(p["id"] == preset_id for p in owner.json())
-
-    return preset_id, readable
 
 
 def _a_share_class(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -1459,6 +1462,25 @@ def _a_project(client: TestClient, company_id: int) -> tuple[int, Callable[[], N
         assert owner.json()["id"] == project_id
 
     return project_id, readable
+
+
+def _an_activity_preset(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A reusable timelister activity preset belonging to the sibling company."""
+    created = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company_id}/timer/aktiviteter",
+        json={"name": "Utvikling", "default_billable": True},
+    )
+    assert created.status_code == 201, created.text
+    preset_id = int(created.json()["id"])
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/timer/aktiviteter")
+        assert owner.status_code == 200, owner.text
+        assert any(p["id"] == preset_id for p in owner.json())
+
+    return preset_id, readable
 
 
 def _a_time_entry(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -3193,6 +3215,9 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "account_id": _an_account,
     # An uttak or tap på krav, which is a line in the other client's melding.
     "adjustment_id": _an_adjustment,
+    # VAT termin transfers and code-6 pre-registration turnover reclassifications.
+    "reclassification_id": _a_code6_reclassification,
+    "transfer_id": _a_term_transfer,
     # A key an agent works through. Stopping it is access management.
     "key_id": _an_agent_key,
     # What a key asked to do and waits for its person: approving the sibling's
@@ -3207,24 +3232,11 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "import_id": _an_import,
     # A driftsmiddel: the other client's saldo, and what it deducts.
     "asset_id": _an_asset,
-    # A bilag being answered about: the other client's documents, read, and
-    # the model's conversation about them. The id is random rather than
-    # sequential, which is no reason to skip the wall.
-    "reading_id": _a_reading,
     # An incoming supplier EHF invoice sitting in the other client's Peppol inbox.
     "incoming_id": _an_incoming_invoice,
+    "index": _an_incoming_attachment_index,
     # An incoming emailed PDF invoice sitting in the other client's @myntos.no inbox.
     "mail_id": _an_incoming_mail,
-    # A month of KI the other client paid for, by Myntos's reference for it.
-    "reference": _a_ki_purchase,
-    # A background KI analysis run on the other client's books.
-    "run_id": _an_analysis_run,
-    # A finished KI analysis report on the other client's books.
-    "report_id": _an_analysis_report,
-    # A monthly KI billing invoice belonging to the other client.
-    "invoice_id": _a_ki_invoice,
-    # A saved KI chat thread about the other client's books.
-    "thread_id": _a_ki_chat_thread,
     # Aksjeeierbok and RF-1086 records belonging to the other client.
     "share_class_id": _a_share_class,
     "shareholder_id": _a_shareholder,
@@ -3261,6 +3273,7 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "employee_id": _an_employee,
     "employment_id": _an_employment,
     "payroll_run_id": _a_payroll_run,
+    "run_id": _a_min_lonn_payroll_run,
     "payroll_line_id": _a_payroll_line,
     "amelding_id": _an_amelding,
     "pay_code_id": _a_pay_code,
@@ -3341,7 +3354,6 @@ FACTORIES_BY_SECTION: dict[
     ("/autopost/regler/", "rule_id"): _an_autopost_rule,
     ("/utsendelse/faktura/", "attachment_id"): _an_invoice_extra_attachment,
     ("/min-lonn/lonnsslipper/", "run_id"): _a_min_lonn_payroll_run,
-    ("/ansatt/ki/samtaler/", "thread_id"): _an_employee_ki_thread,
     ("/hr/profiler/", "employee_id"): _an_hr_profile_employee,
     ("/avtaler/kontrakter/", "contract_id"): _an_avtaler_contract,
     ("/hr/kontrakter/", "contract_id"): _an_hr_contract,
@@ -3433,30 +3445,6 @@ _MANUAL_BODY: dict[str, Any] = {
 _COMPANIES = "/api/v1/companies/{company_id}"
 
 REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
-    ("GET", f"{_COMPANIES}/analyse/kjoringer/{{run_id}}"): {},
-    ("POST", f"{_COMPANIES}/analyse/kjoringer/{{run_id}}/avbryt"): {},
-    ("GET", f"{_COMPANIES}/analyse/rapporter/{{report_id}}"): {},
-    ("GET", f"{_COMPANIES}/ki/betaling/{{reference}}"): {},
-    ("GET", f"{_COMPANIES}/ki/fakturaer/{{invoice_id}}/pdf"): {},
-    ("GET", f"{_COMPANIES}/ki/samtaler/{{thread_id}}"): {},
-    ("DELETE", f"{_COMPANIES}/ki/samtaler/{{thread_id}}"): {},
-    ("POST", f"{_COMPANIES}/ki/samtaler/{{thread_id}}/meldinger"): {
-        "json": {"content": "Hva er resultatet?", "level": "free"}
-    },
-    ("POST", f"{_COMPANIES}/ki/samtaler/{{thread_id}}/meldinger/strom"): {
-        "json": {"content": "Hva er resultatet?", "level": "free"}
-    },
-    ("GET", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}"): {},
-    ("DELETE", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}"): {},
-    ("POST", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}/meldinger"): {
-        "json": {"content": "Hvor mange timer har jeg?", "level": "free", "surface": "timelister"}
-    },
-    ("POST", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}/meldinger/strom"): {
-        "json": {"content": "Hvor mange timer har jeg?", "level": "free", "surface": "timelister"}
-    },
-    ("POST", f"{_COMPANIES}/ansatt/ki/samtaler/{{thread_id}}/utfor-forslag"): {
-        "json": {"action_id": 1}
-    },
     ("POST", f"{_COMPANIES}/ansatt/vakter/{{shift_id}}/ta"): {},
     ("POST", f"{_COMPANIES}/ansatt/vakter/{{shift_id}}/bytte"): {
         "json": {"reason": "Ønsker å bytte vakt"}
@@ -3655,6 +3643,8 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         }
     },
     ("POST", f"{_COMPANIES}/mva/spesifikasjoner/{{adjustment_id}}/reversering"): {},
+    ("POST", f"{_COMPANIES}/mva/omsetning-kode6/{{reclassification_id}}/reversering"): {},
+    ("POST", f"{_COMPANIES}/mva/terminflytting/{{transfer_id}}/reversering"): {},
     ("PATCH", f"{_COMPANIES}/dimensjoner/{{dimension_id}}"): {"json": {"description": "Rettet"}},
     ("DELETE", f"{_COMPANIES}/dimensjoner/{{dimension_id}}"): {},
     # A code neither company has, so the duplicate check cannot be what answers.
@@ -3692,10 +3682,10 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/anlegg/{{asset_id}}/nedskrivning/{{event_id}}/reverser"): {
         "json": {"reason": "Reverseres"}
     },
-    ("POST", f"{_COMPANIES}/cashflow/forslag/{{reading_id}}/svar"): {"json": {"answers": []}},
     ("GET", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}"): {},
     ("GET", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}/ehf"): {},
     ("GET", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}/pdf"): {},
+    ("GET", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}/vedlegg/{{index}}"): {},
     ("POST", f"{_COMPANIES}/peppol/innkommende/{{incoming_id}}/bokfor"): {
         "json": {"type_code": "varekjop"}
     },
@@ -3955,7 +3945,6 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("DELETE", f"{_COMPANIES}/hr/sjekkliste/{{item_id}}"): {},
     ("PATCH", f"{_COMPANIES}/hr/utstyr/{{equipment_id}}"): {"json": {"notes": "Innlevert"}},
     ("DELETE", f"{_COMPANIES}/hr/utstyr/{{equipment_id}}"): {},
-    ("POST", f"{_COMPANIES}/ki/samtaler/{{thread_id}}/utfor-forslag"): {"json": {"action_id": 1}},
     ("DELETE", f"{_COMPANIES}/klima/aktiviteter/{{override_id}}"): {},
     ("DELETE", f"{_COMPANIES}/konsern/grupper/{{group_id}}"): {},
     ("GET", f"{_COMPANIES}/konsern/grupper/{{group_id}}/elimineringer"): {},
@@ -4076,7 +4065,7 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
 # so nothing here could cross the wall. Each says where its list is, and the
 # route's own tests check that an unknown name is a 404.
 NAMES_NOT_RECORDS: dict[str, str] = {
-    "navn": "a dataset in myntos.domain.analyse.datasets.REGISTRY (test_analyse_figures.py)",
+    "navn": "a fixed dataset name in an optional KI analyse plugin registry (tested by the plugin)",
     "aar": (
         "a calendar year (2000-2100), not a company-owned database id; sibling isolation "
         "for budgets is asserted explicitly in "
@@ -4085,6 +4074,10 @@ NAMES_NOT_RECORDS: dict[str, str] = {
     "year": (
         "a calendar income year (e.g. 2025/2026) on skattemelding attachment and async "
         "validation job routes; record isolation is enforced on {attachment_id} and {job_id}"
+    ),
+    "index": (
+        "a zero-based embedded attachment position inside a received EHF XML document; "
+        "record isolation is enforced on {incoming_id}"
     ),
     "schedule_kind": (
         "a fixed advanced-tax schedule enum (skattefunn, konsernbidrag, rentebegrensning, "
@@ -4112,7 +4105,7 @@ def _sub_resource_routes() -> list[tuple[str, str, str]]:
     as much, so that the day one did would not be the day this file quietly
     checked only the first.
     """
-    schema = create_app().openapi()
+    schema = app_openapi_schema()
     found: list[tuple[str, str, str]] = []
     for path, operations in sorted(schema["paths"].items()):
         if "{company_id}" not in path:
@@ -4192,7 +4185,7 @@ def test_every_route_has_a_request_that_reaches_the_lookup() -> None:
 
 @pytest.mark.parametrize(("method", "path", "parameter"), _sub_resource_routes())
 def test_no_route_reaches_a_sibling_companys_records(
-    client: TestClient, method: str, path: str, parameter: str
+    _sibling_env: _SiblingEnv, method: str, path: str, parameter: str
 ) -> None:
     """A sibling's id, in your own company's URL, is a 404 on every route.
 
@@ -4205,7 +4198,7 @@ def test_no_route_reaches_a_sibling_companys_records(
     404 and not 403, for the reason the cross-account file gives: 403 would
     confirm the id is real, and these ids are sequential.
     """
-    mine, theirs = _two_companies(client)
+    client, mine, theirs = _sibling_env.client, _sibling_env.mine, _sibling_env.theirs
     smuggled, readable_by_its_owner = _factory(path, parameter)(client, theirs["id"])
 
     # The record exists and its own company can read it. Without this the
@@ -4225,7 +4218,7 @@ def test_no_route_reaches_a_sibling_companys_records(
 
 @pytest.mark.parametrize(("method", "path", "parameter"), _sub_resource_routes())
 def test_no_route_reaches_a_sibling_companys_records_with_a_key(
-    client: TestClient,
+    _sibling_env: _SiblingEnv,
     method: str,
     path: str,
     parameter: str,
@@ -4242,13 +4235,12 @@ def test_no_route_reaches_a_sibling_companys_records_with_a_key(
     202 is the same for a real id and a made-up one and says nothing; the wall
     is where it runs, so it is approved here and must end in the 404.
     """
-    mine, theirs = _two_companies(client)
+    client, mine, theirs = _sibling_env.client, _sibling_env.mine, _sibling_env.theirs
     smuggled, readable_by_its_owner = _factory(path, parameter)(client, theirs["id"])
     readable_by_its_owner()
     url = _url(client, path, mine["id"], parameter, smuggled)
-    header = agent_header(client, mine["id"])
 
-    response = write(client, method, url, headers=header, **REQUESTS[(method, path)])
+    response = write(client, method, url, headers=_sibling_env.header, **REQUESTS[(method, path)])
 
     if is_send(method, path):
         assert response.status_code == 202, response.text
@@ -4271,7 +4263,7 @@ def test_no_route_reaches_a_sibling_companys_records_with_a_key(
 
 
 def _company_routes() -> list[tuple[str, str]]:
-    schema = create_app().openapi()
+    schema = app_openapi_schema()
     return [
         (method.upper(), path)
         for path, operations in sorted(schema["paths"].items())
@@ -4282,7 +4274,9 @@ def _company_routes() -> list[tuple[str, str]]:
 
 
 @pytest.mark.parametrize(("method", "path"), _company_routes())
-def test_a_key_opens_no_company_but_its_own(client: TestClient, method: str, path: str) -> None:
+def test_a_key_opens_no_company_but_its_own(
+    _sibling_key_wall: _SiblingEnv, method: str, path: str
+) -> None:
     """A key for Klient En cannot open Klient To, though its person can.
 
     The membership join would let this through: the person behind the key is
@@ -4290,11 +4284,12 @@ def test_a_key_opens_no_company_but_its_own(client: TestClient, method: str, pat
     is the 404 a stranger gets, so an agent cannot even learn that its person
     keeps other books (docs/agents-and-api.md rule 3).
     """
-    mine, theirs = _two_companies(client)
-    header = agent_header(client, mine["id"])
-
-    url = re.sub(r"\{[^}]+\}", "1", path.replace("{company_id}", str(theirs["id"])))
-    response = write(client, method, url, json={}, headers=header)
+    url = re.sub(
+        r"\{[^}]+\}", "1", path.replace("{company_id}", str(_sibling_key_wall.theirs["id"]))
+    )
+    response = write(
+        _sibling_key_wall.client, method, url, json={}, headers=_sibling_key_wall.header
+    )
 
     assert_key_refused(response, method, path)
 
@@ -4434,25 +4429,6 @@ def test_deleting_ki_data_and_reading_mva_avstemming_respect_sibling_boundary(
         },
     )
     assert manual.status_code == 201, manual.text
-
-    # Seed a dismissal on ``theirs`` so ``theirs`` holds stored KI analysis data.
-    dismissed = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{theirs['id']}/analyse/funn/avvis",
-        json={"kode": "manglende_bilag", "emne": "tx:1", "merknad": "Søster-avvisning"},
-    )
-    assert dismissed.status_code == 200, dismissed.text
-
-    # Deleting ``mine``'s KI data deletes 0 rows and must not touch ``theirs``'s dismissal.
-    deleted = write(client, "DELETE", f"/api/v1/companies/{mine['id']}/analyse/ki-data")
-    assert deleted.status_code == 200, deleted.text
-    assert deleted.json()["total"] == 0
-
-    # Deleting ``theirs`` afterwards still finds ``theirs``'s dismissal intact.
-    deleted_theirs = write(client, "DELETE", f"/api/v1/companies/{theirs['id']}/analyse/ki-data")
-    assert deleted_theirs.status_code == 200, deleted_theirs.text
-    assert deleted_theirs.json()["finding_dismissals"] == 1
 
     # ``mine``'s MVA reconciliation must not see ``theirs``'s 2740 balance or inbox bill.
     rec = client.get(

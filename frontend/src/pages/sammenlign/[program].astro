@@ -36,7 +36,7 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   year: 'numeric',
 });
 
-/* Stien øverst, som strukturerte data, bygget av de samme navnene siden viser. */
+/* Stien øverst og selve sammenligningen som strukturerte data, bygget fra data/sammenligning.ts. */
 const schema = [
   {
     '@type': 'BreadcrumbList',
@@ -46,10 +46,32 @@ const schema = [
       { '@type': 'ListItem', position: 3, name: `Myntos eller ${s.navn}?`, item: url },
     ],
   },
+  {
+    '@type': 'Article',
+    '@id': `${url}#article`,
+    headline: `Myntos eller ${s.navn}?`,
+    description: s.beskrivelse,
+    inLanguage: 'nb-NO',
+    dateModified: SJEKKET,
+    author: { '@id': 'https://myntos.no/#organization' },
+    publisher: { '@id': 'https://myntos.no/#organization' },
+    mainEntityOfPage: { '@id': `${url}#webpage` },
+    about: [
+      { '@id': 'https://myntos.no/#software' },
+      { '@type': 'SoftwareApplication', name: s.navn, applicationCategory: 'FinanceApplication' },
+    ],
+    citation: [...s.kilder, ...lovkilder].map((kilde) => kilde.href),
+  },
 ];
 ---
 
-<BaseLayout title={`${s.tittel} | Myntos`} description={s.beskrivelse} width="wide" schema={schema}>
+<BaseLayout
+  title={`${s.tittel} | Myntos`}
+  description={s.beskrivelse}
+  width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
+>
   <nav class="crumbs" aria-label="Brødsmuler">
     <a href="/sammenlign/">Sammenlign</a>
     <span aria-hidden="true">/</span>

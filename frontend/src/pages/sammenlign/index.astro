@@ -13,12 +13,34 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
   month: 'long',
   year: 'numeric',
 });
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Sammenlign', item: 'https://myntos.no/sammenlign/' },
+    ],
+  },
+  {
+    '@type': 'ItemList',
+    '@id': 'https://myntos.no/sammenlign/#list',
+    name: 'Sammenligninger av Myntos og andre norske regnskapsprogrammer',
+    itemListElement: sammenligninger.map((s, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: `Myntos eller ${s.navn}?`,
+      url: `https://myntos.no/sammenlign/${s.slug}/`,
+    })),
+  },
+];
 ---
 
 <BaseLayout
-  title="Sammenlign Myntos med Fiken og Tripletex | Myntos"
-  description="Myntos ved siden av Fiken og Tripletex: hva hvert program koster i året, hva de har som Myntos ikke har ennå, og hva som er annerledes i Myntos."
+  title="Sammenlign Myntos med andre regnskapsprogrammer | Myntos"
+  description="Myntos sammenlignet med Fiken, Tripletex, Conta, PowerOffice Go, Visma eAccounting og Gratisregnskap.no: priser, årsoppgjør og hva Myntos ikke gjør ennå."
   width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
 >
   <div class="head page-banner">
     <div class="page-banner-copy">
@@ -26,7 +48,9 @@ const sjekketNorsk = new Date(SJEKKET).toLocaleDateString('nb-NO', {
       <h1>Myntos ved siden av de andre</h1>
       <p class="lead">
         Leter du etter et alternativ til regnskapsprogrammet du har? Her er Myntos sammenlignet med
-        Fiken og Tripletex, med prisene fra deres egne sider og det Myntos ikke gjør ennå.
+        Fiken, Tripletex, Conta, PowerOffice Go, Visma eAccounting og Gratisregnskap.no, med prisene
+        fra leverandørenes egne sider og det Myntos ikke gjør ennå. Se også vår samlede
+        <a href="/gratis-regnskapsprogram/">oversikt over gratis regnskapsprogrammer i Norge</a>.
       </p>
     </div>
     <div class="page-banner-art">

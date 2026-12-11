@@ -597,7 +597,7 @@ async def apply_checklist_template(
         db.add(row)
         await db.flush()
         created_ids.append(row.id)
-    rows = list(
+    return list(
         await db.scalars(
             select(HrChecklistItem)
             .options(selectinload(HrChecklistItem.employee))
@@ -608,7 +608,6 @@ async def apply_checklist_template(
             .order_by(HrChecklistItem.id.asc())
         )
     )
-    return rows
 
 
 async def update_checklist_item(

@@ -1699,29 +1699,23 @@ def _validate_variable_lines(
                     f"beløp ({quantize_money(item.amount):.2f} kr) stemmer ikke med timer * "
                     f"timesats ({computed_amount:.2f} kr)"
                 )
+        elif item.hours is not None or item.rate is not None:
+            if item.hours is None or item.hours <= ZERO or item.rate is None or item.rate <= ZERO:
+                raise InvalidPayrollDataError(
+                    "når timer eller sats oppgis, må både hours og rate være større enn 0"
+                )
+            clean_hours = item.hours.quantize(Decimal("0.01"))
+            clean_rate = quantize_money(item.rate)
+            computed_amount = quantize_money(clean_hours * clean_rate)
+            if item.amount is not None and quantize_money(item.amount) != computed_amount:
+                raise InvalidPayrollDataError(
+                    f"beløp ({quantize_money(item.amount):.2f} kr) stemmer ikke med timer * "
+                    f"timesats ({computed_amount:.2f} kr)"
+                )
         else:
-            if item.hours is not None or item.rate is not None:
-                if (
-                    item.hours is None
-                    or item.hours <= ZERO
-                    or item.rate is None
-                    or item.rate <= ZERO
-                ):
-                    raise InvalidPayrollDataError(
-                        "når timer eller sats oppgis, må både hours og rate være større enn 0"
-                    )
-                clean_hours = item.hours.quantize(Decimal("0.01"))
-                clean_rate = quantize_money(item.rate)
-                computed_amount = quantize_money(clean_hours * clean_rate)
-                if item.amount is not None and quantize_money(item.amount) != computed_amount:
-                    raise InvalidPayrollDataError(
-                        f"beløp ({quantize_money(item.amount):.2f} kr) stemmer ikke med timer * "
-                        f"timesats ({computed_amount:.2f} kr)"
-                    )
-            else:
-                if item.amount is None or item.amount <= ZERO:
-                    raise InvalidPayrollDataError("beløp på variabel lønnslinje må være over 0 kr")
-                computed_amount = quantize_money(item.amount)
+            if item.amount is None or item.amount <= ZERO:
+                raise InvalidPayrollDataError("beløp på variabel lønnslinje må være over 0 kr")
+            computed_amount = quantize_money(item.amount)
 
         if computed_amount <= ZERO:
             raise InvalidPayrollDataError("beløp på variabel lønnslinje må være over 0 kr")
@@ -2258,32 +2252,29 @@ def _build_voucher_plan(
                     ZERO,
                 )
             )
-    else:
-        if total_aga > ZERO:
-            voucher.append(
-                PlannedVoucherLine(
-                    AGA_EXPENSE_ACCOUNT, f"Arbeidsgiveravgift {period}", total_aga, ZERO
-                )
+    elif total_aga > ZERO:
+        voucher.append(
+            PlannedVoucherLine(AGA_EXPENSE_ACCOUNT, f"Arbeidsgiveravgift {period}", total_aga, ZERO)
+        )
+        voucher.append(
+            PlannedVoucherLine(
+                AGA_PAYABLE_ACCOUNT, f"Skyldig arbeidsgiveravgift {period}", ZERO, total_aga
             )
-            voucher.append(
-                PlannedVoucherLine(
-                    AGA_PAYABLE_ACCOUNT, f"Skyldig arbeidsgiveravgift {period}", ZERO, total_aga
-                )
+        )
+    elif total_aga < ZERO:
+        voucher.append(
+            PlannedVoucherLine(
+                AGA_PAYABLE_ACCOUNT,
+                f"Justering skyldig arbeidsgiveravgift {period}",
+                -total_aga,
+                ZERO,
             )
-        elif total_aga < ZERO:
-            voucher.append(
-                PlannedVoucherLine(
-                    AGA_PAYABLE_ACCOUNT,
-                    f"Justering skyldig arbeidsgiveravgift {period}",
-                    -total_aga,
-                    ZERO,
-                )
+        )
+        voucher.append(
+            PlannedVoucherLine(
+                AGA_EXPENSE_ACCOUNT, f"Justering arbeidsgiveravgift {period}", ZERO, -total_aga
             )
-            voucher.append(
-                PlannedVoucherLine(
-                    AGA_EXPENSE_ACCOUNT, f"Justering arbeidsgiveravgift {period}", ZERO, -total_aga
-                )
-            )
+        )
 
     # 3. Accrued feriepenger (5020 / 2940) and accrued AGA on feriepenger (5401 / 2780).
     if total_fp_acc > ZERO:

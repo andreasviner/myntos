@@ -68,7 +68,7 @@ Then, under «Slik starter du i Myntos»:
    Myntos.
 7. **«Last opp SAF-T-filene under «Hent regnskapet fra et annet program»».**
    One file per year, as far back as they want the books in Myntos, and the
-   running year's file up to today — SAF-T (XML/ZIP), Fiken or Visma
+   running year's file up to today: SAF-T (XML/ZIP), Fiken or Visma
    eAccounting complete exports, Tripletex Årsregnskap dumps (ZIP/CSV), SIE4,
    GBAT10, or general ledger CSV/Excel (`.xlsx`); Myntos auto-detects the
    format and program. Myntos reads them on its server, so the

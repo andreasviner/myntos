@@ -20,9 +20,11 @@ Two details are deliberate:
 
 import contextlib
 import functools
+import shutil
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -30,10 +32,13 @@ from typing import Any
 import httpx
 import pytest
 import sqlalchemy as sa
+from argon2 import PasswordHasher
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from myntos import ext
 from myntos.aarsregnskap import models as aarsregnskap_models  # noqa: F401  (registers tables)
 from myntos.aksjonaer import models as aksjonaer_models  # noqa: F401  (registers tables)
 from myntos.amelding import models as amelding_models  # noqa: F401  (registers tables)
@@ -46,12 +51,14 @@ from myntos.api.deps import (
 )
 from myntos.api.v1 import autopost as autopost_api
 from myntos.api.v1 import client_errors as client_errors_api
-from myntos.api.v1 import ki as ki_api
 from myntos.api.v1 import passkeys as passkeys_api
 from myntos.api.v1.saft_innlesing import get_import_sessions
-from myntos.auth import agent_keys
-from myntos.auth import oauth_models as oauth_models
-from myntos.auth import passkey_models as passkey_models
+from myntos.auth import (
+    agent_keys,
+    oauth_models,  # noqa: F401  (registers tables)
+    passkey_models,  # noqa: F401  (registers tables)
+    passwords,
+)
 from myntos.auth.idporten import client as idporten_client
 from myntos.auth.maskinporten import client as maskinporten_client
 from myntos.auth.oidc import providers as oidc_providers
@@ -60,7 +67,6 @@ from myntos.core.mail import Delivery, Mail
 from myntos.db.base import Base
 from myntos.db.session import get_session
 from myntos.domain.altinn import models as altinn_models  # noqa: F401  (registers tables)
-from myntos.domain.analyse import models as analyse_models  # noqa: F401  (registers tables)
 from myntos.domain.anlegg import models as anlegg_models  # noqa: F401  (registers tables)
 from myntos.domain.arsoppgjor import (
     landbruk_models as arsoppgjor_landbruk_models,  # noqa: F401  (registers tables)
@@ -73,7 +79,6 @@ from myntos.domain.bank import (
     payment_models as bank_payment_models,  # noqa: F401  (registers tables)
 )
 from myntos.domain.bilag import models as bilag_models  # noqa: F401  (registers tables)
-from myntos.domain.bilag import reading_cache, readings
 from myntos.domain.budsjett import models as budsjett_models  # noqa: F401  (registers tables)
 from myntos.domain.byraa import models as byraa_models  # noqa: F401  (registers tables)
 from myntos.domain.crm import models as crm_models  # noqa: F401  (registers tables)
@@ -93,11 +98,6 @@ from myntos.domain.fravaer import models as fravaer_models  # noqa: F401  (regis
 from myntos.domain.frister import models as frister_models  # noqa: F401  (registers tables)
 from myntos.domain.hr import models as hr_models  # noqa: F401  (registers tables)
 from myntos.domain.identity import models as identity_models  # noqa: F401  (registers tables)
-from myntos.domain.ki import chat_actions as ki_chat_action_models  # noqa: F401  (registers tables)
-from myntos.domain.ki import models as ki_models  # noqa: F401  (registers tables)
-from myntos.domain.ki_questions import (
-    models as ki_question_models,  # noqa: F401  (registers tables)
-)
 from myntos.domain.klima import models as klima_models  # noqa: F401  (registers tables)
 from myntos.domain.konsern import models as konsern_models  # noqa: F401  (registers tables)
 from myntos.domain.laan import models as laan_models  # noqa: F401  (registers tables)
@@ -105,9 +105,7 @@ from myntos.domain.lager import models as lager_models  # noqa: F401  (registers
 from myntos.domain.ledger import models as ledger_models  # noqa: F401  (registers tables)
 from myntos.domain.leverandor import models as leverandor_models  # noqa: F401  (registers tables)
 from myntos.domain.lonn import models as lonn_models  # noqa: F401  (registers tables)
-from myntos.domain.mottak import (
-    autopost_models as autopost_models,
-)
+from myntos.domain.mottak import autopost_models  # noqa: F401  (registers tables)
 from myntos.domain.mottak import models as mottak_models  # noqa: F401  (registers tables)
 from myntos.domain.mva import models as mva_models  # noqa: F401  (registers tables)
 from myntos.domain.parter import warnings as parter_warnings
@@ -131,7 +129,7 @@ from myntos.domain.verdipapirer import (
     models as verdipapirer_models,  # noqa: F401  (registers tables)
 )
 from myntos.domain.webhooks import models as webhooks_models  # noqa: F401  (registers tables)
-from myntos.integrations import ademico, brreg, loynd, norgesbank, peppol_smp, peppol_sync
+from myntos.integrations import ademico, brreg, norgesbank, peppol_smp, peppol_sync
 from myntos.integrations.altinn import tokens as altinn_tokens
 from myntos.main import create_app
 from myntos.saft import models as saft_models  # noqa: F401  (registers tables)
@@ -139,6 +137,12 @@ from myntos.skattemelding import models as skattemelding_models  # noqa: F401  (
 from myntos.storage import get_storage, get_working_store
 from myntos.storage.local import LocalDocumentStorage
 from myntos.storage.working import LocalWorkingStore
+
+# Register explicit SQLite date/datetime adapters matching SQLAlchemy's default
+# ISO format so raw ``sa.text()`` parameter binds in tests do not emit Python
+# 3.12's deprecated default-adapter warnings.
+sqlite3.register_adapter(datetime, lambda value: value.isoformat(" "))
+sqlite3.register_adapter(date, lambda value: value.isoformat())
 
 # The frontend origin the tests pretend to be. Cookie-authenticated writes are
 # checked against the CORS allow-list, so the two have to agree.
@@ -242,32 +246,24 @@ def test_settings() -> Iterator[None]:
     get_settings.cache_clear()
 
 
-@pytest.fixture(autouse=True)
-def a_cold_reading_cache() -> Iterator[None]:
-    """Every test reads its documents for itself.
+@pytest.fixture(scope="session", autouse=True)
+def fast_password_hashing() -> Iterator[None]:
+    """Use minimal Argon2id cost in tests so auth/boundary suites stay fast.
 
-    ``reading_cache.CACHE`` is process-wide and keyed by the bytes of the file,
-    which is exactly what makes it useful in production and exactly what makes
-    it leak here: two tests uploading the same fixture PDF are the same key, and
-    the second would be handed the first one's text no matter what it had
-    stubbed Løynd's extractor to say. Emptied on the way in and on the way out,
-    so neither the order tests run in nor a failure half-way through one can
-    decide what the next one reads. The readings kept for answering
-    (``readings.STORE``) go with it, for the same reason.
+    Still runs real argon2-cffi Argon2id hashing and verification (salts,
+    Unicode NFKC normalisation, decoy checks), without spending 64 MiB and
+    ~110 ms on every registration call.
     """
-    reading_cache.CACHE.clear()
-    readings.STORE.clear()
+    patcher = pytest.MonkeyPatch()
+    patcher.setattr(
+        passwords,
+        "_HASHER",
+        PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
+    )
+    passwords._decoy_hash.cache_clear()
     yield
-    reading_cache.CACHE.clear()
-    readings.STORE.clear()
-
-
-@pytest.fixture(autouse=True)
-def a_cold_loynd_pricing_cache() -> Iterator[None]:
-    """Every test starts with no cached Løynd model pricing."""
-    loynd.reset_pricing_cache()
-    yield
-    loynd.reset_pricing_cache()
+    patcher.undo()
+    passwords._decoy_hash.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -311,9 +307,8 @@ def fresh_key_counters() -> Iterator[None]:
     client_errors_api.reset_rate_limit()
     passkeys_api.reset_passkey_login_rate_limits()
     autopost_api._preview_calls.clear()
-    ki_api._paid_stream_semaphores.clear()
+    ext.reset_plugin_test_state()
     faktura_logo._CHILD_SEMAPHORES.clear()
-    loynd._models_cache = None
     parter_warnings.clear_cache()
     norgesbank._CACHE.clear()
     altinn_tokens.reset_machine_tokens()
@@ -329,9 +324,8 @@ def fresh_key_counters() -> Iterator[None]:
     client_errors_api.reset_rate_limit()
     passkeys_api.reset_passkey_login_rate_limits()
     autopost_api._preview_calls.clear()
-    ki_api._paid_stream_semaphores.clear()
+    ext.reset_plugin_test_state()
     faktura_logo._CHILD_SEMAPHORES.clear()
-    loynd._models_cache = None
     parter_warnings.clear_cache()
     norgesbank._CACHE.clear()
     altinn_tokens.reset_machine_tokens()
@@ -363,6 +357,24 @@ def no_exchange_rates() -> Iterator[None]:
     patcher.undo()
 
 
+@contextlib.contextmanager
+def block_register_lookups() -> Iterator[None]:
+    """Patch Brønnøysundregistrene's HTTP client to refuse outbound requests."""
+    patcher = pytest.MonkeyPatch()
+
+    def refuse() -> httpx.AsyncClient:
+        def unreachable(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("no network in tests", request=request)
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(unreachable))
+
+    patcher.setattr(brreg, "_client", refuse)
+    try:
+        yield
+    finally:
+        patcher.undo()
+
+
 @pytest.fixture(autouse=True)
 def no_register_lookups(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """No calls to Brønnøysundregistrene, for the reason above.
@@ -378,17 +390,9 @@ def no_register_lookups(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     (``brreg_answers`` in test_enhetsregisteret_api.py), which replaces the same
     seam and therefore overrides this.
     """
-    patcher = pytest.MonkeyPatch()
-
-    def refuse() -> httpx.AsyncClient:
-        def unreachable(request: httpx.Request) -> httpx.Response:
-            raise httpx.ConnectError("no network in tests", request=request)
-
-        return httpx.AsyncClient(transport=httpx.MockTransport(unreachable))
-
-    patcher.setattr(brreg, "_client", refuse)
-    yield
-    patcher.undo()
+    del monkeypatch
+    with block_register_lookups():
+        yield
 
 
 @pytest.fixture(autouse=True)
@@ -442,18 +446,72 @@ def outbox() -> RecordingMailer:
     return RecordingMailer()
 
 
+_TEMPLATE_DBS: dict[frozenset[str], Path] = {}
+
+
+def schema_template_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build and cache a per-worker empty SQLite schema template."""
+    ext.load_plugins()
+    table_key = frozenset(Base.metadata.tables)
+    template = _TEMPLATE_DBS.get(table_key)
+    if template is None or not template.exists():
+        template_dir = tmp_path_factory.mktemp("schema-template")
+        template = template_dir / "template.db"
+        sync_engine = sa.create_engine(f"sqlite:///{template}")
+        Base.metadata.create_all(sync_engine)
+        sync_engine.dispose()
+        _TEMPLATE_DBS[table_key] = template
+    return template
+
+
 @pytest.fixture
-def database_url(tmp_path: Path) -> str:
-    """A fresh SQLite file per test, with the schema already created."""
+def database_url(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """A fresh SQLite file per test, cloned from a per-worker schema template."""
+    template = schema_template_db(tmp_path_factory)
     path = tmp_path / "myntos-test.db"
-    sync_engine = sa.create_engine(f"sqlite:///{path}")
-    Base.metadata.create_all(sync_engine)
-    sync_engine.dispose()
-    return f"sqlite+aiosqlite:///{path}"
+    shutil.copyfile(template, path)
+    try:
+        yield f"sqlite+aiosqlite:///{path}"
+    finally:
+        path.unlink(missing_ok=True)
 
 
-@pytest.fixture
-def client(database_url: str, tmp_path: Path, outbox: RecordingMailer) -> Iterator[TestClient]:
+_APP_CACHE: dict[tuple[object, ...], FastAPI] = {}
+
+
+def _cached_test_app() -> FastAPI:
+    """Reuse one FastAPI instance per worker for identical app-level settings.
+
+    FastAPI lazily compiles route matchers on first traversal across ~790
+    routes (~1.6 s per fresh app). Reusing the app while clearing
+    ``dependency_overrides`` and running ``TestClient`` lifespan per test keeps
+    every test isolated without recompiling the router thousands of times.
+    """
+    settings = get_settings()
+    plugins = ext.load_plugins()
+    key = (
+        settings.environment,
+        settings.log_level,
+        tuple(settings.all_cors_origins),
+        settings.operator_key_sha256,
+        tuple(plugin.name for plugin in plugins),
+    )
+    app = _APP_CACHE.get(key)
+    if app is None:
+        app = create_app()
+        _APP_CACHE[key] = app
+    return app
+
+
+@contextlib.contextmanager
+def open_test_client(
+    database_url: str,
+    tmp_path: Path,
+    outbox: RecordingMailer,
+    *,
+    app: FastAPI | None = None,
+) -> Iterator[TestClient]:
+    """Open a ``TestClient`` bound to an isolated SQLite database and stores."""
     # NullPool closes every aiosqlite connection (and joins its worker thread)
     # on the same event loop when each session closes, instead of keeping idle
     # connections in a queue pool that fail with MissingGreenlet during sync
@@ -461,11 +519,14 @@ def client(database_url: str, tmp_path: Path, outbox: RecordingMailer) -> Iterat
     engine = create_async_engine(database_url, poolclass=NullPool)
 
     # SQLite ignores foreign keys unless asked, and half of what the identity
-    # schema relies on is ON DELETE behaviour.
+    # schema relies on is ON DELETE behaviour. Synchronous/journal pragmas stay
+    # in memory since each test owns an ephemeral temp database.
     @sa.event.listens_for(engine.sync_engine, "connect")
     def _enable_foreign_keys(dbapi_connection: Any, _record: Any) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA synchronous=OFF")
+        cursor.execute("PRAGMA journal_mode=MEMORY")
         cursor.close()
 
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -480,22 +541,32 @@ def client(database_url: str, tmp_path: Path, outbox: RecordingMailer) -> Iterat
                 await session.rollback()
                 raise
 
-    app = create_app()
-    app.dependency_overrides[get_session] = override_session
+    target_app = _cached_test_app() if app is None else app
+    target_app.dependency_overrides.clear()
+    target_app.dependency_overrides[get_session] = override_session
     # Bilag uploads must not land in the developer's repository. A per-test
     # directory also means one test's PDFs cannot be read by another's.
     storage = LocalDocumentStorage(tmp_path / "bilag")
-    app.dependency_overrides[get_document_storage] = lambda: storage
+    target_app.dependency_overrides[get_document_storage] = lambda: storage
     # Uploaded SAF-T files and printouts the same, in a directory of their own.
     working = LocalWorkingStore(tmp_path / "working")
-    app.dependency_overrides[get_working_files] = lambda: working
-    app.dependency_overrides[get_mailer] = lambda: outbox
+    target_app.dependency_overrides[get_working_files] = lambda: working
+    target_app.dependency_overrides[get_mailer] = lambda: outbox
     # The SAF-T import works after its request has answered, in sessions of its
     # own: they must open on this database too.
-    app.dependency_overrides[get_import_sessions] = lambda: session_factory
-    with TestClient(app, base_url=TEST_ORIGIN) as test_client:
+    target_app.dependency_overrides[get_import_sessions] = lambda: session_factory
+    try:
+        with TestClient(target_app, base_url=TEST_ORIGIN) as test_client:
+            yield test_client
+    finally:
+        target_app.dependency_overrides.clear()
+        engine.sync_engine.dispose()
+
+
+@pytest.fixture
+def client(database_url: str, tmp_path: Path, outbox: RecordingMailer) -> Iterator[TestClient]:
+    with open_test_client(database_url, tmp_path, outbox) as test_client:
         yield test_client
-    engine.sync_engine.dispose()
 
 
 def register(
@@ -593,8 +664,14 @@ ALL_SCOPES = ("read", "write", "post")
 
 
 @functools.cache
+def app_openapi_schema() -> dict[str, Any]:
+    """Build the flattened OpenAPI schema once per pytest worker process."""
+    return create_app().openapi()
+
+
+@functools.cache
 def _declared_scopes() -> dict[tuple[str, str], str | None]:
-    schema = create_app().openapi()
+    schema = app_openapi_schema()
     return {
         (method.upper(), path): operation.get(KEY_SCOPE_EXTENSION)
         for path, operations in schema["paths"].items()
@@ -604,7 +681,7 @@ def _declared_scopes() -> dict[tuple[str, str], str | None]:
 
 @functools.cache
 def _declared_sends() -> frozenset[tuple[str, str]]:
-    schema = create_app().openapi()
+    schema = app_openapi_schema()
     return frozenset(
         (method.upper(), path)
         for path, operations in schema["paths"].items()
@@ -953,69 +1030,6 @@ def insert_incoming_ehf(
     return portal.call(insert)
 
 
-def insert_ki_period(
-    client: TestClient,
-    company_id: int,
-    *,
-    plan: str = "start",
-    status: str = "paid",
-    value_allowance_nok: Decimal = Decimal("36.00"),
-    value_used_nok: Decimal = Decimal("0.000000"),
-    tokens_used: int = 0,
-    days_left: int = 20,
-    payment_id: str | None = None,
-    mode: str = "test",
-) -> str:
-    """A month of KI written straight into the app's database, and its reference.
-
-    Straight in, because buying one goes through Mollie's checkout page, which
-    is a browser on someone else's site. A ``paid`` month runs from ten days ago
-    until ``days_left`` from now; any other status has no dates, as a checkout
-    that never finished has none.
-    """
-    import secrets
-    from datetime import timedelta
-
-    from myntos.core.clock import utc_now
-    from myntos.domain.ki.models import KiPeriod
-
-    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
-    reference = secrets.token_urlsafe(18)
-
-    async def insert() -> str:
-        sessions = override()
-        session = await sessions.__anext__()
-        now = utc_now()
-        paid = status == "paid"
-        session.add(
-            KiPeriod(
-                company_id=company_id,
-                plan=plan,
-                status=status,
-                reference=reference,
-                mollie_payment_id=payment_id,
-                mollie_mode=mode,
-                amount=Decimal("61.25"),
-                vat_amount=Decimal("12.25"),
-                currency="NOK",
-                value_allowance_nok=value_allowance_nok,
-                value_used_nok=value_used_nok,
-                tokens_used=tokens_used,
-                starts_at=now - timedelta(days=10) if paid else None,
-                ends_at=now + timedelta(days=days_left) if paid else None,
-                paid_at=now - timedelta(days=10) if paid else None,
-            )
-        )
-        await session.flush()
-        with contextlib.suppress(StopAsyncIteration):
-            await sessions.__anext__()
-        return reference
-
-    portal = client.portal
-    assert portal is not None, "insert_ki_period needs the client inside its with-block"
-    return portal.call(insert)
-
-
 def insert_incoming_mail(
     client: TestClient,
     company_id: int,
@@ -1073,207 +1087,6 @@ def insert_incoming_mail(
 
     portal = client.portal
     assert portal is not None, "insert_incoming_mail needs the client inside its with-block"
-    return portal.call(insert)
-
-
-def insert_ki_run(
-    client: TestClient,
-    company_id: int,
-    *,
-    kind: str = "merking",
-    status: str = "queued",
-    requested_level: str = "free",
-    step: str | None = "Venter på tur",
-    done: int = 0,
-    total: int = 3,
-) -> int:
-    """A KI analysis run written straight into the app's database, and its id.
-
-    Straight in, so the company-wall tests do not need a configured Løynd to
-    create a run belonging to the sibling company.
-    """
-    from myntos.domain.analyse.models import KiRun
-
-    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
-
-    async def insert() -> int:
-        sessions = override()
-        session = await sessions.__anext__()
-        run = KiRun(
-            company_id=company_id,
-            kind=kind,
-            status=status,
-            requested_level=requested_level,
-            step=step,
-            done=done,
-            total=total,
-            notices=[],
-        )
-        session.add(run)
-        await session.flush()
-        run_id = int(run.id)
-        with contextlib.suppress(StopAsyncIteration):
-            await sessions.__anext__()
-        return run_id
-
-    portal = client.portal
-    assert portal is not None, "insert_ki_run needs the client inside its with-block"
-    return portal.call(insert)
-
-
-def insert_ki_report(
-    client: TestClient,
-    company_id: int,
-    *,
-    kind: str = "dyp",
-    level: str = "free",
-    overskrift: str = "Hemmelig dyp analyse",
-) -> int:
-    """A finished KI report (with its parent run) written straight into the app's database."""
-    from datetime import date
-
-    from myntos.domain.analyse.models import KiReport, KiRun
-
-    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
-
-    async def insert() -> int:
-        sessions = override()
-        session = await sessions.__anext__()
-        run = KiRun(
-            company_id=company_id,
-            kind=kind,
-            status="done",
-            requested_level=level,
-            period_from=date(2026, 1, 1),
-            period_to=date(2026, 11, 27),
-            done=1,
-            total=1,
-            notices=[],
-        )
-        session.add(run)
-        await session.flush()
-        report_row = KiReport(
-            company_id=company_id,
-            run_id=run.id,
-            kind=kind,
-            period_from=date(2026, 1, 1),
-            period_to=date(2026, 11, 27),
-            input_hash="0" * 64,
-            prompt_version=1,
-            schema_version=1,
-            requested_level=level,
-            level=level,
-            model="loynd-lite",
-            location="eu",
-            body={
-                "overskrift": overskrift,
-                "sammendrag": "Kort sammendrag.",
-                "avsnitt": [],
-                "forslag": [],
-                "dropped_paragraphs": 0,
-            },
-        )
-        session.add(report_row)
-        await session.flush()
-        report_id = int(report_row.id)
-        with contextlib.suppress(StopAsyncIteration):
-            await sessions.__anext__()
-        return report_id
-
-    portal = client.portal
-    assert portal is not None, "insert_ki_report needs the client inside its with-block"
-    return portal.call(insert)
-
-
-def insert_ki_invoice(
-    client: TestClient,
-    company_id: int,
-    *,
-    plan: str = "pluss",
-) -> int:
-    """A monthly KI billing invoice (with a backing SalesDocument) for boundary tests."""
-    from datetime import UTC, date, datetime
-
-    from myntos.domain.faktura.models import (
-        DocumentType,
-        InvoiceStatus,
-        SalesDocument,
-        SalesDocumentLine,
-    )
-    from myntos.domain.ki.models import KiBillingInvoice
-
-    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
-
-    async def insert() -> int:
-        sessions = override()
-        session = await sessions.__anext__()
-        doc = SalesDocument(
-            company_id=company_id,
-            document_type=DocumentType.FAKTURA,
-            status=InvoiceStatus.UTSTEDT,
-            document_number=f"2026-KI-{company_id}",
-            issue_date=date(2026, 11, 1),
-            delivery_date=date(2026, 11, 1),
-            due_date=date(2026, 11, 15),
-            issued_at=datetime(2026, 11, 1, 9, 0, tzinfo=UTC),
-            seller_name="Lindeman Technologies AS",
-            seller_orgnr="915933149",
-            seller_address_line="Storgata 1",
-            seller_postal_code="0155",
-            seller_city="Oslo",
-            seller_country="NO",
-            seller_bank_account="15062033158",
-            buyer_name="Kunde AS",
-            buyer_orgnr="910000012",
-            buyer_address_line="Kirkegata 2",
-            buyer_postal_code="0153",
-            buyer_city="Oslo",
-            buyer_country="NO",
-        )
-        doc.lines = [
-            SalesDocumentLine(
-                line_no=1,
-                description="Myntos KI Pluss",
-                quantity=Decimal("1"),
-                unit_code="MON",
-                unit_price=Decimal("149.00"),
-                discount_rate=Decimal("0.00"),
-                tax_code="3",
-                tax_rate=Decimal("0.25"),
-                income_account_number="3000",
-                net_amount=Decimal("149.00"),
-                vat_amount=Decimal("37.25"),
-            )
-        ]
-        session.add(doc)
-        await session.flush()
-
-        inv = KiBillingInvoice(
-            company_id=company_id,
-            plan=plan,
-            period_start=date(2026, 11, 1),
-            period_end=date(2026, 12, 1),
-            seller_company_id=company_id,
-            seller_document_id=doc.id,
-            invoice_number=doc.document_number,
-            amount_excl_vat=Decimal("149.00"),
-            vat_amount=Decimal("37.25"),
-            amount_incl_vat=Decimal("186.25"),
-            currency="NOK",
-            issued_on=date(2026, 11, 1),
-            due_date=date(2026, 11, 15),
-            delivery_method="portal",
-            delivery_status="pending",
-        )
-        session.add(inv)
-        await session.flush()
-        inv_id = int(inv.id)
-        with contextlib.suppress(StopAsyncIteration):
-            await sessions.__anext__()
-        return inv_id
-
-    portal = client.portal
-    assert portal is not None, "insert_ki_invoice needs the client inside its with-block"
     return portal.call(insert)
 
 

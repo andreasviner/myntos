@@ -46,7 +46,6 @@ from myntos.integrations import brreg
 from myntos.integrations.brreg import RegisteredUnit
 from tests.conftest import agent_header, join_company, register, write
 from tests.test_cashflow_api import THIS_YEAR, create_company
-from tests.test_ki_levels import FREE_MODEL, Wire, _answer, install_wire
 
 COMPANY_A_ORGNR = "910000004"
 COMPANY_B_ORGNR = "910000012"
@@ -730,75 +729,6 @@ def test_safety_gates_hold_over_limit_duplicate_unregistered_vat_locked_period_a
     assert "sikkerhetsvarsel" in by_source[("epost", mail_id)].lower()
 
 
-def test_ki_fallback_only_runs_when_opted_in_and_company_ki_enabled(
-    autopost_client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    wire: Wire = install_wire(monkeypatch)
-    wire.answers[FREE_MODEL] = _answer(
-        '{"account_number": "6810", "tax_code": "1", "confidence": 0.95, '
-        '"reason": "Sky-programvare føres på 6810 med 25 % inngående mva"}'
-    )
-    _install_brreg(
-        monkeypatch,
-        {
-            SUPPLIER_VAT_ORGNR: _fake_unit(
-                SUPPLIER_VAT_ORGNR, name="Ukjent Sky AS", vat_registered=True
-            )
-        },
-    )
-    session = register(autopost_client)
-    org_id = session["memberships"][0]["organization_id"]
-    company = create_company(autopost_client, org_id, orgnr=COMPANY_A_ORGNR, name="KI Reserve AS")
-    cid = company["id"]
-
-    _insert_incoming_ehf(
-        autopost_client,
-        company_id=cid,
-        transmission_id="tx-ki-1",
-        invoice_number="KI-1",
-        seller_name="Ukjent Sky AS",
-        seller_orgnr=SUPPLIER_VAT_ORGNR,
-        issue_date=date(THIS_YEAR, 4, 20),
-        due_date=date(THIS_YEAR, 5, 4),
-        net_amount=Decimal("1000.00"),
-        vat_amount=Decimal("250.00"),
-        gross_amount=Decimal("1250.00"),
-        lines=[
-            {
-                "line_id": "1",
-                "description": "SaaS-lisens skyhosting",
-                "net_amount": "1000.00",
-                "vat_percent": "25",
-            }
-        ],
-    )
-
-    # Allow KI fallback by turning require_supplier_rule=False while company.ki_enabled=True
-    assert (
-        write(
-            autopost_client,
-            "PUT",
-            f"/api/v1/companies/{cid}/autopost/innstillinger",
-            json={"enabled": True, "require_supplier_rule": False},
-        ).status_code
-        == 200
-    )
-
-    preview = autopost_client.get(f"/api/v1/companies/{cid}/autopost/forhandsvis").json()
-    assert preview["eligible_count"] == 1, preview["items"][0]["hold_reasons"]
-    assert preview["items"][0]["coding_source"] == "ki"
-    assert preview["items"][0]["lines"][0]["account_number"] == "6810"
-
-    # Turn company global KI switch OFF -> KI fallback stops immediately!
-    ki_off = write(autopost_client, "PATCH", f"/api/v1/companies/{cid}", json={"ki_enabled": False})
-    assert ki_off.status_code == 200
-    preview_off = autopost_client.get(f"/api/v1/companies/{cid}/autopost/forhandsvis").json()
-    assert preview_off["eligible_count"] == 0
-    assert preview_off["held_count"] == 1
-    assert any("ki er slått av" in r.lower() for r in preview_off["items"][0]["hold_reasons"])
-
-
 def test_autopost_cross_company_404_isolation(autopost_client: TestClient) -> None:
     session = register(autopost_client)
     org_id = session["memberships"][0]["organization_id"]
@@ -932,3 +862,115 @@ def test_match_coding_rules_pure_unit_precedence() -> None:
     assert res.lines[1].account_number == "6800"
     assert res.lines[1].confidence == Decimal("0.970")
     assert res.confidence == Decimal("0.970")
+
+
+def test_autopost_ehf_archives_supporting_attachments_and_keeps_invoice_summary(
+    autopost_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 1 (autopost): receipt PDF never replaces invoice summary; extras archive."""
+    import base64
+
+    _install_brreg(
+        monkeypatch,
+        {
+            SUPPLIER_VAT_ORGNR: _fake_unit(
+                SUPPLIER_VAT_ORGNR, name="Reise Leverandør AS", vat_registered=True
+            )
+        },
+    )
+    session = register(autopost_client, email="autopost-att@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(
+        autopost_client, org_id, orgnr=COMPANY_A_ORGNR, name="Autopost Vedlegg AS"
+    )
+    cid = company["id"]
+
+    # Create rule + enable autopost.
+    rule_res = write(
+        autopost_client,
+        "POST",
+        f"/api/v1/companies/{cid}/autopost/regler",
+        json={
+            "supplier_orgnr": SUPPLIER_VAT_ORGNR,
+            "account_number": "7140",
+            "tax_code": "1",
+        },
+    )
+    assert rule_res.status_code == 201, rule_res.text
+    en = write(
+        autopost_client,
+        "PUT",
+        f"/api/v1/companies/{cid}/autopost/innstillinger",
+        json={"enabled": True, "max_amount_nok": "10000.00"},
+    )
+    assert en.status_code == 200, en.text
+
+    receipt_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+    receipt_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+    ehf_id = _insert_incoming_ehf(
+        autopost_client,
+        company_id=cid,
+        transmission_id="tx-att-1",
+        invoice_number="AP-ATT-1",
+        seller_name="Reise Leverandør AS",
+        seller_orgnr=SUPPLIER_VAT_ORGNR,
+        issue_date=date(THIS_YEAR, 4, 10),
+        due_date=date(THIS_YEAR, 4, 24),
+        net_amount=Decimal("1000.00"),
+        vat_amount=Decimal("250.00"),
+        gross_amount=Decimal("1250.00"),
+        lines=[
+            {
+                "line_id": "1",
+                "description": "Togbillett",
+                "quantity": "1",
+                "unit_code": "EA",
+                "unit_price": "1000.00",
+                "net_amount": "1000.00",
+                "vat_category": "S",
+                "vat_percent": "25",
+            }
+        ],
+    )
+    # Inject VEDLEGG-1 (togbillett.pdf) + VEDLEGG-2 (kvittering.png) into stored ehf_xml.
+    sessions = autopost_client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    att_xml = (
+        "<cac:AdditionalDocumentReference><cbc:ID>VEDLEGG-1</cbc:ID>"
+        "<cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode='application/pdf' "
+        f"filename='togbillett.pdf'>{base64.b64encode(receipt_pdf).decode('ascii')}"
+        "</cbc:EmbeddedDocumentBinaryObject></cac:Attachment></cac:AdditionalDocumentReference>"
+        "<cac:AdditionalDocumentReference><cbc:ID>VEDLEGG-2</cbc:ID>"
+        "<cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode='image/png' "
+        f"filename='kvittering.png'>{base64.b64encode(receipt_png).decode('ascii')}"
+        "</cbc:EmbeddedDocumentBinaryObject></cac:Attachment></cac:AdditionalDocumentReference>"
+    )
+
+    async def _attach_xml() -> None:
+        async with sessions() as db:
+            row = await db.get(PeppolIncomingDocument, ehf_id)
+            assert row is not None
+            row.ehf_xml = row.ehf_xml.replace(
+                "<cac:AccountingSupplierParty>", att_xml + "<cac:AccountingSupplierParty>"
+            )
+            row.ehf_sha256 = hashlib.sha256(row.ehf_xml.encode("utf-8")).hexdigest()
+            row.has_embedded_pdf = True
+            await db.commit()
+
+    assert autopost_client.portal is not None
+    autopost_client.portal.call(_attach_xml)
+
+    run_res = write(autopost_client, "POST", f"/api/v1/companies/{cid}/autopost/kjor", json={})
+    assert run_res.status_code == 200, run_res.text
+    run_body = run_res.json()
+    assert run_body["booked_count"] == 1
+    voucher_id = run_body["entries"][0]["transaction_pk"]
+    assert voucher_id is not None
+
+    voucher_detail = autopost_client.get(f"/api/v1/companies/{cid}/bilag/{voucher_id}")
+    assert voucher_detail.status_code == 200, voucher_detail.text
+    names = [item["filename"] for item in voucher_detail.json()["documents"]]
+    assert len(names) == 3
+    assert names[0].startswith("ehf-faktura-")
+    assert "togbillett.pdf" in names
+    assert "kvittering.png" in names

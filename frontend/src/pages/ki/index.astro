@@ -1,5 +1,5 @@
 ---
-import KiLevelPicker from '../../components/KiLevelPicker.astro';
+import KiInput from '../../components/KiInput.astro';
 import Loader from '../../components/Loader.astro';
 import Mascot from '../../components/Mascot.astro';
 import BaseLayout from '../../layouts/BaseLayout.astro';
@@ -26,6 +26,20 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     <Loader variant="screen" label="Åpner KI-chat …" />
   </div>
 
+  <section class="card empty-box" id="chat-selfhosted" hidden>
+    <Mascot pose="ki" width={116} />
+    <h2>Innebygd KI er ikke installert her</h2>
+    <p class="card-hint">
+      Denne selvhostede installasjonen kjører kjernen i Myntos uten det valgfrie KI-tillegget. Du
+      kan fortsatt koble din egen KI-agent (for eksempel Claude, ChatGPT eller en lokal MCP-klient)
+      rett mot regnskapet via API og Remote MCP.
+    </p>
+    <div class="empty-box-actions">
+      <a class="btn btn-primary" href="/utvikler/">API og MCP-oppsett</a>
+      <a class="btn btn-ghost" href="/selvhosting/">Guide til selvhosting</a>
+    </div>
+  </section>
+
   <div class="chat-shell" id="chat-shell" hidden>
     <aside class="chat-sidebar" id="chat-sidebar" aria-label="Tidligere samtaler">
       <div class="sidebar-top">
@@ -39,6 +53,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
       <div class="sidebar-foot">
         <a href="/planer/">KI-planer</a>
         <a href="/ki/about/">Om KI i Myntos</a>
+        <a href="/organisasjon/#ki" id="sidebar-mail-link" hidden>Tilkoblet e-post</a>
         <a href="/organisasjon/#ki" id="sidebar-settings-link" hidden>KI-innstillinger</a>
       </div>
     </aside>
@@ -100,20 +115,17 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
       <form class="chat-composer" id="chat-form" novalidate>
         <p class="status chat-error" id="chat-error" role="status" hidden></p>
-        <div class="composer-box">
-          <label class="visually-hidden" for="chat-input">Still et spørsmål om regnskapet</label>
-          <textarea
-            id="chat-input"
-            rows="2"
-            maxlength="4000"
-            placeholder="Spør om kostnader, fakturaer, bilag, mva eller frister …"
-          ></textarea>
-          <div class="composer-bar">
-            <div class="composer-level">
-              <KiLevelPicker id="ki-chat" />
-            </div>
-            <button type="submit" class="btn btn-primary" id="chat-send">Send</button>
-          </div>
+        <div class="composer-wrap">
+          <KiInput id="ki-chat" attachMode="context" showLevelsByDefault>
+            <label class="visually-hidden" for="chat-input">Still et spørsmål om regnskapet</label>
+            <textarea
+              id="chat-input"
+              rows="2"
+              maxlength="4000"
+              placeholder="Spør om kostnader, fakturaer, bilag, mva eller frister …"
+            ></textarea>
+            <button type="submit" slot="actions" class="btn btn-primary" id="chat-send">Send</button>
+          </KiInput>
         </div>
       </form>
     </section>
@@ -646,6 +658,12 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     color: var(--gold);
   }
 
+  .message-list :global(.chat-action-files) {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
   .message-list :global(.chat-action-err) {
     margin: 0;
     padding: 0.45rem 0.65rem;
@@ -709,53 +727,26 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     margin: 0 0 0.55rem;
   }
 
-  .composer-box {
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius);
-    background: var(--surface-2);
-    padding: 0.65rem 0.8rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
+  .composer-wrap {
     max-width: 48rem;
     margin: 0 auto;
   }
 
-  .composer-box:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
+  .composer-wrap :global(.ki-input-box) {
+    border-radius: var(--radius);
   }
 
-  .composer-box textarea {
-    width: 100%;
-    border: 0;
-    background: transparent !important;
-    box-shadow: none !important;
+  .composer-wrap :global(textarea) {
     color: var(--fg);
-    font: inherit;
     font-size: 0.95rem;
     resize: none;
-    outline: none;
     max-height: 12rem;
     min-height: 2.8rem;
-    padding: 0;
+    padding: 0.65rem 0.85rem 0.4rem;
   }
 
-  .composer-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  .composer-level {
-    flex: 1;
-    min-width: 12rem;
-  }
-
-  .composer-level :global(.ki-picker > .ki-level) {
-    margin-top: 0;
+  .composer-wrap :global(.ki-input-bar) {
+    padding: 0.45rem 0.65rem 0.55rem;
   }
 
   @media (max-width: 54rem) {
@@ -788,8 +779,10 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     getKiChatThread,
     listKiChatThreads,
     streamKiChatMessage,
+    uploadDocument,
     type Chart,
     type Company,
+    type KiChatAttachmentInput,
     type KiChatMessage,
     type KiChatThreadSummary,
     type KiLevel,
@@ -806,9 +799,17 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     extractActionPreviewRows,
   } from '../../lib/autopost';
   import { renderChart } from '../../lib/charts';
+  import {
+    createPdfUrlRegistry,
+    renderBuildingPdfCard,
+    renderChatPdfCard,
+  } from '../../lib/chatpdf';
   import { currentCompany, loadCompanies } from '../../lib/company';
   import { clearStatus, el, setStatus, show } from '../../lib/dom';
+  import { isKiAvailable } from '../../lib/features';
   import { kroner } from '../../lib/format';
+  import { t } from '../../lib/i18n';
+  import { defaultAttachmentQuestion, renderMessageAttachments } from '../../lib/kiattachments';
   import { chartPeriodLabel, formatThreadTime, renderMarkdown } from '../../lib/kichat';
   import { KI_LEVEL_NAMES, mountKiInputs, type KiInputs } from '../../lib/kiinput';
   import { consumeKiHandoff } from '../../lib/kirouter';
@@ -836,6 +837,12 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
   let threads: KiChatThreadSummary[] = [];
   let activeThreadId: number | null = null;
   let sending = false;
+  const pdfUrls = createPdfUrlRegistry();
+  // Keeps original uploaded PDF/image File objects in memory for the current
+  // thread so confirming a manual-voucher or cash-flow action card archives
+  // the user's attached document onto the newly posted voucher automatically.
+  const pendingVoucherFiles = new Map<number, File[]>();
+  let threadVoucherFiles: File[] = [];
 
   function scrollToBottom(): void {
     messagesScroller.scrollTop = messagesScroller.scrollHeight;
@@ -848,6 +855,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     const disabled = busy || !kiOn || !canWrite;
     chatInput.disabled = disabled;
     chatSend.disabled = disabled;
+    kiInputs?.setAttachmentsDisabled('ki-chat', disabled);
     chatSend.textContent = busy ? 'Svarer …' : 'Send';
     for (const btn of suggestionButtons) btn.disabled = disabled;
   }
@@ -928,10 +936,12 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     const typePill = document.createElement('span');
     typePill.className = 'chat-action-type';
     typePill.textContent = actionTypeLabel(proposal.action_type);
+    const doneStateLabel =
+      proposal.action_type === 'reverser_bilag' ? 'Reversert' : 'Opprettet';
     const statePill = document.createElement('span');
     statePill.className = 'chat-action-state';
     statePill.dataset.done = proposal.executed ? 'true' : 'false';
-    statePill.textContent = proposal.executed ? 'Opprettet' : 'Forslag – krever bekreftelse';
+    statePill.textContent = proposal.executed ? doneStateLabel : 'Forslag – krever bekreftelse';
     tags.append(typePill, statePill);
     head.append(tags);
 
@@ -990,6 +1000,25 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
       card.append(warnList);
     }
 
+    const isVoucherAction =
+      proposal.action_type === 'utkast_manuelt_bilag' ||
+      proposal.action_type === 'utkast_kontantstrom';
+    const filesToAttach =
+      !proposal.executed && isVoucherAction && proposal.action_id !== null
+        ? (pendingVoucherFiles.get(proposal.action_id) ?? [])
+        : [];
+    let filesNote: HTMLParagraphElement | null = null;
+    if (filesToAttach.length > 0) {
+      filesNote = document.createElement('p');
+      filesNote.className = 'chat-action-files';
+      const names = filesToAttach.map((file) => file.name).join(', ');
+      filesNote.textContent = t(
+        `Vedlegg som legges ved bilaget ved bekreftelse: ${names}`,
+        `Attachments that will be added to the voucher on confirmation: ${names}`,
+      );
+      card.append(filesNote);
+    }
+
     const errBox = document.createElement('p');
     errBox.className = 'chat-action-err';
     errBox.hidden = true;
@@ -998,13 +1027,27 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     const foot = document.createElement('div');
     foot.className = 'chat-action-foot';
 
-    const renderExecutedFoot = (resultKind: string | null, resultLabel: string | null, resultUrl: string | null): void => {
+    const renderExecutedFoot = (
+      resultKind: string | null,
+      resultLabel: string | null,
+      resultUrl: string | null,
+      attachedCount = 0,
+    ): void => {
+      if (filesNote !== null) show(filesNote, false);
       foot.replaceChildren();
       statePill.dataset.done = 'true';
-      statePill.textContent = 'Opprettet';
+      statePill.textContent = doneStateLabel;
       const note = document.createElement('span');
       note.className = 'chat-action-done-note';
-      note.textContent = resultLabel ?? 'Opprettet';
+      const baseLabel = resultLabel ?? doneStateLabel;
+      note.textContent =
+        attachedCount > 0
+          ? `${baseLabel} · ${
+              attachedCount === 1
+                ? t('vedlegg lagret', 'attachment saved')
+                : t(`${attachedCount} vedlegg lagret`, `${attachedCount} attachments saved`)
+            }`
+          : baseLabel;
       foot.append(note);
       if (resultUrl) {
         const safeHref = safeNext(resultUrl);
@@ -1030,7 +1073,8 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         errBox.hidden = true;
         errBox.textContent = '';
         confirmBtn.disabled = true;
-        confirmBtn.textContent = 'Oppretter …';
+        confirmBtn.textContent =
+          proposal.action_type === 'reverser_bilag' ? 'Reverserer …' : 'Oppretter …';
         try {
           const res = await executeKiChatAction(
             company.id,
@@ -1044,7 +1088,43 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
           proposal.result_id = res.result_id;
           proposal.result_label = res.result_label;
           proposal.result_url = res.result_url;
-          renderExecutedFoot(res.result_kind, res.result_label, res.result_url);
+
+          let attachedCount = 0;
+          const failedNames: string[] = [];
+          if (
+            filesToAttach.length > 0 &&
+            (res.result_kind === 'manuelt_bilag' || res.result_kind === 'kontantstrom')
+          ) {
+            confirmBtn.textContent = t('Laster opp vedlegg …', 'Uploading attachments …');
+            const uploads = await Promise.allSettled(
+              filesToAttach.map((file) => uploadDocument(company!.id, res.result_id, file)),
+            );
+            uploads.forEach((outcome, index) => {
+              if (outcome.status === 'fulfilled') {
+                attachedCount += 1;
+              } else {
+                const failed = filesToAttach[index];
+                if (failed !== undefined) failedNames.push(failed.name);
+              }
+            });
+            if (proposal.action_id !== null) pendingVoucherFiles.delete(proposal.action_id);
+            threadVoucherFiles = [];
+          }
+
+          renderExecutedFoot(
+            res.result_kind,
+            res.result_label,
+            res.result_url,
+            attachedCount,
+          );
+          if (failedNames.length > 0) {
+            const joined = failedNames.join(', ');
+            errBox.textContent = t(
+              `Bilaget er bokført, men disse vedleggene ble ikke lagret: ${joined}. Du kan legge dem ved direkte på bilaget.`,
+              `The voucher was posted, but these attachments could not be saved: ${joined}. You can attach them directly on the voucher.`,
+            );
+            errBox.hidden = false;
+          }
         } catch (error) {
           confirmBtn.disabled = false;
           confirmBtn.textContent = actionConfirmButtonLabel(proposal.action_type);
@@ -1081,10 +1161,15 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
     const charts = msg.charts ?? [];
     const actions = (msg as KiChatMessageWithActions).proposed_actions ?? [];
+    const documents = msg.documents ?? [];
+    if (msg.role === 'user') {
+      const attEl = renderMessageAttachments(msg.attachments);
+      if (attEl !== null) wrap.append(attEl);
+    }
     if (
       msg.role === 'user' ||
       msg.content.trim() !== '' ||
-      (charts.length === 0 && actions.length === 0)
+      (charts.length === 0 && actions.length === 0 && documents.length === 0)
     ) {
       const bubble = document.createElement('div');
       bubble.className = 'chat-bubble';
@@ -1104,6 +1189,20 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
           chartsBox.append(renderChartCard(chart));
         }
         wrap.append(chartsBox);
+      }
+      if (documents.length > 0) {
+        const docsBox = document.createElement('div');
+        docsBox.className = 'chat-pdfs';
+        for (const doc of documents) {
+          docsBox.append(
+            renderChatPdfCard(doc, {
+              companyId: company?.id ?? null,
+              threadId: activeThreadId,
+              urlRegistry: pdfUrls,
+            }),
+          );
+        }
+        wrap.append(docsBox);
       }
       if (actions.length > 0) {
         const actionsBox = document.createElement('div');
@@ -1141,6 +1240,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
   }
 
   function showMessages(messages: KiChatMessage[]): void {
+    pdfUrls.revokeAll();
     messageList.replaceChildren();
     const hasMessages = messages.length > 0;
     welcome.dataset.compact = hasMessages ? 'true' : 'false';
@@ -1165,6 +1265,8 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     abortActiveStream();
     openThreadGen += 1;
     activeThreadId = null;
+    pendingVoucherFiles.clear();
+    threadVoucherFiles = [];
     clearStatus(chatError);
     showMessages([]);
     renderThreads();
@@ -1175,6 +1277,8 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     if (company === undefined) return;
     abortActiveStream();
     const gen = ++openThreadGen;
+    pendingVoucherFiles.clear();
+    threadVoucherFiles = [];
     clearStatus(chatError);
     try {
       const detail = await getKiChatThread(company.id, threadId);
@@ -1216,10 +1320,40 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     renderThreads();
   }
 
-  async function sendQuestion(rawText: string, explicitLevel?: KiLevel): Promise<void> {
+  async function sendQuestion(
+    rawText: string,
+    explicitLevel?: KiLevel,
+    explicitAttachments?: KiChatAttachmentInput[],
+  ): Promise<void> {
     if (company === undefined || sending) return;
-    const text = rawText.trim();
-    if (text === '') return;
+    if (explicitAttachments === undefined && kiInputs?.isReadingFiles('ki-chat')) {
+      const waitGen = openThreadGen;
+      setBusy(true);
+      chatSend.textContent = t('Leser …', 'Reading …');
+      clearStatus(chatError);
+      await kiInputs.waitForPendingReads('ki-chat');
+      if (waitGen !== openThreadGen) {
+        setBusy(false);
+        return;
+      }
+      setBusy(false);
+    }
+    const attachments = explicitAttachments ?? kiInputs?.attachments('ki-chat') ?? [];
+    const turnVoucherFiles =
+      explicitAttachments === undefined ? (kiInputs?.attachmentFiles('ki-chat') ?? []) : [];
+    const summaries =
+      explicitAttachments !== undefined
+        ? explicitAttachments.map((att) => ({
+            filename: att.filename,
+            content_type: att.content_type ?? null,
+            page_count: att.page_count ?? null,
+            char_count: att.text.length,
+            truncated: att.truncated ?? false,
+          }))
+        : (kiInputs?.attachmentSummaries('ki-chat') ?? []);
+    const trimmed = rawText.trim();
+    if (trimmed === '' && attachments.length === 0) return;
+    const text = trimmed !== '' ? trimmed : defaultAttachmentQuestion(attachments.length);
 
     clearStatus(chatError);
     setBusy(true);
@@ -1251,6 +1385,10 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
     chatInput.value = '';
     chatInput.style.height = '';
+    if (turnVoucherFiles.length > 0) {
+      threadVoucherFiles = [...turnVoucherFiles];
+    }
+    if (explicitAttachments === undefined) kiInputs?.clearAttachments('ki-chat');
     welcome.dataset.compact = 'true';
     show(messageList, true);
 
@@ -1263,6 +1401,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
       requested_level: null,
       notices: [],
       charts: [],
+      attachments: summaries,
       created_at: new Date().toISOString(),
     });
     const assistantWrap = document.createElement('article');
@@ -1277,15 +1416,21 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     const liveCharts = document.createElement('div');
     liveCharts.className = 'chat-charts';
     liveCharts.hidden = true;
-    assistantWrap.append(liveThink.element, liveBubble, liveCharts);
+    const livePdfs = document.createElement('div');
+    livePdfs.className = 'chat-pdfs';
+    livePdfs.hidden = true;
+    assistantWrap.append(liveThink.element, liveBubble, liveCharts, livePdfs);
     messageList.append(userEl, assistantWrap);
     scrollToBottom();
 
     let streamedText = '';
     let streamedCharts = 0;
+    let streamedDocs = 0;
+    let buildingPdfEl: HTMLElement | null = null;
     const level = explicitLevel ?? kiInputs?.level('ki-chat') ?? 'free';
     const controller = new AbortController();
     activeStreamController = controller;
+    let userPersisted = false;
 
     try {
       const turn = await streamKiChatMessage(
@@ -1294,7 +1439,9 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         text,
         level,
         {
+          attachments,
           onStart: (info) => {
+            userPersisted = true;
             upsertThreadSummary({
               id: info.thread_id,
               title: info.thread_title,
@@ -1306,7 +1453,14 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
           },
           onStatus: (status) => {
             if (controller.signal.aborted) return;
-            liveThink.setPhase(status.fase);
+            liveThink.setPhase(status.fase, status.detalj);
+            if (status.fase === 'bygger_pdf' && (streamedText !== '' || streamedDocs > 0)) {
+              if (buildingPdfEl === null) {
+                buildingPdfEl = renderBuildingPdfCard(status.detalj);
+                livePdfs.append(buildingPdfEl);
+              }
+              show(livePdfs, true);
+            }
             scrollToBottom();
           },
           onThinking: (piece) => {
@@ -1324,15 +1478,51 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
             liveBubble.replaceChildren(renderMarkdown(streamedText));
             scrollToBottom();
           },
+          onReset: () => {
+            if (controller.signal.aborted) return;
+            streamedText = '';
+            streamedCharts = 0;
+            streamedDocs = 0;
+            buildingPdfEl = null;
+            liveBubble.replaceChildren();
+            show(liveBubble, false);
+            liveCharts.replaceChildren();
+            show(liveCharts, false);
+            livePdfs.replaceChildren();
+            show(livePdfs, false);
+            liveThink.resume();
+            scrollToBottom();
+          },
           onChart: (chart) => {
             if (controller.signal.aborted) return;
-            if (streamedText === '' && streamedCharts === 0) {
+            if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
               liveThink.finish();
             }
             streamedCharts += 1;
             if (streamedText === '') show(liveBubble, false);
             show(liveCharts, true);
             liveCharts.append(renderChartCard(chart));
+            scrollToBottom();
+          },
+          onDocument: (doc) => {
+            if (controller.signal.aborted) return;
+            if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
+              liveThink.finish();
+            }
+            if (buildingPdfEl !== null) {
+              buildingPdfEl.remove();
+              buildingPdfEl = null;
+            }
+            streamedDocs += 1;
+            if (streamedText === '') show(liveBubble, false);
+            show(livePdfs, true);
+            livePdfs.append(
+              renderChatPdfCard(doc, {
+                companyId: company?.id ?? null,
+                threadId: targetThreadId,
+                urlRegistry: pdfUrls,
+              }),
+            );
             scrollToBottom();
           },
         },
@@ -1344,6 +1534,19 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         turn.assistant_message.thinking || !thought.hasThinking
           ? turn.assistant_message
           : { ...turn.assistant_message, thinking: thought.thinking };
+      if (threadVoucherFiles.length > 0) {
+        const proposals = (finalMsg as KiChatMessageWithActions).proposed_actions ?? [];
+        for (const proposal of proposals) {
+          if (
+            !proposal.executed &&
+            proposal.action_id !== null &&
+            (proposal.action_type === 'utkast_manuelt_bilag' ||
+              proposal.action_type === 'utkast_kontantstrom')
+          ) {
+            pendingVoucherFiles.set(proposal.action_id, [...threadVoucherFiles]);
+          }
+        }
+      }
       assistantWrap.replaceWith(
         createMessageElement(finalMsg, {
           thinkingOpen: thought.wasOpen,
@@ -1355,10 +1558,19 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
       // Refresh weekly quota percentage and available levels right after a turn.
       void kiInputs?.refresh();
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        if (!userPersisted) {
+          userEl.remove();
+          assistantWrap.remove();
+        }
+        return;
+      }
       liveThink.finish();
       liveBubble.classList.remove('chat-streaming-cursor');
-      if (streamedText === '' && streamedCharts === 0) {
+      if (!userPersisted) {
+        userEl.remove();
+      }
+      if (streamedText === '' && streamedCharts === 0 && streamedDocs === 0) {
         assistantWrap.remove();
       }
       setStatus(
@@ -1416,6 +1628,12 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
       return;
     }
 
+    if (!isKiAvailable()) {
+      show(el('#chat-loading'), false);
+      show(el('#chat-selfhosted'), true);
+      return;
+    }
+
     let companies: Company[];
     try {
       companies = await loadCompanies();
@@ -1465,6 +1683,18 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
       kiInputs.refresh(),
     ]);
 
+    const mailLink = el<HTMLAnchorElement>('#sidebar-mail-link');
+    const mailCount = kiInputs.status()?.connected_mailboxes_count ?? 0;
+    if (mailCount > 0) {
+      mailLink.textContent = `Tilkoblet e-post (${mailCount})`;
+      show(mailLink, true);
+    } else if (isAdmin && kiOn) {
+      mailLink.textContent = 'Koble til e-post';
+      show(mailLink, true);
+    } else {
+      show(mailLink, false);
+    }
+
     const threadHandoff = consumeKiHandoff('ki_chat_thread', company.id);
     if (threadHandoff !== null) {
       await openThread(threadHandoff.threadId);
@@ -1482,7 +1712,7 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
 
     const handoff = consumeKiHandoff('ki_chat', company.id);
     if (handoff !== null && kiOn && canInCompany(company, 'ledger:write')) {
-      void sendQuestion(handoff.prompt, handoff.level);
+      void sendQuestion(handoff.prompt, handoff.level, handoff.attachments);
     }
   }
 

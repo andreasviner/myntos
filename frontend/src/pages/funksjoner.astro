@@ -15,7 +15,7 @@ const sections = [
     id: 'kontantstrom',
     kicker: 'Føring',
     title: 'Kontantstrøm og bilag',
-    body: 'Registrer inn- og utbetalinger fra bruttobeløpet. Last opp PDF eller bilde, så leser Myntos beløp og mva og foreslår konto med innebygd KI i Norge og EU — uten modelltrening eller lagring.',
+    body: 'Registrer inn- og utbetalinger fra bruttobeløpet. Last opp PDF eller bilde, så leser Myntos beløp og mva og foreslår konto med innebygd KI i Norge og EU, uten modelltrening eller lagring.',
     points: [
       'Dobbel bokføring ut fra valgt type, med konto og mva-kode vist åpent',
       'Ingenting føres før du har sett over og bekreftet forslaget',
@@ -98,7 +98,7 @@ const sections = [
     points: [
       'AS: upersonlig skattemelding og næringsspesifikasjon rett til Altinn',
       'ENK: næringsdel med personinntekt og skjermingsfradrag klar på skatteetaten.no',
-      'Sendt melding og svar fra Skatteetaten arkiveres på året — 0 kr',
+      'Sendt melding og svar fra Skatteetaten arkiveres på året (0 kr)',
     ],
   },
   {
@@ -151,7 +151,7 @@ const sections = [
     title: 'Inntekter, kostnader og KI-revisor',
     body: 'Følg inntekter, kostnader og resultat måned for måned mot fjoråret. Med KI på fordeles bilag etter hva utgiften gjaldt, og du kan kjøre «Dyp KI-analyse» eller «KI-revisor».',
     points: [
-      'Alle tall og grafer kommer rett fra bøkene — virker også med KI av',
+      'Alle tall og grafer kommer rett fra bøkene, og virker også med KI av',
       'KI-revisor kombinerer faste regnskapskontroller med prioritert gjennomgang',
       'Ikke revisjon etter revisorloven; endrer aldri noe i regnskapet',
     ],
@@ -173,7 +173,7 @@ const sections = [
     id: 'apen-kildekode',
     kicker: 'Innsyn',
     title: 'Offentlig kildekode',
-    body: 'Bokføringsloven og Skatteetatens formater er offentlige — da bør koden som regner ut tallene dine også være til å ettergå. Du kan lese alt og kjøre Myntos på egen server.',
+    body: 'Bokføringsloven og Skatteetatens formater er offentlige, og da bør koden som regner ut tallene dine også være til å ettergå. Du kan lese alt og kjøre Myntos på egen server.',
     points: [
       'Hele koden for backend og frontend er offentlig tilgjengelig',
       'Lisensiert under Elastic License 2.0 (fri egen drift, ikke driftet tjeneste til andre)',
@@ -229,16 +229,37 @@ const notYet = [
     text: 'Kontoutskriften lastes opp som fil (camt.053), og betalingsfiler eksporteres som pain.001. Myntos henter ikke transaksjoner fra banken selv ennå.',
   },
 ];
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Funksjoner', item: 'https://myntos.no/funksjoner/' },
+    ],
+  },
+  {
+    '@type': 'ItemList',
+    '@id': 'https://myntos.no/funksjoner/#list',
+    name: 'Funksjoner i Myntos',
+    itemListElement: sections.map((section, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: section.title,
+      description: section.body,
+      url: `https://myntos.no/funksjoner/#${section.id}`,
+    })),
+  },
+];
 ---
 
 <BaseLayout
   title="Funksjoner: bilag, faktura, mva og skattemelding | Myntos"
   description="Hva Myntos gjør: bilag med KI, faktura og EHF, lønn og a-melding, mva, skattemelding for AS og ENK, bankavstemming, SAF-T og roller. Og det som ikke er bygget ennå."
   width="wide"
+  schema={schema}
 >
   <header class="page-banner head">
     <div class="page-banner-copy">
-      <p class="pill">Funksjoner</p>
       <h1>Bygget rundt norske regler</h1>
       <p class="lead">
         Alt Myntos gjør i produksjon i dag, del for del. Nederst står det som ikke er bygget ennå,
@@ -314,7 +335,7 @@ const notYet = [
   >
     <h2 class="card-title" id="ikke-enna-tittel">Det Myntos ikke gjør ennå</h2>
     <p class="card-hint">
-      Når dette bygges, er det med i prisen på 0 kr — som resten av regnskapsprogrammet.
+      Når dette bygges, er det med i prisen på 0 kr, som resten av regnskapsprogrammet.
     </p>
     <ul>
       {
@@ -373,6 +394,14 @@ const notYet = [
     gap: 0.3rem;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+
+  @media (max-width: 54rem) {
+    .category-bar-links {
+      padding-right: 1.5rem;
+      mask-image: linear-gradient(to right, #000 88%, transparent);
+      -webkit-mask-image: linear-gradient(to right, #000 88%, transparent);
+    }
   }
 
   .category-bar-links::-webkit-scrollbar {
@@ -536,7 +565,8 @@ const notYet = [
 
   .not-yet {
     margin-top: 2.5rem;
-    border-left: 3px solid var(--border-strong);
+    border-color: var(--gold-line);
+    background: color-mix(in srgb, var(--gold-soft) 50%, var(--surface));
     scroll-margin-top: 8.25rem;
   }
 

@@ -15,25 +15,37 @@ a person's confirmation on ``/godkjenning/`` before anything leaves Myntos
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from myntos.aksjonaer import compute, service, xmlwriter
+from myntos.aksjonaer import compute, register_prefill, service, xmlwriter
+from myntos.aksjonaer import pdf as aksjonaer_pdf
 from myntos.aksjonaer.codes import (
     EMISJON_SUBTYPES,
+    FISJON_AVGANG_SUBTYPES,
+    FISJON_TILGANG_SUBTYPES,
     FONDSEMISJON_SUBTYPES,
+    FUSJON_AVGANG_SUBTYPES,
+    FUSJON_TILGANG_SUBTYPES,
+    KAPITALFORHOYELSE_PALYDENDE_SUBTYPES,
     KAPITALNEDSETTELSE_SUBTYPES,
+    KLASSEENDRING_SUBTYPES,
+    LIKVIDASJON_SUBTYPES,
     OVERDRAGELSE_SUBTYPES,
     SHARE_CLASS_CODES,
+    TILBAKEBETALING_KAPITAL_SUBTYPES,
     UTBYTTE_SUBTYPES,
+    UTFISJONERING_SUBTYPES,
     EventLineRole,
     mask_national_id,
 )
@@ -64,14 +76,17 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.api.v1.enhetsregisteret import RegisteredUnitResponse, RoleResponse
 from myntos.api.v1.systembruker import is_systemuser_available
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
-from myntos.core.clock import utc_now
+from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger import service as ledger_service
+from myntos.integrations import brreg
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import aksjonaer as ske_aksjonaer
 
@@ -143,6 +158,7 @@ class ShareEventResponse(BaseModel):
     total_amount: Decimal | None
     premium_amount: Decimal | None
     amount_per_share: Decimal | None
+    details: dict[str, Any] | None = None
     lines: list[ShareEventLineResponse]
 
 
@@ -248,7 +264,38 @@ class AksjonaerCodesResponse(BaseModel):
     emisjon_subtypes: dict[str, str]
     overdragelse_subtypes: dict[str, str]
     fondsemisjon_subtypes: dict[str, str]
+    kapitalforhoyelse_palydende_subtypes: dict[str, str]
     kapitalnedsettelse_subtypes: dict[str, str]
+    likvidasjon_subtypes: dict[str, str]
+    fusjon_tilgang_subtypes: dict[str, str]
+    fisjon_tilgang_subtypes: dict[str, str]
+    fusjon_avgang_subtypes: dict[str, str]
+    fisjon_avgang_subtypes: dict[str, str]
+    utfisjonering_subtypes: dict[str, str]
+    klasseendring_subtypes: dict[str, str]
+    tilbakebetaling_kapital_subtypes: dict[str, str]
+
+
+class RegisterRoleCandidateResponse(BaseModel):
+    name: str
+    role_code: str
+    role_description: str
+    group: str
+    orgnr: str | None = None
+    kind: Literal["person", "selskap"]
+
+
+class RegisterPrefillResponse(BaseModel):
+    fetched_at: datetime
+    established_on: date | None
+    registered_in_foretaksregisteret_on: date | None
+    share_capital: Decimal | None
+    currency: str | None
+    shares: int | None
+    par_value: Decimal | None
+    par_value_exact: bool
+    newly_founded_in_year: bool
+    role_candidates: list[RegisterRoleCandidateResponse]
 
 
 class AksjonaerYearResponse(BaseModel):
@@ -271,6 +318,7 @@ class AksjonaerYearResponse(BaseModel):
     blocked: bool
     filings: list[AksjonaerFilingResponse]
     codes: AksjonaerCodesResponse
+    register_prefill: RegisterPrefillResponse | None = None
 
 
 class PrefillResultResponse(BaseModel):
@@ -279,6 +327,14 @@ class PrefillResultResponse(BaseModel):
     oppgave_status: str | None
     share_classes_imported: int
     shareholders_imported: int
+
+
+class RegisterPrefillImportResponse(BaseModel):
+    company_id: int
+    year: int
+    register_prefill: RegisterPrefillResponse
+    share_class_created: bool
+    share_class: ShareClassResponse | None = None
 
 
 # --- Request models ---------------------------------------------------------------
@@ -364,11 +420,17 @@ class CreateShareEventBody(BaseModel):
     total_amount: Decimal | None = None
     premium_amount: Decimal | None = None
     amount_per_share: Decimal | None = None
+    details: dict[str, Any] | None = None
     lines: list[CreateEventLineBody] = Field(default_factory=list)
 
 
 class PrefillBody(BaseModel):
     aar: int = Field(ge=2000, le=2100)
+
+
+class RegisterPrefillBody(BaseModel):
+    aar: int | None = Field(default=None, ge=2000, le=2100)
+    opprett_aksjeklasse: bool = False
 
 
 class SendAksjonaerBody(BaseModel):
@@ -457,6 +519,7 @@ def _event_response(
         total_amount=event.total_amount,
         premium_amount=event.premium_amount,
         amount_per_share=event.amount_per_share,
+        details=event.details,
         lines=[
             ShareEventLineResponse(
                 id=line.id,
@@ -515,7 +578,16 @@ def _codes_response() -> AksjonaerCodesResponse:
         emisjon_subtypes=dict(EMISJON_SUBTYPES),
         overdragelse_subtypes={key: val[2] for key, val in OVERDRAGELSE_SUBTYPES.items()},
         fondsemisjon_subtypes=dict(FONDSEMISJON_SUBTYPES),
+        kapitalforhoyelse_palydende_subtypes=dict(KAPITALFORHOYELSE_PALYDENDE_SUBTYPES),
         kapitalnedsettelse_subtypes=dict(KAPITALNEDSETTELSE_SUBTYPES),
+        likvidasjon_subtypes=dict(LIKVIDASJON_SUBTYPES),
+        fusjon_tilgang_subtypes=dict(FUSJON_TILGANG_SUBTYPES),
+        fisjon_tilgang_subtypes=dict(FISJON_TILGANG_SUBTYPES),
+        fusjon_avgang_subtypes=dict(FUSJON_AVGANG_SUBTYPES),
+        fisjon_avgang_subtypes=dict(FISJON_AVGANG_SUBTYPES),
+        utfisjonering_subtypes=dict(UTFISJONERING_SUBTYPES),
+        klasseendring_subtypes=dict(KLASSEENDRING_SUBTYPES),
+        tilbakebetaling_kapital_subtypes=dict(TILBAKEBETALING_KAPITAL_SUBTYPES),
     )
 
 
@@ -525,6 +597,45 @@ def _holdings_by_holder(classes: list[ShareClass]) -> dict[int, dict[int, int]]:
         for oh in sc.opening_holdings:
             out.setdefault(oh.shareholder_id, {})[sc.id] = int(oh.shares)
     return out
+
+
+def _register_prefill_response(
+    prefill: register_prefill.RegisterPrefill,
+) -> RegisterPrefillResponse:
+    return RegisterPrefillResponse(
+        fetched_at=as_utc(prefill.fetched_at),
+        established_on=prefill.established_on,
+        registered_in_foretaksregisteret_on=prefill.registered_in_foretaksregisteret_on,
+        share_capital=prefill.share_capital,
+        currency=prefill.currency,
+        shares=prefill.shares,
+        par_value=prefill.par_value,
+        par_value_exact=prefill.par_value_exact,
+        newly_founded_in_year=prefill.newly_founded_in_year,
+        role_candidates=[
+            RegisterRoleCandidateResponse(
+                name=cand.name,
+                role_code=cand.role_code,
+                role_description=cand.role_description,
+                group=cand.group,
+                orgnr=cand.orgnr,
+                kind=cand.kind,
+            )
+            for cand in prefill.role_candidates
+        ],
+    )
+
+
+def _role_to_response(role: brreg.Role) -> RoleResponse:
+    return RoleResponse(
+        group=role.group,
+        group_description=role.group_description,
+        code=role.code,
+        description=role.description,
+        name=role.name,
+        orgnr=role.orgnr,
+        elected_by=role.elected_by,
+    )
 
 
 # --- Year overview ----------------------------------------------------------------
@@ -545,8 +656,10 @@ async def get_aksjonaer_year(
     and dividends (national IDs are masked as ``DDMMYY *****``), all corporate
     and transfer events in ``aar``, a cross-check against ledger account 2000
     (Aksjekapital), all pre-flight findings (``feil`` blocks submission;
-    ``merknad`` is advisory), Altinn 3 systembruker readiness, and past RF-1086
-    filings for the year.
+    ``merknad`` is advisory), Altinn 3 systembruker readiness, past RF-1086
+    filings for the year, and cached Brønnøysundregistrene prefill data
+    (``register_prefill`` with registered share capital, share count, derived
+    par value, founding date, and active board/management role candidates).
 
     ``aar`` defaults to last year in January through June (for the 31 January
     deadline) and the current year from July through December. Needs
@@ -562,6 +675,19 @@ async def get_aksjonaer_year(
     filings = await service.list_filings(db, company, year=year)
     sysuser = await systemuser_service.approved_for_resource(
         db, company, systemregister.AKSJONAERREGISTER_RESOURCE
+    )
+    snapshot = await ledger_service.get_register_snapshot(db, company=company)
+    reg_prefill = (
+        _register_prefill_response(
+            register_prefill.build_register_prefill(
+                unit=snapshot.unit,
+                roles=snapshot.roles,
+                fetched_at=as_utc(snapshot.fetched_at),
+                year=year,
+            )
+        )
+        if snapshot is not None
+        else None
     )
 
     contact_email_default = (company.email or user.email or "").strip() or None
@@ -646,6 +772,7 @@ async def get_aksjonaer_year(
         blocked=computed.blocked,
         filings=[_filing_response(f) for f in filings],
         codes=_codes_response(),
+        register_prefill=reg_prefill,
     )
 
 
@@ -894,6 +1021,7 @@ async def create_share_event(
         total_amount=body.total_amount,
         premium_amount=body.premium_amount,
         amount_per_share=body.amount_per_share,
+        details=body.details,
         lines=[
             service.EventLineInput(
                 shareholder_id=line.shareholder_id,
@@ -1006,6 +1134,39 @@ async def preview_aksjonaer_xml(
     )
 
 
+@router.get("/companies/{company_id}/aksjonaer/aksjeeierbok.pdf", openapi_extra=KEY_READ)
+async def download_aksjeeierbok_pdf(
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    aar: _YearQuery = None,
+) -> Response:
+    """Download a printable A4 Aksjeeierbok PDF (aksjeloven § 4-5) with masked national IDs."""
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    company = context.company
+    year = aar if aar is not None else _default_year(_today())
+    classes = await service.list_share_classes(db, company)
+    shareholders = await service.list_shareholders(db, company)
+    ledger_cap = await service.ledger_share_capital_for_year(db, company, year)
+    computed = compute.compute_year(
+        company=company,
+        year=year,
+        share_classes=classes,
+        shareholders=shareholders,
+        contact_email=company.email or user.email,
+        ledger_share_capital=ledger_cap,
+    )
+    pdf_bytes = aksjonaer_pdf.render_aksjeeierbok_pdf(company, computed, generated_on=_today())
+    filename = f"Aksjeeierbok-{company.orgnr}-{year}.pdf"
+    return file_response(
+        pdf_bytes,
+        media_type="application/pdf",
+        filename=filename,
+        disposition="inline",
+        fallback="Aksjeeierbok.pdf",
+    )
+
+
 # --- Prefill from Skatteetaten ----------------------------------------------------
 
 
@@ -1084,6 +1245,177 @@ async def fetch_aksjonaer_prefill(
         company_id=company.id,
         year=body.aar,
         oppgave_status=oppgave_status,
+        share_classes_imported=class_count,
+        shareholders_imported=holder_count,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/aksjonaer/hent-fra-register",
+    openapi_extra=key_write("hente aksjekapital og roller fra Brønnøysundregistrene"),
+)
+async def fetch_aksjonaer_from_register(
+    context: CurrentCompany,
+    db: DbSession,
+    body: RegisterPrefillBody | None = None,
+) -> RegisterPrefillImportResponse:
+    """Fetch share capital, share count, par value, founding date, and roles from Enhetsregisteret.
+
+    Reads public open data from Brønnøysundregistrene (Enhetsregisteret) for the
+    active company's organisasjonsnummer, updates the cached register snapshot,
+    and returns structured prefill data for ``/aksjonaer/`` (``aksjekapital``,
+    ``antallAksjer``, derived ``pålydende``, ``stiftelsesdato``, and active
+    ``STYR``/``DAGL`` role candidates without birth dates).
+
+    Use this especially for a newly founded aksjeselskap (AS) where Skatteetaten
+    has no prior-year RF-1086 prefill yet, or before connecting an Altinn 3
+    systembruker. Enhetsregisteret does not hold shareholders, >25 % ownership
+    counts, multiple share classes, or paid-in share premium (``overkurs``), so
+    shareholders and share splits must still be confirmed by a person.
+
+    When ``opprett_aksjeklasse`` is true and the company has no share classes
+    yet, Myntos creates ``01 Ordinære aksjer`` idempotently: with zero opening
+    balances if ``stiftelsesdato`` falls in ``aar`` (so the founding capital is
+    recorded as a ``stiftelse`` event), or with opening balances from
+    Enhetsregisteret for ``aar - 1`` when founded earlier with exact NOK par
+    value.
+
+    Refusals: 404 ``unit_not_found``; 410 ``unit_deleted``; 502
+    ``register_unavailable``. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    company = context.company
+    req = body or RegisterPrefillBody()
+    year = req.aar if req.aar is not None else _default_year(_today())
+
+    unit = await brreg.lookup_unit(company.orgnr)
+    roles: list[brreg.Role] | None = None
+    with contextlib.suppress(brreg.BrregError):
+        roles = await brreg.fetch_roles(company.orgnr, parent_orgnr=unit.parent_orgnr)
+
+    unit_response = RegisteredUnitResponse(**asdict(unit))
+    role_responses = None if roles is None else [_role_to_response(role) for role in roles]
+    snapshot = await ledger_service.store_register_snapshot(
+        db,
+        company=company,
+        unit=unit_response.model_dump(mode="json"),
+        roles=(
+            None
+            if role_responses is None
+            else [item.model_dump(mode="json") for item in role_responses]
+        ),
+    )
+
+    prefill = register_prefill.build_register_prefill(
+        unit=snapshot.unit,
+        roles=snapshot.roles,
+        fetched_at=as_utc(snapshot.fetched_at),
+        year=year,
+    )
+
+    created_sc: ShareClass | None = None
+    share_class_created = False
+    if req.opprett_aksjeklasse:
+        existing_classes = await service.list_share_classes(db, company)
+        existing_01 = next((c for c in existing_classes if c.code == "01"), None)
+        if existing_01 is not None:
+            created_sc = existing_01
+        elif not existing_classes:
+            if (
+                not prefill.newly_founded_in_year
+                and prefill.share_capital is not None
+                and prefill.currency == "NOK"
+                and prefill.shares is not None
+                and prefill.shares > 0
+                and prefill.par_value is not None
+                and prefill.par_value_exact
+            ):
+                created_sc = await service.create_share_class(
+                    db,
+                    company=company,
+                    code="01",
+                    name="Ordinære aksjer",
+                    opening_year=year - 1,
+                    opening_shares=prefill.shares,
+                    opening_par_value=prefill.par_value,
+                    opening_share_capital=prefill.share_capital,
+                    opening_paid_in_capital=prefill.share_capital,
+                    opening_paid_in_premium=Decimal("0.00"),
+                )
+            else:
+                created_sc = await service.create_share_class(
+                    db,
+                    company=company,
+                    code="01",
+                    name="Ordinære aksjer",
+                )
+            share_class_created = True
+
+    return RegisterPrefillImportResponse(
+        company_id=company.id,
+        year=year,
+        register_prefill=_register_prefill_response(prefill),
+        share_class_created=share_class_created,
+        share_class=_share_class_response(created_sc) if created_sc is not None else None,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/aksjonaer/importer-xml",
+    openapi_extra=key_write("importere fjorårets aksjonærregisteroppgave fra XML"),
+)
+async def import_aksjonaer_xml(
+    context: CurrentCompany,
+    db: DbSession,
+    files: Annotated[list[UploadFile], File()],
+    aar: Annotated[int | None, Form(ge=2000, le=2100)] = None,
+) -> PrefillResultResponse:
+    """Import opening share classes and shareholders from uploaded RF-1086 XML or ZIP files.
+
+    Use this when switching from another accounting or årsoppgjør program, or
+    when importing last year's filed RF-1086 / RF-1086-U XML documents from
+    Altinn without going through Skatteetaten's live prefill API. Accepts one
+    or more ``.xml`` files (Hovedskjema RF-1086 and/or Underskjema RF-1086-U) or
+    a ``.zip`` archive containing them.
+
+    Automatically detects whether each XML is a filed prior-year return
+    (``Inntektsar < aar``, reading closing figures as 01.01 opening balances
+    for ``aar``) or a Skatteetaten prefill for ``aar`` (reading ``Fjoraret``
+    fields). Rejects files belonging to another organisasjonsnummer or
+    containing DTD/ENTITY declarations.
+
+    Refusals: 422 ``invalid_aksjonaer_data`` for invalid XML/ZIP, mismatched
+    orgnr, or no RF-1086 documents found. Needs ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    company = context.company
+    target_year = aar if aar is not None else _default_year(_today())
+
+    raw_uploads: list[tuple[str, bytes]] = []
+    max_single_bytes = 25 * 1024 * 1024
+    for upload in files:
+        content = await upload.read(max_single_bytes + 1)
+        if len(content) > max_single_bytes:
+            raise InvalidAksjonaerDataError("En opplastet fil er for stor (maks 25 MB).")
+        raw_uploads.append((upload.filename or "rf1086.xml", content))
+
+    xml_docs = xmlwriter.extract_xml_documents_from_uploads(raw_uploads)
+    parsed = xmlwriter.parse_prefill_documents(
+        xml_docs,
+        for_year=target_year,
+        expected_orgnr=company.orgnr,
+        strict=True,
+    )
+    if not parsed.share_classes and not parsed.shareholders:
+        raise InvalidAksjonaerDataError(
+            "Fant ingen gyldige RF-1086- eller RF-1086-U-skjemaer i de opplastede filene."
+        )
+
+    class_count, holder_count = await service.import_prefill(db, company=company, parsed=parsed)
+    return PrefillResultResponse(
+        company_id=company.id,
+        year=target_year,
+        oppgave_status="xml_import",
         share_classes_imported=class_count,
         shareholders_imported=holder_count,
     )

@@ -620,7 +620,7 @@ async def evaluate_rules(
         )
     )
     for rule in rules:
-        if rule.document_kind != RuleDocumentKind.ALLE.value and rule.document_kind != kind_value:
+        if rule.document_kind not in {RuleDocumentKind.ALLE.value, kind_value}:
             continue
         if rule.min_amount is not None and amount < rule.min_amount:
             continue
@@ -952,8 +952,7 @@ async def list_requests(
             view
             for view in views
             if view.can_approve
-            or view.approver_user_id == user.id
-            or view.requested_by_user_id == user.id
+            or user.id in {view.approver_user_id, view.requested_by_user_id}
             or any(step.actor_user_id == user.id for step in view.steps)
         ]
     return views

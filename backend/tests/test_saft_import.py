@@ -277,7 +277,7 @@ def test_the_year_befores_file_gives_the_same_lines_from_its_closing_balances(
     closing = [
         (account_id, description, category, code, "0", end)
         for account_id, description, category, code, _opening, end in ACCOUNTS
-        if account_id not in {"4020"}
+        if account_id != "4020"
     ] + [("4020", "Kraftfôr", "varekostnad", "4005", "0", "15000")]
     before = upload(client, company["id"], saft_file(year=LAST_YEAR - 1, accounts=closing)).json()
     assert before["source"]["balances"] == "utgaende"

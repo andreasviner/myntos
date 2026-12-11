@@ -526,8 +526,7 @@ async def adjust_lease_cpi(
     raw_ratio = (new_idx - old_idx) / old_idx
     effective_change = raw_ratio * (share / HUNDRED)
     new_rent = _q2(old_rent * (Decimal("1") + effective_change))
-    if new_rent < ZERO:
-        new_rent = ZERO
+    new_rent = max(new_rent, ZERO)
     change_nok = _q2(new_rent - old_rent)
     change_pct = _q2(effective_change * HUNDRED)
 

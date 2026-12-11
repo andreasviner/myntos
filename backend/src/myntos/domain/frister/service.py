@@ -9,10 +9,12 @@ stale the moment one of them changes.
 yearly duty once, and the whole of the next MVA year. Behind it, only what is
 known to be missed, for at most a year: an MVA term inside the company's VAT
 registration window and books that has reportable VAT activity (or an unsubmitted
-validation attempt) with nothing filed for it, or an årsregnskap Brønnøysund
-had not received when it was asked after the deadline. A deadline that passed
-with the answer unknown — including an empty 0 kr MVA term with nothing booked
-or attempted, or a term before the company was VAT-registered — is left out
+validation attempt) with nothing filed for it and no later MVA term for the same
+melding already delivered, or an årsregnskap Brønnøysund had not received when
+it was asked after the deadline. A deadline that passed with the answer unknown
+— including an empty 0 kr MVA term with nothing booked or attempted, a term
+before the company was VAT-registered, or an old unfiled MVA term preceding a
+later delivered return (most likely filed elsewhere or skipped) — is left out
 rather than shown as missed; «Over fristen» on something filed from another
 program or before registration is how a list like this stops being read.
 
@@ -124,8 +126,10 @@ class Frist:
     naering: str | None = None
     #: Whether the date came from Myntos's statutory calculation or Skatteetaten's Frister API.
     kilde: str = FristKilde.BEREGNET
-    #: Statutory/original deadline when Skatteetaten has granted a moved or extended date.
+    #: Original statutory date when moved off a weekend/holiday or extended by Skatteetaten.
     opprinnelig_frist: date | None = None
+    #: Norwegian name of the weekend day or public holiday that shifted ``opprinnelig_frist``.
+    flyttet_grunn: str | None = None
 
     def is_overdue(self, today: date) -> bool:
         return self.done is False and self.deadline < today
@@ -290,6 +294,16 @@ def merge_skatteetaten_frister(
     merged = list(computed)
     matched: set[int] = set()
     extras: list[Frist] = []
+    is_split_mva = any(r.kind is Kind.MVA_MELDING and r.naering is not None for r in merged)
+    latest_delivered_mva: dict[str | None, tuple[int, int]] = {}
+
+    def _record_delivered_mva(frist: Frist) -> None:
+        if frist.kind is Kind.MVA_MELDING and frist.done is True and frist.termin is not None:
+            bucket = frist.naering if is_split_mva else None
+            key = (frist.year, frist.termin)
+            prev = latest_delivered_mva.get(bucket)
+            if prev is None or key > prev:
+                latest_delivered_mva[bucket] = key
 
     for item in remote:
         kind = _map_skatteetaten_kind(item.fristtype)
@@ -299,14 +313,38 @@ def merge_skatteetaten_frister(
         if idx is not None:
             matched.add(idx)
             existing = merged[idx]
-            original: date | None = None
-            if (
-                item.opprinnelig_fristdato is not None
-                and item.opprinnelig_fristdato != item.fristdato
-            ):
-                original = item.opprinnelig_fristdato
-            elif existing.deadline != item.fristdato:
-                original = existing.deadline
+            # If Skatteetaten confirms the same weekend/holiday-shifted date we
+            # already computed, preserve the shift metadata instead of calling
+            # it a company-specific extension.
+            confirmed_calendar_shift = (
+                item.fristdato == existing.deadline
+                and existing.flyttet_grunn is not None
+                and (
+                    item.opprinnelig_fristdato is None
+                    or item.opprinnelig_fristdato == existing.opprinnelig_frist
+                )
+            )
+            if confirmed_calendar_shift:
+                original = existing.opprinnelig_frist
+                flyttet_grunn: str | None = existing.flyttet_grunn
+                note = existing.note
+            else:
+                original = None
+                if (
+                    item.opprinnelig_fristdato is not None
+                    and item.opprinnelig_fristdato != item.fristdato
+                ):
+                    original = item.opprinnelig_fristdato
+                elif existing.deadline != item.fristdato:
+                    original = existing.deadline
+                flyttet_grunn = None
+                note = existing.note
+                if original is not None and item.fristdato > original:
+                    orig_str = original.strftime("%d.%m.%Y")
+                    extension_note = (
+                        f"Utsatt frist bekreftet av Skatteetaten (opprinnelig {orig_str})."
+                    )
+                    note = f"{note} {extension_note}".strip() if note else extension_note
 
             done = existing.done
             done_by = existing.done_by
@@ -314,17 +352,12 @@ def merge_skatteetaten_frister(
                 done = True
                 done_by = DoneBy.SKATTEETATEN
 
-            note = existing.note
-            if original is not None and item.fristdato > original:
-                orig_str = original.strftime("%d.%m.%Y")
-                extension_note = f"Utsatt frist bekreftet av Skatteetaten (opprinnelig {orig_str})."
-                note = f"{note} {extension_note}".strip() if note else extension_note
-
             merged[idx] = replace(
                 existing,
                 deadline=item.fristdato,
                 kilde=FristKilde.SKATTEETATEN,
                 opprinnelig_frist=original,
+                flyttet_grunn=flyttet_grunn,
                 done=done,
                 done_by=done_by,
                 note=note,
@@ -356,10 +389,28 @@ def merge_skatteetaten_frister(
             kilde=FristKilde.SKATTEETATEN,
             opprinnelig_frist=original,
         )
+        _record_delivered_mva(extra)
         if _shown(extra, today):
             extras.append(extra)
 
-    combined = [row for row in merged if _shown(row, today)] + extras
+    for row in merged:
+        _record_delivered_mva(row)
+
+    def _superseded_past_mva(row: Frist) -> bool:
+        if (
+            row.kind is not Kind.MVA_MELDING
+            or row.termin is None
+            or row.done is not False
+            or row.deadline >= today
+        ):
+            return False
+        bucket = row.naering if is_split_mva else None
+        latest = latest_delivered_mva.get(bucket)
+        return latest is not None and (row.year, row.termin) < latest
+
+    combined = [
+        row for row in merged if not _superseded_past_mva(row) and _shown(row, today)
+    ] + extras
     combined.sort(key=lambda f: (f.deadline, f.label))
     return combined
 
@@ -627,7 +678,7 @@ async def for_companies(
                 second_accounts_by_company.setdefault(int(cid), set()).add(str(acc_no))
         for filing in await db.scalars(
             select(MvaFiling)
-            .where(MvaFiling.company_id.in_(vat_ids), MvaFiling.year.in_(years))
+            .where(MvaFiling.company_id.in_(vat_ids), MvaFiling.year >= years[0])
             .order_by(MvaFiling.id.desc())
         ):
             mva_filings_by_company.setdefault(filing.company_id, []).append(filing)
@@ -652,6 +703,7 @@ async def for_companies(
             filings = mva_filings_by_company.get(cid, ())
             for naering in setup.all:
                 closing, standing_terms = _filings_from_loaded(filings, naering, setup)
+                latest_closed = max(closing, default=None)
                 is_omvendt = naering.category is Meldingskategori.OMVENDT_AVGIFTSPLIKT
                 for year in years:
                     for termin in naering.terminer(year):
@@ -666,6 +718,8 @@ async def for_companies(
                             continue
                         key = (year, termin.index)
                         if key in closing or key in standing_terms:
+                            continue
+                        if deadline < today and latest_closed is not None and key < latest_closed:
                             continue
                         inferred_reg = is_omvendt or vatstatus.was_registered_during(
                             comp, termin.start, termin.end, register_unit=snap_unit
@@ -914,9 +968,10 @@ def _payroll_from_loaded(
                 done, done_by = False, None
             else:
                 done, done_by = None, None
+            am_deadline, am_orig, am_reason = rules.a_melding_deadline_with_shift(year, month)
             frist = Frist(
                 kind=Kind.A_MELDING,
-                deadline=rules.a_melding_deadline(year, month),
+                deadline=am_deadline,
                 label=f"A-melding for {_MONTH_NAMES[month]} {year}",
                 year=year,
                 recipient=Recipient.SKATTEETATEN,
@@ -924,6 +979,8 @@ def _payroll_from_loaded(
                 done=done,
                 done_by=done_by,
                 termin=month,
+                opprinnelig_frist=am_orig,
+                flyttet_grunn=am_reason,
             )
             if _shown(frist, today):
                 found.append(frist)
@@ -932,9 +989,10 @@ def _payroll_from_loaded(
             continue
         if company.wound_up_on is not None and year > company.wound_up_on.year:
             continue
+        sum_deadline, sum_orig, sum_reason = rules.sammenstillingsoppgave_deadline_with_shift(year)
         summary_frist = Frist(
             kind=Kind.SAMMENSTILLINGSOPPGAVE,
-            deadline=rules.sammenstillingsoppgave_deadline(year),
+            deadline=sum_deadline,
             label=f"Sammenstillingsoppgave til ansatte for {year}",
             year=year,
             recipient=Recipient.ANSATTE,
@@ -945,6 +1003,8 @@ def _payroll_from_loaded(
                 "Lovpålagt årsoppgave til hver ansatt (skatteforvaltningsloven § 7-12). "
                 "Last ned PDF per ansatt fra a-meldingssiden."
             ),
+            opprinnelig_frist=sum_orig,
+            flyttet_grunn=sum_reason,
         )
         if _shown(summary_frist, today):
             found.append(summary_frist)
@@ -968,6 +1028,7 @@ def _mva_from_loaded(
     )
     for naering in setup.all:
         closing, standing_terms = _filings_from_loaded(filings, naering, setup)
+        latest_closed = max(closing, default=None)
         for year in years:
             for termin in naering.terminer(year):
                 # Active for at least one day of the term: the term registration
@@ -985,7 +1046,19 @@ def _mva_from_loaded(
                 key = (year, termin.index)
                 filing = closing.get(key)
                 has_standing = key in standing_terms
-                deadline = termin.deadline(naering.category)
+                deadline, orig_deadline, shift_reason = termin.deadline_with_shift(naering.category)
+                # Once a later term for the same melding has been delivered
+                # (filed from Myntos or marked ``annet_program``), older unfiled
+                # past-deadline terms were almost certainly filed elsewhere or
+                # skipped. Omit them from ``frister`` so they stop nagging as
+                # «Over fristen» (they remain visible on ``/mva/``).
+                if (
+                    filing is None
+                    and deadline < today
+                    and latest_closed is not None
+                    and key < latest_closed
+                ):
+                    continue
                 # When ``vat_registered_from`` was never typed in, Brønnøysund's
                 # snapshot still knows when the company entered the VAT register
                 # (or was founded). Drop pre-registration terms unless the books
@@ -1048,6 +1121,8 @@ def _mva_from_loaded(
                     note=note,
                     termin=termin.index,
                     naering=naering.category.value if setup.is_split else None,
+                    opprinnelig_frist=orig_deadline,
+                    flyttet_grunn=shift_reason,
                 )
                 if _shown(frist, today):
                     found.append(frist)
@@ -1110,6 +1185,8 @@ def _yearly_from_loaded(
                 done=done,
                 done_by=done_by,
                 note=duty.note,
+                opprinnelig_frist=duty.opprinnelig_frist,
+                flyttet_grunn=duty.flyttet_grunn,
             )
             if _shown(frist, today):
                 found.append(frist)

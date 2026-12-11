@@ -1,12 +1,17 @@
 ---
-import KiLevelPicker from '../components/KiLevelPicker.astro';
+import KiInput from '../components/KiInput.astro';
 import KronelLogo from '../components/KronelLogo.astro';
 import Loader from '../components/Loader.astro';
 import Logo from '../components/Logo.astro';
 import Mascot from '../components/Mascot.astro';
 import { guider } from '../data/flytting';
 import { KI_PLANS } from '../data/kiplaner';
-import { isGoogleAdsConfigured } from '../lib/siteprefs';
+import {
+  buildGoogleTagHeadInitScript,
+  GOOGLE_TAG_SCRIPT_BASE,
+  googleAdsConfig,
+  isStaticHeadAdsPath,
+} from '../lib/siteprefs';
 import { shouldShowFeedbackFab } from '../lib/feedback';
 import { helpArticlesForRoute } from '../lib/helpindex';
 import { isIndexable } from '../lib/indexing';
@@ -40,6 +45,12 @@ interface Props {
    * says something the page does not.
    */
   schema?: Record<string, unknown>[];
+  /**
+   * Verified ISO date (`YYYY-MM-DD`) when data-driven content on this page was
+   * last checked against primary sources (e.g. `SJEKKET` in `src/data/*.ts`).
+   * Emitted as `WebPage.dateModified` only when backed by a real check date.
+   */
+  dateModified?: string;
 }
 
 const {
@@ -50,16 +61,23 @@ const {
   chrome = 'default',
   lang = 'nb',
   schema = [],
+  dateModified,
 } = Astro.props;
 
 const minimalChrome = chrome === 'minimal';
 const showFeedbackWidget = !minimalChrome && shouldShowFeedbackFab(Astro.url.pathname);
 /**
  * Bare satt på produksjonsbygget for myntos.no (PUBLIC_GOOGLE_ADS_ID i
- * .env.production). Selvhostede installasjoner får verken samtykkebanner eller
- * knapp i bunnteksten.
+ * .env.production). Selvhostede installasjoner får verken samtykkebanner,
+ * Google-tagg eller knapp i bunnteksten. For innloggede brukere og lenker med
+ * person-/tokenparametere fjernes `<head>`-taggene av Cloudflare Worker før
+ * HTML-en sendes til nettleseren (src/worker.ts, SEC-31).
  */
-const adsConfigured = isGoogleAdsConfigured();
+const adsTagId = googleAdsConfig().tagId;
+const adsConfigured = adsTagId !== null;
+const staticHeadAdsTagId =
+  adsTagId !== null && isStaticHeadAdsPath(Astro.url.pathname) ? adsTagId : null;
+const staticHeadAdsInit = buildGoogleTagHeadInitScript(staticHeadAdsTagId);
 
 const canonical = new URL(Astro.url.pathname, Astro.site).href;
 /** Kept out of the index, and the sitemap, unless lib/indexing.ts names it. */
@@ -101,10 +119,34 @@ const structuredData = {
       // here, and an operator name in this field reads as a mismatch. The legal
       // entity is still stated, just not as the thing the product is called.
       name: APP_NAME,
-      legalName: 'Lindeman Technologies',
+      legalName: 'Lindeman Technologies AS',
+      taxID: '938193045',
+      vatID: 'NO938193045MVA',
+      // ISO 6523 / Peppol ICD 0192 = Norwegian Enhetsregisteret organisasjonsnummer.
+      iso6523Code: '0192:938193045',
       url: 'https://myntos.no/',
-      logo: 'https://myntos.no/favicon-192.png',
-      address: { '@type': 'PostalAddress', addressCountry: 'NO' },
+      email: 'kontakt@myntos.no',
+      logo: {
+        '@type': 'ImageObject',
+        url: 'https://myntos.no/favicon-192.png',
+        width: 192,
+        height: 192,
+      },
+      address: {
+        '@type': 'PostalAddress',
+        addressLocality: 'Trondheim',
+        addressCountry: 'NO',
+      },
+      areaServed: 'NO',
+      // Kobler Myntos i kunnskapsgrafen til Enhetsregisteret, kildekoden,
+      // søsterprogrammet og utviklersiden, slik at søkemotorer og KI-assistenter
+      // ser at de hører sammen.
+      sameAs: [
+        'https://virksomhet.brreg.no/nb/oppslag/enheter/938193045',
+        'https://github.com/andreasviner/myntos',
+        'https://kronel.no',
+        'https://andreaslindeman.no',
+      ],
       // The address the privacy page and the terms give for every question.
       contactPoint: {
         '@type': 'ContactPoint',
@@ -118,7 +160,7 @@ const structuredData = {
       '@id': 'https://myntos.no/#website',
       name: APP_NAME,
       url: 'https://myntos.no/',
-      inLanguage: 'nb-NO',
+      inLanguage: ['nb-NO', 'en'],
       publisher: { '@id': 'https://myntos.no/#organization' },
     },
     {
@@ -129,41 +171,55 @@ const structuredData = {
       applicationSubCategory: 'Accounting',
       operatingSystem: 'Web',
       url: 'https://myntos.no/',
-      inLanguage: 'nb-NO',
+      inLanguage: ['nb-NO', 'en'],
       countriesSupported: 'NO',
+      audience: {
+        '@type': 'BusinessAudience',
+        audienceType:
+          'Norske aksjeselskaper (AS), enkeltpersonforetak (ENK), holdingselskaper, foreninger og regnskapsførere',
+      },
+      keywords:
+        'gratis regnskapsprogram, norsk regnskapsprogram, regnskapsprogram AS, regnskapsprogram ENK, bokføring, bilag, faktura, EHF, Peppol, KID, lønn, a-melding, mva-melding, skattemelding, næringsspesifikasjon, aksjonærregisteroppgaven, RF-1086, årsregnskap, RR-0002, SAF-T, NS 4102, bankavstemming, camt.053, pain.001',
       // English deliberately: this description exists for reviewers and
       // aggregators, not for the Norwegian customers the page itself serves.
-      // Answer engines quote it too, which is why it names what is not built:
-      // an assistant that tells somebody Myntos runs their payroll is repeating
-      // our words, and they would be wrong. The same list closes /funksjoner/.
+      // Answer engines quote it too, which is why it states both what is
+      // permanent 0 NOK and what is not built yet, matching /funksjoner/#ikke-enna.
       description:
-        `Myntos is free bookkeeping software for Norwegian companies, and will stay free, with public source code. Its built-in AI runs inside the EEA with zero model training and no retention, reading receipts and drafting invoices for every company at no cost; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models in the EU, including closed-weights «Ultra» on KI Pro and KI Ekspert. It records payments with their receipts, issues invoices and sends and receives EHF e-invoices over Peppol, runs payroll with electronic tax cards, variable pay, benefits in kind, timesheets, payslips and A-melding (A02/A03/A07), calculates value-added tax and makes the VAT return for each period, files tax returns (skattemelding with næringsspesifikasjon) for both aksjeselskap (AS) and enkeltpersonforetak (ENK), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements (camt.053), exports payment batches (pain.001) and exports SAF-T Financial. Not built yet: a direct bank connection.`,
+        `Myntos is permanent free bookkeeping and accounting software (0 NOK/month forever, no trial period, unlimited vouchers and users) for Norwegian companies (AS, ENK, holding companies, associations, and accountants), with public source code. Its built-in AI runs inside Norway and the EU/EEA with zero model training and no retention, reading receipts and drafting invoices for every company at 0 NOK; optional monthly AI plans from ${(KI_PLANS[0]?.priceExclVat ?? '0').replace(/\.00$/, '')} NOK excluding VAT add larger models in the EU (including closed-weights «Ultra» on KI Pro and KI Ekspert) and higher Peppol EHF caps. It records payments with receipts, issues § 5-1 invoices with KID, sends and receives up to 100 Peppol EHF e-invoices per month free, manages supplier invoices (leverandørreskontro) and approvals, runs payroll with electronic skattekort, timesheets, travel claims, payslips and A-melding (A02/A03/A07), files VAT returns (MVA-melding), AS and ENK tax returns (skattemelding with næringsspesifikasjon), shareholder register returns (RF-1086), and annual accounts (årsregnskap, RR-0002) through Altinn, reconciles bank statements (camt.053 / OCR camt.054), exports payment batches (pain.001), and exports SAF-T Financial. Not built yet: a direct bank connection.`,
       featureList: [
-        'Double-entry bookkeeping with a receipt archive',
-        'Sales invoices checked against bokføringsforskriften § 5-1, with EHF sending and receiving over Peppol and customer payment tracking',
-        'Payroll (lønn) with 2026 skattekort, AGA zones, feriepenger, variable lines, benefits in kind, timesheets, HR, payslip PDFs, and A-melding (A02/A03/A07) to Skatteetaten',
-        'VAT codes with date-dependent rates and the MVA-melding per period',
+        'Double-entry bookkeeping (NS 4102) with an append-only receipt archive and built-in EEA AI («Lite», 0 kr)',
+        'Sales invoices checked against bokføringsforskriften § 5-1, with KID, Peppol EHF sending and receiving (up to 100/month free), reminders and customer payment tracking',
+        'Supplier invoices and accounts payable (leverandørreskontro, account 2400), @myntos.no inbox and approval flows (attestering)',
+        'Payroll (lønn) with 2026 skattekort, AGA zones, feriepenger, OTP, variable lines, benefits in kind, timesheets, travel claims & ENK kjørebok, HR, payslip PDFs, and A-melding (A02/A03/A07) to Skatteetaten',
+        'VAT codes with date-dependent rates and the MVA-melding filed through Altinn per period',
         'Tax return (skattemelding with næringsspesifikasjon) for aksjeselskap (AS) and enkeltpersonforetak (ENK), checked by Skatteetaten and filed through Altinn',
         'Shareholder register (aksjeeierbok) and RF-1086 return filed via Altinn 3 systembruker',
         'Annual accounts (årsregnskap, RR-0002) with mandatory small-company notes and Altinn 3 filing to Regnskapsregisteret',
-        'SAF-T Financial export (v1.30 and v1.40)',
-        'Bank statement import (camt.053), payment batches (pain.001) and reconciliation',
-        'Opening balance, year-end closing and fixed-asset register',
-        'Import of earlier years from Fiken, Tripletex, PowerOffice Go, Conta and other programs via SAF-T',
-        'Several users per company, with roles',
-        'An HTTP API that AI assistants can use with a key the company issues',
+        'SAF-T Financial import and export (v1.30 and v1.40) plus full ZIP archive export',
+        'Bank statement import (camt.053), OCR/camt.054 KID matching, ISO 20022 payment batches (pain.001) and reconciliation',
+        'Budgets, 30–180 day cash flow forecast (likviditetsprognose), opening balance, year-end closing, loan schedules and fixed-asset register',
+        'Migration from Fiken, Tripletex, PowerOffice Go, Conta, Kronel and other Norwegian programs',
+        'Unlimited users and companies per account, role-based access and accounting bureau (byrå) workspace',
+        'Public OpenAPI 3.1 REST API, webhooks and llms.txt agent skills at 0 kr',
       ],
+      softwareHelp: { '@type': 'WebPage', url: 'https://myntos.no/kontohjelp/' },
+      screenshot: OG_IMAGE.url,
       // The terms the code is published under, as /funksjoner/ and /vilkar/ state them.
       license: 'https://www.elastic.co/licensing/elastic-license',
       // /priser/ in one line: the bookkeeping is free and always will be. The
-      // optional KI plans are named in the description above rather than as a
-      // second offer, because an offer here reads as the price of Myntos.
+      // optional KI plans are named in the description above and in OfferCatalog
+      // on /priser/ and /planer/, rather than as a second top-level offer here,
+      // because a non-zero offer here reads as the base price of Myntos.
+      // No `name` on Offer so every `name` in the base graph stays "Myntos".
       isAccessibleForFree: true,
       offers: {
         '@type': 'Offer',
         price: '0',
         priceCurrency: 'NOK',
+        availability: 'https://schema.org/InStock',
         url: 'https://myntos.no/priser/',
+        description:
+          'Permanent free Norwegian accounting software: 0 NOK/month forever, no trial period, unlimited vouchers and users, up to 100 Peppol EHF/month, built-in EEA AI «Lite», and 0 NOK statutory filings to Altinn and Skatteetaten.',
       },
       publisher: { '@id': 'https://myntos.no/#organization' },
     },
@@ -175,6 +231,7 @@ const structuredData = {
       url: canonical,
       description,
       inLanguage: lang === 'en' ? 'en' : 'nb-NO',
+      ...(dateModified ? { dateModified } : {}),
       isPartOf: { '@id': 'https://myntos.no/#website' },
       about: { '@id': 'https://myntos.no/#software' },
     },
@@ -278,11 +335,13 @@ const companyAccountLinks = [
     href: '/planer/',
     label: 'KI-planer',
     icon: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z',
+    kiOnly: true,
   },
   {
     href: '/ki/about/',
     label: 'Om KI i Myntos',
     icon: 'M12 3 5 6v6c0 4.6 3 8.2 7 9.5 4-1.3 7-4.9 7-9.5V6l-7-3Z',
+    kiOnly: true,
   },
   {
     href: '/kontohjelp/',
@@ -315,20 +374,50 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {
+      staticHeadAdsTagId !== null && staticHeadAdsInit !== null && (
+        <>
+          <script is:inline data-myntos-google-tag-init set:html={staticHeadAdsInit} />
+          <script
+            is:inline
+            async
+            src={`${GOOGLE_TAG_SCRIPT_BASE}${encodeURIComponent(staticHeadAdsTagId)}`}
+            data-myntos-google-tag={staticHeadAdsTagId}
+          />
+        </>
+      )
+    }
     <meta name="description" content={description} />
     {/*
-      "follow" so the links in the header and footer still count. Not also
-      refused in robots.txt: a page Google may not fetch is a page whose noindex
-      it never reads, and it can still be indexed as a bare URL from a link.
+      Indexable pages explicitly permit full-length snippets and large previews
+      for search engines and AI grounding (Google AI Overviews, Bing/Copilot,
+      ChatGPT Search). Non-indexable app pages use "noindex, follow" so header/
+      footer links still count, and are never blocked in robots.txt so crawlers
+      can actually read the noindex directive.
     */}
-    {!indexable && <meta name="robots" content="noindex, follow" />}
+    <meta
+      name="robots"
+      content={
+        indexable
+          ? 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1'
+          : 'noindex, follow'
+      }
+    />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#ffffff" />
 
     {/* See APP_NAME above for why these exist. No canonical on a page kept out
         of the index: /404.html is served at whatever address missed, and
-        would name the wrong one. */}
-    {indexable && <link rel="canonical" href={canonical} />}
+        would name the wrong one. Sitemap and llms discovery links are likewise
+        emitted only on public indexable pages. */}
+    {indexable && (
+      <>
+        <link rel="canonical" href={canonical} />
+        <link rel="sitemap" type="application/xml" href="/sitemap-index.xml" />
+        <link rel="alternate" type="text/plain" href="https://myntos.no/llms.txt" />
+        <link rel="alternate" type="text/plain" href="https://myntos.no/llms-full.txt" />
+      </>
+    )}
     <meta name="application-name" content={APP_NAME} />
     <meta property="og:site_name" content={APP_NAME} />
     <meta property="og:type" content="website" />
@@ -336,6 +425,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
     <meta property="og:locale" content={lang === 'en' ? 'en_GB' : 'nb_NO'} />
+    <meta property="og:locale:alternate" content={lang === 'en' ? 'nb_NO' : 'en_GB'} />
     <meta property="og:image" content={OG_IMAGE.url} />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content={String(OG_IMAGE.width)} />
@@ -359,16 +449,19 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       tile is the point: left transparent, the consumer pads the space around
       the ink itself and the mark reads small. Regenerate with `pnpm favicons`.
     */}
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
     <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png" />
     <link rel="icon" type="image/png" sizes="144x144" href="/favicon-144.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png" />
     <link rel="apple-touch-icon" href="/favicon-192.png" />
+    <link rel="preload" href="/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
     <title>{title}</title>
     <script is:inline>
       // Buffer any early runtime crash before the deferred module script runs.
-      (function () {
+      (function myntosInlineEarlyErrors() {
         var q = (window.__myntosEarlyErrors = window.__myntosEarlyErrors || []);
         var onErr = function (e) {
           if (q.length < 10) {
@@ -410,17 +503,22 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
         if (savedLang === 'en') {
           document.documentElement.dataset.lang = 'en';
           document.documentElement.lang = 'en';
-          window.setTimeout(function () {
+          window.setTimeout(function myntosInlineI18nReady() {
             document.documentElement.dataset.i18nReady = 'true';
           }, 350);
         }
         if (store.getItem('myntos.signed-in') === '1') {
           document.documentElement.dataset.auth = 'inn';
         }
+        try {
+          if (window.sessionStorage.getItem('myntos.features.ki') === '0') {
+            document.documentElement.dataset.ki = 'off';
+          }
+        } catch {}
         if (store.getItem('myntos.theme') === 'dark') {
           document.documentElement.dataset.theme = 'dark';
           const tc = document.querySelector('meta[name="theme-color"]');
-          if (tc !== null) tc.setAttribute('content', '#0a100f');
+          if (tc !== null) tc.setAttribute('content', '#131416');
         }
         const raw = store.getItem('myntos.chrome');
         const hint = raw === null ? null : JSON.parse(raw);
@@ -472,6 +570,21 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
               title="Switch to English"
             >
               EN
+            </button>
+            <button type="button" class="icon-btn" data-theme-toggle aria-label="Bytt tema">
+              <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="4.2" fill="currentColor"></circle>
+                <path
+                  d="M12 2.5v2.2M12 19.3v2.2M4.2 12H2M22 12h-2.2M6.3 6.3 4.7 4.7M19.3 19.3l-1.6-1.6M17.7 6.3l1.6-1.6M4.7 19.3l1.6-1.6"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"></path>
+              </svg>
+              <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path
+                  d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.4 8.4 0 1 0 10.2 10.2Z"
+                  fill="currentColor"></path>
+              </svg>
             </button>
           </div>
         )}
@@ -530,7 +643,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                 }
                 <div class="nav-menu-footer">
                   <a href="/funksjoner/">Se alle funksjoner →</a>
-                  <a href="/sammenlign/">Sammenlign med Fiken og Tripletex →</a>
+                  <a href="/sammenlign/">Sammenlign regnskapsprogrammer →</a>
                 </div>
               </div>
             </div>
@@ -584,6 +697,14 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                         </a>
                       ))
                     }
+                    <a class="nav-guide-pill" href="/gratis-regnskapsprogram/">
+                      <span>Gratis regnskapsprogrammer</span>
+                      <span class="nav-guide-arrow" aria-hidden="true">→</span>
+                    </a>
+                    <a class="nav-guide-pill" href="/regnskapsprogram/">
+                      <span>For AS, ENK og holding</span>
+                      <span class="nav-guide-arrow" aria-hidden="true">→</span>
+                    </a>
                     <a class="nav-guide-pill" href="/sammenlign/">
                       <span>Sammenlign programmene</span>
                       <span class="nav-guide-arrow" aria-hidden="true">→</span>
@@ -622,8 +743,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
             <a class="nav-link" href="/innkommende/" aria-current={navCurrent('/innkommende/')}>
               Mottatt<span class="nav-count" data-incoming-count hidden></span>
             </a>
-            <a class="nav-link" href="/analyse/" aria-current={navCurrent('/analyse/')}>Analyse</a>
-            <a class="nav-link" href="/ki/" aria-current={pathname === '/ki/' || pathname === '/ki' ? 'page' : undefined}>KI</a>
+            <a class="nav-link" href="/analyse/" data-ki-only aria-current={navCurrent('/analyse/')}>Analyse</a>
+            <a class="nav-link" href="/ki/" data-ki-only aria-current={pathname === '/ki/' || pathname === '/ki' ? 'page' : undefined}>KI</a>
 
             {/* Bare for et selskap som har slått på nøkler: uten dem finnes det
                 ingenting å godkjenne, og en lenke til en tom side er støy i
@@ -849,6 +970,12 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                   aria-expanded="false"
                 >
                   <span class="visually-hidden">Bytt selskap</span>
+                  <span
+                    class="nav-company-avatar"
+                    data-session-company-logo
+                    hidden
+                    aria-hidden="true"
+                  ></span>
                   <span class="nav-identity-tekst">
                     <span class="nav-company">
                       <span class="nav-company-name" data-session-company></span>
@@ -912,6 +1039,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                         <a
                           class="nav-menu-handling"
                           href={item.href}
+                          data-ki-only={'kiOnly' in item && item.kiOnly ? '' : undefined}
                           aria-current={navCurrent(item.href)}
                         >
                           <svg
@@ -980,7 +1108,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     {!minimalChrome && (
       <>
         <script is:inline>
-          (function () {
+          (function myntosInlineHeader() {
             if (document.documentElement.dataset.auth !== 'inn') return;
             const hint = window.myntosHint;
             if (hint) {
@@ -998,6 +1126,31 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
               }
               for (const node of document.querySelectorAll('[data-session-unverified]')) {
                 node.hidden = company.name === '' || company.verified === true;
+              }
+              if (company.id && company.name !== '') {
+                try {
+                  const rawLogo = window.sessionStorage.getItem('myntos.logo.' + company.id);
+                  if (rawLogo) {
+                    const parsedLogo = JSON.parse(rawLogo);
+                    if (
+                      parsedLogo &&
+                      typeof parsedLogo.d === 'string' &&
+                      /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(parsedLogo.d)
+                    ) {
+                      for (const slot of document.querySelectorAll('[data-session-company-logo]')) {
+                        const img = document.createElement('img');
+                        img.src = parsedLogo.d;
+                        img.alt = '';
+                        img.decoding = 'async';
+                        slot.replaceChildren(img);
+                        slot.classList.add('has-logo');
+                        slot.hidden = false;
+                      }
+                    }
+                  }
+                } catch {
+                  // Ignorer blokkert sessionStorage eller ugyldig mellomlager.
+                }
               }
             }
           })();
@@ -1049,6 +1202,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
               <h2>Produkt</h2>
               <a href="/funksjoner/">Funksjoner</a>
               <a href="/priser/">Priser</a>
+              <a href="/regnskapsprogram/">For AS, ENK og holding</a>
               <a href="/planer/">KI-planer</a>
               <a href="/ki/about/">Om KI i Myntos</a>
               <a href="/api/">API og utviklere</a>
@@ -1063,16 +1217,19 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
             </nav>
             <nav class="footer-col" aria-label="Kom i gang">
               <h2>Kom i gang</h2>
+              <a href="/gratis-regnskapsprogram/">Gratis regnskapsprogrammer</a>
               <a href="/kom-i-gang/">Flytt regnskapet hit</a>
               <a href="/kom-i-gang/kronel/">Flytte fra Kronel</a>
               <a href="/kom-i-gang/fiken/">Flytte fra Fiken</a>
               <a href="/kom-i-gang/tripletex/">Flytte fra Tripletex</a>
               <a href="/sammenlign/">Sammenlign programmene</a>
               <a href="/kontohjelp/">Kontohjelp og ordbok</a>
+              <a href="/ordbok/">Regnskapsordbok</a>
             </nav>
             <nav class="footer-col" aria-label="Ressurser">
               <h2>Ressurser</h2>
               <a href="/bankpriser/">Bankpriser for bedrift</a>
+              <a href="/selvhosting/">Selvhosting av Myntos</a>
               <a href="/funksjoner/#apen-kildekode">Offentlig kildekode</a>
               <a href="/tilbakemelding/">Meld feil eller ønsker</a>
               <a href="/registrer/">Opprett konto</a>
@@ -1081,6 +1238,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
               <h2>Juridisk</h2>
               <a href="/vilkar/">Bruksvilkår</a>
               <a href="/personvern/">Personvern</a>
+              <a href="/databehandleravtale/">Databehandleravtale</a>
               <a href="/datadeling/">Datadeling</a>
               <a href="/ansvar/">Ansvarsfraskrivelse</a>
               {adsConfigured && (
@@ -1118,6 +1276,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                   <a href="/vilkar/">Bruksvilkår</a>
                   <span class="footer-sep" aria-hidden="true">·</span>
                   <a href="/personvern/">Personvern</a>
+                  <span class="footer-sep" aria-hidden="true">·</span>
+                  <a href="/databehandleravtale/">Databehandleravtale</a>
                 </>
               ) : (
                 <>
@@ -1196,7 +1356,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
             <div class="hjelp-skuff-rull" data-hjelp-rull>
               <section class="hjelp-skuff-oversikt" data-hjelp-oversikt>
-                <div class="hjelp-skuff-ki" data-hjelp-ki-del>
+                <div class="hjelp-skuff-ki" data-hjelp-ki-del data-ki-only>
                   <div class="hjelp-skuff-maskot" data-hjelp-maskot>
                     <div class="hjelp-skuff-maskot-ring">
                       <Mascot pose="ki" width={88} />
@@ -1218,31 +1378,26 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                   </div>
 
                   <form class="hjelp-ki-skjema" data-hjelp-ki-skjema novalidate>
-                    <div class="hjelp-ki-wrap" data-ki-input="hjelp-skuff-ki" data-ki-scope="hjelp-skuff">
-                      <div class="hjelp-ki-boks">
-                        <label class="visually-hidden" for="hjelp-skuff-sporsmal">
-                          Still et spørsmål om regnskap eller denne siden
-                        </label>
-                        <textarea
-                          id="hjelp-skuff-sporsmal"
-                          class="hjelp-ki-tekst"
-                          data-hjelp-sporsmal
-                          rows="2"
-                          maxlength="4000"
-                          placeholder="Spør om konto, mva, frister eller denne siden …"></textarea>
-                        <div class="hjelp-ki-linje">
-                          <KiLevelPicker id="hjelp-skuff-ki" inline />
-                          <button
-                            type="submit"
-                            class="btn btn-primary btn-small hjelp-ki-send"
-                            data-hjelp-send
-                          >
-                            Spør
-                          </button>
-                        </div>
-                      </div>
-                      <p class="ki-input-hint hjelp-ki-hint" data-ki-hint hidden></p>
-                    </div>
+                    <KiInput id="hjelp-skuff-ki" scope="hjelp-skuff" attachMode="context">
+                      <label class="visually-hidden" for="hjelp-skuff-sporsmal">
+                        Still et spørsmål om regnskap eller denne siden
+                      </label>
+                      <textarea
+                        id="hjelp-skuff-sporsmal"
+                        class="hjelp-ki-tekst"
+                        data-hjelp-sporsmal
+                        rows="2"
+                        maxlength="4000"
+                        placeholder="Spør om konto, mva, frister eller denne siden …"></textarea>
+                      <button
+                        type="submit"
+                        slot="actions"
+                        class="btn btn-primary btn-small hjelp-ki-send"
+                        data-hjelp-send
+                      >
+                        Spør
+                      </button>
+                    </KiInput>
                     <p class="hjelp-ki-merknad" data-hjelp-ki-merknad hidden></p>
                     <p class="status hjelp-ki-feil" data-hjelp-ki-feil role="status" hidden></p>
                   </form>
@@ -1505,8 +1660,9 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
           Vi bruker informasjonskapsler
         </p>
         <p class="consent-banner-text">
-          Vi bruker informasjonskapsler for at tjenesten skal fungere, og med ditt samtykke for å
-          måle effekten av egne søkeannonser. Les mer om
+          Vi bruker en nødvendig informasjonskapsel for innlogging, og med ditt samtykke
+          annonsekapsler for å måle effekten av egne søkeannonser. Uten samtykke settes ingen
+          annonsekapsler (kun kapselløse signaler på offentlige sider). Les mer om
           <a href="/personvern/#informasjonskapsler">informasjonskapsler</a> og
           <a href="/personvern/">personvern</a>.
         </p>
@@ -1559,6 +1715,102 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
 <style is:global>
   /* --------------------------------------------------------------------------
+     Selvhostede skrifttyper (null kall til eksterne CDN-er, 100 % EØS).
+     Schibsted Grotesk gir skarp norsk og nordisk tyngde til overskrifter og tallkort;
+     IBM Plex Sans + IBM Plex Mono gir overlegen lesbarhet i tabeller og skjemaer.
+     ----------------------------------------------------------------------- */
+  @font-face {
+    font-family: 'Schibsted Grotesk';
+    font-style: normal;
+    font-weight: 600 800;
+    font-display: swap;
+    size-adjust: 105%;
+    src: url('/fonts/schibsted-grotesk-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+  @font-face {
+    font-family: 'Schibsted Grotesk';
+    font-style: normal;
+    font-weight: 600 800;
+    font-display: swap;
+    size-adjust: 105%;
+    src: url('/fonts/schibsted-grotesk-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+  @font-face {
+    font-family: 'IBM Plex Sans';
+    font-style: normal;
+    font-weight: 400 700;
+    font-display: swap;
+    size-adjust: 104%;
+    src: url('/fonts/ibm-plex-sans-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+  @font-face {
+    font-family: 'IBM Plex Sans';
+    font-style: normal;
+    font-weight: 400 700;
+    font-display: swap;
+    size-adjust: 104%;
+    src: url('/fonts/ibm-plex-sans-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    size-adjust: 102%;
+    src: url('/fonts/ibm-plex-mono-400-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    size-adjust: 102%;
+    src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    size-adjust: 102%;
+    src: url('/fonts/ibm-plex-mono-500-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    size-adjust: 102%;
+    src: url('/fonts/ibm-plex-mono-500-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    size-adjust: 102%;
+    src: url('/fonts/ibm-plex-mono-600-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+  @font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    size-adjust: 102%;
+    src: url('/fonts/ibm-plex-mono-600-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+
+  /* --------------------------------------------------------------------------
      Palette.
 
      Light is the default and therefore lives in :root; dark is the single
@@ -1577,19 +1829,24 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --surface-3: #e4eeea;
     --fg: #10201c;
     --fg-strong: #061310;
-    --muted: #52645d;
-    --faint: #70827b;
+    --muted: #4b5e57;
+    /* Holder >= 4,7:1 WCAG AA-kontrast både mot --surface (#fff) og --bg-tint (#edf3f1). */
+    --faint: #576a63;
 
     /* Deep green reads as "ledger" without the traffic-light green of a
-       spreadsheet; it is the same hue the dark theme brightens into mint. */
+       spreadsheet; dark mode shifts to a calm desaturated sage for text/links
+       and deep matte pine for filled buttons (`--accent-fill`). */
     --accent: #0b7a61;
     --accent-hover: #08634e;
     --accent-fg: #ffffff;
+    --accent-fill: var(--accent);
+    --accent-fill-hover: var(--accent-hover);
+    --accent-fill-fg: var(--accent-fg);
     --accent-soft: #e3f3ed;
     --accent-line: #b7dcd0;
 
-    /* Warm counterweight, used for cautionary surfaces. */
-    --gold: #9a6c06;
+    /* Warm counterweight, used for cautionary surfaces (>= 5,1:1 mot --bg). */
+    --gold: #8a5f04;
     --gold-soft: #fbf2db;
     --gold-line: #ebd194;
     --gold-ink: #7a5404;
@@ -1662,7 +1919,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
        magenta, oker, fiolett. Rekkefølgen er valgt slik at to farger som står
        ved siden av hverandre, også i ringen der den sjette møter den første,
        kan skilles med alle de vanlige typene fargeblindhet; dataviz-skillets
-       validator har sjekket dem mot --surface i begge temaer (docs/analyse.md).
+       validator har sjekket dem mot --surface i begge temaer.
        --chart-1 er aksentgrønnen et hakk mettere, fordi #0b7a61 er for grå til
        å bære en flate. Ingen er rød: en kostnad er ikke en feil, og --negative
        betyr noe annet på dette nettstedet. --chart-compare er fjoråret, en
@@ -1684,100 +1941,108 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --radius-small: 10px;
     --radius-pill: 999px;
 
-    --font: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
-    --font-numeric: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Segoe UI Mono', monospace;
+    --font-display: 'Schibsted Grotesk', 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    --font: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-numeric: 'IBM Plex Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', monospace;
   }
 
   :root[data-theme='dark'] {
     color-scheme: dark;
 
-    --bg: #0a100f;
-    --bg-tint: #0e1614;
-    --surface: #121c19;
-    --surface-2: #182521;
-    --surface-3: #20302b;
-    --fg: #e8efec;
-    --fg-strong: #ffffff;
-    --muted: #93a59f;
-    --faint: #6d7f79;
+    /* Ren, nøytral grafitt-skala i mørkt tema (uten grønnskjær på flater og
+       rammer), slik at mørk modus oppleves rolig og naturlig fremfor fargeinvertert. */
+    --bg: #131416;
+    --bg-tint: #17191c;
+    --surface: #1b1d21;
+    --surface-2: #23262b;
+    --surface-3: #2c3037;
+    --fg: #d8dde4;
+    --fg-strong: #f2f4f7;
+    --muted: #98a0ab;
+    /* Holder >= 4,6:1 WCAG AA-kontrast også mot --surface-2 (#23262b). */
+    --faint: #868f9b;
 
-    --accent: #2ed3a5;
-    --accent-hover: #58e0ba;
-    --accent-fg: #04211a;
-    --accent-soft: #10302a;
-    --accent-line: #1d4f43;
+    /* Klar Myntos-smaragd mot nøytral grafitt: gjenkjennelig mørkegrønn på
+       fylte hovedknapper (`--accent-fill`) og ren, dempet smaragd for lenker. */
+    --accent: #38b791;
+    --accent-hover: #4dc9a4;
+    --accent-fg: #071813;
+    --accent-fill: #10755c;
+    --accent-fill-hover: #148569;
+    --accent-fill-fg: #ffffff;
+    --accent-soft: #172a25;
+    --accent-line: #25463e;
 
-    --gold: #f0b429;
-    --gold-soft: #2c2310;
-    --gold-line: #574318;
-    --gold-ink: #f7c95c;
+    --gold: #dca43b;
+    --gold-soft: #292214;
+    --gold-line: #504020;
+    --gold-ink: #e5b554;
 
-    --ultra: #5c9bff;
-    --ultra-hover: #7db0ff;
-    --ultra-fg: #061838;
-    --ultra-soft: #112442;
-    --ultra-line: #274c86;
-    --ultra-ink: #9bc4ff;
+    --ultra: #5a91eb;
+    --ultra-hover: #70a2f2;
+    --ultra-fg: #07152e;
+    --ultra-soft: #172338;
+    --ultra-line: #2a426b;
+    --ultra-ink: #8cb8fa;
 
-    --teal: #3ec7dc;
-    --teal-soft: #0e2c33;
-    --teal-line: #1d5360;
-    --teal-ink: #8ce4f2;
+    --teal: #48a8ba;
+    --teal-soft: #15282e;
+    --teal-line: #254954;
+    --teal-ink: #81cde0;
 
-    --violet: #a18cf5;
-    --violet-soft: #211a3b;
-    --violet-line: #3f3173;
-    --violet-ink: #cabdff;
+    --violet: #9582e0;
+    --violet-soft: #211c33;
+    --violet-line: #3e3363;
+    --violet-ink: #bfb2f0;
 
-    --kronel-indigo: #7c7bf0;
-    --kronel-indigo-hover: #9695f6;
-    --kronel-fg: #0b0b22;
-    --kronel-soft: #1a1b36;
-    --kronel-line: #34366e;
-    --kronel-ink: #b9b8ff;
+    --kronel-indigo: #7677df;
+    --kronel-indigo-hover: #8b8ce8;
+    --kronel-fg: #0a0a21;
+    --kronel-soft: #1b1c33;
+    --kronel-line: #343666;
+    --kronel-ink: #b3b4f2;
 
-    --logo-ring: #eceeed;
-    --logo-coin: #5ee0b4;
+    --logo-ring: #e2e6ec;
+    --logo-coin: #1ea37c;
 
-    /* I mørkt tema er myntflaten hakket dypere enn --logo-coin (#5ee0b4) så
-       mørke øyne beholder over 7:1 kontrast mot ansiktet, mens lemmer og
-       omriss snur lyst mot --bg. */
-    --mascot-coin: #24b58b;
-    --mascot-rim: #115442;
-    --mascot-notch: #5ee0b4;
-    --mascot-mint: #88f3cf;
+    /* Maskoten beholder sin naturlige mørke metallkant og smaragdflate i mørkt
+       tema, med rolige skifergrå armer/ben i stedet for inverterte hvite streker. */
+    --mascot-coin: #1e9e79;
+    --mascot-rim: #2d3139;
+    --mascot-notch: #5c6472;
+    --mascot-mint: #57cca8;
     --mascot-mint-soft: var(--accent-soft);
-    --mascot-ink: var(--logo-ring);
-    --mascot-limb: #dce7e3;
-    --mascot-eye: #071a14;
+    --mascot-ink: #9ca5b2;
+    --mascot-limb: #7d8694;
+    --mascot-eye: #091713;
     --mascot-glint: #ffffff;
-    --mascot-paper: #182622;
-    --mascot-paper-line: #4a6e63;
-    --mascot-shadow: #050908;
+    --mascot-paper: #23262b;
+    --mascot-paper-line: #5b6370;
+    --mascot-shadow: #090a0c;
     --mascot-gold: var(--gold);
 
-    --border: #21302b;
-    --border-strong: #32443e;
-    --danger: #ff8f8a;
-    --danger-bg: #2c1615;
-    --danger-line: #55231f;
-    --danger-fg: #2a0807;
-    --positive: #2ed3a5;
-    --negative: #ff8f8a;
+    --border: #2a2d33;
+    --border-strong: #3a3f48;
+    --danger: #ec7272;
+    --danger-bg: #2a191b;
+    --danger-line: #522b30;
+    --danger-fg: #1f0809;
+    --positive: #38b791;
+    --negative: #ec7272;
 
     /* Samme seks i mørkt, lysere og like sterke mot hverandre. Aksenten
-       #2ed3a5 er for lys til å stå ved siden av de andre fem uten å rope. */
+       holdes rolig så den ikke roper ved siden av de andre fem seriene. */
     --chart-1: #08b28a;
     --chart-2: #4e8ce6;
     --chart-3: #e57431;
     --chart-4: #c65085;
     --chart-5: #c6952c;
     --chart-6: #8c79e0;
-    --chart-compare: #586762;
+    --chart-compare: #5c636e;
 
-    --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -16px rgb(0 0 0 / 70%);
-    --shadow-lifted: 0 4px 12px rgb(0 0 0 / 45%), 0 24px 48px -20px rgb(0 0 0 / 82%);
-    --glow: radial-gradient(64rem 30rem at 50% -14rem, rgb(46 211 165 / 11%), transparent 72%);
+    --shadow: 0 1px 2px rgb(0 0 0 / 32%), 0 8px 24px -12px rgb(0 0 0 / 55%);
+    --shadow-lifted: 0 4px 12px rgb(0 0 0 / 40%), 0 24px 48px -20px rgb(0 0 0 / 72%);
+    --glow: none;
   }
 
   * {
@@ -1788,6 +2053,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     scroll-behavior: smooth;
     /* Anchors from the Funksjoner menu must clear the sticky header. */
     scroll-padding-top: 5.5rem;
+    accent-color: var(--accent);
+    scrollbar-color: var(--border-strong) transparent;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1810,6 +2077,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     background-image: var(--glow);
     background-repeat: no-repeat;
     color: var(--fg);
+    caret-color: var(--accent);
     display: flex;
     min-height: 100vh;
     flex-direction: column;
@@ -1821,17 +2089,18 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   h2,
   h3,
   h4 {
+    font-family: var(--font-display);
     line-height: 1.15;
-    letter-spacing: -0.025em;
+    letter-spacing: -0.018em;
     color: var(--fg-strong);
     margin: 0 0 0.6rem;
     text-wrap: balance;
   }
 
   h1 {
-    font-size: clamp(2.1rem, 1.45rem + 2.4vw, 3.25rem);
+    font-size: clamp(2.15rem, 1.5rem + 2.4vw, 3.35rem);
     font-weight: 800;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.022em;
   }
 
   h2 {
@@ -1904,7 +2173,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   /* --- Auth-dependent chrome ---------------------------------------------- */
 
   html[data-auth='ut'] [data-auth-only='inn'],
-  html[data-auth='inn'] [data-auth-only='ut'] {
+  html[data-auth='inn'] [data-auth-only='ut'],
+  html[data-ki='off'] [data-ki-only] {
     display: none !important;
   }
 
@@ -1950,92 +2220,94 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   .site-footer-inner,
   .page {
     width: 100%;
-    max-width: 52rem;
+    max-width: 60rem;
     margin: 0 auto;
-    padding-inline: 1.35rem;
+    padding-inline: clamp(1.25rem, 2.2vw, 2rem);
   }
 
   .page-wide,
   body:has(.page-wide) .site-header-inner,
   body:has(.page-wide) .site-footer-inner,
   .site-footer-inner {
-    max-width: 74rem;
+    max-width: 86.25rem;
   }
 
   .site-header-inner {
     position: relative;
-    max-width: 74rem;
+    max-width: 86.25rem;
+    min-height: 4.375rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
-    padding-block: 0.68rem;
+    gap: 1.25rem;
+    padding-block: 0.65rem;
   }
 
   html[data-auth='inn'] .site-header-inner {
-    gap: 0.7rem;
+    gap: 1rem;
   }
 
   .brand {
     display: inline-flex;
     align-items: center;
-    gap: 0.52rem;
+    gap: 0.625rem;
     color: var(--fg-strong);
     text-decoration: none;
     flex-shrink: 0;
   }
 
   .brand-logo {
-    height: 1.8rem;
+    height: 2.125rem;
     width: auto;
     display: block;
   }
 
   .brand-name {
-    font-size: 1.18rem;
+    font-family: var(--font-display);
+    font-size: 1.24rem;
     font-weight: 760;
-    letter-spacing: -0.025em;
+    letter-spacing: -0.02em;
   }
 
   .site-nav {
     display: flex;
     align-items: center;
-    gap: 0.35rem 1.15rem;
-    font-size: 0.92rem;
+    gap: 0.4rem 1.25rem;
+    font-size: 0.94rem;
     flex: 1;
     min-width: 0;
     justify-content: space-between;
   }
 
   html[data-auth='inn'] .site-nav {
-    gap: 0.35rem 0.65rem;
+    gap: 0.35rem 0.85rem;
   }
 
   .nav-group {
     display: inline-flex;
     align-items: center;
-    gap: 0.2rem 0.35rem;
+    gap: 0.25rem 0.4rem;
     min-width: 0;
   }
 
   .nav-primary {
-    margin-inline-start: 1.1rem;
+    margin-inline-start: 1rem;
   }
 
   html[data-auth='inn'] .nav-primary {
-    margin-inline-start: 0.45rem;
-    gap: 0.1rem;
+    margin-inline-start: 0.5rem;
+    gap: 0.15rem;
     flex-shrink: 0;
   }
 
   .nav-actions {
     margin-inline-start: auto;
-    gap: 0.45rem;
+    gap: 0.55rem;
     flex-shrink: 0;
   }
 
   html[data-auth='inn'] .nav-actions {
-    gap: 0.32rem;
+    gap: 0.4rem;
     min-width: 0;
     flex: 0 1 auto;
   }
@@ -2051,9 +2323,9 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   html[data-auth='inn'] .nav-actions .btn-small {
-    height: 2.1rem;
-    padding: 0 0.74rem;
-    font-size: 0.85rem;
+    height: 2.25rem;
+    padding: 0 0.9rem;
+    font-size: 0.88rem;
   }
 
   .nav-link {
@@ -2061,8 +2333,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     align-items: center;
     color: var(--muted);
     text-decoration: none;
-    font-weight: 560;
-    padding: 0.38rem 0.68rem;
+    font-weight: 580;
+    padding: 0.44rem 0.82rem;
     border-radius: var(--radius-small);
     transition:
       color 120ms ease,
@@ -2071,8 +2343,9 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   html[data-auth='inn'] .nav-link {
-    padding: 0.35rem 0.5rem;
-    font-size: 0.89rem;
+    padding: 0.44rem 0.72rem;
+    font-size: 0.92rem;
+    font-weight: 600;
   }
 
   .nav-link:hover {
@@ -2122,6 +2395,29 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     background: var(--surface-2);
   }
 
+  /* Firmalogo i toppfeltet: vises på lys flate med diskret ramme slik at
+     mørke logoer laget for hvite fakturaer også er tydelige i mørkt tema. */
+  .nav-company-avatar {
+    flex: none;
+    width: 1.8rem;
+    height: 1.8rem;
+    border-radius: 6px;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    padding: 2px;
+  }
+
+  .nav-company-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+
   .nav-identity-tekst {
     display: flex;
     flex-direction: column;
@@ -2142,8 +2438,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   .nav-company-name {
     color: var(--fg-strong);
     font-weight: 650;
-    font-size: 0.86rem;
-    max-width: 11rem;
+    font-size: 0.89rem;
+    max-width: 14rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2155,12 +2451,12 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     flex: none;
     display: inline-flex;
     align-items: center;
-    padding: 0.08rem 0.42rem;
+    padding: 0.08rem 0.44rem;
     border-radius: var(--radius-pill);
     border: 1px solid color-mix(in srgb, var(--gold) 38%, transparent);
     background: var(--gold-soft);
     color: color-mix(in srgb, var(--gold) 84%, var(--fg-strong));
-    font-size: 0.65rem;
+    font-size: 0.72rem;
     font-weight: 700;
     letter-spacing: 0.04em;
     line-height: 1.35;
@@ -2184,9 +2480,9 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   .nav-user {
     color: var(--muted);
-    font-size: 0.75rem;
+    font-size: 0.78rem;
     font-weight: 500;
-    max-width: 11rem;
+    max-width: 14rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2497,7 +2793,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   .nav-mer-desktop-count {
     margin-left: auto;
-    font-size: 0.68rem;
+    font-size: 0.72rem;
     font-weight: 650;
     font-variant-numeric: tabular-nums;
     color: var(--faint);
@@ -2702,6 +2998,42 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     cursor: default;
   }
 
+  /* Kjennetegn i selskapsvelgeren: firmalogoen når selskapet har lastet opp
+     en, ellers initialer slik at alle rader står på linje. */
+  .nav-selskap-avatar {
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 7px;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    user-select: none;
+  }
+
+  .nav-selskap-avatar.has-logo {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    padding: 2px;
+  }
+
+  .nav-selskap-avatar.has-logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+
+  .nav-selskap-avatar.is-initials {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  }
+
   .nav-selskap-tekst {
     display: flex;
     flex-direction: column;
@@ -2829,8 +3161,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2.1rem;
-    height: 2.1rem;
+    width: 2.25rem;
+    height: 2.25rem;
     padding: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
@@ -2851,15 +3183,15 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   .icon-btn svg {
-    width: 1.05rem;
-    height: 1.05rem;
+    width: 1.12rem;
+    height: 1.12rem;
   }
 
   .lang-btn {
     width: auto;
-    min-width: 2.25rem;
-    padding-inline: 0.45rem;
-    font-size: 0.72rem;
+    min-width: 2.45rem;
+    padding-inline: 0.55rem;
+    font-size: 0.76rem;
     font-weight: 700;
     letter-spacing: 0.04em;
     line-height: 1;
@@ -2908,24 +3240,24 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   /* I overgangsbeltet mellom mobilmeny og full bredde holder vi god luft rundt
      knappene ved å komprimere «? Hjelp» til ikon og stramme mellomrommene varsomt. */
-  @media (62rem <= width < 78rem) {
+  @media (62rem <= width < 74rem) {
     html[data-auth='inn'] .site-header-inner {
       padding-inline: 0.9rem;
       gap: 0.45rem;
     }
 
     html[data-auth='inn'] .brand-name {
-      font-size: 1.05rem;
+      font-size: 1.12rem;
     }
 
     html[data-auth='inn'] .nav-primary {
-      margin-inline-start: 0.2rem;
+      margin-inline-start: 0.25rem;
       gap: 0.05rem;
     }
 
     html[data-auth='inn'] .nav-link {
-      padding: 0.32rem 0.4rem;
-      font-size: 0.84rem;
+      padding: 0.34rem 0.45rem;
+      font-size: 0.86rem;
     }
 
     html[data-auth='inn'] .site-nav {
@@ -2937,7 +3269,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     }
 
     html[data-auth='inn'] .nav-actions .btn-small {
-      padding: 0 0.6rem;
+      padding: 0 0.65rem;
     }
 
     .nav-selskap {
@@ -2950,9 +3282,14 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       gap: 0.3rem;
     }
 
+    .nav-company-avatar {
+      width: 1.55rem;
+      height: 1.55rem;
+    }
+
     .nav-company-name,
     .nav-user {
-      max-width: 8rem;
+      max-width: 9rem;
     }
 
     .help-trigger-text {
@@ -2960,7 +3297,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     }
 
     .help-trigger-btn {
-      width: 2.1rem;
+      width: 2.25rem;
       padding: 0;
       justify-content: center;
     }
@@ -2980,8 +3317,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   .nav-toggle {
     display: none;
-    width: 2.4rem;
-    height: 2.4rem;
+    width: 2.75rem;
+    height: 2.75rem;
     align-items: center;
     justify-content: center;
     border: 1px solid var(--border);
@@ -3044,6 +3381,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
     .site-header-inner {
       position: relative;
+      min-height: 4rem;
       flex-wrap: wrap;
     }
 
@@ -3244,7 +3582,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    width: min(71.3rem, calc(100% - 2.7rem));
+    width: min(82.25rem, calc(100% - 2.5rem));
     margin: 1rem auto 0;
     padding: 0.7rem 1rem;
     border: 1px solid var(--gold);
@@ -3456,8 +3794,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   .btn-small {
-    padding: 0.42rem 0.85rem;
-    font-size: 0.9rem;
+    padding: 0.52rem 1.05rem;
+    font-size: 0.92rem;
   }
 
   .btn-large {
@@ -3466,13 +3804,13 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   .btn-primary {
-    background: var(--accent);
-    color: var(--accent-fg);
+    background: var(--accent-fill);
+    color: var(--accent-fill-fg);
     box-shadow: 0 1px 2px rgb(10 26 22 / 14%);
   }
 
   .btn-primary:hover:not(:disabled) {
-    background: var(--accent-hover);
+    background: var(--accent-fill-hover);
   }
 
   .btn-soft {
@@ -3494,6 +3832,17 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   .btn-ghost:hover:not(:disabled) {
     background: var(--surface-2);
+    border-color: var(--faint);
+  }
+
+  :root[data-theme='dark'] .btn-ghost {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--fg-strong);
+  }
+
+  :root[data-theme='dark'] .btn-ghost:hover:not(:disabled) {
+    background: var(--surface-3);
     border-color: var(--faint);
   }
 
@@ -3884,8 +4233,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
      on /ansvar, and shouting on every page just teaches people not to read. */
   .note {
     background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--border-strong);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-small);
     padding: 0.85rem 1.05rem;
     margin: 1.5rem 0;
@@ -3900,8 +4248,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   .disclaimer {
     background: var(--gold-soft);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--gold);
+    border: 1px solid var(--gold-line);
     border-radius: var(--radius-small);
     padding: 0.9rem 1.1rem;
     margin: 1.5rem 0;
@@ -4091,6 +4438,15 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
      createElement og står derfor her sammen med resten av table.data. */
   table.data tr[data-fresh='true'] td {
     animation: myntos-row-fresh 2.8s ease-out forwards;
+  }
+
+  /* Bilag åpnet direkte via `#bilag-<id>` (f.eks. fra KI-chat). */
+  table.data tr[data-focused='true'] {
+    scroll-margin-top: 5.5rem;
+  }
+
+  table.data tr[data-focused='true'] td {
+    background: var(--accent-soft);
   }
 
   @keyframes myntos-row-fresh {
@@ -4312,6 +4668,99 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 0.85rem;
+  }
+  .bilag-file-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .bilag-file-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding-left: 3.1rem;
+  }
+
+  /* Inline document preview for voucher attachments (PDF and raster images). */
+  .doc-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  .doc-item-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.85rem;
+  }
+  .doc-item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+  .doc-item-name {
+    font-size: 0.9rem;
+    font-weight: 500;
+    word-break: break-word;
+  }
+  .doc-item-size {
+    font-size: 0.82rem;
+  }
+  .doc-item-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .doc-preview {
+    margin-top: 0.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .doc-preview-status {
+    margin: 0;
+    padding: 0.75rem 0.85rem;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .doc-preview-err {
+    margin: 0;
+    padding: 0.45rem 0.65rem;
+    border-radius: var(--radius-small);
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-line);
+    color: var(--danger);
+    font-size: 0.82rem;
+  }
+  .doc-preview-frame {
+    display: block;
+    width: 100%;
+    height: min(68vh, 38rem);
+    border: 0;
+    background: #ffffff;
+  }
+  .doc-preview--compact .doc-preview-frame {
+    height: min(56vh, 28rem);
+  }
+  .doc-preview-img {
+    display: block;
+    max-width: 100%;
+    max-height: min(68vh, 38rem);
+    margin: 0 auto;
+    object-fit: contain;
+    background: var(--surface-2);
+  }
+  .doc-preview--compact .doc-preview-img {
+    max-height: min(56vh, 28rem);
   }
 
   /* Merket som åpner detaljlinjen når et bilag har flere filer. En knapp,
@@ -4778,15 +5227,15 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   .help-trigger-btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
-    height: 2.1rem;
-    padding: 0 0.62rem;
+    gap: 0.38rem;
+    height: 2.25rem;
+    padding: 0 0.72rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
     background: transparent;
     color: var(--muted);
     font: inherit;
-    font-size: 0.85rem;
+    font-size: 0.86rem;
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
@@ -4989,27 +5438,19 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     gap: 0.4rem;
   }
 
-  .hjelp-ki-wrap {
-    margin: 0;
-  }
-
-  .hjelp-ki-boks {
-    border: 1px solid var(--border-strong);
+  .hjelp-ki-skjema .ki-input-box {
     border-radius: var(--radius);
     background: var(--surface);
     box-shadow: var(--shadow);
-    transition:
-      border-color 120ms ease,
-      box-shadow 120ms ease;
   }
 
-  .hjelp-ki-boks:hover {
-    border-color: var(--faint);
+  .hjelp-ki-skjema .ki-input-bar {
+    gap: 0.45rem 0.6rem;
+    padding: 0.45rem 0.6rem 0.55rem;
   }
 
-  .hjelp-ki-boks:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
+  html[data-auth='ut'] .hjelp-ki-skjema [data-ki-attach] {
+    display: none;
   }
 
   textarea.hjelp-ki-tekst {
@@ -5037,20 +5478,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     outline: none;
   }
 
-  .hjelp-ki-linje {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.45rem 0.6rem;
-    padding: 0.45rem 0.6rem 0.55rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .hjelp-ki-send {
-    margin-left: auto;
-  }
-
-  .hjelp-ki-hint,
+  .hjelp-ki-skjema .ki-input-hint,
   .hjelp-ki-merknad {
     margin: 0.35rem 0.1rem 0;
     font-size: 0.8rem;
@@ -5204,6 +5632,153 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     margin: 0.35rem 0 0;
     font-size: 0.78rem;
     color: var(--muted);
+  }
+
+  .chat-pdfs {
+    display: grid;
+    gap: 0.85rem;
+    width: 100%;
+    margin-top: 0.4rem;
+  }
+
+  .chat-pdf-card {
+    padding: 0.95rem 1.05rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    min-width: 0;
+  }
+
+  .chat-pdf-card--compact {
+    padding: 0.7rem 0.8rem;
+    gap: 0.45rem;
+  }
+
+  .chat-pdf-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+  }
+
+  .chat-pdf-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .chat-pdf-badge {
+    padding: 0.12rem 0.5rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+
+  .chat-pdf-kind {
+    padding: 0.12rem 0.5rem;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.74rem;
+    font-weight: 600;
+  }
+
+  .chat-pdf-meta {
+    font-size: 0.78rem;
+    color: var(--muted);
+    font-family: var(--font-numeric);
+    overflow-wrap: anywhere;
+  }
+
+  .chat-pdf-title {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+
+  .chat-pdf-subtitle {
+    margin: 0;
+    font-size: 0.86rem;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  .chat-pdf-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .chat-pdf-status {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  .chat-pdf-err {
+    margin: 0;
+    padding: 0.45rem 0.65rem;
+    border-radius: var(--radius-small);
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-line);
+    color: var(--danger);
+    font-size: 0.82rem;
+  }
+
+  .chat-pdf-preview {
+    margin-top: 0.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  .chat-pdf-preview .chat-pdf-status {
+    padding: 0.85rem;
+  }
+
+  .chat-pdf-frame {
+    display: block;
+    width: 100%;
+    height: min(68vh, 38rem);
+    border: 0;
+    background: #ffffff;
+  }
+
+  .chat-pdf-card--compact .chat-pdf-frame {
+    height: min(52vh, 24rem);
+  }
+
+  .chat-pdf-building {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.6rem 0.85rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: var(--fg-strong);
+    font-size: 0.88rem;
+    font-weight: 600;
+    width: fit-content;
+  }
+
+  .chat-pdf-building-icon {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
   }
 
   .hjelp-ki-msg-meta {
@@ -6103,6 +6678,112 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   /* --------------------------------------------------------------------------
+     Filvedlegg i KI-inndata og sendte brukermeldinger (PDF, bilder, tekst).
+     Deles på tvers av /ki/, forsiden, Kontohjelp og hjelpeskuffen.
+     ----------------------------------------------------------------------- */
+
+  .ki-att-chip,
+  .ki-msg-att {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    max-width: min(19rem, 100%);
+    padding: 0.24rem 0.5rem 0.24rem 0.55rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.8rem;
+    line-height: 1.25;
+  }
+
+  .ki-att-chip[data-status='reading'] {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .ki-att-chip[data-status='error'] {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+
+  .ki-att-icon {
+    flex: none;
+    color: var(--accent);
+  }
+
+  .ki-att-thumb {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 4px;
+    object-fit: cover;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+
+  .ki-att-chip[data-status='error'] .ki-att-icon {
+    color: var(--danger);
+  }
+
+  .ki-att-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
+  .ki-att-meta {
+    flex: none;
+    color: var(--muted);
+    font-size: 0.74rem;
+    white-space: nowrap;
+  }
+
+  .ki-att-chip[data-status='reading'] .ki-att-meta {
+    color: inherit;
+  }
+
+  .ki-att-remove {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.15rem;
+    height: 1.15rem;
+    margin-left: 0.05rem;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.95rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .ki-att-remove:hover {
+    background: var(--surface-3);
+    color: var(--fg-strong);
+  }
+
+  .ki-msg-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    max-width: min(36rem, 100%);
+  }
+
+  .ki-msg-att {
+    padding: 0.2rem 0.55rem;
+    background: var(--surface);
+    border-color: var(--border);
+  }
+
+  /* --------------------------------------------------------------------------
      Felles luft- og illustrasjonsmønstre for sider med «Mynt» og «Kjerne».
 
      Står globalt så både offentlige landingssider og app-sider (inkludert
@@ -6263,7 +6944,6 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   @media (max-width: 46rem) {
     .hero-split,
-    .page-banner,
     .section-split,
     .section-split-flip {
       grid-template-columns: 1fr;
@@ -6274,13 +6954,28 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       padding: 1.25rem 0 2.5rem;
     }
 
-    .hero-split-art,
+    .page-banner {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 1rem;
+    }
+
     .page-banner-art {
-      justify-content: flex-start;
+      justify-content: flex-end;
+    }
+
+    .page-banner-art .myntos-mascot {
+      width: 5.5rem;
+      height: auto;
+    }
+
+    .hero-split-art {
+      justify-content: center;
     }
 
     .section-split-flip .page-banner-art {
       order: 2;
+      justify-content: flex-start;
     }
 
     .cta-banner-lead {
@@ -6290,9 +6985,27 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     }
 
     .auth-head {
-      flex-direction: column-reverse;
-      align-items: flex-start;
-      gap: 0.75rem;
+      align-items: center;
+      gap: 0.9rem;
+    }
+
+    .auth-head .myntos-mascot {
+      width: 4.5rem;
+      height: auto;
+    }
+  }
+
+  /* Minst 44px trykkflater på berøringsskjermer og smale mobiler. */
+  @media (pointer: coarse), (max-width: 48rem) {
+    .icon-btn,
+    .help-trigger-btn {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+
+    .ki-att-remove {
+      min-width: 2rem;
+      min-height: 2rem;
     }
   }
 
@@ -6522,35 +7235,55 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   /* Samtykkebanner for valgfri annonsemåling (ekomloven § 3-15 + Consent Mode v2).
-     Ligger nede til venstre så det ikke kolliderer med tilbakemeldingsknappen nede
-     til høyre på brede skjermer. «Avvis» og «Godta» har identisk størrelse og
-     visuell tyngde — ingen fremhevet godta-knapp. */
+     Kompakt bunnlinje som holder innholdet over synlig, skjuler flytende
+     tilbakemeldingsknapp mens banneret står oppe, og gir «Avvis» og «Godta»
+     identisk størrelse og visuell tyngde — ingen fremhevet godta-knapp. */
+  body:has(#samtykke-banner:not([hidden])) {
+    padding-bottom: 6.5rem;
+  }
+
+  body:has(#samtykke-banner:not([hidden])) .feedback-fab {
+    display: none;
+  }
+
   .consent-banner {
     position: fixed;
-    left: 1.2rem;
-    bottom: 1.2rem;
+    left: 1rem;
+    right: 1rem;
+    bottom: 1rem;
     z-index: 30;
-    width: min(27rem, calc(100vw - 2.4rem));
-    padding: 1.05rem 1.15rem;
+    max-width: 60rem;
+    margin-inline: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.25rem 1.25rem;
+    padding: 0.85rem 1.1rem;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
-    background: var(--surface);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    backdrop-filter: blur(12px);
     color: var(--fg);
     box-shadow: var(--shadow-lifted);
   }
 
   .consent-banner-title {
-    margin: 0 0 0.35rem;
-    font-size: 0.96rem;
-    font-weight: 680;
+    grid-column: 1;
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 0.9rem;
+    font-weight: 700;
     color: var(--fg-strong);
   }
 
   .consent-banner-text {
-    margin: 0 0 0.9rem;
-    font-size: 0.86rem;
-    line-height: 1.48;
+    grid-column: 1;
+    margin: 0;
+    max-width: 64ch;
+    font-size: 0.82rem;
+    line-height: 1.45;
     color: var(--muted);
+    text-wrap: pretty;
   }
 
   .consent-banner-text a {
@@ -6560,19 +7293,22 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   .consent-banner-actions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 0.6rem;
+    gap: 0.5rem;
+    min-width: 12.5rem;
   }
 
   .consent-banner-btn {
     width: 100%;
     justify-content: center;
-    padding: 0.52rem 0.9rem;
+    padding: 0.5rem 0.9rem;
     border: 1px solid var(--border-strong);
     background: var(--surface-2);
     color: var(--fg-strong);
-    font-size: 0.88rem;
+    font-size: 0.85rem;
     font-weight: 620;
   }
 
@@ -6587,19 +7323,34 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     outline-offset: 2px;
   }
 
+  @media (max-width: 44rem) {
+    body:has(#samtykke-banner:not([hidden])) {
+      padding-bottom: 10.5rem;
+    }
+
+    .consent-banner {
+      grid-template-columns: 1fr;
+      gap: 0.35rem;
+      left: 0.75rem;
+      right: 0.75rem;
+      bottom: 0.75rem;
+      padding: 0.8rem 0.95rem;
+    }
+
+    .consent-banner-actions {
+      grid-column: 1;
+      grid-row: auto;
+      margin-top: 0.45rem;
+      min-width: 0;
+    }
+  }
+
   @media (max-width: 34rem) {
     .feedback-fab {
       right: 0.85rem;
       bottom: 0.85rem;
       padding: 0.5rem 0.82rem 0.5rem 0.72rem;
       font-size: 0.83rem;
-    }
-
-    .consent-banner {
-      left: 0.85rem;
-      right: 0.85rem;
-      bottom: 0.85rem;
-      width: auto;
     }
 
     .feedback-modal-kinds,

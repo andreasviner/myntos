@@ -103,7 +103,7 @@ Send a one-sentence `Myntos-Note` header on every write.
 
 ### 2b. Naturalytelser, utleggstrekk/trekk, and custom pay codes (lønnsarter)
 
-1. Naturalytelser (non-cash taxable benefits — increase forskuddstrekk and AGA
+1. Naturalytelser (non-cash taxable benefits: increase forskuddstrekk and AGA
    basis, never increase net cash payout, book NS 4102 `Dr 5200/5210/5220/5230/5280`
    / `Cr 5290`, and emit `naturalytelse` in A-melding):
    - `GET /api/v1/companies/{company_id}/lonn/naturalytelser`: list benefits
@@ -120,7 +120,7 @@ Send a one-sentence `Myntos-Note` header on every write.
    - `DELETE /api/v1/companies/{company_id}/lonn/naturalytelser/{benefit_id}`:
      delete a benefit.
 2. Garnishments and recurring deductions (`utleggstrekk`, `bidragstrekk`,
-   `fagforening`, `annet_trekk` — reduce net payout, book `Cr 2620` or `Cr 2690`,
+   `fagforening`, `annet_trekk`: reduce net payout, book `Cr 2620` or `Cr 2690`,
    cap at `total_debt_amount - deducted_so_far`, increment `deducted_so_far` on
    post and decrement on reverse):
    - `GET /api/v1/companies/{company_id}/lonn/trekk`: list deductions (optional
@@ -136,7 +136,7 @@ Send a one-sentence `Myntos-Note` header on every write.
      `creditor_account`).
    - `DELETE /api/v1/companies/{company_id}/lonn/trekk/{deduction_id}`: delete
      a deduction.
-3. Custom pay codes (`lønnsarter` — configure custom GL accounts, AGA/feriepenger/tax
+3. Custom pay codes (`lønnsarter`: configure custom GL accounts, AGA/feriepenger/tax
    flags, and A-melding descriptions for `lonn`, `tillegg`, `styrehonorar`,
    `frilanser`, `kaar`, `trekk`):
    - `GET /api/v1/companies/{company_id}/lonn/lonnsarter`: list pay codes

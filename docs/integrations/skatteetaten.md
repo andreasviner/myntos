@@ -242,10 +242,22 @@ in TT02 on 2026-10-22 with `314067630` for 2026: prepared, checked
 - **The utkast says which format to file in**:
   `gjelderForhaandsfastsetting/innsendingsformat/forhaandsfastsettingsformattype`,
   `aaretsSkattemelding` (the year's own XSDs; what TT02 served for 2026 in
-  October, in the v6 namespace) or `fjoraaretsSkattemelding` (last year's,
-  before the year's model is published). Myntos writes the first and refuses
-  the second by name: it would mean writing the næringsspesifikasjon for
-  year N with year N−1's schema and code lists, which is not built.
+  October, in the v6 namespace) or `fjoraaretsSkattemelding` (last year's
+  schema and code lists, which Skatteetaten **production** serves throughout the
+  entire calendar year N — right through December — until year N's ordinary
+  model opens in early year N+1). Myntos supports both: `forhaandsfastsetting.resolve_format`
+  resolves `schema_year = year` for `aaretsSkattemelding` and
+  `schema_year = year - 1` for `fjoraaretsSkattemelding`, keeping
+  `<inntektsaar>` and the accounting period in `year` while rebuilding and
+  serializing against `schema_year`'s code lists and XSDs, and persisting
+  `skjema_aar` in `filing.answers` so `matches_books` and `submit_filing` hash
+  against the same schema year. A dissolved AS whose dissolution year is not
+  yet vendored (`year` missing, `year - 1` present) is allowed via
+  `service.supported_years_for(company)` so early filing works across year
+  rollovers before year N's XSD is published. If Skatteetaten requests a
+  missing schema year or unknown format, Myntos logs at `ERROR` (reaching
+  `/drift/` and operator mail) and returns 422 without advising `skatteetaten.no`
+  (since SBS is the only channel for an AS).
 - **What is added**: `opplysningOmSkattesubjekt/erFulltAvvikletIInntektsaaret`
   (`boolsk` true) and `verdsettingAvAksje/likvidasjonsvederlagVedForhaandsfastsetting`
   (the payout to the shareholders, whole kroner, stated by the person and
@@ -371,8 +383,6 @@ and `api/v1/skattemelding.py`:
   `organisasjonsform_ikke_stottet`; only AS and ENK are filed from Myntos.
 - **Klage and endringsanmodning**: only `egenfastsetting` is sent. A
   correction before the deadline is a new egenfastsetting from the same page.
-- **A forhåndsfastsetting in last year's format** (`fjoraaretsSkattemelding`),
-  above; refused by name, filed on skatteetaten.no.
 - **Live TT02 ENK smoke test:** all ENK XMLs (næringsspesifikasjon v6/v7,
   skattemeldingPersonlig v13/v14, request v2) are validated against official
   Skatteetaten XSDs in the test suite; live TT02 submission with a synthetic
@@ -613,5 +623,17 @@ In the same round, outside Skatteetaten:
   UP skatteplikt info arrives in the *valider* response, not in *hent*.
 - Skatteetaten support is effectively unstaffed weeks 28–32 (Norwegian
   summer) — plan onboarding around it.
+- **Avstemmingsrapport A-melding (A07)** runs on dedicated hosts separate from
+  `api.skatteetaten.no` (`https://ameldingavstemmingsrapport.api.skatteetaten.no/v1`
+  in production, `https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1`
+  in test; OpenAPI `skatteetaten/avstemmingsrapport-amelding-api` v1.0.2, scope
+  `skatteetaten:innrapporteringamelding`, resource
+  `ske-avstemmingsinformasjon-amelding`). It is a three-step async flow
+  (`POST /bestillinger` with `utenInntektsmottakere: true` → poll
+  `GET /bestillinger/{id}` while `OPPRETTES` → `GET /rapporter/{id}`;
+  `INGEN_DATA` / HTTP 204 means no A-melding was filed for the period).
+  `integrations/skatteetaten/amelding.py` resolves these hosts automatically
+  from `SKATTEETATEN_API_BASE_URL` (override via
+  `SKATTEETATEN_AMELDING_AVSTEMMING_API_BASE_URL`).
 - Follow `skatteetaten.no/samarbeidspartnere/sluttbrukersystemer/sbs-nyheter/`
   and the repo; fellesmøter are ~quarterly, announced there.

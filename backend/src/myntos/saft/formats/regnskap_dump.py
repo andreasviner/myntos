@@ -273,8 +273,7 @@ def _short_tx_id(voucher_key: str, year: int, seq: int, used: set[str]) -> str:
     """
     cleaned = voucher_key.strip()
     prefix = f"{year}-"
-    if cleaned.startswith(prefix):
-        cleaned = cleaned[len(prefix) :]
+    cleaned = cleaned.removeprefix(prefix)
     cleaned = _SAFE_ID.sub("-", cleaned).strip("-")
     if not cleaned or len(cleaned) > 15:
         digest = hashlib.sha256(f"{year}:{voucher_key}".encode()).hexdigest()[:10]

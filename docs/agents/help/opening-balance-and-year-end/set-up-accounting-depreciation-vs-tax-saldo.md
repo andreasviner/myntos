@@ -40,9 +40,9 @@ Myntos track the temporary difference automatically.
    skattemelding), «Konto» (`1000`–`1299`), «Levert», «Kostpris», and any
    «Offentlig tilskudd».
 3. Under «Regnskapsmessig avskrivningsmetode», choose:
-   - «Skattemessig saldo (standard)» — accounting depreciation matches the
+   - «Skattemessig saldo (standard)»: accounting depreciation matches the
      annual tax saldo rate (common in ENK and small companies when appropriate).
-   - «Lineær månedlig avskrivning» — evenly spreads (`Kostpris −
+   - «Lineær månedlig avskrivning»: evenly spreads (`Kostpris −
      Utrangeringsverdi`) across the asset's useful life in months.
 4. When «Lineær månedlig avskrivning» is selected, fill in «Levetid i måneder»
    (for example `36` for 3 years or `60` for 5 years), «Utrangeringsverdi

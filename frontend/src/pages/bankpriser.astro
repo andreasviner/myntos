@@ -32,12 +32,37 @@ const faktor = (dyrest / billigst).toLocaleString('nb-NO', { maximumFractionDigi
 const utenKid = banker.filter((b) => !b.kid);
 
 const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]}`;
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Bankpriser for bedrift', item: 'https://myntos.no/bankpriser/' },
+    ],
+  },
+  {
+    '@type': 'Dataset',
+    '@id': 'https://myntos.no/bankpriser/#dataset',
+    name: 'Bankpriser for bedrift i Norge (nettbank og regnskapsintegrasjon)',
+    description:
+      'Sammenligning av publiserte priser hos norske banker for bedriftskonto, nettbank bedrift og regnskapsintegrasjon, med kilde og kontrolldato.',
+    url: 'https://myntos.no/bankpriser/',
+    inLanguage: 'nb-NO',
+    dateModified: SJEKKET,
+    isAccessibleForFree: true,
+    spatialCoverage: 'NO',
+    creator: { '@id': 'https://myntos.no/#organization' },
+  },
+];
 ---
 
 <BaseLayout
   title="Bankpriser for bedrift: nettbank og regnskapsintegrasjon | Myntos"
   description="Sammenligning av hva norske banker tar for nettbank bedrift, bankintegrasjon mot regnskapssystem og oppstart, med kilde og dato på hvert tall."
   width="wide"
+  schema={schema}
+  dateModified={SJEKKET}
 >
   <div class="wide">
     <div class="head page-banner">
@@ -136,7 +161,7 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
                   )}
                 </td>
                 <td>
-                  <a href={b.kilde} rel="noopener nofollow external">{b.kildeTekst.split('/').map((del, i) => (<>{i > 0 && <>/<wbr /></>}{del}</>))}</a>
+                  <a href={b.kilde} rel="noopener nofollow external" data-no-translate>{b.kildeTekst.split('/').map((del, i) => (<>{i > 0 && <>/<wbr /></>}{del}</>))}</a>
                   {b.ubekreftet && <span class="note">{b.ubekreftet}</span>}
                 </td>
               </tr>
@@ -177,7 +202,7 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
           PowerOffice Go eller Visma).
         </p>
         <p>
-          For et nytt regnskapsprogram som Myntos gir ikke 150–300 kr/mnd automatisk tilgang —
+          For et nytt regnskapsprogram som Myntos gir ikke 150–300 kr/mnd automatisk tilgang:
           systemet må enten godkjennes av banken eller gå via PSD2 med konsesjon. Prisen i tabellen
           er derfor et gulv, ikke hele inngangsbilletten.
         </p>
@@ -230,8 +255,8 @@ const gebyrKlasse = (b: Bank) => `nivå nivå-${gebyrRangering[b.skjulteGebyrer]
           Danske Bank (4 000 kr alene for API-oppsett).
         </li>
         <li>
-          <strong>Storbankene er dyrest:</strong> Nordea og Danske Bank er de eneste med «Høy» —
-          hos Nordea stables prisen per selskap, bruker og konto.
+          <strong>Storbankene er dyrest:</strong> Nordea og Danske Bank er de eneste med «Høy».
+          Hos Nordea stables prisen per selskap, bruker og konto.
         </li>
         <li>
           <strong>Navnebytter i 2025:</strong> Sparebanken Vest + Sør er nå

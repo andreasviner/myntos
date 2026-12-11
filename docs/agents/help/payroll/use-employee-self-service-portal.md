@@ -9,7 +9,7 @@ skill: myntos-ansattportal
 
 The Employee Self-Service Portal now lives on its own standalone domain **`https://ansatt.myntos.no/`** (visiting `https://myntos.no/min-lonn/` redirects there automatically), completely separated from the company's books.
 
-Any signed-in company member — including someone invited with the zero-books **«Ansatt»** role (zero access to accounting, bank, invoices, or colleagues) — can manage strictly their own:
+Any signed-in company member, including someone invited with the zero-books **«Ansatt»** role (zero access to accounting, bank, invoices, or colleagues), can manage strictly their own:
 - **Oversikt** (`/`): weekly hours (with a link to `timelister.myntos.no`), flexitime balance, upcoming shifts, remaining vacation days, latest payslip, and open expense claims.
 - **Min lønn** (`/lonn/`): masked fødselsnummer, skattekort status, registered employments, active benefits and deductions, posted payslip PDFs, and annual Sammenstillingsoppgave PDFs.
 - **Vakter** (`/vakter/`): own published shifts, claiming unassigned open shifts (**«Ta vakt»**), and requesting manager-approved shift swaps (**«Be om bytte»**).

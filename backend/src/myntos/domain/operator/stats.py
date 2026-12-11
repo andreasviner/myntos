@@ -6,13 +6,11 @@ inside the same boundary as the server's error log (docs/operator.md,
 docs/data-sharing.md): operational visibility for whoever runs the deployment,
 with nothing that points back at any set of books.
 
-Tier counts follow :mod:`myntos.domain.ki.service` directly: for each open
-company (``closed_at IS NULL``), an active monthly :class:`KiSubscription`
-outranks a running legacy one-off :class:`KiPeriod`, and every remaining open
-company is counted under ``free`` («Gratis»). Filtering running subscriptions
-and periods in Python with :func:`is_subscription_active` and
-:func:`is_period_running` guarantees identical timezone behaviour on PostgreSQL
-and SQLite and keeps one source of truth for what counts as an active plan.
+When an optional KI plugin is installed, tier counts and KI analysis metrics
+come from :func:`myntos.ext.operator_tier_counts` and
+:func:`myntos.ext.operator_ki_analysis_stats`; on a standalone self-hosted
+deployment, every open company counts under ``free`` («Gratis») and the KI
+analysis counters stay at zero.
 """
 
 from __future__ import annotations
@@ -25,21 +23,13 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Select, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos import ext
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingStatus
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingStatus
 from myntos.core.clock import as_utc, utc_now
-from myntos.domain.analyse.models import KiReport, KiRun, RunKind, RunStatus
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
-from myntos.domain.identity.models import User
-from myntos.domain.ki import plans as ki_plans
-from myntos.domain.ki import service as ki_service
-from myntos.domain.ki.models import (
-    KiPeriod,
-    KiPeriodStatus,
-    KiSubscription,
-    KiSubscriptionStatus,
-)
+from myntos.domain.identity.models import CompanyMembership, IdentityProvider, User, UserIdentity
 from myntos.domain.ledger.models import Company, Journal, Transaction
 from myntos.domain.mva.models import FilingStatus as MvaFilingStatus
 from myntos.domain.mva.models import MvaFiling
@@ -53,14 +43,6 @@ from myntos.skattemelding.models import SkattemeldingFiling, SkattemeldingStatus
 
 _RECENT_DAYS = 30
 _OSLO = ZoneInfo("Europe/Oslo")
-_KI_KINDS = tuple(kind.value for kind in RunKind)
-_KI_STATUSES = (
-    RunStatus.DONE.value,
-    RunStatus.FAILED.value,
-    RunStatus.CANCELLED.value,
-    RunStatus.RUNNING.value,
-    RunStatus.QUEUED.value,
-)
 
 # Derived from each filing enum's own ``is_filed`` predicate so a status added
 # later is counted here without drifting from what the filing modules consider
@@ -69,6 +51,14 @@ _FILED_MVA = tuple(status.value for status in MvaFilingStatus if status.is_filed
 _FILED_SKATT = tuple(status.value for status in SkattemeldingStatus if status.is_filed)
 _FILED_AKSJONAER = tuple(status.value for status in AksjonaerFilingStatus if status.is_filed)
 _FILED_AARSREGNSKAP = tuple(status.value for status in AarsregnskapFilingStatus if status.is_filed)
+
+_LOGIN_METHODS: tuple[tuple[str, str], ...] = (
+    ("email", "E-post"),
+    (IdentityProvider.GOOGLE.value, "Google"),
+    (IdentityProvider.MICROSOFT.value, "Microsoft"),
+    (IdentityProvider.APPLE.value, "Apple"),
+    (IdentityProvider.BANKID.value, "BankID"),
+)
 
 
 @dataclass(frozen=True)
@@ -91,12 +81,9 @@ class CompanyHistoryPoint:
     closed: int
 
 
-@dataclass(frozen=True)
-class TierCount:
-    code: str
-    name: str
-    companies: int
-    canceling: int
+TierCount = ext.OperatorTierCount
+KiAnalysisWindowStats = ext.OperatorKiAnalysisWindow
+KiAnalysisStats = ext.OperatorKiAnalysisSnapshot
 
 
 @dataclass(frozen=True)
@@ -130,29 +117,32 @@ class ActivityStats:
 
 
 @dataclass(frozen=True)
-class KiAnalysisWindowStats:
-    """Aggregate KI analysis run counts in one rolling window (24h, 7d or 30d)."""
+class LoginMethodCount:
+    """Active users who hold one sign-in method, split by Altinn confirmation."""
 
+    code: str
+    name: str
     total: int
-    by_kind: dict[str, int]
-    by_status: dict[str, int]
-    tokens_total: int
-    tokens_charged: int
+    confirmed: int
+    unconfirmed: int
 
 
 @dataclass(frozen=True)
-class KiAnalysisStats:
-    """Deployment-wide KI analysis counts. Names no company, person, prompt or amount."""
+class LoginMethodStats:
+    """Active users grouped by sign-in method and Altinn confirmation status.
 
-    last_24h: KiAnalysisWindowStats
-    last_7d: KiAnalysisWindowStats
-    last_30d: KiAnalysisWindowStats
-    tokens_total: int
-    tokens_charged: int
-    failures_by_code: dict[str, int]
-    dropped_paragraphs: int
-    dyp_reports: int
-    revisor_reports: int
+    Each active user (``deleted_at IS NULL AND is_active IS TRUE``) is counted
+    as ``confirmed`` when they hold a :class:`CompanyMembership` on at least
+    one open Altinn-confirmed company (``closed_at IS NULL AND verified_at IS
+    NOT NULL``), and ``unconfirmed`` otherwise, so ``confirmed + unconfirmed ==
+    total == companies.users``.
+    """
+
+    total: int
+    confirmed: int
+    unconfirmed: int
+    multi_method: int
+    methods: tuple[LoginMethodCount, ...]
 
 
 @dataclass(frozen=True)
@@ -161,6 +151,7 @@ class OperatorStats:
     companies: CompanyStats
     companies_over_time: tuple[CompanyHistoryPoint, ...]
     tiers: tuple[TierCount, ...]
+    login_methods: LoginMethodStats
     invoices: InvoiceStats
     ehf: EhfStats
     activity: ActivityStats
@@ -198,13 +189,11 @@ async def _companies_over_time(
         closed_day = as_utc(closed_at).astimezone(_OSLO).date() if closed_at is not None else None
         if closed_day is not None and closed_day < created_day:
             created_day = closed_day
-        if created_day > today:
-            created_day = today
+        created_day = min(created_day, today)
         if closed_day is not None and closed_day > today:
             closed_day = today
 
-        if created_day < first_day:
-            first_day = created_day
+        first_day = min(first_day, created_day)
         created_on[created_day] += 1
         if closed_day is not None:
             closed_on[closed_day] += 1
@@ -240,164 +229,126 @@ async def _companies_over_time(
     return tuple(points)
 
 
-async def _tiers(
-    db: AsyncSession, *, active_companies: int, now: datetime
-) -> tuple[TierCount, ...]:
-    """Group open companies by their current KI tier, summing to ``active_companies``."""
-    assigned: dict[int, str] = {}
-    canceling_by_plan: Counter[str] = Counter()
+async def _login_methods(db: AsyncSession) -> LoginMethodStats:
+    """Group active users by sign-in method and Altinn confirmation status.
 
-    subscriptions = await db.scalars(
-        select(KiSubscription)
-        .join(Company, Company.id == KiSubscription.company_id)
-        .where(
-            Company.closed_at.is_(None),
-            KiSubscription.status.in_(
-                (KiSubscriptionStatus.ACTIVE.value, KiSubscriptionStatus.CANCELING.value)
-            ),
-        )
-    )
-    for sub in subscriptions:
-        if not ki_service.is_subscription_active(sub, now):
-            continue
-        assigned[sub.company_id] = sub.plan
-        if sub.status == KiSubscriptionStatus.CANCELING.value or sub.cancel_at_period_end:
-            canceling_by_plan[sub.plan] += 1
-
-    periods = await db.scalars(
-        select(KiPeriod)
-        .join(Company, Company.id == KiPeriod.company_id)
-        .where(
-            Company.closed_at.is_(None),
-            KiPeriod.status == KiPeriodStatus.PAID.value,
-            KiPeriod.starts_at.is_not(None),
-            KiPeriod.ends_at.is_not(None),
-        )
-        .order_by(KiPeriod.starts_at, KiPeriod.id)
-    )
-    for period in periods:
-        if period.company_id in assigned:
-            continue
-        if ki_service.is_period_running(period, now):
-            assigned[period.company_id] = period.plan
-
-    counts_by_plan: Counter[str] = Counter(assigned.values())
-    free_count = max(active_companies - len(assigned), 0)
-
-    tiers: list[TierCount] = [
-        TierCount(code="free", name="Gratis", companies=free_count, canceling=0)
-    ]
-    for plan in ki_plans.PLANS:
-        tiers.append(
-            TierCount(
-                code=plan.code,
-                name=plan.name,
-                companies=counts_by_plan.pop(plan.code, 0),
-                canceling=canceling_by_plan.pop(plan.code, 0),
-            )
-        )
-    # Any retired plan code still running on an active subscription or period
-    # stays visible rather than silently disappearing from the total.
-    for code in sorted(counts_by_plan):
-        tiers.append(
-            TierCount(
-                code=code,
-                name=code,
-                companies=counts_by_plan[code],
-                canceling=canceling_by_plan.get(code, 0),
-            )
-        )
-    return tuple(tiers)
-
-
-async def _ki_analysis(db: AsyncSession, *, now: datetime) -> KiAnalysisStats:
-    """Collect deployment-wide KI analysis run and report counts (docs/operator.md)."""
-    cutoffs = (
-        ("24h", now - timedelta(hours=24)),
-        ("7d", now - timedelta(days=7)),
-        ("30d", now - timedelta(days=30)),
-    )
-    window_total: dict[str, int] = {name: 0 for name, _ in cutoffs}
-    window_kinds: dict[str, dict[str, int]] = {
-        name: dict.fromkeys(_KI_KINDS, 0) for name, _ in cutoffs
-    }
-    window_statuses: dict[str, dict[str, int]] = {
-        name: dict.fromkeys(_KI_STATUSES, 0) for name, _ in cutoffs
-    }
-    window_tokens_total: dict[str, int] = {name: 0 for name, _ in cutoffs}
-    window_tokens_charged: dict[str, int] = {name: 0 for name, _ in cutoffs}
-
-    all_tokens_total = 0
-    all_tokens_charged = 0
-    failures: Counter[str] = Counter()
-
-    run_rows = (
+    A BankID account signs in with BankID only (docs/integrations/bankid.md),
+    so a ``bankid`` row suppresses any legacy password or other provider.
+    Otherwise an active account is counted under each method it holds
+    (``password_hash IS NOT NULL`` for ``email``, plus each linked
+    :class:`UserIdentity` provider), while ``total``, ``confirmed``,
+    ``unconfirmed`` and ``multi_method`` count distinct users.
+    """
+    user_rows = (
         await db.execute(
-            select(
-                KiRun.kind,
-                KiRun.status,
-                KiRun.error_code,
-                KiRun.tokens_total,
-                KiRun.tokens_charged,
-                KiRun.created_at,
+            select(User.id, User.password_hash.is_not(None)).where(
+                User.deleted_at.is_(None), User.is_active.is_(True)
             )
         )
     ).all()
-    for kind, status, error_code, tokens_total, tokens_charged, created_at in run_rows:
-        reported = int(tokens_total or 0)
-        charged = int(tokens_charged or 0)
-        all_tokens_total += reported
-        all_tokens_charged += charged
-
-        if error_code:
-            failures[str(error_code)] += 1
-        elif status == RunStatus.FAILED.value:
-            failures["unknown"] += 1
-
-        if created_at is None:
-            continue
-        created_utc = as_utc(created_at)
-        for name, cutoff in cutoffs:
-            if created_utc >= cutoff:
-                window_total[name] += 1
-                window_kinds[name][kind] = window_kinds[name].get(kind, 0) + 1
-                window_statuses[name][status] = window_statuses[name].get(status, 0) + 1
-                window_tokens_total[name] += reported
-                window_tokens_charged[name] += charged
-
-    dyp_reports = 0
-    revisor_reports = 0
-    dropped_paragraphs = 0
-    report_rows = (await db.execute(select(KiReport.kind, KiReport.body))).all()
-    for kind, body in report_rows:
-        if kind == RunKind.DYP.value:
-            dyp_reports += 1
-            if isinstance(body, dict):
-                dropped = body.get("dropped_paragraphs", 0)
-                if isinstance(dropped, int) and not isinstance(dropped, bool) and dropped > 0:
-                    dropped_paragraphs += dropped
-        elif kind == RunKind.REVISOR.value:
-            revisor_reports += 1
-
-    def _window(name: str) -> KiAnalysisWindowStats:
-        return KiAnalysisWindowStats(
-            total=window_total[name],
-            by_kind=window_kinds[name],
-            by_status=window_statuses[name],
-            tokens_total=window_tokens_total[name],
-            tokens_charged=window_tokens_charged[name],
+    if not user_rows:
+        return LoginMethodStats(
+            total=0,
+            confirmed=0,
+            unconfirmed=0,
+            multi_method=0,
+            methods=tuple(
+                LoginMethodCount(code=code, name=name, total=0, confirmed=0, unconfirmed=0)
+                for code, name in _LOGIN_METHODS
+            ),
         )
 
-    return KiAnalysisStats(
-        last_24h=_window("24h"),
-        last_7d=_window("7d"),
-        last_30d=_window("30d"),
-        tokens_total=all_tokens_total,
-        tokens_charged=all_tokens_charged,
-        failures_by_code={code: failures[code] for code in sorted(failures)},
-        dropped_paragraphs=dropped_paragraphs,
-        dyp_reports=dyp_reports,
-        revisor_reports=revisor_reports,
+    has_password_by_user: dict[int, bool] = {
+        int(user_id): bool(has_pw) for user_id, has_pw in user_rows
+    }
+
+    identity_rows = (
+        await db.execute(
+            select(UserIdentity.user_id, UserIdentity.provider)
+            .join(User, User.id == UserIdentity.user_id)
+            .where(User.deleted_at.is_(None), User.is_active.is_(True))
+        )
+    ).all()
+    providers_by_user: dict[int, set[IdentityProvider]] = {}
+    for user_id, provider in identity_rows:
+        providers_by_user.setdefault(int(user_id), set()).add(provider)
+
+    confirmed_user_ids = {
+        int(user_id)
+        for user_id in await db.scalars(
+            select(CompanyMembership.user_id)
+            .distinct()
+            .join(Company, Company.id == CompanyMembership.company_id)
+            .join(User, User.id == CompanyMembership.user_id)
+            .where(
+                User.deleted_at.is_(None),
+                User.is_active.is_(True),
+                Company.closed_at.is_(None),
+                Company.verified_at.is_not(None),
+            )
+        )
+    }
+
+    confirmed_by_method: Counter[str] = Counter()
+    unconfirmed_by_method: Counter[str] = Counter()
+    confirmed_users = 0
+    unconfirmed_users = 0
+    multi_method = 0
+
+    for user_id, has_password in has_password_by_user.items():
+        is_confirmed = user_id in confirmed_user_ids
+        if is_confirmed:
+            confirmed_users += 1
+        else:
+            unconfirmed_users += 1
+
+        providers = providers_by_user.get(user_id, set())
+        if IdentityProvider.BANKID in providers:
+            user_methods: tuple[str, ...] = (IdentityProvider.BANKID.value,)
+        else:
+            found: list[str] = []
+            if has_password:
+                found.append("email")
+            for provider in sorted(providers, key=lambda p: p.value):
+                found.append(provider.value)
+            user_methods = tuple(found)
+
+        if len(user_methods) > 1:
+            multi_method += 1
+
+        bucket = confirmed_by_method if is_confirmed else unconfirmed_by_method
+        for code in user_methods:
+            bucket[code] += 1
+
+    known_codes = {code for code, _ in _LOGIN_METHODS}
+    methods: list[LoginMethodCount] = [
+        LoginMethodCount(
+            code=code,
+            name=name,
+            total=confirmed_by_method[code] + unconfirmed_by_method[code],
+            confirmed=confirmed_by_method[code],
+            unconfirmed=unconfirmed_by_method[code],
+        )
+        for code, name in _LOGIN_METHODS
+    ]
+    extra_codes = sorted((set(confirmed_by_method) | set(unconfirmed_by_method)) - known_codes)
+    for code in extra_codes:
+        methods.append(
+            LoginMethodCount(
+                code=code,
+                name=code,
+                total=confirmed_by_method[code] + unconfirmed_by_method[code],
+                confirmed=confirmed_by_method[code],
+                unconfirmed=unconfirmed_by_method[code],
+            )
+        )
+
+    return LoginMethodStats(
+        total=len(has_password_by_user),
+        confirmed=confirmed_users,
+        unconfirmed=unconfirmed_users,
+        multi_method=multi_method,
+        methods=tuple(methods),
     )
 
 
@@ -432,14 +383,10 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
     closed_companies = await _count(
         db, select(func.count()).select_from(Company).where(Company.closed_at.is_not(None))
     )
-    active_users = await _count(
-        db,
-        select(func.count())
-        .select_from(User)
-        .where(User.deleted_at.is_(None), User.is_active.is_(True)),
-    )
+    login_methods = await _login_methods(db)
+    active_users = login_methods.total
 
-    tiers = await _tiers(db, active_companies=active_companies, now=moment)
+    tiers = await ext.operator_tier_counts(db, active_companies=active_companies, now=moment)
     companies_over_time = await _companies_over_time(db, now=moment)
 
     # --- Sales documents (invoices and credit notes) ---------------------------
@@ -535,7 +482,7 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
         .where(AarsregnskapFiling.status.in_(_FILED_AARSREGNSKAP)),
     )
 
-    ki_analyse = await _ki_analysis(db, now=moment)
+    ki_analyse = await ext.operator_ki_analysis_stats(db, now=moment)
 
     return OperatorStats(
         generated_at=moment,
@@ -548,6 +495,7 @@ async def collect_stats(db: AsyncSession, *, now: datetime | None = None) -> Ope
         ),
         companies_over_time=companies_over_time,
         tiers=tiers,
+        login_methods=login_methods,
         invoices=InvoiceStats(
             issued=issued,
             credit_notes=credit_notes,

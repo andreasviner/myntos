@@ -6,9 +6,12 @@ import {
   cancelingLabel,
   companiesGrowthSummary,
   companiesNote,
+  confirmedRateLabel,
+  earlierFeedbackButtonLabel,
   ehfReceivedNote,
   ehfSentNote,
   errorSourceLabel,
+  feedbackTallyLabel,
   forgetKey,
   formatCount,
   frameLine,
@@ -25,15 +28,21 @@ import {
   kiWindowKinds,
   kiWindowRows,
   kiWindowStatuses,
+  loginMethodRows,
+  loginMethodsMultiNote,
+  loginMethodsSummary,
+  loginMethodTotalRow,
   matchesErrorSource,
   ownFrame,
   paidTiersSummary,
   sharePercent,
   shortType,
   sliceCompanyHistory,
+  splitFeedbackByDone,
   storedKey,
   tierCountLabel,
   timesLabel,
+  visibleLoginMethods,
 } from './drift';
 
 class MemoryStorage implements Storage {
@@ -306,6 +315,106 @@ describe('deployment statistics formatting', () => {
     expect(facts[3]).toEqual({ label: 'Utelatte avsnitt i dype rapporter', value: '4' });
     expect(facts[4]).toEqual({ label: 'Feil etter feilkode', value: 'ki_unavailable: 2' });
   });
+
+  it('formats login method counts split by Altinn confirmation', () => {
+    const empty = {
+      total: 0,
+      confirmed: 0,
+      unconfirmed: 0,
+      multi_method: 0,
+      methods: [
+        { code: 'email', name: 'E-post', total: 0, confirmed: 0, unconfirmed: 0 },
+        { code: 'google', name: 'Google', total: 0, confirmed: 0, unconfirmed: 0 },
+        { code: 'microsoft', name: 'Microsoft', total: 0, confirmed: 0, unconfirmed: 0 },
+        { code: 'bankid', name: 'BankID', total: 0, confirmed: 0, unconfirmed: 0 },
+      ],
+    };
+    expect(loginMethodsSummary(empty)).toBe('Ingen brukere ennå');
+    expect(visibleLoginMethods(empty).map((m) => m.code)).toEqual(['email', 'google', 'microsoft']);
+    expect(confirmedRateLabel(0, 0)).toBe('–');
+    expect(loginMethodTotalRow(empty)).toEqual({
+      code: 'total',
+      name: 'Totalt (unike brukere)',
+      confirmed: '0',
+      unconfirmed: '0',
+      total: '0',
+      confirmedRate: '–',
+    });
+    expect(loginMethodsMultiNote(empty)).toBeNull();
+
+    const populated = {
+      total: 10,
+      confirmed: 4,
+      unconfirmed: 6,
+      multi_method: 2,
+      methods: [
+        { code: 'email', name: 'E-post', total: 6, confirmed: 3, unconfirmed: 3 },
+        { code: 'google', name: 'Google', total: 4, confirmed: 1, unconfirmed: 3 },
+        { code: 'microsoft', name: 'Microsoft', total: 1, confirmed: 0, unconfirmed: 1 },
+        { code: 'bankid', name: 'BankID', total: 1, confirmed: 1, unconfirmed: 0 },
+      ],
+    };
+    expect(loginMethodsSummary(populated)).toBe(
+      '10 brukere · 4 bekreftet i Altinn · 6 ubekreftet',
+    );
+    expect(loginMethodsSummary({ total: 1, confirmed: 1, unconfirmed: 0 })).toBe(
+      '1 bruker · 1 bekreftet i Altinn · 0 ubekreftet',
+    );
+    expect(visibleLoginMethods(populated).map((m) => m.code)).toEqual([
+      'email',
+      'google',
+      'microsoft',
+      'bankid',
+    ]);
+    expect(loginMethodRows(populated)).toEqual([
+      {
+        code: 'email',
+        name: 'E-post',
+        confirmed: '3',
+        unconfirmed: '3',
+        total: '6 (60 %)',
+        confirmedRate: '50 %',
+      },
+      {
+        code: 'google',
+        name: 'Google',
+        confirmed: '1',
+        unconfirmed: '3',
+        total: '4 (40 %)',
+        confirmedRate: '25 %',
+      },
+      {
+        code: 'microsoft',
+        name: 'Microsoft',
+        confirmed: '0',
+        unconfirmed: '1',
+        total: '1 (10 %)',
+        confirmedRate: '0 %',
+      },
+      {
+        code: 'bankid',
+        name: 'BankID',
+        confirmed: '1',
+        unconfirmed: '0',
+        total: '1 (10 %)',
+        confirmedRate: '100 %',
+      },
+    ]);
+    expect(loginMethodTotalRow(populated)).toEqual({
+      code: 'total',
+      name: 'Totalt (unike brukere)',
+      confirmed: '4',
+      unconfirmed: '6',
+      total: '10',
+      confirmedRate: '40 %',
+    });
+    expect(loginMethodsMultiNote({ multi_method: 1 })).toBe(
+      '1 bruker har flere innloggingsmetoder og telles under hver metode.',
+    );
+    expect(loginMethodsMultiNote(populated)).toBe(
+      '2 brukere har flere innloggingsmetoder og telles under hver metode.',
+    );
+  });
 });
 
 describe('companies over time chart', () => {
@@ -419,5 +528,40 @@ describe('anonymous AI question log formatting', () => {
     expect(
       kiQuestionsSummary({ total_7d: 0, total_30d: 0, by_surface: {} }),
     ).toBe('0 siste 7 dager · 0 siste 30 dager');
+  });
+});
+
+describe('feedback done collapsing', () => {
+  const sample = [
+    { number: 5, status: 'new' },
+    { number: 4, status: 'done' },
+    { number: 3, status: 'planned' },
+    { number: 2, status: 'done' },
+    { number: 1, status: 'declined' },
+  ];
+
+  it('splits done items out of the default all view while preserving order', () => {
+    const split = splitFeedbackByDone(sample, 'all');
+    expect(split.active.map((i) => i.number)).toEqual([5, 3, 1]);
+    expect(split.done.map((i) => i.number)).toEqual([4, 2]);
+  });
+
+  it('keeps everything directly visible when filtered to a specific status including done', () => {
+    const doneOnly = sample.filter((i) => i.status === 'done');
+    const splitDone = splitFeedbackByDone(doneOnly, 'done');
+    expect(splitDone.active.map((i) => i.number)).toEqual([4, 2]);
+    expect(splitDone.done).toEqual([]);
+
+    const splitNew = splitFeedbackByDone([sample[0]!], 'new');
+    expect(splitNew.active.map((i) => i.number)).toEqual([5]);
+    expect(splitNew.done).toEqual([]);
+  });
+
+  it('formats feedback tally and earlier-feedback button labels', () => {
+    expect(feedbackTallyLabel(3, 0)).toBe('(3)');
+    expect(feedbackTallyLabel(3, 2)).toBe('(3 · 2 ferdig)');
+    expect(feedbackTallyLabel(0, 4)).toBe('(0 · 4 ferdig)');
+    expect(earlierFeedbackButtonLabel(2, false)).toBe('Vis tidligere tilbakemeldinger (2)');
+    expect(earlierFeedbackButtonLabel(2, true)).toBe('Skjul tidligere tilbakemeldinger (2)');
   });
 });

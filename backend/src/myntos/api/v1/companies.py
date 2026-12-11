@@ -24,15 +24,25 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import date, datetime
 
-from fastapi import APIRouter, status
-from pydantic import BaseModel, Field, ValidationError
+from fastapi import APIRouter, Query, status
+from pydantic import BaseModel, EmailStr, Field, ValidationError
 
-from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
+from myntos import ext
+from myntos.api.deps import (
+    KEY_READ,
+    CurrentCompany,
+    CurrentUser,
+    DbSession,
+    OutgoingMail,
+    Storage,
+    key_write,
+)
 from myntos.api.v1.enhetsregisteret import RegisteredUnitResponse, RoleResponse
 from myntos.api.v1.skatt import authorized_parties_for
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.data_sharing import service as data_sharing_service
 from myntos.domain.data_sharing.models import DataSharingLevel
+from myntos.domain.faktura import logo as logo_service
 from myntos.domain.identity import register_match
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import (
@@ -140,8 +150,14 @@ class CompanyResponse(BaseModel):
     # /companies/{id}/arsavslutning/opplosning; nothing may be posted after it,
     # and its year's skattemelding is a forhåndsfastsetting.
     wound_up_on: date | None = None
-    # True when the company has uploaded an invoice logo (GET/PUT/DELETE …/faktura/logo).
+    # Earliest open financial year in Myntos («Første regnskapsår i Myntos»),
+    # derived from min(FinancialYear.year). Redacted to null for zero-books
+    # roles without ledger:read.
+    first_financial_year: int | None = None
+    # True when the company has uploaded a logo (GET/PUT/DELETE …/faktura/logo).
     has_logo: bool = False
+    # Opaque 12-char cache tag that changes whenever the logo is replaced, or null when unset.
+    logo_version: str | None = None
     # Number of unhandled (``ny``) incoming EHF + e-mail invoices waiting in
     # Mottatt (/innkommende/). Populated on GET /companies and
     # GET /companies/{company_id} so the top navigation badge paints with zero
@@ -173,6 +189,11 @@ class CreateCompanyRequest(BaseModel):
     # no accounts to add one *to* yet, and asking for the first one while the
     # person is already filling in a form is the cheap moment.
     bank_account: str | None = Field(default=None, max_length=34)
+    # Optional subscription plan code and agreement confirmation used by
+    # commercial deployments that require selecting a plan at company setup.
+    plan: str | None = Field(default=None, max_length=32)
+    terms_accepted: bool = Field(default=False)
+    billing_email: EmailStr | None = Field(default=None)
 
 
 class ConfirmCompanyRequest(BaseModel):
@@ -210,6 +231,9 @@ class UpdateCompanyRequest(BaseModel):
     in_foretaksregisteret: bool | None = None
     organisation_form: str | None = Field(default=None, max_length=16)
     ki_enabled: bool | None = None
+    # Earliest financial year in Myntos. Changing it is subject to bookkeeping
+    # safeguards — see :func:`myntos.domain.ledger.service.change_first_financial_year`.
+    first_financial_year: int | None = Field(default=None, ge=2000, le=2100)
 
 
 def _company_response(
@@ -217,6 +241,7 @@ def _company_response(
     membership: CompanyMembership,
     *,
     unbooked_incoming_count: int = 0,
+    first_financial_year: int | None = None,
 ) -> CompanyResponse:
     can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
     return CompanyResponse(
@@ -280,7 +305,9 @@ def _company_response(
         verified_at=None if company.verified_at is None else as_utc(company.verified_at),
         plan=company.plan,
         wound_up_on=company.wound_up_on if can_read_books else None,
+        first_financial_year=first_financial_year if can_read_books else None,
         has_logo=company.logo_storage_key is not None,
+        logo_version=logo_service.logo_version(company),
         unbooked_incoming_count=unbooked_incoming_count if can_read_books else 0,
         role=membership.role.value,
         permissions=sorted(permission.value for permission in permissions_for(membership.role)),
@@ -290,16 +317,21 @@ def _company_response(
 async def _company_response_with_counts(
     db: DbSession, company: Company, membership: CompanyMembership
 ) -> CompanyResponse:
-    """Build a single ``CompanyResponse`` including its live Mottatt count."""
+    """Build a single ``CompanyResponse`` including Mottatt count and start year."""
+    can_read_books = has_permission(membership.role, Permission.LEDGER_READ)
     unbooked_incoming_count = (
         (await mottak_service.count_unbooked_incoming(db, company_id=company.id)).total
-        if has_permission(membership.role, Permission.LEDGER_READ)
+        if can_read_books
         else 0
+    )
+    first_financial_year = (
+        await ledger_service.first_financial_year_for(db, company.id) if can_read_books else None
     )
     return _company_response(
         company,
         membership,
         unbooked_incoming_count=unbooked_incoming_count,
+        first_financial_year=first_financial_year,
     )
 
 
@@ -308,10 +340,11 @@ async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyRespon
     """Every set of books (selskap) the signed-in caller has access to.
 
     Returns each company's metadata (``orgnr``, ``name``, VAT status, bank
-    accounts, KI settings, and ``unbooked_incoming_count``) together with the
-    caller's role and exact backend ``permissions`` list for that company.
-    Browser sessions only; API keys are scoped to a single company and call
-    ``GET /api/v1/agent/me`` instead.
+    accounts, KI settings, ``first_financial_year``, and
+    ``unbooked_incoming_count``) together with the caller's role and exact
+    backend ``permissions`` list for that company. Browser sessions only; API
+    keys are scoped to a single company and call ``GET /api/v1/agent/me``
+    instead.
     """
     companies = await ledger_service.list_companies(db, user_id=user.id)
     readable_ids = [
@@ -320,19 +353,108 @@ async def list_companies(user: CurrentUser, db: DbSession) -> list[CompanyRespon
         if has_permission(membership.role, Permission.LEDGER_READ)
     ]
     incoming_counts = await mottak_service.count_unbooked_incoming_by_company(db, readable_ids)
+    first_years = await ledger_service.first_financial_years_by_company(db, readable_ids)
     return [
         _company_response(
             company,
             membership,
             unbooked_incoming_count=incoming_counts.get(company.id, 0),
+            first_financial_year=first_years.get(company.id),
         )
         for company, membership in companies
     ]
 
 
+class CompanyLogoItemResponse(BaseModel):
+    """One company's logo packaged as a data URL for the multi-company selector."""
+
+    company_id: int
+    logo_version: str
+    content_type: str
+    data_url: str
+
+
+class CompanyLogosResponse(BaseModel):
+    """Logos for the caller's companies that have one uploaded."""
+
+    logos: list[CompanyLogoItemResponse]
+
+
+_MAX_LOGO_BATCH_IDS = 50
+
+
+def _parse_company_ids_param(raw: str | None) -> set[int] | None:
+    if raw is None or not raw.strip():
+        return None
+    parsed: set[int] = set()
+    for part in raw.split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        if cleaned.isdigit():
+            value = int(cleaned)
+            if value > 0:
+                parsed.add(value)
+                if len(parsed) >= _MAX_LOGO_BATCH_IDS:
+                    break
+    return parsed
+
+
+@router.get("/companies/logos")
+async def list_company_logos(
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+    company_ids: str | None = Query(
+        default=None,
+        max_length=512,
+        description=(
+            "Optional comma-separated company IDs (up to 50) to fetch logos for. "
+            "IDs the signed-in caller does not hold an active membership on, closed "
+            "companies, and companies without a logo are silently omitted."
+        ),
+    ),
+) -> CompanyLogosResponse:
+    """Logos for the signed-in caller's companies, for the multi-company selector.
+
+    Registered before ``/companies/{company_id}`` so the literal ``logos``
+    segment never collides with the integer company id parameter. Returns base64
+    data URLs of normalised JPEG logos strictly for active companies where the
+    caller holds a ``CompanyMembership`` (including zero-books employee roles,
+    since a company's logo is non-financial branding). Closed companies and
+    other users' company IDs are never returned or acknowledged.
+
+    Browser sessions only; API keys are scoped to a single company and receive
+    403 ``not_for_agent_keys`` here.
+    """
+    pairs = await ledger_service.list_companies(db, user_id=user.id)
+    requested = _parse_company_ids_param(company_ids)
+    selected = [
+        company
+        for company, _membership in pairs
+        if company.logo_storage_key is not None and (requested is None or company.id in requested)
+    ][:_MAX_LOGO_BATCH_IDS]
+    loaded = await logo_service.load_company_logos_batch(storage, companies=selected)
+    return CompanyLogosResponse(
+        logos=[
+            CompanyLogoItemResponse(
+                company_id=item.company_id,
+                logo_version=item.logo_version,
+                content_type=item.content_type,
+                data_url=item.data_url,
+            )
+            for item in loaded
+        ]
+    )
+
+
 @router.post("/companies", status_code=status.HTTP_201_CREATED)
 async def create_company(
-    payload: CreateCompanyRequest, user: CurrentUser, db: DbSession
+    payload: CreateCompanyRequest,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+    mailer: OutgoingMail,
 ) -> CompanyResponse:
     """Set up a new company's books (selskap) under one of the caller's organizations.
 
@@ -347,6 +469,13 @@ async def create_company(
     # Adding a set of books is an administrative act, not a bookkeeping one:
     # it changes what the organization is responsible for reporting.
     require_permission(membership.role, Permission.ORGANIZATION_MANAGE)
+
+    creation_options = ext.CompanyCreationOptions(
+        plan=payload.plan,
+        terms_accepted=payload.terms_accepted,
+        billing_email=str(payload.billing_email) if payload.billing_email is not None else None,
+    )
+    ext.validate_company_creation(options=creation_options)
 
     company = await ledger_service.create_company(
         db,
@@ -364,6 +493,15 @@ async def create_company(
         in_foretaksregisteret=payload.in_foretaksregisteret,
         organisation_form=payload.organisation_form,
         bank_account=payload.bank_account,
+    )
+    await ext.on_company_created(
+        db,
+        company=company,
+        user_id=user.id,
+        user_email=user.email,
+        options=creation_options,
+        storage=storage,
+        mailer=mailer,
     )
     # The organization is deliberately *not* renamed after these books, however
     # provisional its own name still is: an account wearing one of its
@@ -383,7 +521,7 @@ async def create_company(
     )
     with contextlib.suppress(BrregError):
         await _refresh(db, company, created_for)
-    return _company_response(company, created_for)
+    return await _company_response_with_counts(db, company, created_for)
 
 
 class RoleAccessResponse(RoleResponse):
@@ -564,7 +702,7 @@ async def _refresh(
         ),
     )
     return RefreshResponse(
-        company=_company_response(company, membership),
+        company=await _company_response_with_counts(db, company, membership),
         changed=changed,
         unit=unit_response,
         # What was just stored, which after a failed role lookup is what was
@@ -719,7 +857,7 @@ async def verify_company(
     # slow is not a reason to refuse a confirmation that already succeeded.
     with contextlib.suppress(BrregError):
         await _refresh(db, company, context.membership)
-    return _company_response(company, context.membership)
+    return await _company_response_with_counts(db, company, context.membership)
 
 
 @router.get("/companies/{company_id}", openapi_extra=KEY_READ)
@@ -743,6 +881,9 @@ async def get_company(context: CurrentCompany, db: DbSession) -> CompanyResponse
     - ``bank_accounts``: every kontonummer the company is paid into, eleven
       digits, the main one ("hovedkonto") first. Empty is the ordinary state of
       new books, and no invoice can be issued until there is one.
+    - ``first_financial_year``: the earliest financial year open for these
+      books in Myntos («Første regnskapsår i Myntos»), or null for roles
+      without ``ledger:read``.
 
     ``verified`` says whether somebody has proved through Altinn, with their
     own ID-porten login, that they may act for this orgnr ("bekreftet").
@@ -769,10 +910,13 @@ async def update_company(
     entity that every future salgsdokument will repeat, and an ordinary member
     posting payments has no business changing it.
 
-    Two refusals worth telling apart, both 409:
-    ``company_orgnr_locked`` when the orgnr is moved on a company somebody has
-    confirmed, and ``duplicate_company`` when the organization already keeps
-    books under the number.
+    Refusals (409): ``company_orgnr_locked`` when the orgnr is moved on a
+    company somebody has confirmed, ``duplicate_company`` when the organization
+    already keeps books under the number, and
+    ``first_financial_year_closed_year``, ``first_financial_year_opening_exists``,
+    ``first_financial_year_entries_exist`` or
+    ``first_financial_year_change_blocked`` when ``first_financial_year``
+    cannot safely move to the requested year.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
     # Held before the update, which mutates the company in place. Comparing the
@@ -802,6 +946,12 @@ async def update_company(
             and payload.vat_registered_until is None
         ),
     )
+    if payload.first_financial_year is not None:
+        await ledger_service.change_first_financial_year(
+            db,
+            company=company,
+            new_year=payload.first_financial_year,
+        )
     if company.orgnr != was:
         # The stored address, næringskode and contact details describe the orgnr
         # that was there a moment ago. Leaving them would be worse than never
@@ -812,7 +962,7 @@ async def update_company(
         # been made, and Brønnøysund being slow is not a reason to refuse it.
         with contextlib.suppress(BrregError):
             await _refresh(db, company, context.membership)
-    return _company_response(company, context.membership)
+    return await _company_response_with_counts(db, company, context.membership)
 
 
 class DataSharingRequest(BaseModel):
@@ -854,7 +1004,7 @@ async def set_data_sharing(
     company = await data_sharing_service.choose(
         db, context.company, payload.level, user_id=context.membership.user_id
     )
-    return _company_response(company, context.membership)
+    return await _company_response_with_counts(db, company, context.membership)
 
 
 # --- Bank accounts ----------------------------------------------------------------
@@ -870,8 +1020,10 @@ async def set_data_sharing(
 class CreateBankAccountRequest(BaseModel):
     # Eleven digits; separators and a Norwegian IBAN prefix are accepted and
     # stripped, and the mod-11 check digit is verified in the domain, so the
-    # bound here is only the shape.
-    account: str = Field(min_length=1, max_length=34)
+    # bound here is only the upper shape. Empty strings flow into
+    # :func:`validate_bank_account` so callers receive a domain 422
+    # ``invalid_bank_account`` refusal rather than a raw Pydantic validation error.
+    account: str = Field(max_length=34)
     label: str | None = Field(default=None, max_length=64)
     # Optional ISO 13616 IBAN and ISO 9362 BIC/SWIFT for international and
     # foreign-currency invoices (validated in domain/ledger/bankkonto.py).
@@ -891,7 +1043,7 @@ class UpdateBankAccountRequest(BaseModel):
     that can exist: deleting it is.
     """
 
-    account: str | None = Field(default=None, min_length=1, max_length=34)
+    account: str | None = Field(default=None, max_length=34)
     label: str | None = Field(default=None, max_length=64)
     iban: str | None = Field(default=None, max_length=42)
     bic: str | None = Field(default=None, max_length=16)

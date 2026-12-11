@@ -26,12 +26,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos import ext
 from myntos.aarsregnskap import service as aarsregnskap_service
 from myntos.aksjonaer import service as aksjonaer_service
-from myntos.aksjonaer.errors import AksjonaerError
 from myntos.amelding import service as amelding_service
-from myntos.domain.analyse import jobs as analyse_jobs
-from myntos.domain.analyse.errors import AnalysisRunNotFoundError
+from myntos.api.errors import is_handled_error
 from myntos.domain.anlegg import regnskapsmessig as anlegg_regnskapsmessig
 from myntos.domain.anlegg.register import get_asset
 from myntos.domain.attestering import service as attestering_service
@@ -39,42 +38,33 @@ from myntos.domain.attestering.models import DocumentKind as AttesteringDocument
 from myntos.domain.bank.rules import get_rule as get_bank_rule
 from myntos.domain.bank.service import get_line
 from myntos.domain.faktura import recurring as recurring_service
-from myntos.domain.faktura.errors import FakturaError, ReminderNotFoundError
+from myntos.domain.faktura.errors import ReminderNotFoundError
 from myntos.domain.faktura.models import DocumentType, InvoiceReminder, InvoiceStatus, ReminderKind
 from myntos.domain.faktura.service import get_document
-from myntos.domain.ki import chat as ki_chat
-from myntos.domain.ki.errors import KiError
 from myntos.domain.laan import service as laan_service
 from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.dimensions import get_dimension, get_value
-from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.kontoplan import get_account
 from myntos.domain.ledger.models import Company, PartyType
 from myntos.domain.ledger.parties import get_party
 from myntos.domain.ledger.service import get_voucher
 from myntos.domain.leverandor import prepayments as leverandor_prepayments
 from myntos.domain.leverandor import service as leverandor_service
-from myntos.domain.leverandor.errors import LeverandorError
 from myntos.domain.lonn import nav_refund as nav_refund_service
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.mottak import service as mottak_service
-from myntos.domain.mottak.errors import MottakError
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.codes import Meldingskategori
 from myntos.domain.mva.periods import PeriodType
 from myntos.domain.peppol import service as peppol_service
-from myntos.domain.peppol.errors import PeppolError
 from myntos.domain.peppol.models import IncomingDocumentType
 from myntos.domain.periodisering import service as periodisering_service
 from myntos.domain.produkter import service as produkt_service
-from myntos.domain.produkter.errors import ProduktError
 from myntos.domain.reise import service as reise_service
 from myntos.domain.reise.models import ClaimType
 from myntos.domain.tilbud import service as tilbud_service
-from myntos.domain.tilbud.errors import TilbudError
 from myntos.domain.tilbud.models import QuoteKind
 from myntos.domain.timer import service as timer_service
-from myntos.domain.timer.errors import TimerError
 from myntos.saft.jobs import ImportNotFoundError
 from myntos.saft.models import ImportPurpose, SaftImport
 from myntos.skattemelding import service as skattemelding_service
@@ -220,27 +210,6 @@ async def _incoming_mail(db: AsyncSession, company: Company, path: str, pk: int)
     doc = await mottak_service.get_mail_document(db, company=company, mail_id=pk)
     subject = f" «{doc.subject}»" if doc.subject else ""
     return f"E-postfaktura{subject} ({doc.filename}) fra {doc.sender_email}"
-
-
-async def _analysis_run(db: AsyncSession, company: Company, path: str, pk: int) -> str:
-    run = await analyse_jobs.get_run(db, company.id, pk)
-    if run is None:
-        raise AnalysisRunNotFoundError("finner ikke KI-kjøringen")
-    names = {
-        "merking": "Bilagslesing",
-        "dyp": "Dyp KI-analyse",
-        "revisor": "KI-revisor",
-        "rydding": "KI-rydding",
-    }
-    label = names.get(run.kind, "KI-analyse")
-    if run.period_from is not None and run.period_to is not None:
-        return f"{label} for {_dato(run.period_from)} til {_dato(run.period_to)}"
-    return f"{label} med nummer {pk}"
-
-
-async def _chat_thread(db: AsyncSession, company: Company, path: str, pk: int) -> str:
-    thread = await ki_chat.get_thread(db, company_id=company.id, thread_id=pk)
-    return f"KI-samtalen «{thread.title}»"
 
 
 async def _share_class(db: AsyncSession, company: Company, path: str, pk: int) -> str:
@@ -472,8 +441,6 @@ _DESCRIBE: dict[str, Describe] = {
     "import_id": _import,
     "incoming_id": _incoming_invoice,
     "mail_id": _incoming_mail,
-    "run_id": _analysis_run,
-    "thread_id": _chat_thread,
     "share_class_id": _share_class,
     "shareholder_id": _shareholder,
     "event_id": _share_event,
@@ -526,8 +493,6 @@ _GONE: dict[str, str] = {
     "import_id": "Opplastingen",
     "incoming_id": "Den innkommende e-fakturaen",
     "mail_id": "E-postfakturaen",
-    "run_id": "KI-analysen",
-    "thread_id": "KI-samtalen",
     "share_class_id": "Aksjeklassen",
     "shareholder_id": "Aksjonæren",
     "event_id": "Aksjehendelsen",
@@ -578,31 +543,27 @@ async def describe(
 ) -> list[str]:
     """One line for each record the request's path names, the company aside."""
     lines: list[str] = []
+    resolvers = {**_DESCRIBE, **ext.approval_target_resolvers()}
+    fallbacks = {**_GONE, **ext.approval_fallback_labels()}
     for name, raw in path_parameters(app, method, path).items():
         cleaned = raw.strip()
-        if cleaned.startswith("+"):
-            cleaned = cleaned[1:]
+        cleaned = cleaned.removeprefix("+")
         if name == "company_id" or not (cleaned.isascii() and cleaned.isdigit()):
             continue
         pk = int(cleaned)
-        describe_one = _DESCRIBE.get(name)
+        describe_one = resolvers.get(name)
         if describe_one is None:
             lines.append(f"{_NAMED.get(name, name)} med nummer {pk}")
             continue
         try:
             lines.append(await describe_one(db, company, path, pk))
-        except (
-            LedgerError,
-            AksjonaerError,
-            FakturaError,
-            ProduktError,
-            TilbudError,
-            LeverandorError,
-            PeppolError,
-            MottakError,
-            KiError,
-            TimerError,
-        ):
-            gone = "Anleggshendelsen" if name == "event_id" and "/anlegg/" in path else _GONE[name]
+        except Exception as exc:
+            if not is_handled_error(exc):
+                raise
+            gone = (
+                "Anleggshendelsen"
+                if name == "event_id" and "/anlegg/" in path
+                else fallbacks.get(name, _NAMED.get(name, name))
+            )
             lines.append(f"{gone} finnes ikke i regnskapet")
     return lines

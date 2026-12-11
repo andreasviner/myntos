@@ -15,7 +15,7 @@ Skatteetaten pre-fills each shareholder's personal tax return through RF-1086.
 ## They might ask
 
 - «Hvordan rapporterer jeg utbytte i aksjonærregisteroppgaven (RF-1086)?»
-- «Hvilket år skal utbyttet føres i på RF-1086 — vedtaksåret eller regnskapsåret?»
+- «Hvilket år skal utbyttet føres i på RF-1086: vedtaksåret eller regnskapsåret?»
 - «Må jeg føre utbytte både på Lån og utbytte og på Aksjeeierbok?»
 - "How do I report dividends per shareholder in RF-1086 in Myntos?"
 

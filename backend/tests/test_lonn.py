@@ -571,7 +571,7 @@ def test_june_feriepenger_settlement_and_electronic_skattekort_fetch(
     monkeypatch.setenv("SKATTEETATEN_SKATTEKORT_API_BASE_URL", "https://skattekort.test")
     get_settings.cache_clear()
     monkeypatch.setattr(lonn_service, "is_skattekort_available", lambda _cfg=None: True)
-    monkeypatch.setattr(lonn_service, "get_token_provider", lambda: _StubTokenProvider())
+    monkeypatch.setattr(lonn_service, "get_token_provider", _StubTokenProvider)
 
     def skattekort_handler(request: httpx.Request) -> httpx.Response:
         if request.method == "POST" and request.url.path.endswith("/bestill"):

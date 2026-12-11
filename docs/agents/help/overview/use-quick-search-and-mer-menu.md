@@ -29,9 +29,9 @@ through global quick search (`Ctrl+K` / `Cmd+K`) and the «Mer» menu.
 
 ### Jump anywhere with quick search (`Ctrl+K` / `Cmd+K`)
 
-1. Press `Ctrl+K` (Windows/Linux) or `Cmd+K` (Mac) from any page — or click the
+1. Press `Ctrl+K` (Windows/Linux) or `Cmd+K` (Mac) from any page, or click the
    magnifying-glass icon in the top right of the header.
-2. Type a few letters of the page or task you need — for example `mva`,
+2. Type a few letters of the page or task you need, for example `mva`,
    `lønn`, `bilag`, `anlegg`, `budsjett`, `avstemming`, `revisor`, or
    `aksjonær`.
 3. Use the arrow keys (`↑` / `↓`) and press `Enter` (or click a result) to open

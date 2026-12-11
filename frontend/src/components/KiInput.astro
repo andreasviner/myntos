@@ -20,6 +20,7 @@
  * og viser da alle tre nivåene, med «Medium» og «Smart» deaktivert uten aktiv
  * KI-plan eller når månedens tokens er brukt opp.
  */
+import { KI_ATTACHMENT_ACCEPT } from '../lib/kiattachments';
 import KiLevelPicker from './KiLevelPicker.astro';
 
 interface Props {
@@ -27,18 +28,42 @@ interface Props {
   id: string;
   /** Id-en til en filvelger siden allerede har. Uten den får boksen sin egen. */
   attachFor?: string;
-  /** Teksten på bildeknappen. */
+  /** Teksten på vedleggsknappen. */
   attachLabel?: string;
+  /**
+   * Hvordan vedlagte filer legges til i boksen:
+   * - `'inline'` (standard for skjema-fylling som `/faktura/`): leser filen inn i tekstfeltet.
+   * - `'context'` (for KI-chat, forsiden, Kontohjelp og hjelpeskuffen): viser filbrikker over
+   *   tekstfeltet og sender uttrukket innhold som egen filkontekst til KI.
+   */
+  attachMode?: 'inline' | 'context';
+  /** Valgfri scope-merkelapp slik at f.eks. hjelpeskuffen bindes først når den åpnes. */
+  scope?: string;
   /** Vis nivåvalget («Lite», «Medium», «Smart», «Ultra») synlig også før innlogging / KI-status. */
   showLevelsByDefault?: boolean;
 }
 
-const { id, attachFor, attachLabel = 'Legg ved bilde', showLevelsByDefault = false } = Astro.props;
-const fileId = `${id}-bilde`;
+const {
+  id,
+  attachFor,
+  attachLabel = 'Legg ved fil',
+  attachMode = 'inline',
+  scope,
+  showLevelsByDefault = false,
+} = Astro.props;
+const fileId = `${id}-fil`;
 ---
 
-<div class="ki-input" data-ki-input={id}>
+<div
+  class="ki-input"
+  data-ki-input={id}
+  data-ki-attach-mode={attachFor !== undefined ? 'external' : attachMode}
+  data-ki-scope={scope}
+>
   <div class="ki-input-box">
+    {attachFor === undefined && attachMode === 'context' && (
+      <div class="ki-input-attachments" data-ki-attachments hidden></div>
+    )}
     <slot />
     <div class="ki-input-bar">
       {
@@ -68,17 +93,18 @@ const fileId = `${id}-bilde`;
               type="file"
               id={fileId}
               data-ki-file
-              accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.gif,.heic,.heif"
+              multiple={attachMode === 'context'}
+              accept={KI_ATTACHMENT_ACCEPT}
             />
             <label
               class="ki-input-attach"
               for={fileId}
               data-ki-attach
-              title="Velg bilde, eller lim inn bilde i feltet"
+              title="Legg ved fil (PDF, bilde eller tekst), eller lim inn / slipp i feltet"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path
-                  d="M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM4 15l4.5-4.5 4 4 2.5-2.5L20 17M15 9.5h.01"
+                  d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"
                   fill="none"
                   stroke="currentColor"
                   stroke-width="1.7"
@@ -124,6 +150,23 @@ const fileId = `${id}-bilde`;
   .ki-input-box:focus-within {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .ki-input-box[data-dragover='true'] {
+    border-color: var(--accent);
+    border-style: dashed;
+    background: var(--accent-soft);
+  }
+
+  .ki-input-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.55rem 0.7rem 0.15rem;
+  }
+
+  .ki-input-attachments[hidden] {
+    display: none;
   }
 
   /* Tekstfeltet er sidens eget element, og sidens stil når ikke hit, og

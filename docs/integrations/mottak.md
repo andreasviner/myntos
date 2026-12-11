@@ -49,9 +49,14 @@ allocates a unique local-part under `INBOUND_EMAIL_DOMAIN` (default
 
 `myntos.no` already uses Cloudflare Email Routing (`route1/2/3.mx.cloudflare.net`).
 
-1. Specific Cloudflare Email Routing rules (e.g. `kontakt@myntos.no`,
-   `conduct@myntos.no`) take priority over the catch-all rule and stay
-   untouched.
+1. Specific Cloudflare Email Routing rules take priority over the catch-all
+   rule and stay untouched. On production, **only four** addresses are routed
+   to the owner's personal mail: `kontakt@myntos.no`, `conduct@myntos.no`,
+   `no-reply@myntos.no`, and `andreas@myntos.no`. No other `@myntos.no` address
+   (including reserved role names like `support@`, `post@`, `personvern@`, or
+   `security@`) forwards to a human inbox, so never publish a new `@myntos.no`
+   address without first adding an explicit Cloudflare Email Routing rule and
+   verifying its local-part is in `RESERVED_LOCAL_PARTS`.
 2. The catch-all rule routes all other `*@myntos.no` mail to a small
    Cloudflare Email Worker (`infra/cloudflare/email-worker/`).
 3. The Worker checks total raw message size (≤ 25 MB), reads `message.from`,

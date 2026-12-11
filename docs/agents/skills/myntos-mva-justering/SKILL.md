@@ -1,6 +1,6 @@
 ---
 name: myntos-mva-justering
-description: Record and reverse VAT adjustments (uttak, tap på krav, justering, tilbakeføring) for a Norwegian company in Myntos, the entries the MVA-melding reports on lines of their own. Use when the person took goods or services out of the business for themselves, wants the VAT back on a customer's invoice that will never be paid, has a yearly VAT adjustment on a building or machine, must repay the VAT deduction on a car or a property, or wants such an entry undone.
+description: Record and reverse VAT adjustments (uttak, tap på krav, justering, tilbakeføring), VAT termin transfers (terminflytting for etterfakturert mva), and pre-registration code-6 turnover reclassifications (mva-kode 6) for a Norwegian company in Myntos. Use when the person took goods out of the business, has a final bad debt, needs a capital-good adjustment or clawback, wants to report pre-registration turnover on code 6 without double-counting sales, needs to move VAT between termins, or wants to undo one of these entries.
 ---
 
 # Mva-justering: VAT adjustments
@@ -28,6 +28,8 @@ wait for a yes.
 - «Årlig justering av inngående mva på bygget»
 - «Vi må tilbakeføre mva-fradraget på bilen»
 - «Den mva-justeringen ble feil, kan du reversere den?»
+- «Vi har bokført fakturaer før mva-registrering på 3100 uten mva-kode, hvordan rapporterer vi dem på kode 6?»
+- «Vi må flytte etterfakturert mva til en annen termin»
 
 ## Before you start
 
@@ -137,6 +139,78 @@ right one (step 3). Never reverse an entry with `is_reversal: true`; record
 the adjustment again instead. If the termin is already filed, the same warning
 as in step 2 applies.
 
+### 5. Termin transfers (terminflytting) and pre-registration code 6
+
+Two additional entries live on `/mva-justeringer/` (in journal `MVAJ`) when
+nothing changes net sales or expenses, only what the MVA-melding reports:
+
+- **See existing transfers, code-6 reclassifications, and allowed codes:**
+  `GET /api/v1/companies/{company_id}/mva/omposteringer?aar=2026`
+  (`aar` defaults to this year). Returns `transfer_codes` (each with `code`,
+  `description`, `side`, `rate_percent`, `default_account`), `term_transfers`,
+  and `code6_reclassifications`.
+
+- **Report already-booked pre-registration turnover under MVA-kode 6:**
+  For newly VAT-registered companies that already booked pre-threshold sales
+  on `3100` without a VAT code (before `vat_registered_from` inside the first
+  registered termin). Note: new invoices dated before `vat_registered_from`
+  inside the first registered termin can also be booked directly with code `6`.
+  Show the person the date, amount, sales account (`3100` by default), and that
+  net revenue changes by `0.00` (`D 3100` without code / `K 3100` with code
+  `6`), and wait for a yes. Then:
+
+  `POST /api/v1/companies/{company_id}/mva/omsetning-kode6` with
+
+  ```json
+  {
+    "occurred_on": "2026-09-10",
+    "amount": "45000.00",
+    "description": "Omsetning før mva-registrering (mva-kode 6)",
+    "account_number": "3100"
+  }
+  ```
+
+  To undo one, show the person the voucher and wait for a yes, then call:
+  `POST /api/v1/companies/{company_id}/mva/omsetning-kode6/{reclassification_id}/reversering`
+  (no body).
+
+- **Move reported VAT (basis and VAT amount) between termins:**
+  Under mval § 15-9, retroactively invoiced VAT (`etterfakturert mva`) is
+  normally reported in the termin the supplemental invoice is issued; explain
+  that rule first, and use termin transfer when Skatteetaten or an accountant
+  requires shifting VAT to another termin. Show the person `from_date`,
+  `to_date`, `tax_code`, `basis` (excl. VAT), the computed VAT, the basis
+  account, and that both vouchers balance net revenue/cost to `0.00` while
+  bridging VAT timing via account `2990`, and wait for a yes. Then:
+
+  `POST /api/v1/companies/{company_id}/mva/terminflytting` with
+
+  ```json
+  {
+    "from_date": "2026-11-15",
+    "to_date": "2026-10-15",
+    "tax_code": "3",
+    "basis": "20000.00",
+    "description": "Etterfakturert mva flyttet til 5. termin",
+    "account_number": "3000"
+  }
+  ```
+
+  Supported `tax_code` values are returned in `transfer_codes` (`3`, `31`,
+  `33`, `32`, `5`, `6`, `51`, `52`, `1`, `11`, `13`, `12`). `from_date` and
+  `to_date` must fall in two different termins where the company is eligible,
+  and the tax code must have the same rate on both dates. If either termin has
+  already been filed, remind the person to submit a corrected melding and add
+  a short `merknad` on `/mva/`.
+
+  To undo a termin transfer, reverse **both** linked vouchers atomically:
+  `POST /api/v1/companies/{company_id}/mva/terminflytting/{transfer_id}/reversering`
+  (no body, using the transfer's `id`). Never try to reverse one half via the
+  `spesifikasjoner` reversal route (it refuses with 404).
+
+All four POST routes are irreversible, need the `post` scope, and may answer
+202 `approval_pending` (see myntos-godkjenning).
+
 ## Refusals, and what to do about each
 
 | Status and code | Means | Do |
@@ -144,9 +218,10 @@ as in step 2 applies.
 | 202 `approval_pending` | The entry waits for the person's approval; nothing is posted | Do not retry. myntos-godkjenning |
 | 403 `missing_scope` | The key cannot post | Tell the person; they can record it themselves under «Uttak og justering» |
 | 403 `permission_denied` | The person is «Leser» | Someone with «Medlem» or above must do it |
-| 422 `invalid_adjustment` | Wrong code for the kind, zero or negative amount where it must be positive, fractions of an øre, an account that does not exist or cannot be used | Read `detail`; fix the field it names |
-| 409 `not_vat_registered` | The company was not VAT-registered on that date, so there is no melding to put it in | Check the date with the person; an unregistered company has nothing to adjust |
+| 422 `invalid_adjustment` | Wrong code for the kind, zero or negative amount where it must be positive, fractions of an øre, same termin for a transfer, rate mismatch across dates, or an account that does not exist or cannot be used | Read `detail`; fix the field it names |
+| 409 `not_vat_registered` | The company was not VAT-registered on that date (or outside the first registered termin for code 6), so there is no melding to put it in | Check the date with the person; an unregistered company has nothing to adjust |
 | 409 `closed_financial_year` | The year of the date (or of the original, for a reversal) is closed | Tell the person; the year must be reopened first (myntos-arsavslutning) |
+| 409 `period_locked` | One of the affected monthly periods is locked | Ask the person to unlock the period under «Periodelås» first (myntos-perioder) |
 | 422 `period_outside_books` | The date is before the company's first year in Myntos | Check the date |
 | 409 `inactive_account` | The account is switched off in the chart of accounts | Use another, or ask the person to switch it on (myntos-kontoplan) |
 | 422 `unknown_tax_code` | The company has no such VAT code | Use a code from `kinds` |
@@ -169,5 +244,6 @@ their own ID-porten login (myntos-mva, step 3). You cannot decide the accounting
 a claim is lost, or what a justering comes to. The person's side of this page
 is explained in
 [Record private use (uttak)](https://myntos.no/llms/help/vat/record-private-use-uttak.md),
-[Claim back VAT on a customer who never paid](https://myntos.no/llms/help/vat/claim-back-vat-on-a-customer-who-never-paid.md)
+[Claim back VAT on a customer who never paid](https://myntos.no/llms/help/vat/claim-back-vat-on-a-customer-who-never-paid.md),
+[Move VAT between termins and report pre-registration turnover on code 6](https://myntos.no/llms/help/vat/move-vat-between-termins-and-report-code-6.md)
 and [Reverse a VAT adjustment](https://myntos.no/llms/help/vat/reverse-a-vat-adjustment.md).

@@ -226,7 +226,9 @@ Both halves are fixed, and both are rules now:
    `MembershipResponse` carries `organization_id`, `role` and `permissions` and
    nothing else. The Organisasjonen card, the account picker on
    `/organisasjon/`, the account picker on `/nytt-selskap/` and the account
-   eyebrow on the dashboard are all gone. Signup still invents a name
+   eyebrow on the dashboard are all gone, and neither `/registrer/` nor
+   `/fullfor-registrering/` asks for one (company details belong on
+   `/nytt-selskap/`). Signup still invents a name
    ("Kari Nordmann (privat)") because a nameless row is harder to talk about in
    a support conversation, and `GET /organizations` still answers with it, but
    no page reads that.
@@ -261,9 +263,9 @@ portals (`timelister.myntos.no` and `ansatt.myntos.no`):
   company's live KI models and weekly quota, while chat threads are tagged
   `scope='employee'` and filtered strictly by `created_by_user_id == user.id`
   (404 on any `scope='books'` thread or another employee's thread). Prompts are
-  built exclusively by `domain/ki/employee_chat.py` (which never imports ledger,
-  voucher, invoice, bank, or colleague queries), and confirm-before-creating
-  proposals accept only `registrer_timer`.
+  built exclusively by the optional `myntos-ki` plugin's `employee_chat` module
+  (which never imports ledger, voucher, invoice, bank, or colleague queries),
+  and confirm-before-creating proposals accept only `registrer_timer`.
 - **Remote MCP isolation**: `tools/list` omits all 7 accounting tools for
   callers without `ledger:read`, exposing only the 8 self-scoped employee and
   timelister tools (`list_my_projects`, `get_my_week`, `log_my_hours`,

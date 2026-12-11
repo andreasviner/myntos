@@ -3,7 +3,14 @@
  * systembruker status on `/organisasjon/#altinn`.
  */
 
-import type { AksjonaerYear, Shareholder, ShareholderHolding, SystemUserStatus } from './api';
+import type {
+  AksjonaerYear,
+  RegisterPrefill,
+  RegisterRoleCandidate,
+  Shareholder,
+  ShareholderHolding,
+  SystemUserStatus,
+} from './api';
 
 export type SubmissionStep =
   | 'read_only'
@@ -22,7 +29,14 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   fondsemisjon: 'Fondsemisjon',
   kapitalforhoyelse_palydende: 'Kapitalforhøyelse (økt pålydende)',
   kapitalnedsettelse: 'Kapitalnedsettelse',
-  likvidasjon: 'Likvidasjon',
+  likvidasjon: 'Likvidasjon / sletting av aksjer',
+  fusjon_tilgang: 'Skattefri fusjon (tilgang / overtakende)',
+  fisjon_tilgang: 'Skattefri fisjon (tilgang / overtakende)',
+  fusjon_avgang: 'Skattefri fusjon / trekantfusjon (avgang)',
+  fisjon_avgang: 'Skattefri fisjon med sletting (avgang)',
+  utfisjonering_palydende: 'Skattefri utfisjonering (redusert pålydende)',
+  klasseendring: 'Sammenslåing/deling/korrigering av aksjeklasse',
+  tilbakebetaling_kapital: 'Tilbakebetaling av innbetalt kapital (Post 22)',
 };
 
 const KIND_LABELS: Record<'person' | 'selskap' | 'utenlandsk', string> = {
@@ -130,6 +144,202 @@ export function systemUserSentence(status: SystemUserStatus): string {
 /** Format an integer share count with Norwegian thousands spacing. */
 export function formatShares(shares: number): string {
   return new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 0 }).format(shares);
+}
+
+/** Format a decimal par value string with Norwegian spacing and exact decimals (2–6). */
+export function formatParValue(value: string): string {
+  const cleaned = value.trim().replace(',', '.');
+  const num = Number(cleaned);
+  if (!cleaned || Number.isNaN(num)) return `${value} kr`;
+  const fracPart = cleaned.includes('.') ? cleaned.split('.')[1].replace(/0+$/, '') : '';
+  const fracDigits = Math.min(6, Math.max(2, fracPart.length));
+  return `${new Intl.NumberFormat('nb-NO', {
+    minimumFractionDigits: fracDigits,
+    maximumFractionDigits: fracDigits,
+  }).format(num)} kr`;
+}
+
+function normalizeCandidateName(name: string): string {
+  return name
+    .normalize('NFC')
+    .toLocaleLowerCase('nb-NO')
+    .replace(/[-.]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Filter Brønnøysund board/management candidates down to those not already
+ * recorded as shareholders in the company's aksjeeierbok.
+ */
+export function unmatchedRoleCandidates(
+  candidates: readonly RegisterRoleCandidate[],
+  shareholders: readonly Pick<Shareholder, 'name' | 'orgnr'>[],
+): RegisterRoleCandidate[] {
+  const existingNames = new Set(shareholders.map((h) => normalizeCandidateName(h.name)));
+  const existingOrgnrs = new Set(
+    shareholders
+      .map((h) => (h.orgnr ? h.orgnr.replace(/\s+/g, '') : ''))
+      .filter((v) => v.length === 9),
+  );
+  return candidates.filter((cand) => {
+    if (cand.orgnr && existingOrgnrs.has(cand.orgnr.replace(/\s+/g, ''))) return false;
+    return !existingNames.has(normalizeCandidateName(cand.name));
+  });
+}
+
+export interface RegisterClassOpeningPrefill {
+  openingYear: string;
+  openingShares: string;
+  openingParValue: string;
+  openingShareCapital: string;
+  openingPaidInCapital: string;
+  openingPaidInPremium: string;
+}
+
+/**
+ * Derive opening values for «Ny aksjeklasse» from Brønnøysundregistrene.
+ *
+ * Returns null for companies founded during ``year`` (opening balance 01.01
+ * must be 0 under RF-1086; capital belongs on the Stiftelse event instead) or
+ * when Brreg lacks exact NOK share capital / share count.
+ */
+export function registerClassPrefill(
+  prefill: RegisterPrefill | null,
+  year: number,
+): RegisterClassOpeningPrefill | null {
+  if (!prefill || prefill.newly_founded_in_year) return null;
+  if (
+    prefill.currency !== 'NOK' ||
+    !prefill.share_capital ||
+    !prefill.shares ||
+    prefill.shares <= 0 ||
+    !prefill.par_value ||
+    !prefill.par_value_exact
+  ) {
+    return null;
+  }
+  return {
+    openingYear: String(year - 1),
+    openingShares: String(prefill.shares),
+    openingParValue: prefill.par_value,
+    openingShareCapital: prefill.share_capital,
+    openingPaidInCapital: prefill.share_capital,
+    openingPaidInPremium: '0.00',
+  };
+}
+
+export interface RegisterStiftelsePrefill {
+  eventDate: string;
+  totalShares: string;
+  parValueAfter: string;
+  totalAmount: string;
+}
+
+export interface SkatteetatenPrefillState {
+  disabled: boolean;
+  reason: string | null;
+}
+
+/**
+ * Parse the 4-digit founding year from an ISO date string ("YYYY-MM-DD"), or null.
+ */
+export function establishedYearFrom(establishedOn: string | null | undefined): number | null {
+  if (!establishedOn) return null;
+  const match = /^(\d{4})/.exec(establishedOn.trim());
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isInteger(parsed) && parsed >= 1900 && parsed <= 2100 ? parsed : null;
+}
+
+/**
+ * Determine whether Skatteetaten's prior-year RF-1086 prefill button should be
+ * disabled and why.
+ *
+ * Companies founded in ``year`` (or after ``year``) have no RF-1086 for
+ * ``year - 1`` at Skatteetaten. If the user already tried fetching for ``year``
+ * and Skatteetaten answered 409 ``aksjonaer_prefill_not_found``, disable the
+ * button for that year as well so it stops feeling like a dead button.
+ */
+export function skatteetatenPrefillState(params: {
+  year: number;
+  registerPrefill: Pick<RegisterPrefill, 'established_on' | 'newly_founded_in_year'> | null;
+  notFoundForYear?: boolean;
+}): SkatteetatenPrefillState {
+  const { year, registerPrefill, notFoundForYear = false } = params;
+  const estYear = establishedYearFrom(registerPrefill?.established_on);
+
+  if (estYear !== null && estYear > year) {
+    return {
+      disabled: true,
+      reason: `Ikke tilgjengelig – selskapet ble stiftet i ${estYear}.`,
+    };
+  }
+  if (registerPrefill?.newly_founded_in_year || (estYear !== null && estYear === year)) {
+    return {
+      disabled: true,
+      reason: `Ikke tilgjengelig – selskapet ble stiftet i ${year} og har ingen tidligere oppgave hos Skatteetaten.`,
+    };
+  }
+  if (notFoundForYear) {
+    return {
+      disabled: true,
+      reason: `Skatteetaten har ingen tidligere aksjonærregisteroppgave å hente for ${year}.`,
+    };
+  }
+  return { disabled: false, reason: null };
+}
+
+/**
+ * Format concise Norwegian fact chips from Brønnøysundregistrene so users see
+ * exactly what was fetched (capital, shares, par value, founding date).
+ */
+export function registerPrefillFacts(
+  prefill: Pick<
+    RegisterPrefill,
+    'share_capital' | 'currency' | 'shares' | 'par_value' | 'par_value_exact' | 'established_on'
+  > | null,
+  formatMoney: (value: string) => string,
+  formatDate: (iso: string) => string,
+): string[] {
+  if (!prefill) return [];
+  const facts: string[] = [];
+  if (prefill.share_capital) {
+    facts.push(
+      prefill.currency && prefill.currency !== 'NOK'
+        ? `Aksjekapital ${prefill.share_capital} ${prefill.currency}`
+        : `Aksjekapital ${formatMoney(prefill.share_capital)}`,
+    );
+  }
+  if (prefill.shares && prefill.shares > 0) {
+    facts.push(`${formatShares(prefill.shares)} aksjer`);
+  }
+  if (prefill.par_value) {
+    const parTxt = `Pålydende ${formatParValue(prefill.par_value)}`;
+    facts.push(prefill.par_value_exact ? parTxt : `${parTxt} (snitt)`);
+  }
+  if (prefill.established_on) {
+    facts.push(`Stiftet ${formatDate(prefill.established_on)}`);
+  }
+  return facts;
+}
+
+/**
+ * Derive Stiftelse event defaults for a newly founded AS from Brønnøysundregistrene.
+ */
+export function registerStiftelsePrefill(
+  prefill: RegisterPrefill | null,
+  year: number,
+): RegisterStiftelsePrefill | null {
+  if (!prefill || !prefill.newly_founded_in_year) return null;
+  const eventDate = prefill.established_on ?? `${year}-01-15`;
+  const hasCapital = prefill.currency === 'NOK' && Boolean(prefill.share_capital);
+  return {
+    eventDate,
+    totalShares: prefill.shares && prefill.shares > 0 ? String(prefill.shares) : '',
+    parValueAfter: hasCapital && prefill.par_value ? prefill.par_value : '',
+    totalAmount: hasCapital && prefill.share_capital ? prefill.share_capital : '',
+  };
 }
 
 /**

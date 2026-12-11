@@ -116,8 +116,9 @@ def rate_on(tax_code: TaxCode, on: date) -> Decimal:
     ]
     if not matches:
         raise TaxRateNotFoundError(
-            f"Myntos har ingen sats for mva-kode {tax_code.code} {on:%d.%m.%Y}. Satsene for årene "
-            "som ble hentet fra det gamle programmet, gjelder bare kodene filene brukte"
+            f"Myntos har ingen sats for mva-kode {tax_code.code} {on:%d.%m.%Y}. "
+            "Standard mva-satser gjelder fra 2022, og for tidligere år hentet fra et gammelt "
+            "program gjelder satsene bare kodene filene brukte"
         )
     if len(matches) > 1:
         raise AmbiguousTaxRateError(

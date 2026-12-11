@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from myntos.api.v1.feedback import keep_out_of_the_access_log
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.mail import Delivery, Mail
 from myntos.db import session as db_session
 from myntos.domain.feedback import triage
 from myntos.domain.feedback.models import Feedback
@@ -284,6 +285,84 @@ def test_the_reply_and_the_status_reach_the_sender(client: TestClient, operator:
     assert item["reply"] == "Takk, rettet i dag."
     assert item["status"] == "done"
     assert item["changed_at"] is not None
+
+
+def test_reply_emails_contact_address_without_echoing_submission_text(
+    client: TestClient,
+    operator: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mailer = RecordingMailer()
+    monkeypatch.setattr(triage, "_build_mailer", lambda: mailer)
+    secret_submission = "Hemmelig tekst med orgnr 910000004 og konto 3100."
+    reference = _send(
+        client,
+        text=secret_submission,
+        page="/mva-justeringer/",
+        contact_email="sender@example.no",
+    ).json()["reference"]
+
+    assert operator("reply", "1", "--status", "done", "Fikset og lagt ut i dag.") == 0
+    out = capsys.readouterr().out
+    assert "e-mail handed to RecordingMailer" in out
+    assert "sender@example.no" not in out
+
+    # Saved reply and status in DB.
+    item = client.get(f"{URL}/{reference}").json()
+    assert item["reply"] == "Fikset og lagt ut i dag."
+    assert item["status"] == "done"
+
+    # E-mail went to contact_email with operator's reply, Reply-To kontakt@myntos.no,
+    # inline brand logo, and NEVER the sender's raw submission text.
+    sent = mailer.only
+    assert sent.to == "sender@example.no"
+    assert sent.reply_to == "kontakt@myntos.no"
+    assert "#1" in sent.subject
+    assert "Fikset og lagt ut i dag." in sent.text
+    assert sent.html is not None and "Fikset og lagt ut i dag." in sent.html
+    assert len(sent.images) == 1
+    assert "910000004" not in sent.text
+    assert "Hemmelig" not in sent.text
+    assert "910000004" not in sent.html
+    assert "Hemmelig" not in sent.html
+
+
+def test_reply_skips_email_when_no_mail_flag_or_anonymous_or_mail_failure_keeps_reply(
+    client: TestClient,
+    operator: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mailer = RecordingMailer()
+    monkeypatch.setattr(triage, "_build_mailer", lambda: mailer)
+
+    # 1. Anonymous item -> no mail sent.
+    anon_ref = _send(client).json()["reference"]
+    assert operator("reply", "1", "Svar uten e-post.") == 0
+    assert mailer.sent == []
+    assert client.get(f"{URL}/{anon_ref}").json()["reply"] == "Svar uten e-post."
+
+    # 2. Item with contact_email + --no-mail -> no mail sent.
+    email_ref = _send(client, contact_email="kari@example.no").json()["reference"]
+    assert operator("reply", "2", "--no-mail", "Kun lagret.") == 0
+    assert mailer.sent == []
+    assert client.get(f"{URL}/{email_ref}").json()["reply"] == "Kun lagret."
+
+    # 3. Relay failure -> reply still committed, warning printed.
+    class _FailingMailer:
+        configured = True
+
+        async def send(self, mail: Mail) -> Delivery:
+            del mail
+            return Delivery(sent=False, error="HTTP 502")
+
+    monkeypatch.setattr(triage, "_build_mailer", _FailingMailer)
+    capsys.readouterr()
+    assert operator("reply", "2", "Nytt svar med feilet post.") == 0
+    out = capsys.readouterr().out
+    assert "WARNING: e-mail not sent: HTTP 502" in out
+    assert client.get(f"{URL}/{email_ref}").json()["reply"] == "Nytt svar med feilet post."
 
 
 def test_there_is_no_public_feedback_list(client: TestClient) -> None:

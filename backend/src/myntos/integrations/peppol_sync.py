@@ -12,7 +12,7 @@ can send is the credentials Myntos gave it (Basic Auth, ``ADEMICO_WEBHOOK_SECRET
 So a push only decides *what to look at*. The receiver, sender, type and
 status of every pushed document are read back from Ademico with the
 deployment's own credentials (``GET …/documents``) before anything is stored,
-the stance Mollie's webhook takes too (myntos.api.v1.ki.mollie_webhook).
+the same stance as payment webhooks (fetch back from the provider before storing).
 Routing by the push's own ``receiver`` would let one forged field put one
 company's supplier invoice in another company's inbox; read back, a forged
 push can at most make Myntos fetch a document Ademico already holds for this
@@ -56,9 +56,9 @@ from weakref import WeakKeyDictionary
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from myntos import ext
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
-from myntos.domain.ki import service as ki_service
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.models import TransmissionStatus
 from myntos.domain.peppol.ubl_reader import InvalidEhfXmlError
@@ -229,11 +229,19 @@ async def _store_received(
             return _Received.ALREADY, None
         orgnr = ademico.parse_norwegian_orgnr(incoming.receiver)
         if orgnr is None:
-            logger.warning("Incoming Peppol document has non-Norwegian receiver scheme")
+            logger.warning(
+                "Incoming Peppol document %s (type=%s) has non-Norwegian receiver scheme",
+                incoming.transmission_id,
+                incoming.document_type or "unknown",
+            )
             return _Received.NO_INBOX, None
         company = await peppol_service.find_receiving_company(db, orgnr=orgnr)
         if company is None:
-            logger.warning("Incoming Peppol document for orgnr with no active Myntos inbox")
+            logger.warning(
+                "Incoming Peppol document %s (type=%s) has no active Myntos inbox",
+                incoming.transmission_id,
+                incoming.document_type or "unknown",
+            )
             return _Received.NO_INBOX, None
         company_id = company.id
 
@@ -256,7 +264,7 @@ async def _store_received(
                 fallback_sender=incoming.sender or "",
             )
             if created:
-                await ki_service.record_peppol_ehf_usage(db, company_id=company.id)
+                await ext.record_peppol_ehf_usage(db, company_id=company.id)
                 deliveries = await webhook_service.dispatch_event(
                     db,
                     company_id=company.id,
@@ -268,7 +276,10 @@ async def _store_received(
                 delivery_ids = [item.id for item in deliveries]
             await db.commit()
         except InvalidEhfXmlError:
-            logger.exception("Received Peppol document failed XML parsing")
+            logger.exception(
+                "Received Peppol document %s failed XML parsing",
+                incoming.transmission_id,
+            )
             return _Received.UNREADABLE, None
         except IntegrityError:
             # A push and the sweep stored the same document at the same moment.
@@ -398,12 +409,26 @@ async def handle_push(
             outcome = await _handle_pushed(sessions, hint)
         except ademico.AdemicoError as error:
             if error.logged:
-                logger.warning("Ademico could not confirm a pushed event=%s", hint.event_type)
+                logger.warning(
+                    "Ademico could not confirm pushed event=%s transmission_id=%s (%s)",
+                    hint.event_type,
+                    hint.transmission_id or "-",
+                    type(error).__name__,
+                )
             else:
-                logger.exception("Ademico could not confirm a pushed event=%s", hint.event_type)
+                logger.exception(
+                    "Ademico could not confirm pushed event=%s transmission_id=%s",
+                    hint.event_type,
+                    hint.transmission_id or "-",
+                )
             retry = True
             continue
         if outcome is _Outcome.RETRY:
+            logger.warning(
+                "Deferring pushed Ademico event=%s transmission_id=%s for retry",
+                hint.event_type,
+                hint.transmission_id or "-",
+            )
             retry = True
             continue
         handled += 1
@@ -474,11 +499,16 @@ async def _drain_queue(sessions: async_sessionmaker[AsyncSession], tally: _Tally
             except ademico.AdemicoError as error:
                 if error.logged:
                     logger.warning(
-                        "Ademico error while processing notification event=%s", item.event_type
+                        "Ademico error while processing notification id=%s event=%s (%s)",
+                        notification_id,
+                        item.event_type,
+                        type(error).__name__,
                     )
                 else:
                     logger.exception(
-                        "Ademico error while processing notification event=%s", item.event_type
+                        "Ademico error while processing notification id=%s event=%s",
+                        notification_id,
+                        item.event_type,
                     )
                 tally.skipped += 1
                 continue
@@ -493,9 +523,16 @@ async def _drain_queue(sessions: async_sessionmaker[AsyncSession], tally: _Tally
                 pass
             except ademico.AdemicoError as error:
                 if error.logged:
-                    logger.warning("Could not consume Ademico notification after commit")
+                    logger.warning(
+                        "Could not consume Ademico notification id=%s after commit (%s)",
+                        notification_id,
+                        type(error).__name__,
+                    )
                 else:
-                    logger.exception("Could not consume Ademico notification after commit")
+                    logger.exception(
+                        "Could not consume Ademico notification id=%s after commit",
+                        notification_id,
+                    )
                 tally.skipped += 1
                 continue
             tally.consumed += 1
@@ -526,13 +563,23 @@ async def _sweep_received(sessions: async_sessionmaker[AsyncSession], tally: _Ta
                 )
             except ademico.AdemicoError as error:
                 if error.logged:
-                    logger.warning("Ademico error while sweeping received document")
+                    logger.warning(
+                        "Ademico error while sweeping received document %s (%s)",
+                        record.transmission_id,
+                        type(error).__name__,
+                    )
                 else:
-                    logger.exception("Ademico error while sweeping received document")
+                    logger.exception(
+                        "Ademico error while sweeping received document %s",
+                        record.transmission_id,
+                    )
                 tally.skipped += 1
                 continue
             except Exception:
-                logger.exception("Unexpected error while sweeping received Peppol document")
+                logger.exception(
+                    "Unexpected error while sweeping received Peppol document %s",
+                    record.transmission_id,
+                )
                 tally.skipped += 1
                 continue
             if received is _Received.STORED and company_id is not None:
@@ -559,13 +606,23 @@ async def _sweep_pending(sessions: async_sessionmaker[AsyncSession], tally: _Tal
             company_id = await _apply_delivery(sessions, transmission_id, delivery)
         except ademico.AdemicoError as error:
             if error.logged:
-                logger.warning("Ademico error while sweeping pending Peppol transmission")
+                logger.warning(
+                    "Ademico error while sweeping pending Peppol transmission %s (%s)",
+                    transmission_id,
+                    type(error).__name__,
+                )
             else:
-                logger.exception("Ademico error while sweeping pending Peppol transmission")
+                logger.exception(
+                    "Ademico error while sweeping pending Peppol transmission %s",
+                    transmission_id,
+                )
             tally.skipped += 1
             continue
         except Exception:
-            logger.exception("Unexpected error while sweeping pending Peppol transmission")
+            logger.exception(
+                "Unexpected error while sweeping pending Peppol transmission %s",
+                transmission_id,
+            )
             tally.skipped += 1
             continue
         if company_id is not None:
@@ -643,7 +700,10 @@ async def sweep_and_report(sessions: async_sessionmaker[AsyncSession]) -> None:
             # The underlying Ademico transport/HTTP failure was already logged
             # at ERROR inside ademico.py; keep sweep context at WARNING so one
             # unreachable call never produces two duplicate rows on /drift/.
-            logger.warning("Peppol sweep stopped after Ademico error")
+            logger.warning(
+                "Peppol sweep stopped after Ademico error (%s)",
+                type(error).__name__,
+            )
         else:
             logger.exception("Peppol sweep could not reach Ademico")
         return

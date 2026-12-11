@@ -83,7 +83,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
   import { reportUnexpectedError } from '../lib/clienterrors';
   import { escapeHtml, renderMarkdownSimple } from '../lib/format';
   import { LANG_EVENT, isEnglish, t, translateText } from '../lib/i18n';
-  import { requirePortalContext, safeNext } from '../lib/session';
+  import { isKiAvailable, requirePortalContext, safeNext } from '../lib/session';
 
   let company: Company | null = null;
   let kiStatus: EmployeeKiStatus | null = null;
@@ -324,6 +324,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       box.scrollTop = box.scrollHeight;
 
       let streamed = '';
+      let userPersisted = false;
       const controller = new AbortController();
       activeStreamController = controller;
       try {
@@ -332,6 +333,9 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           tid,
           { content, level: selectedLevel, surface: 'timelister' },
           {
+            onStart: () => {
+              userPersisted = true;
+            },
             onDelta: (piece) => {
               if (controller.signal.aborted) return;
               streamed += piece;
@@ -365,6 +369,7 @@ import PortalLayout from '../layouts/PortalLayout.astro';
           controller.signal,
         );
       } catch (streamErr) {
+        if (!userPersisted) userDiv.remove();
         if (streamed === '') assistDiv.remove();
         throw streamErr;
       } finally {
@@ -396,6 +401,26 @@ import PortalLayout from '../layouts/PortalLayout.astro';
       const ctx = await requirePortalContext();
       if (!ctx || !ctx.company) return;
       company = ctx.company;
+
+      if (!isKiAvailable(ctx.session)) {
+        const card = $('ki-off');
+        const heading = card.querySelector('h2');
+        const text = card.querySelector('p');
+        if (heading) {
+          heading.textContent = t(
+            'KI-assistent er ikke aktivert på denne installasjonen',
+            'AI assistant is not enabled on this installation',
+          );
+        }
+        if (text) {
+          text.textContent = t(
+            'Denne selvhostede installasjonen kjører Myntos uten KI-tillegg. Timeregistrering og godkjenning fungerer som vanlig.',
+            'This self-hosted installation runs Myntos without the AI plugin. Time tracking and approval work as normal.',
+          );
+        }
+        card.hidden = false;
+        return;
+      }
 
       kiStatus = await api.getEmployeeKiStatus(company.id);
       if (!kiStatus.ki_enabled) {

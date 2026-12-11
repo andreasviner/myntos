@@ -11,7 +11,7 @@ Payment providers such as **Vipps MobilePay**, **Stripe**, and **Klarna** deduct
 their transaction fee before paying out the net amount to your bank account.
 Under Norwegian accounting and VAT rules, you must book the **gross sale** (with
 full VAT on the gross sales amount) and the **payment fee** separately (VAT-free
-financial fee on `7770` / code `0`) — never book only the net deposit from the
+financial fee on `7770` / code `0`). Never book only the net deposit from the
 bank statement.
 
 ## They might ask
@@ -39,13 +39,13 @@ bank statement.
    - «MVA-kode for salg» (usually `3` for 25 % domestic sales, or the rate that
      matches what you sold).
    - «Salgskonto» (typically `3000` Salgsinntekt, avgiftspliktig).
-   - «Gebyrkonto (mva-fritt, kode 0)» (typically `7770` Bank- og kortgebyr —
+   - «Gebyrkonto (mva-fritt, kode 0)» (typically `7770` Bank- og kortgebyr;
      payment processing fees are VAT-exempt financial services).
    - Optional «Valgfri bilagstekst».
 4. Decide how the net receivable lands:
    - Tick «Før netto til gode mot oppgjørskonto 1580 (fordring på
      betalingsformidler) i stedet for 1920 Bankinnskudd» if payouts arrive in
-     your bank a few days later — then match the bank deposit on `/bank/`
+     your bank a few days later, then match the bank deposit on `/bank/`
      against `1580` so bank reconciliation aligns to the exact bank date.
    - Leave it unticked if the CSV represents a single settled payout landing on
      `1920 Bankinnskudd` on that same date.

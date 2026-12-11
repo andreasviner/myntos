@@ -41,7 +41,7 @@ app. Each recovery code works once and is shown only when generated.
 ### Generate new recovery codes (if running low or misplaced)
 
 1. On `https://myntos.no/konto/`, look at the «Tofaktorautentisering (2FA)»
-   section — it shows how many unused codes (`ubrukte gjenopprettingskoder`) you
+   section. It shows how many unused codes (`ubrukte gjenopprettingskoder`) you
    have left.
 2. Press «Lag nye gjenopprettingskoder».
 3. Enter «Passordet ditt» and press «Lag nye koder».
@@ -68,7 +68,7 @@ app. Each recovery code works once and is shown only when generated.
 ## Good to know
 
 - Recovery codes cannot be viewed again after you press «Jeg har lagret kodene»
-  or reload the page — if you forgot to save them, simply press «Lag nye
+  or reload the page. If you forgot to save them, simply press «Lag nye
   gjenopprettingskoder» to create a fresh set.
 - You can turn off 2FA temporarily via «Slå av tofaktorautentisering» when
   migrating to a new phone, then immediately run «Sett opp

@@ -298,6 +298,23 @@ Things that bite:
   but it fails R010, and the compliance check is what stops it being sent to a
   business: a warning now, blocking from 2027-01-01. The validation test pins
   both halves, so the refusal cannot be loosened by making the XML look valid.
+- **Embedded supporting attachments (`cac:AdditionalDocumentReference`).** Files
+  attached to a draft (`InvoiceExtraAttachment`) before issue with a
+  Peppol-allowed MIME type (`PEPPOL-EN16931-CL001`: `application/pdf`,
+  `image/png`, `image/jpeg`, `text/csv`, `.xlsx`, `.ods`) are loaded from
+  storage before numbering and embedded Base64-encoded inside
+  `cac:AdditionalDocumentReference` (placed after `cac:BillingReference` and
+  before `cac:AccountingSupplierParty` in both `Invoice` and `CreditNote`),
+  with case-insensitively deduplicated filenames. Embedded attachments are
+  capped at 10 MB per file and 15 MB raw total (~20 MB Base64), stamped
+  `included_in_ehf = True`, and locked against deletion (409
+  `locked_ehf_attachment`) so the stored attachment list matches the frozen
+  XML. `SalesDocument.ehf_xml` is SQLAlchemy `deferred` (with a SQL
+  `ehf_xml IS NOT NULL` presence property) so invoice listings never transfer
+  multi-megabyte XML payloads unless explicitly undeferred. Non-Peppol formats
+  such as `image/webp` trigger a compliance warning on business drafts and stay
+  portal/email-only; attachments uploaded *after* issue remain portal/email-only
+  and deletable.
 
 ### Validation against the published rule sets
 
@@ -322,9 +339,11 @@ line discounts), document-level percentage discounts and fixed NOK discounts
 allocated proportionally across mixed VAT buckets (`cac:AllowanceCharge` with
 reason code `95` and `cbc:AllowanceTotalAmount`), reverse charge, full and
 partial kreditnota referencing the original invoice via `BillingReference`
-(with and without document discounts), payment means with and without KID, a
-seller outside the VAT register, a seller in Foretaksregisteret, and the
-buyer-without-orgnr case above.
+(with and without document discounts), embedded supporting attachments
+(`cac:AdditionalDocumentReference` with PDF, PNG, JPEG, CSV, XLSX, ODS,
+descriptions and duplicate-filename deduplication), payment means with and
+without KID, a seller outside the VAT register, a seller in Foretaksregisteret,
+and the buyer-without-orgnr case above.
 
 Two controls keep the test honest. Every official Peppol example (and the
 Norwegian national example) must pass — if one fails, the validator is broken,
@@ -376,11 +395,13 @@ bytes, and UTF-8 produces mojibake on exactly æ, ø and å.
   `"en"` renders clean English headings, column headers, totals and payment
   instructions while retaining mandatory Norwegian § 5-1 legal disclosures
   (`Org.nr. … MVA`, `Foretaksregisteret`, reverse-charge wording).
-- **Company logo (`domain/faktura/logo.py`)**: an optional PNG or JPEG logo
-  (capped at 512 KB, magic-byte validated and normalised to baseline RGB JPEG
+- **Company logo (`domain/faktura/logo.py`)**: an optional PNG, JPEG or WebP
+  logo (capped at 2 MB, magic-byte validated and normalised to baseline RGB JPEG
   in an isolated child process) is stored in `DocumentStorage` and embedded as
   a pure-Python PDF Image XObject (`/DCTDecode`, `/DeviceRGB`) in the top-left
-  header of newly rendered and archived PDFs.
+  header of newly rendered and archived invoice, credit note, quote, packing
+  slip and payment reminder PDFs, and reused via `GET /api/v1/companies/logos`
+  to represent each company in the web company selector.
 
 ## Recurring invoice templates
 

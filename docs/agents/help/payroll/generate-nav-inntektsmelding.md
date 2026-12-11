@@ -25,7 +25,7 @@ When an employee is on sick leave beyond the 16-day employer period or starts pa
 ## Steps
 
 1. Open «Mer» → «Ferie og fravær» (`https://myntos.no/fravaer/`).
-2. Scroll to «NAV Inntektsmelding (XML og PDF)» and click «Ny inntektsmelding» — or click «Lag inntektsmelding» directly on a sick-leave card under «Oppfølgingskalender for sykefravær» or an absence row to prefill the employee, absence link, and first absence day.
+2. Scroll to «NAV Inntektsmelding (XML og PDF)» and click «Ny inntektsmelding», or click «Lag inntektsmelding» directly on a sick-leave card under «Oppfølgingskalender for sykefravær» or an absence row to prefill the employee, absence link, and first absence day.
 3. Choose «Ansatt», optional «Knytt til fravær (valgfritt)», «Ytelse» (Sykepenger, Foreldrepenger, Svangerskapspenger, Pleiepenger, or Omsorgspenger), and «Første fraværsdag». For sykepenger, the 16-day employer period is filled in automatically if left blank.
 4. Keep «Arbeidsgiver krever refusjon fra NAV (forskutterer lønn)» ticked if the company continues paying salary and claims reimbursement from NAV, or untick it if NAV pays the employee directly. Optionally enter «Overstyrt månedsinntekt (valgfritt)» or «Bortfalt naturalytelse per måned (valgfritt)».
 5. Click «Beregn og opprett utkast». Review the calculated monthly income, calculation note, and 6G monthly cap shown on the draft card.

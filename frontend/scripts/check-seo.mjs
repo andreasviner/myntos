@@ -214,16 +214,52 @@ if (home === undefined) {
   if (!/<section\b[^>]*id="dashboard"[^>]*><\/section>/.test(home.html)) {
     fail('/', '<section id="dashboard"> must ship empty');
   }
+  // Google OAuth brand review compares the consent-screen app name ("Myntos")
+  // against every `name` in the home page JSON-LD graph (see APP_NAME in
+  // BaseLayout.astro). Fail if any nested node introduces another `name`.
+  function collectJsonLdNames(node, out = []) {
+    if (Array.isArray(node)) {
+      for (const item of node) collectJsonLdNames(item, out);
+    } else if (node && typeof node === 'object') {
+      if (typeof node.name === 'string') out.push(node.name);
+      for (const val of Object.values(node)) collectJsonLdNames(val, out);
+    }
+    return out;
+  }
+  for (const match of home.html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
+    try {
+      const wrongNames = collectJsonLdNames(JSON.parse(match[1])).filter((n) => n !== 'Myntos');
+      if (wrongNames.length > 0) {
+        fail('/', `JSON-LD carries non-"Myntos" name(s) that break OAuth brand review: ${JSON.stringify(wrongNames)}`);
+      }
+    } catch {
+      // Parse errors are already reported in the loop above.
+    }
+  }
 }
 
 if (!byPath.get('/404.html')?.html.includes('noindex')) fail('/404.html', 'missing, or not noindex');
 
-// --- robots.txt -------------------------------------------------------------
+// --- robots.txt & llms documents --------------------------------------------
 
 const robots = readFileSync(join(DIST, 'robots.txt'), 'utf8');
 if (!robots.includes(`Sitemap: ${SITE}/sitemap-index.xml`)) fail('robots.txt', 'does not name sitemap-index.xml');
 for (const line of robots.split('\n')) {
   if (/^\s*Disallow:\s*\S/i.test(line)) fail('robots.txt', `refuses something: «${line.trim()}» (see the comment in the file)`);
+}
+for (const agent of ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'PerplexityBot', 'ClaudeBot', 'Claude-SearchBot']) {
+  if (!new RegExp(`^User-agent:\\s*${agent}\\s*$`, 'mi').test(robots)) {
+    fail('robots.txt', `does not explicitly allow ${agent}`);
+  }
+}
+
+for (const llmsFile of ['llms.txt', 'llms-full.txt']) {
+  const fullPath = join(DIST, llmsFile);
+  if (!existsSync(fullPath)) {
+    fail(llmsFile, 'missing from build output');
+  } else if (readFileSync(fullPath, 'utf8').trim().length < 500) {
+    fail(llmsFile, 'unexpectedly short in build output');
+  }
 }
 
 // --- Result -----------------------------------------------------------------

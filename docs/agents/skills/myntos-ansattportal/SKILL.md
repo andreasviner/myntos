@@ -6,7 +6,7 @@ description: Employee self-service portal on ansatt.myntos.no (works for the zer
 # Ansattportal (`ansatt.myntos.no`): Min lønn, vakter, ferie, utlegg og privat ansatt-KI
 
 The standalone Employee Self-Service Portal (`ansatt.myntos.no`) lets any
-signed-in employee — including the zero-books **`ansatt`** role — manage **only
+signed-in employee, including the zero-books **`ansatt`** role, manage **only
 their own** payroll documents, shifts, vacation/absences, expense/travel claims,
 and private employee KI conversations without any insight into the company's
 books or colleagues' salaries/hours.

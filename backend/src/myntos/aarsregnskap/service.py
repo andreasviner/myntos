@@ -19,11 +19,14 @@ from sqlalchemy.orm import selectinload
 
 from myntos.aarsregnskap.compute import (
     ALL_OVERRIDE_KEYS,
+    BALANCE_LEAF_KEYS_SET,
+    RESULT_LEAF_KEYS_SET,
     ComputedAarsregnskap,
     DraftInput,
     FixedAssetNoteSummary,
     LedgerAccountBalance,
     ShareholderSummary,
+    _account_int,
     compute_aarsregnskap,
     round_kr,
 )
@@ -37,6 +40,7 @@ from myntos.aarsregnskap.models import (
     AarsregnskapFiling,
     AarsregnskapFilingDocument,
 )
+from myntos.aarsregnskap.prior_import import ImportedAarsregnskapPrior
 from myntos.aksjonaer import compute as aksjonaer_compute
 from myntos.aksjonaer import service as aksjonaer_service
 from myntos.core.clock import utc_now
@@ -153,11 +157,115 @@ async def upsert_draft(
                 ) from err
         row.prior_year_overrides = cleaned_overrides
 
+    if "account_mapping" in payload and payload["account_mapping"] is not None:
+        if not isinstance(payload["account_mapping"], dict):
+            raise InvalidAarsregnskapDataError("kontomapping må være et objekt")
+        cleaned_mapping: dict[str, str] = {}
+        for raw_acc, raw_target in payload["account_mapping"].items():
+            acc = str(raw_acc).strip()
+            if not acc or len(acc) > 16 or not acc.replace("-", "").isdigit():
+                raise InvalidAarsregnskapDataError(f"ugyldig kontonummer i kontomapping: {raw_acc}")
+            if raw_target is None or str(raw_target).strip() == "":
+                continue
+            target = str(raw_target).strip()
+            num = _account_int(acc)
+            if num is not None and num >= 3000:
+                if target not in RESULT_LEAF_KEYS_SET:
+                    raise InvalidAarsregnskapDataError(
+                        f"resultatkonto {acc} kan bare mappes til en resultatlinje (fikk {target})"
+                    )
+            elif num is not None and 1000 <= num <= 2999:
+                if target not in BALANCE_LEAF_KEYS_SET:
+                    raise InvalidAarsregnskapDataError(
+                        f"balansekonto {acc} kan bare mappes til en balanselinje (fikk {target})"
+                    )
+            elif target not in RESULT_LEAF_KEYS_SET and target not in BALANCE_LEAF_KEYS_SET:
+                raise InvalidAarsregnskapDataError(
+                    f"ukjent Brønnøysund-linje i kontomapping: {target}"
+                )
+            cleaned_mapping[acc] = target
+        row.account_mapping = cleaned_mapping
+
     if "notes" in payload and payload["notes"] is not None:
         if not isinstance(payload["notes"], dict):
             raise InvalidAarsregnskapDataError("noter må være et objekt")
         merged_notes = dict(row.notes or {})
         merged_notes.update(payload["notes"])
+        row.notes = merged_notes
+
+    row.updated_by_user_id = user_id
+    row.updated_at = utc_now()
+    await db.flush()
+    return row
+
+
+async def apply_prior_year_import(
+    db: AsyncSession,
+    company: Company,
+    year: int,
+    *,
+    user_id: int | None,
+    imported: ImportedAarsregnskapPrior,
+) -> AarsregnskapDraft:
+    """Persist imported prior-year comparative figures and metadata hints on the draft."""
+    if year < 1980 or year > 2100:
+        raise InvalidAarsregnskapDataError("ugyldig regnskapsår")
+
+    row = await get_draft(db, company, year)
+    is_new = row is None
+    if row is None:
+        row = AarsregnskapDraft(company_id=company.id, year=year)
+        db.add(row)
+
+    cleaned: dict[str, int] = {}
+    for key, val in imported.prior_year_overrides.items():
+        if key in ALL_OVERRIDE_KEYS:
+            cleaned[key] = int(val)
+
+    # If the company already has prior-year ledger postings in Myntos, zero out any
+    # book-derived leaf lines absent from the imported statement so imported totals
+    # are not mixed with stale prior-book balances.
+    prior_fy = await db.scalar(
+        select(FinancialYear).where(
+            FinancialYear.company_id == company.id,
+            FinancialYear.year == year - 1,
+        )
+    )
+    if prior_fy is not None:
+        pm = await _ledger_balances(db, company, year=year - 1)
+        pc = await _ledger_balances(db, company, up_to=year - 1)
+        if pm or pc:
+            for key in (*RESULT_LEAF_KEYS_SET, *BALANCE_LEAF_KEYS_SET):
+                cleaned.setdefault(key, 0)
+
+    row.prior_year_overrides = cleaned
+
+    # Apply metadata hints only when the draft is new or the target string is blank,
+    # so re-importing prior-year figures never clobbers the user's own edits.
+    if is_new:
+        for bool_field in (
+            "small_company",
+            "is_parent",
+            "consolidated",
+            "auditor_elected_out",
+            "prepared_by_external_accountant",
+            "external_accountant_assistance",
+        ):
+            if bool_field in imported.draft_hints and isinstance(
+                imported.draft_hints[bool_field], bool
+            ):
+                setattr(row, bool_field, imported.draft_hints[bool_field])
+
+    for str_field, limit in (("confirming_representative", 70), ("contact_email", 70)):
+        hint = imported.draft_hints.get(str_field)
+        if hint and not getattr(row, str_field):
+            setattr(row, str_field, str(hint).strip()[:limit] or None)
+
+    if imported.note_hints:
+        merged_notes = dict(row.notes or {})
+        for k, v in imported.note_hints.items():
+            if not merged_notes.get(k):
+                merged_notes[k] = v
         row.notes = merged_notes
 
     row.updated_by_user_id = user_id
@@ -400,6 +508,11 @@ async def build_computed(
             prior_cumulative = pc
 
     draft_row = await get_draft(db, company, year)
+    inherited_mapping: dict[str, str] = {}
+    if draft_row is None or not draft_row.account_mapping:
+        prior_draft = await get_draft(db, company, year - 1)
+        if prior_draft is not None and prior_draft.account_mapping:
+            inherited_mapping = dict(prior_draft.account_mapping)
     snapshot = await ledger_service.get_register_snapshot(db, company=company)
     unit = snapshot.unit if snapshot is not None and isinstance(snapshot.unit, dict) else {}
 
@@ -424,6 +537,7 @@ async def build_computed(
             general_meeting_cosigner=draft_row.general_meeting_cosigner,
             dividend_proposed=draft_row.dividend_proposed,
             prior_year_overrides=dict(draft_row.prior_year_overrides or {}),
+            account_mapping=dict(draft_row.account_mapping or inherited_mapping),
             notes=dict(draft_row.notes or {}),
         )
     else:
@@ -438,6 +552,7 @@ async def build_computed(
             board_place=default_place,
             board_members=default_board,
             general_meeting_place=default_place,
+            account_mapping=inherited_mapping,
         )
 
     shareholders, share_count, par_value = await _load_shareholder_summary(db, company, year)
@@ -568,6 +683,8 @@ async def archive_document(
     external_document_id: str | None = None,
 ) -> AarsregnskapFilingDocument:
     """Persist bytes to ``DocumentStorage`` and attach an archive row to ``filing``."""
+    if filing.company_id != company.id:
+        raise AarsregnskapFilingNotFoundError("finner ikke innsendingen for årsregnskapet")
     # Avoid duplicating an identical document_type + sha256 if status is polled twice.
     digest = hashlib.sha256(content).hexdigest()
     existing = await db.scalar(

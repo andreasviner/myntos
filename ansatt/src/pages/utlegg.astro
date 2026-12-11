@@ -3,104 +3,148 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
 <AnsattLayout title="Utlegg & reise | Myntos Ansattportal">
-  <div id="utlegg-banner" class="notice" hidden></div>
-
-  <section class="card">
-    <div class="card-head">
-      <h2>Nytt utlegg eller reiseregning</h2>
-      <span id="rates-pill" class="badge">Henter satser …</span>
+  <header class="page-head">
+    <div>
+      <p id="utlegg-company" class="page-eyebrow"></p>
+      <h1>Utlegg &amp; reise</h1>
     </div>
+  </header>
 
-    <div id="ocr-box" class="ocr-box" hidden>
-      <label class="btn btn-ghost btn-sm" for="ocr-file" style="cursor:pointer;">
-        Les kvittering med KI (bilde/PDF)
-      </label>
-      <input id="ocr-file" type="file" accept="image/*,.pdf" hidden />
-      <span id="ocr-status" class="muted-sm"></span>
-      <pre id="ocr-output" class="ocr-output" hidden></pre>
-    </div>
+  <div id="utlegg-banner" class="notice" role="status" aria-live="polite" hidden></div>
 
-    <form id="claim-form" class="claim-grid">
-      <div class="field">
-        <label for="cl-type">Type</label>
-        <select id="cl-type" class="input">
-          <option value="utlegg">Utlegg (kvittering)</option>
-          <option value="reiseregning">Reiseregning (bil / diett / reise)</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="cl-title">Tittel</label>
-        <input id="cl-title" class="input" type="text" required maxlength="200" placeholder="F.eks. Kundemøte Bergen" />
-      </div>
-      <div class="field">
-        <label for="cl-kind">Linjetype</label>
-        <select id="cl-kind" class="input">
-          <option value="utlegg">Kontant/kort-utlegg (NOK)</option>
-          <option value="bilgodtgjorelse">Bilgodtgjørelse (km)</option>
-          <option value="diett">Diett (Statens / trekkfri sats)</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="cl-date">Dato</label>
-        <input id="cl-date" class="input" type="date" required />
-      </div>
-      <div class="field" id="f-amount">
-        <label for="cl-amount">Beløp (kr)</label>
-        <input id="cl-amount" class="input num" type="text" inputmode="decimal" placeholder="450,00" />
-      </div>
-      <div class="field" id="f-km" hidden>
-        <label for="cl-km">Kilometer (km)</label>
-        <input id="cl-km" class="input num" type="text" inputmode="decimal" placeholder="120" />
-      </div>
-      <div class="field" id="f-diett" hidden>
-        <label for="cl-diett">Diettype</label>
-        <select id="cl-diett" class="input"></select>
-      </div>
-      <div class="field">
-        <label for="cl-desc">Beskrivelse</label>
-        <input id="cl-desc" class="input" type="text" required maxlength="255" placeholder="F.eks. Togbillett / parkering" />
-      </div>
-      <div class="field" style="justify-content:flex-end;">
-        <button class="btn btn-primary" type="submit">Send inn som utkast</button>
-      </div>
-    </form>
+  <section id="utlegg-loading" class="card skeleton-card" aria-busy="true" aria-label="Laster utlegg">
+    <span class="skeleton-bar" style="width: 16rem; height: 1.3rem;"></span>
+    <span class="skeleton-bar" style="width: 100%; height: 4rem;"></span>
   </section>
 
-  <section class="card">
-    <div class="card-head">
-      <h2>Mine utlegg og reiseregninger</h2>
-    </div>
-    <div class="table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Tittel</th>
-            <th>Type</th>
-            <th class="num">Totalt</th>
-            <th>Status</th>
-            <th style="text-align:right;">Handling</th>
-          </tr>
-        </thead>
-        <tbody id="claims-body"></tbody>
-      </table>
-    </div>
-  </section>
+  <div id="utlegg-root" hidden>
+    <section class="card">
+      <div class="card-head">
+        <h2>Nytt utlegg eller reiseregning</h2>
+        <span id="rates-pill" class="badge">Henter satser …</span>
+      </div>
+
+      <div id="ocr-box" class="ocr-box" hidden>
+        <label class="btn btn-ghost btn-sm file-trigger">
+          <span>Les kvittering med KI (bilde/PDF)</span>
+          <input id="ocr-file" class="visually-hidden" type="file" accept="image/*,.pdf" />
+        </label>
+        <span id="ocr-status" class="muted-sm" role="status" aria-live="polite"></span>
+        <div id="ocr-pending" class="ocr-pending" hidden>
+          <span class="badge badge-ok" id="ocr-pending-name"></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="ocr-pending-clear">Fjern vedlegg</button>
+        </div>
+        <pre id="ocr-output" class="ocr-output" hidden></pre>
+      </div>
+
+      <form id="claim-form" class="claim-grid" novalidate>
+        <div class="field">
+          <label for="cl-type">Type</label>
+          <select id="cl-type" class="input">
+            <option value="utlegg">Utlegg (kvittering)</option>
+            <option value="reiseregning">Reiseregning (bil / diett / reise)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cl-title">Tittel</label>
+          <input id="cl-title" class="input" type="text" required maxlength="200" placeholder="F.eks. Kundemøte Bergen" />
+        </div>
+        <div class="field">
+          <label for="cl-kind">Linjetype</label>
+          <select id="cl-kind" class="input">
+            <option value="utlegg">Kontant/kort-utlegg (NOK)</option>
+            <option value="bilgodtgjorelse">Bilgodtgjørelse (km)</option>
+            <option value="diett">Diett (Statens / trekkfri sats)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cl-date">Dato</label>
+          <input id="cl-date" class="input" type="date" required />
+        </div>
+        <div class="field" id="f-amount">
+          <label for="cl-amount">Beløp (kr)</label>
+          <input id="cl-amount" class="input num" type="text" inputmode="decimal" placeholder="450,00" />
+        </div>
+        <div class="field" id="f-km" hidden>
+          <label for="cl-km">Kilometer (km)</label>
+          <input id="cl-km" class="input num" type="text" inputmode="decimal" placeholder="120" />
+        </div>
+        <div class="field" id="f-diett" hidden>
+          <label for="cl-diett">Diettype</label>
+          <select id="cl-diett" class="input"></select>
+        </div>
+        <div class="field">
+          <label for="cl-desc">Beskrivelse</label>
+          <input id="cl-desc" class="input" type="text" required maxlength="255" placeholder="F.eks. Togbillett / parkering" />
+        </div>
+        <div class="form-actions">
+          <button id="btn-claim-submit" class="btn btn-primary" type="submit">Send inn som utkast</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Mine utlegg og reiseregninger</h2>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="num">#</th>
+              <th>Tittel</th>
+              <th>Type</th>
+              <th class="num">Totalt</th>
+              <th>Status</th>
+              <th class="actions-col">Handling</th>
+            </tr>
+          </thead>
+          <tbody id="claims-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
 </AnsattLayout>
 
 <script>
   import { api, type Company } from '../lib/api';
   import { CLAIM_STATUS_LABELS, escapeHtml, fmtNok, isoDate } from '../lib/format';
-  import { requirePortalContext } from '../lib/session';
+  import { t } from '../lib/i18n';
+  import { isKiAvailable, requirePortalContext } from '../lib/session';
 
   let company: Company | null = null;
+  let pendingOcrFile: File | null = null;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
   function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
     const el = $('utlegg-banner');
     el.className = `notice notice-${kind}`;
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     el.textContent = msg;
     el.hidden = false;
+  }
+
+  function badgeClassForClaimStatus(status: string): string {
+    if (status === 'utbetalt' || status === 'bokfort' || status === 'godkjent') return 'badge-ok';
+    if (status === 'avvist') return 'badge-err';
+    if (status === 'innsendt') return 'badge-warn';
+    return '';
+  }
+
+  function setPendingFile(file: File | null) {
+    pendingOcrFile = file;
+    const box = $('ocr-pending');
+    if (file) {
+      $('ocr-pending-name').textContent = t(
+        `Legges ved automatisk: ${file.name}`,
+        `Will attach automatically: ${file.name}`,
+      );
+      box.hidden = false;
+    } else {
+      $('ocr-pending-name').textContent = '';
+      box.hidden = true;
+      ($<HTMLInputElement>('ocr-file')).value = '';
+    }
   }
 
   function syncLineFields() {
@@ -127,10 +171,12 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           <td><strong>${escapeHtml(c.title)}</strong><div class="muted-sm">${c.items.length} linje(r)${c.attachments.length ? ` · ${c.attachments.length} vedlegg` : ''}</div></td>
           <td>${escapeHtml(c.claim_type === 'reiseregning' ? 'Reiseregning' : 'Utlegg')}</td>
           <td class="num"><strong>${fmtNok(c.total_amount)}</strong></td>
-          <td><span class="badge ${c.status === 'utbetalt' || c.status === 'bokfort' ? 'badge-ok' : 'badge-warn'}">${escapeHtml(CLAIM_STATUS_LABELS[c.status] ?? c.status)}</span></td>
-          <td style="text-align:right;">
-            ${c.can_delete ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${c.id}">Slett utkast</button>` : ''}
-            ${c.can_attach_receipt ? `<label class="btn btn-ghost btn-sm" style="cursor:pointer;">Legg ved kvittering<input type="file" data-attach="${c.id}" accept="image/*,.pdf" hidden /></label>` : ''}
+          <td><span class="badge ${badgeClassForClaimStatus(c.status)}">${escapeHtml(CLAIM_STATUS_LABELS[c.status] ?? c.status)}</span></td>
+          <td class="actions-col">
+            <div class="row-actions">
+              ${c.can_delete ? `<button class="btn btn-ghost btn-sm" type="button" data-del="${c.id}">Slett utkast</button>` : ''}
+              ${c.can_attach_receipt ? `<label class="btn btn-ghost btn-sm file-trigger"><span>Legg ved kvittering</span><input class="visually-hidden" type="file" data-attach="${c.id}" accept="image/*,.pdf" /></label>` : ''}
+            </div>
           </td>
         </tr>`,
       )
@@ -138,12 +184,31 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
     body.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((btn) => {
       btn.onclick = async () => {
+        if (btn.dataset.armed !== 'true') {
+          btn.dataset.armed = 'true';
+          btn.className = 'btn btn-danger btn-sm';
+          btn.textContent = t('Bekreft sletting', 'Confirm delete');
+          window.setTimeout(() => {
+            if (btn.isConnected && btn.dataset.armed === 'true') {
+              delete btn.dataset.armed;
+              btn.className = 'btn btn-ghost btn-sm';
+              btn.textContent = t('Slett utkast', 'Delete draft');
+            }
+          }, 5000);
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = t('Sletter …', 'Deleting …');
         try {
           await api.deleteClaim(cid, Number(btn.dataset.del));
-          showBanner('Utkastet ble slettet.');
+          showBanner(t('Utkastet ble slettet.', 'The draft was deleted.'));
           await refreshClaims();
         } catch (err) {
-          showBanner(err instanceof Error ? err.message : 'Kunne ikke slette.', 'err');
+          showBanner(err instanceof Error ? err.message : t('Kunne ikke slette.', 'Could not delete.'), 'err');
+          btn.disabled = false;
+          delete btn.dataset.armed;
+          btn.className = 'btn btn-ghost btn-sm';
+          btn.textContent = t('Slett utkast', 'Delete draft');
         }
       };
     });
@@ -151,12 +216,19 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       inp.onchange = async () => {
         const file = inp.files?.[0];
         if (!file) return;
+        const label = inp.closest('label');
+        const span = label?.querySelector('span');
+        const prev = span?.textContent ?? '';
+        if (span) span.textContent = t('Laster opp …', 'Uploading …');
+        inp.disabled = true;
         try {
           await api.attachReceipt(cid, Number(inp.dataset.attach), file);
-          showBanner('Kvittering vedlagt!');
+          showBanner(t('Kvittering vedlagt!', 'Receipt attached!'));
           await refreshClaims();
         } catch (err) {
-          showBanner(err instanceof Error ? err.message : 'Kunne ikke laste opp vedlegg.', 'err');
+          showBanner(err instanceof Error ? err.message : t('Kunne ikke laste opp vedlegg.', 'Could not upload attachment.'), 'err');
+          inp.disabled = false;
+          if (span) span.textContent = prev;
         }
       };
     });
@@ -165,29 +237,41 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx || !ctx.company) return;
+      if (!ctx || !ctx.company) {
+        $('utlegg-loading').hidden = true;
+        return;
+      }
       company = ctx.company;
       const cid = company.id;
+      $('utlegg-company').textContent = company.name;
 
       $<HTMLInputElement>('cl-date').value = isoDate(new Date());
       $('cl-kind').onchange = syncLineFields;
       syncLineFields();
 
-      if (company.ki_enabled) {
+      $('ocr-pending-clear').onclick = () => {
+        setPendingFile(null);
+      };
+
+      if (company.ki_enabled && isKiAvailable(ctx.session)) {
         $('ocr-box').hidden = false;
         $<HTMLInputElement>('ocr-file').onchange = async (ev) => {
-          const file = (ev.target as HTMLInputElement).files?.[0];
+          const input = ev.target as HTMLInputElement;
+          const file = input.files?.[0];
           if (!file) return;
-          $('ocr-status').textContent = 'Leser kvittering med KI …';
+          setPendingFile(file);
+          $('ocr-status').textContent = t('Leser kvittering med KI …', 'Reading receipt with AI …');
           try {
             const res = await api.readReceiptOcr(cid, file);
-            $('ocr-status').textContent = res.empty ? 'Fant ingen tekst på bildet.' : 'Kvittering lest:';
+            $('ocr-status').textContent = res.empty
+              ? t('Fant ingen tekst på bildet, men kvitteringen legges ved når du sender inn.', 'No text detected, but the receipt will still be attached on submit.')
+              : t('Kvittering lest og klar som vedlegg:', 'Receipt read and queued to attach:');
             const out = $('ocr-output');
             out.textContent = res.text;
             out.hidden = res.empty;
           } catch (err) {
             $('ocr-status').textContent =
-              err instanceof Error ? err.message : 'Kunne ikke lese kvitteringen.';
+              err instanceof Error ? err.message : t('Kunne ikke lese kvitteringen.', 'Could not read the receipt.');
           }
         };
       }
@@ -211,36 +295,79 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         const occurred_on = $<HTMLInputElement>('cl-date').value;
         const description = $<HTMLInputElement>('cl-desc').value.trim();
 
+        if (!title) return showBanner(t('Oppgi en tittel for utlegget.', 'Enter a title for the expense.'), 'err');
+        if (!occurred_on) return showBanner(t('Velg en dato.', 'Choose a date.'), 'err');
+        if (!description) return showBanner(t('Oppgi en kort beskrivelse.', 'Enter a brief description.'), 'err');
+
         const item: Record<string, unknown> = { item_kind, occurred_on, description };
         if (item_kind === 'utlegg') {
           const amt = $<HTMLInputElement>('cl-amount').value.trim().replace(',', '.');
-          if (!amt || Number(amt) <= 0) return showBanner('Oppgi gyldig beløp.', 'err');
+          if (!amt || Number(amt) <= 0) return showBanner(t('Oppgi gyldig beløp.', 'Enter a valid amount.'), 'err');
           item.gross_amount = amt;
         } else if (item_kind === 'bilgodtgjorelse') {
           const km = $<HTMLInputElement>('cl-km').value.trim().replace(',', '.');
-          if (!km || Number(km) <= 0) return showBanner('Oppgi antall kilometer.', 'err');
+          if (!km || Number(km) <= 0) return showBanner(t('Oppgi antall kilometer.', 'Enter kilometres.'), 'err');
           item.km = km;
         } else if (item_kind === 'diett') {
           item.diett_type = diettSel.value;
           item.quantity = 1;
         }
 
+        const submitBtn = $<HTMLButtonElement>('btn-claim-submit');
+        const idleLabel = submitBtn.textContent ?? '';
+        submitBtn.disabled = true;
+        submitBtn.textContent = t('Sender inn …', 'Submitting …');
         try {
-          await api.createClaim(cid, { claim_type, title, items: [item] });
+          const created = await api.createClaim(cid, { claim_type, title, items: [item] });
+          let attachedOk = false;
+          let attachErrMsg: string | null = null;
+          if (pendingOcrFile && created?.id) {
+            submitBtn.textContent = t('Legger ved kvittering …', 'Attaching receipt …');
+            try {
+              await api.attachReceipt(cid, created.id, pendingOcrFile);
+              attachedOk = true;
+            } catch (attachErr) {
+              attachErrMsg = attachErr instanceof Error ? attachErr.message : t('Kunne ikke legge ved kvitteringen.', 'Could not attach receipt.');
+            }
+          }
           $<HTMLInputElement>('cl-title').value = '';
           $<HTMLInputElement>('cl-desc').value = '';
           $<HTMLInputElement>('cl-amount').value = '';
           $<HTMLInputElement>('cl-km').value = '';
-          showBanner('Utlegg/reiseregning sendt inn som utkast til godkjenning.');
+          setPendingFile(null);
+          $('ocr-output').hidden = true;
+          $('ocr-status').textContent = '';
+
+          if (attachErrMsg) {
+            showBanner(
+              t(
+                `Utkastet ble lagret, men vedlegget feilet: ${attachErrMsg}. Du kan legge ved kvitteringen i listen under.`,
+                `Draft saved, but attaching receipt failed: ${attachErrMsg}. You can attach it in the list below.`,
+              ),
+              'err',
+            );
+          } else {
+            showBanner(
+              attachedOk
+                ? t('Utlegg/reiseregning lagret som utkast med kvittering vedlagt.', 'Expense saved as draft with receipt attached.')
+                : t('Utlegg/reiseregning sendt inn som utkast til godkjenning.', 'Expense submitted as draft for approval.'),
+            );
+          }
           await refreshClaims();
         } catch (err) {
-          showBanner(err instanceof Error ? err.message : 'Kunne ikke lagre utlegget.', 'err');
+          showBanner(err instanceof Error ? err.message : t('Kunne ikke lagre utlegget.', 'Could not save the expense.'), 'err');
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = idleLabel;
         }
       };
 
       await refreshClaims();
+      $('utlegg-loading').hidden = true;
+      $('utlegg-root').hidden = false;
     } catch (err) {
-      showBanner(err instanceof Error ? err.message : 'Kunne ikke laste utlegg og satser.', 'err');
+      $('utlegg-loading').hidden = true;
+      showBanner(err instanceof Error ? err.message : t('Kunne ikke laste utlegg og satser.', 'Could not load expenses and rates.'), 'err');
     }
   }
 
@@ -249,8 +376,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 
 <style>
   .ocr-box {
-    margin-bottom: 0.9rem;
-    padding: 0.7rem 0.85rem;
+    margin-bottom: 1rem;
+    padding: 0.8rem 0.95rem;
     border-radius: var(--radius-small);
     border: 1px dashed var(--accent-line);
     background: var(--surface-2);
@@ -259,21 +386,38 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     align-items: center;
     gap: 0.6rem;
   }
+  .file-trigger {
+    position: relative;
+    cursor: pointer;
+  }
+  .ocr-pending {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
   .ocr-output {
     width: 100%;
     margin: 0.4rem 0 0;
-    padding: 0.55rem;
-    border-radius: 6px;
+    padding: 0.65rem 0.75rem;
+    border-radius: var(--radius-small);
     background: var(--surface);
     border: 1px solid var(--border);
     white-space: pre-wrap;
+    font-family: var(--font-numeric);
     font-size: 0.8rem;
     max-height: 160px;
     overflow-y: auto;
   }
   .claim-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+    gap: 0.85rem;
+  }
+  #claims-body :global(.row-actions) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.4rem;
   }
 </style>

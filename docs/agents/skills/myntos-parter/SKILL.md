@@ -52,7 +52,9 @@ All paths are on `https://api.myntos.no`.
      `party_id` on an invoice ([myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md)).
    - `party_id`: the number people see and say, «kunde nr. 10003». Generated
      from 10000 for customers and from 20000 for suppliers.
-   - `party_type`, `name`, `orgnr`, `address_line`, `postal_code`, `city`.
+   - `party_type`, `name`, `orgnr`, `address_line`, `postal_code`, `city`,
+     `country` (two-letter ISO 3166-1 alpha-2 code, default `"NO"`),
+     `invoice_language` (`"nb"`, `"en"`, or `null`).
    - `balance_account_id`: the ledger account the party settles against
      (1500 kundefordringer for customers, 2400 leverandørgjeld for
      suppliers), as an internal id.
@@ -100,10 +102,12 @@ All paths are on `https://api.myntos.no`.
    - `orgnr` («Organisasjonsnummer (valgfritt)»): nine digits, spaces allowed.
      The check digit is verified. Leave it out for a private person or a
      foreign company, which have none.
-   - `address_line`: the street address. The «Kunder og leverandører» page has
-     no field for it, but the invoice page has («Adresse»); send it when you
-     know it.
+   - `address_line` («Gateadresse (valgfritt)»): street address.
    - `postal_code` («Postnummer»), `city` («Poststed»).
+   - `country` («Land»): two-letter ISO 3166-1 alpha-2 country code (defaults to
+     `"NO"`).
+   - `invoice_language` («Standard fakturaspråk (valgfritt)»): `"nb"` (Norwegian
+     Bokmål), `"en"` (English), or omitted/`null` for the default (`"nb"`).
    - `party_id`: leave it out, and Myntos numbers it. Only set it when the
      person brings their own numbering from another program. **Permanent.**
 
@@ -119,9 +123,12 @@ All paths are on `https://api.myntos.no`.
 4. **Correct.** `PATCH /api/v1/companies/{company_id}/parties/{party_pk}`,
    where `party_pk` is the party's `id`. Needs `write`; may answer 202
    `approval_pending` (myntos-godkjenning). The body is `name` (required),
-   `orgnr`, `address_line`, `postal_code` and `city`. **It replaces all of
-   them: a field you leave out is emptied.** Send the current value of every
-   field you are not changing, read from step 1.
+   `orgnr`, `address_line`, `postal_code`, `city`, optional `country`, and
+   optional `invoice_language`. **`name`, `orgnr`, `address_line`,
+   `postal_code` and `city` are replaced together: any of those left out is
+   emptied.** `country` and `invoice_language` are changed only when included
+   in the body. Send the current value of every field you are not changing,
+   read from step 1.
 
    The type and the number cannot be changed. If a party was registered as the
    wrong type, register it again as the right one and tell the person that the
@@ -141,6 +148,8 @@ All paths are on `https://api.myntos.no`.
 | 404 `party_not_found` | Not one of this company's parties | List again and use the `id` |
 | 409 `duplicate_party` | That `party_id` is taken for this type | Leave `party_id` out and let Myntos number it |
 | 422 `invalid_orgnr` | Not nine digits, or the check digit is wrong | Look it up in Enhetsregisteret or ask the person; leave it out if there is none |
+| 422 `invalid_country_code` | Not a two-letter ISO 3166-1 alpha-2 country code | Send a two-letter code such as `"NO"`, `"SE"`, `"DE"`, `"GB"`, or `"US"` |
+| 422 `invalid_language` | Unsupported `invoice_language` | Send `"nb"`, `"en"`, or `null` |
 | 422 with a `detail` list | The body failed validation (no name, a wrong `party_type`, a field too long) | Read `detail`, fix, send again |
 | 500 `chart_incomplete` | The chart of accounts lacks 1500 or 2400 | Tell the person; the account has to be put back in the kontoplan ([myntos-kontoplan](https://myntos.no/llms/skills/myntos-kontoplan.md)) |
 

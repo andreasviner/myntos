@@ -18,7 +18,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </div>
 
     <div class="card">
-      <p class="status" id="status" hidden></p>
+      <p class="status" id="status" role="alert" hidden></p>
 
       <ProviderButtons labelTemplate="Registrer med %s" />
 
@@ -40,11 +40,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           {/* The minimum is filled in from the API. See the script below. Until
               it arrives the hint says nothing it might have to take back. */}
           <span class="field-hint" id="password-hint">Lengde teller mer enn krøllete tegn.</span>
-        </label>
-        <label class="field">
-          <span>Navn på organisasjonen <span class="muted">(valgfritt)</span></span>
-          <input type="text" name="organization_name" autocomplete="organization" />
-          <span class="field-hint">Du kan endre dette senere.</span>
         </label>
         <button class="btn btn-primary btn-block" type="submit" id="submit">Opprett konto</button>
       </form>
@@ -167,24 +162,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(form);
-    const organizationName = String(data.get('organization_name') ?? '').trim();
+    const fullName = String(data.get('full_name') ?? '').trim();
+    const email = String(data.get('email') ?? '').trim();
+    const password = String(data.get('password') ?? '');
+    if (fullName === '' || email === '' || password === '') {
+      setStatus(status, 'Fyll inn navn, e-postadresse og passord.');
+      return;
+    }
 
     submit.disabled = true;
     setStatus(status, '');
     void registerAccount({
-      email: String(data.get('email') ?? '').trim(),
-      password: String(data.get('password') ?? ''),
-      full_name: String(data.get('full_name') ?? '').trim(),
-      organization_name: organizationName === '' ? null : organizationName,
+      email,
+      password,
+      full_name: fullName,
     })
       .then(async () => {
-        rememberAuth('inn');
-        // Sender bare en anonym sign_up-hendelse dersom besøkende har godtatt
-        // annonsemåling, og hopper alltid over invitasjonslenker med ?epost=.
+        // Sender en anonym sign_up-hendelse i Advanced Consent Mode v2 (med
+        // annonsekapsler etter «Godta», ellers kapselløst), og hopper alltid
+        // over invitasjonslenker med ?epost=.
+        // Må kjøres før rememberAuth('inn') mens /registrer/ fortsatt er en
+        // utlogget offentlig side uten regnskaps-DOM (SEC-31); ellers avbryter
+        // trackSignUp på signedInHint() og ingen e-postregistreringer måles.
         // Lastes dynamisk så en blokkert modul aldri kan stoppe registreringen.
         await import('../lib/siteprefs')
           .then(({ trackSignUp }) => trackSignUp('email'))
           .catch(() => undefined);
+        rememberAuth('inn');
         window.location.href = next;
       })
       .catch((error: unknown) => {

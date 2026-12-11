@@ -22,8 +22,8 @@ cryptographic `manifest.json` with SHA-256 checksums for every file.
 
 ## Before they start
 
-- Anyone with access to the company — including users invited with the «Revisor»
-  or «Leser» role — can run reconciliation and download the ZIP package.
+- Anyone with access to the company, including users invited with the «Revisor»
+  or «Leser» role, can run reconciliation and download the ZIP package.
 - Make sure bank statements (`camt.053` on `/bank/`), open invoices, VAT
   returns, and A-meldinger are up to date through your cutoff date before
   exporting.
@@ -41,15 +41,15 @@ cryptographic `manifest.json` with SHA-256 checksums for every file.
    Lønn/skattetrekk/AGA/feriepenger, and Skatt).
 5. Click «Last ned avstemmingspakke (ZIP)».
 6. The downloaded ZIP contains:
-   - `avstemming-sammendrag-<aar>.pdf` — executive summary of all 6 areas as of
+   - `avstemming-sammendrag-<aar>.pdf`: executive summary of all 6 areas as of
      the chosen cutoff date.
-   - `avstemming-oversikt.csv` — status and amounts per reconciliation area.
-   - `bank-avvik.csv` — unmatched bank lines and ledger vs. bank statement
+   - `avstemming-oversikt.csv`: status and amounts per reconciliation area.
+   - `bank-avvik.csv`: unmatched bank lines and ledger vs. bank statement
      differences.
-   - `kunder-apne.csv` — open customer receivables (`1500`).
-   - `leverandorer-apne.csv` — open supplier payables (`2400`).
-   - `skatt-og-mva.csv` — tax (`2500`/`2540`) and VAT balances.
-   - `manifest.json` — timestamps and SHA-256 checksums proving file integrity.
+   - `kunder-apne.csv`: open customer receivables (`1500`).
+   - `leverandorer-apne.csv`: open supplier payables (`2400`).
+   - `skatt-og-mva.csv`: tax (`2500`/`2540`) and VAT balances.
+   - `manifest.json`: timestamps and SHA-256 checksums proving file integrity.
 
 ## If something stops them
 

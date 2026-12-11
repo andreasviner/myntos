@@ -1,0 +1,50 @@
+# Myntos backend (public core, standalone without optional plugins).
+# Build context is the repository root (`.`) so `backend/` and `docs/agents/`
+# keep the exact relative layout expected by `REPO_ROOT`.
+
+FROM ghcr.io/astral-sh/uv:0.7-python3.12-bookworm-slim AS builder
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_NO_DEV=1
+
+WORKDIR /app/backend
+
+COPY backend/pyproject.toml backend/uv.lock backend/README.md ./
+RUN uv sync --frozen --no-install-project
+
+COPY backend/src ./src
+COPY backend/migrations ./migrations
+COPY backend/alembic.ini ./alembic.ini
+RUN uv sync --frozen
+
+FROM python:3.12-slim-bookworm AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PATH="/app/backend/.venv/bin:$PATH"
+
+RUN groupadd --system myntos \
+    && useradd --system --gid myntos --home-dir /app --shell /usr/sbin/nologin myntos
+
+WORKDIR /app/backend
+
+COPY --from=builder /app/backend/.venv /app/backend/.venv
+COPY backend/src /app/backend/src
+COPY backend/migrations /app/backend/migrations
+COPY backend/alembic.ini /app/backend/alembic.ini
+COPY backend/docker-entrypoint.sh /usr/local/bin/myntos-entrypoint
+COPY docs/agents /app/docs/agents
+
+RUN chmod +x /usr/local/bin/myntos-entrypoint \
+    && mkdir -p /app/data/bilag /app/data/working /app/secrets \
+    && chown -R myntos:myntos /app
+
+USER myntos
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"
+
+ENTRYPOINT ["/usr/local/bin/myntos-entrypoint"]
+CMD ["uvicorn", "myntos.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

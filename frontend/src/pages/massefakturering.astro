@@ -132,7 +132,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <h2 class="card-title">Massefakturer kundegruppe</h2>
         <p class="card-hint">
           Lager ett fakturautkast per kunde i gruppen i samme operasjon. Fakturaene utstedes aldri
-          automatisk — du går gjennom og utsteder dem under «Faktura».
+          automatisk. Du går gjennom og utsteder dem under «Faktura».
         </p>
         <p class="status" id="mass-status" hidden></p>
         <div class="notice-banner" id="mass-result-banner" hidden>
@@ -1735,7 +1735,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (!url || !navigator.clipboard?.writeText) return;
     void navigator.clipboard.writeText(url).then(
       () => setStatus(el('#share-form-status'), 'Lenken er kopiert til utklippstavlen.', 'ok'),
-      () => setStatus(el('#share-form-status'), 'Kunne ikke kopiere automatisk — kopier lenken manuelt.'),
+      () => setStatus(el('#share-form-status'), 'Kunne ikke kopiere automatisk. Kopier lenken manuelt.'),
     );
   });
 

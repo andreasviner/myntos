@@ -47,6 +47,7 @@ class PartyResponse(BaseModel):
     address_line: str | None
     postal_code: str | None
     city: str | None
+    country: str = "NO"
     invoice_language: str | None = None
     balance_account_id: int
 
@@ -61,6 +62,7 @@ class CreatePartyRequest(BaseModel):
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
+    country: str = Field(default="NO", max_length=8)
     invoice_language: str | None = Field(default=None, max_length=8)
 
 
@@ -70,6 +72,7 @@ class UpdatePartyRequest(BaseModel):
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
     city: str | None = Field(default=None, max_length=128)
+    country: str | None = Field(default=None, max_length=8)
     invoice_language: str | None = Field(default=None, max_length=8)
 
 
@@ -83,6 +86,7 @@ def _party_response(party: Party) -> PartyResponse:
         address_line=party.address_line,
         postal_code=party.postal_code,
         city=party.city,
+        country=party.country,
         invoice_language=party.invoice_language,
         balance_account_id=party.balance_account_id,
     )
@@ -140,9 +144,10 @@ async def get_party(
     """Fetch one customer (``kunde``) or supplier (``leverandor``) by its API ``id``.
 
     Returns the party's name, ``party_type``, human-facing ``party_id`` number,
-    ``orgnr``, postal address, default ``invoice_language``, and ledger balance
-    account id. Refusals: 404 ``party_not_found`` when unknown or belonging to
-    another company. Needs ``ledger:read``.
+    ``orgnr``, postal address, two-letter ISO ``country`` code, default
+    ``invoice_language``, and ledger balance account id. Refusals: 404
+    ``party_not_found`` when unknown or belonging to another company. Needs
+    ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     party = await parties.get_party(db, company=context.company, party_pk=party_pk)
@@ -175,7 +180,9 @@ async def create_party(
     Refusals: 409 ``duplicate_party`` when that ``party_id`` is already taken for
     this type (leave it out and one is generated); 422 ``invalid_orgnr`` when
     the number's check digit is wrong (look it up in Enhetsregisteret, or leave
-    it out).
+    it out); 422 ``invalid_country_code`` when ``country`` is not a two-letter
+    ISO 3166-1 alpha-2 code; 422 ``invalid_language`` when ``invoice_language``
+    is neither ``"nb"`` nor ``"en"``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     party = await parties.create_party(
@@ -188,6 +195,7 @@ async def create_party(
         address_line=payload.address_line,
         postal_code=payload.postal_code,
         city=payload.city,
+        country=payload.country,
         invoice_language=payload.invoice_language,
     )
     return _party_response(party)
@@ -200,10 +208,13 @@ async def create_party(
 async def update_party(
     party_pk: int, payload: UpdatePartyRequest, context: CurrentCompany, db: DbSession
 ) -> PartyResponse:
-    """Correct a customer's or supplier's name, orgnr and address.
+    """Correct a customer's or supplier's name, orgnr, address, country, and language.
 
-    Replaces all four: a field left out is cleared, not kept. Read the party
-    from ``GET …/parties`` first and send back the values that are not changing.
+    Replaces ``name``, ``orgnr``, ``address_line``, ``postal_code`` and ``city``:
+    any of those left out is cleared, not kept. ``country`` and
+    ``invoice_language`` are updated only when included in the request body so
+    existing callers that omit them do not wipe them. Read the party from
+    ``GET …/parties`` first and send back the values that are not changing.
     The type and the number (``party_id``) cannot be changed, because posted
     vouchers and SAF-T exports refer to them.
 
@@ -213,7 +224,9 @@ async def update_party(
     with ``party_id``.
 
     Refusals: 404 ``party_not_found`` when the id is not one of this company's
-    parties; 422 ``invalid_orgnr`` when the number's check digit is wrong.
+    parties; 422 ``invalid_orgnr`` when the number's check digit is wrong; 422
+    ``invalid_country_code`` when ``country`` is not a two-letter ISO code; 422
+    ``invalid_language`` when ``invoice_language`` is unsupported.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     party = await parties.update_party(
@@ -225,6 +238,8 @@ async def update_party(
         address_line=payload.address_line,
         postal_code=payload.postal_code,
         city=payload.city,
+        country=payload.country,
+        update_country="country" in payload.model_fields_set and payload.country is not None,
         invoice_language=payload.invoice_language,
         update_invoice_language="invoice_language" in payload.model_fields_set,
     )

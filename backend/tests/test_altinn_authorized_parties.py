@@ -44,9 +44,10 @@ from tests.conftest import register, write
 
 KEY = Fernet.generate_key().decode()
 PID = "08866995401"  # Synthetic. Never a real fødselsnummer.
-# Mod-11 valid orgnr so the package-only party can be created and confirmed via
-# POST /api/v1/companies/{id}/bekreft end to end.
+# Mod-11 valid orgnr so package-only and deleted parties can be created and
+# confirmed via POST /api/v1/companies/{id}/bekreft end to end.
 PACKAGE_ONLY_ORGNR = "910000047"
+DELETED_ORGNR = "910000055"
 
 # One main unit with a subunit, one hierarchy placeholder the person has no
 # rights on, one deleted company, one person party, and one package-only party
@@ -112,7 +113,7 @@ ALTINN_PARTIES: list[dict[str, Any]] = [
     {
         "partyUuid": "00000000-0000-0000-0000-000000000005",
         "name": "Slettet Foretak AS",
-        "organizationNumber": "811074604",
+        "organizationNumber": DELETED_ORGNR,
         "partyId": 50001341,
         "type": "Organization",
         "unitType": "AS",
@@ -175,7 +176,7 @@ async def test_the_tree_comes_back_with_its_subunits(monkeypatch: pytest.MonkeyP
     assert [party.orgnr for party in parties] == [
         "811074582",
         "999888777",
-        "811074604",
+        DELETED_ORGNR,
         None,
         PACKAGE_ONLY_ORGNR,
     ]
@@ -212,6 +213,7 @@ async def test_the_call_asks_for_altinn_2_and_access_packages(
                 "path": request.url.path,
                 "includeAltinn2": request.url.params.get("includeAltinn2"),
                 "includeAccessPackages": request.url.params.get("includeAccessPackages"),
+                "includeInactiveParties": request.url.params.get("includeInactiveParties"),
                 "authorization": request.headers.get("authorization"),
             }
         )
@@ -220,17 +222,22 @@ async def test_the_call_asks_for_altinn_2_and_access_packages(
     _transport(handler, monkeypatch)
     await fetch_authorized_parties("altinn-token")
     await fetch_authorized_parties(
-        "altinn-token", include_altinn2=False, include_access_packages=False
+        "altinn-token",
+        include_altinn2=False,
+        include_access_packages=False,
+        include_inactive_parties=False,
     )
 
     assert seen[0] == {
         "path": "/accessmanagement/api/v1/authorizedparties",
         "includeAltinn2": "true",
         "includeAccessPackages": "true",
+        "includeInactiveParties": "true",
         "authorization": "Bearer altinn-token",
     }
     assert seen[1]["includeAltinn2"] == "false"
     assert seen[1]["includeAccessPackages"] == "false"
+    assert seen[1]["includeInactiveParties"] == "false"
 
 
 async def test_the_newer_paged_envelope_is_read_too(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -382,7 +389,7 @@ def altinn(monkeypatch: pytest.MonkeyPatch) -> Iterator[StubAltinn]:
     """A configured government login, with ID-porten and Altinn both stubbed."""
     monkeypatch.setenv("GOVERNMENT_TOKEN_KEY", KEY)
     get_settings.cache_clear()
-    monkeypatch.setattr(skatt_endpoints, "get_client", lambda: StubIdPorten())
+    monkeypatch.setattr(skatt_endpoints, "get_client", StubIdPorten)
     monkeypatch.setattr(skatt_endpoints, "is_configured", lambda *a, **k: True)
     stub = StubAltinn()
     _transport(stub, monkeypatch, parties_module)
@@ -433,16 +440,23 @@ def test_the_companies_come_back_with_their_main_unit_named(
 ) -> None:
     """The happy path, and every filter that shapes it.
 
-    One assertion on the whole list rather than several on parts of it: what
-    matters is exactly which parties are offered, and a test that checked only
-    the ones present would pass while offering a deleted company too.
+    One assertion on the whole list rather than several on parts of it:
+    hierarchy placeholders without access and person parties are dropped, while
+    deleted companies the person still has rights for are kept and flagged with
+    ``is_deleted=True``.
     """
     register(client)
     _sign_in_to_the_government(client)
 
     response = client.get("/api/v1/skatt/altinn/authorized-parties")
     assert response.status_code == 200, response.text
-    assert altinn.params == [{"includeAltinn2": "true", "includeAccessPackages": "true"}]
+    assert altinn.params == [
+        {
+            "includeAltinn2": "true",
+            "includeAccessPackages": "true",
+            "includeInactiveParties": "true",
+        }
+    ]
     assert response.json() == [
         {
             "orgnr": "811074582",
@@ -452,6 +466,7 @@ def test_the_companies_come_back_with_their_main_unit_named(
             "parent_orgnr": None,
             "roles": ["DAGL", "REGN"],
             "access_packages": ["regnskapsforer-med-signeringsrettighet"],
+            "is_deleted": False,
             "claimed": False,
         },
         {
@@ -462,6 +477,7 @@ def test_the_companies_come_back_with_their_main_unit_named(
             "parent_orgnr": "811074582",
             "roles": ["REGN"],
             "access_packages": ["merverdiavgift"],
+            "is_deleted": False,
             "claimed": False,
         },
         {
@@ -475,9 +491,21 @@ def test_the_companies_come_back_with_their_main_unit_named(
             "parent_orgnr": "999888777",
             "roles": ["DAGL"],
             "access_packages": [],
+            "is_deleted": False,
             # Nobody has confirmed any of these, which is the ordinary state.
             # The flag turns true only once another organization has claimed the
             # orgnr: see test_confirmed_ownership.py.
+            "claimed": False,
+        },
+        {
+            "orgnr": DELETED_ORGNR,
+            "name": "Slettet Foretak AS",
+            "party_id": 50001341,
+            "unit_type": "AS",
+            "parent_orgnr": None,
+            "roles": ["DAGL"],
+            "access_packages": ["merverdiavgift"],
+            "is_deleted": True,
             "claimed": False,
         },
         {
@@ -488,9 +516,37 @@ def test_the_companies_come_back_with_their_main_unit_named(
             "parent_orgnr": None,
             "roles": [],
             "access_packages": ["merverdiavgift", "skatt-naering"],
+            "is_deleted": False,
             "claimed": False,
         },
     ]
+
+
+def test_deleted_party_can_be_confirmed_via_bekreft(client: TestClient, altinn: StubAltinn) -> None:
+    """A dissolved company still owes its final skattemelding and can be confirmed."""
+    session = register(client)
+    _sign_in_to_the_government(client)
+
+    created = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": session["memberships"][0]["organization_id"],
+            "orgnr": DELETED_ORGNR,
+            "name": "Slettet Foretak AS",
+            "first_financial_year": 2026,
+        },
+    )
+    assert created.status_code == 201, created.text
+    company_id = created.json()["id"]
+
+    confirmed = write(client, "POST", f"/api/v1/companies/{company_id}/bekreft")
+    assert confirmed.status_code == 200, confirmed.text
+    body = confirmed.json()
+    assert body["verified"] is True
+    assert body["verified_at"] is not None
+    assert altinn.params[-1]["includeInactiveParties"] == "true"
 
 
 def test_package_only_party_can_be_confirmed_via_bekreft(

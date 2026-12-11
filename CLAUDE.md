@@ -21,7 +21,7 @@ paragraph explaining why is the part worth keeping.
 | [docs/agents/README.md](docs/agents/README.md) | **Writing or changing a skill or a help article**, which every route and every page change needs. The two halves of what agents read, the areas and their order, the exact shape of each file |
 | [docs/landbruk.md](docs/landbruk.md) | Anything with `segment="landbruk"`, `company.landbruk` or a farm account or category, and any other industry add-on. Myntos is for everyone: an industry gets an add-on, never a different product. The farm VAT rates, why a settlement from Tine is a sale, and the farm's list of what is built and what the law still requires |
 | [docs/anlegg.md](docs/anlegg.md) | Anything about driftsmidler, the anleggsregister, saldoavskrivning or the `AVSKR` journal. The rates are a year's, the saldo is derived and never stored, and the books follow the tax figures |
-| [docs/analyse.md](docs/analyse.md) | Anything about `/analyse/`, «Dyp KI-analyse», «KI-revisor», the charts, the `ki_*` analysis tables, or KI reading the books in the background. **A plan being built by several agents (2026-11-26):** its tables, JSON shapes and work packages are the contract, so build against them and change them there. The default page asks no model; every number comes from the books; tags and summaries are stamped and never shown |
+| `myntos-ki` (private sibling repo, if present) | Anything about built-in KI chat/skills/actions, `/analyse/`, «Dyp KI-analyse», «KI-revisor», `ki_mail`, `ki_questions`, document/invoice AI extraction, Løynd/Vertex/Mollie, `/drift/` operator stats, or the `myntos.plugins` hook implementation (`myntos-ki/docs/analyse.md`, `myntos-ki/docs/ki-testing.md`). Core hooks live in `backend/src/myntos/ext.py` |
 | [docs/gdpr.md](docs/gdpr.md) | Account deletion, deleting a company, the session list, or any column that points at `app_user`. What is the person's to erase and what is the books' to keep, why a deleted bookkeeper leaves a tombstone with their name, and why a deleted company's books stay locked for five years before the purge |
 | [docs/data-sharing.md](docs/data-sharing.md) | `Company.data_sharing`, the «Del data for å forbedre Myntos» choice, `/datadeling/`, and **anything that collects data from companies to improve Myntos**. Nothing by default; what a level covers may only narrow without asking again; the top level is the bilag as they are, in red |
 | [docs/feedback.md](docs/feedback.md) | The feedback box (`/tilbakemelding/`, `/api/v1/tilbakemeldinger`) and anything that might log, store or mail who sent it. Anonymous by construction: four things keep it so, and the access log is one of them |
@@ -59,10 +59,12 @@ paragraph explaining why is the part worth keeping.
    (docs/agents-and-api.md rule 8); an optional per-company custom AI
    backend explicitly enabled by an owner or administrator under `/utvikler/`
    after accepting privacy/EEA responsibility (ARCHITECTURE.md § KI); and
-   opt-in Google Ads conversion measurement (`PUBLIC_GOOGLE_ADS_ID`, Basic
-   Consent Mode v2) strictly on public marketing/onboarding pages after explicit
-   visitor consent, never loaded on signed-in accounting pages and carrying
-   zero accounting or personal data (`frontend/src/lib/siteprefs.ts`).
+   Google Ads conversion measurement (`PUBLIC_GOOGLE_ADS_ID`, Advanced Consent
+   Mode v2 — cookieless `denied` with `ads_data_redaction: true` until visitor
+   consent) strictly on signed-out public marketing/onboarding pages and the
+   zero-accounting `/registrert/` hand-off page, never loaded on signed-in
+   accounting pages and carrying zero accounting or personal data
+   (`frontend/src/lib/siteprefs.ts`).
 6. **Norwegian Bokmål default with full English opt-in; English for the code.**
    `.astro` templates and comments are written in bokmål (the prerendered HTML
    stays Norwegian for SEO and crawlers); full English (`en`) is layered at
@@ -107,6 +109,27 @@ paragraph explaining why is the part worth keeping.
    changes a kontonummer, manages access or approves requests. See
    [docs/agents-and-api.md](docs/agents-and-api.md) and, for writing either
    kind of file, [docs/agents/README.md](docs/agents/README.md).
+9. **Only four `@myntos.no` addresses reach a person.** The domain's
+   Cloudflare Email Routing catch-all points to the `myntos-inbound-email`
+   Worker for per-company invoice intake (`Mottatt`) and silently drops any
+   message whose recipient is not a company inbox. Only **`kontakt@myntos.no`**,
+   **`conduct@myntos.no`**, **`no-reply@myntos.no`**, and **`andreas@myntos.no`**
+   have explicit routing rules forwarding to the owner's mail. Never add or link
+   to any other `@myntos.no` address (`support@`, `personvern@`, `security@`,
+   `post@`, `faktura@`, `drift@`, etc.) on the website, in emails, in error
+   messages, or in docs — use `kontakt@myntos.no` (or `conduct@myntos.no` for
+   Code of Conduct reports) unless the owner first creates a Cloudflare Email
+   Routing rule and reserves the local-part in `RESERVED_LOCAL_PARTS`
+   (`backend/src/myntos/domain/mottak/address.py`).
+
+10. **Use Impeccable (`/impeccable`) for UI and frontend design work.** When the
+    `impeccable` skill is available in your agent harness, invoke it (and read
+    its `reference/craft-floor.md` before editing UI) for designing,
+    redesigning, critiquing, auditing, polishing, or adapting pages and
+    components across `frontend/`, `ansatt/`, and `timelister/`. Always honor
+    [docs/frontend-conventions.md](docs/frontend-conventions.md) (`hidden`,
+    Astro scoped CSS, Norwegian Bokmål copy without em dashes or stress accents
+    on «en»/«ett», and `docs/agents/help/` label sync).
 
 ## Checks before you call something done
 
@@ -118,8 +141,8 @@ make lint                            # ruff, ruff format --check, mypy, astro ch
 or one at a time:
 
 ```
-cd backend && uv run pytest          # ~1900 tests, ~15 min. Reads no .env, so it
-                                     # runs safely beside production's
+cd backend && uv run pytest          # standalone core suite (parallel via xdist; -n 0 for --pdb; reads no .env)
+cd ../myntos-ki && uv run pytest     # private KI plugin + combined invariants (when present)
 cd frontend && pnpm test             # vitest, src/lib only
 cd frontend && pnpm run check        # astro check, must be 0 errors
 cd frontend && pnpm build && pnpm check:seo   # what a crawler is handed

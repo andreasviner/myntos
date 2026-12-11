@@ -19,16 +19,31 @@ a notice instead of a link, and why leaving BankID goes through a mailed link
 (:func:`confirm_switch_to_email`).
 """
 
+import base64
+import hashlib
+import hmac
 import logging
+import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import CursorResult, select, update
 
+from myntos import ext
 from myntos.api.deps import (
     CurrentSession,
     CurrentUser,
@@ -44,17 +59,26 @@ from myntos.api.deps import (
 from myntos.api.errors import error_code
 from myntos.auth import agent_keys
 from myntos.auth.oidc import (
+    AppleIdentityVerifier,
     OidcClient,
     OidcError,
     OidcProfile,
     ProviderNotConfiguredError,
     configured_providers,
+    get_apple_verifier,
     get_oidc_client,
     new_pkce_pair,
 )
+from myntos.auth.oidc.apple import parse_apple_form_user
 from myntos.auth.oidc.providers import LABELS
-from myntos.auth.sessions import issue_session, revoke_all_sessions, revoke_session
-from myntos.auth.tokens import generate_token
+from myntos.auth.sessions import (
+    issue_session,
+    resolve_session,
+    revoke_all_sessions,
+    revoke_session,
+)
+from myntos.auth.tokens import generate_token, hash_token
+from myntos.core import brand as core_brand
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.i18n import Language, current_language, normalize_language
@@ -76,10 +100,12 @@ from myntos.domain.identity.account_mail import (
 )
 from myntos.domain.identity.email_tokens import BankidNotice, IssuedLink
 from myntos.domain.identity.errors import (
+    AccountDisabledError,
     BankidAccountError,
     EmailDeliveryUnavailableError,
     IdentityAlreadyLinkedError,
     IdentityError,
+    InvalidCredentialsError,
     NoLinkedAccountError,
 )
 from myntos.domain.identity.models import (
@@ -101,6 +127,17 @@ logger = logging.getLogger(__name__)
 # The redirect to Google and back has to complete in one sitting; anything older
 # than this is an abandoned attempt (or a replay).
 OAUTH_ATTEMPT_LIFETIME = timedelta(minutes=15)
+
+# Mobile app OAuth handoff: the callback redirects to the active brand's custom
+# scheme (`<scheme>://auth/callback`) with a single-use 2-minute PKCE-bound
+# exchange code (never a live session token).
+_MOBILE_REDIRECT_PREFIX = "mobile:"
+_MOBILE_EXCHANGE_NONCE = "mobile_exchange_v1"
+_MOBILE_EXCHANGE_LIFETIME = timedelta(minutes=2)
+_PKCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
+_MOBILE_OAUTH_PROVIDERS = frozenset(
+    {IdentityProvider.GOOGLE, IdentityProvider.MICROSOFT, IdentityProvider.APPLE}
+)
 
 
 class UserResponse(BaseModel):
@@ -148,14 +185,22 @@ class SessionResponse(BaseModel):
     # get the httpOnly cookie instead and must never see the token in a body
     # their own scripts can read.
     session_token: str | None = None
+    # Optional capabilities provided by installed in-process plugins (e.g. ``{"ki": true}``).
+    # Mirrors ``GET /api/v1/health`` so signed-in frontends know what is mounted
+    # without an extra round trip.
+    features: dict[str, bool] = Field(default_factory=ext.health_features)
 
 
 class RegisterRequest(BaseModel):
-    email: EmailStr
+    # Email syntax and non-blank full_name are validated in
+    # domain/identity/service.py (like password below), so user input mistakes
+    # on our novalidate registration form return localized 422 domain refusals
+    # (WARNING) instead of English Pydantic 422s logged at ERROR on /drift/.
+    email: str = Field(max_length=320, json_schema_extra={"format": "email"})
     # Hard ceiling at 1024 chars before NFKC/Argon2 (SEC-38); finer 256-char
     # policy and localized messages still live in validate_password.
     password: str = Field(max_length=1024)
-    full_name: str = Field(min_length=1, max_length=255)
+    full_name: str = Field(max_length=255)
     # Optional: signup creates an organization either way, and most users have
     # no name in mind for it yet.
     organization_name: str | None = Field(default=None, max_length=255)
@@ -304,6 +349,7 @@ async def _session_response(
         user=_user_response(user, providers, totp_enabled=totp_enabled),
         memberships=[_membership_response(membership) for membership in memberships],
         session_token=session_token,
+        features=ext.health_features(),
     )
 
 
@@ -725,13 +771,17 @@ async def send_verification(
     return MailSentResponse(sent=delivery.sent)
 
 
-@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/password/forgot",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_class=Response,
+)
 async def forgot_password(
     payload: ForgotPasswordRequest,
     db: DbSession,
     post: OutgoingMail,
     background: BackgroundTasks,
-) -> None:
+) -> Response:
     """Mail a reset link to ``email`` if it has an account. Never say whether it does.
 
     The same 202 and the same empty body for an address with an account, one
@@ -740,6 +790,10 @@ async def forgot_password(
     to answer is not a second way of saying the same thing. The remaining
     difference is spelled out in
     :func:`myntos.domain.identity.email_tokens.request_password_reset`.
+
+    Returns an explicit empty :class:`Response` rather than ``None`` because
+    FastAPI serialises ``None`` on a 202 into JSON ``null`` instead of an empty
+    body.
 
     A deployment that sends no mail answers 503 before looking anything up:
     that is a fact about the deployment, the same for every address.
@@ -752,7 +806,7 @@ async def forgot_password(
         raise EmailDeliveryUnavailableError("denne installasjonen sender ikke e-post")
     link = await email_tokens.request_password_reset(db, email=payload.email)
     if link is None:
-        return
+        return Response(status_code=status.HTTP_202_ACCEPTED)
     if isinstance(link, BankidNotice):
         mail_lang = normalize_language(link.user.preferred_language)
         if current_language() == "en":
@@ -767,7 +821,7 @@ async def forgot_password(
                 language=mail_lang,
             ),
         )
-        return
+        return Response(status_code=status.HTTP_202_ACCEPTED)
     mail_lang = normalize_language(link.user.preferred_language)
     if current_language() == "en":
         mail_lang = "en"
@@ -782,6 +836,7 @@ async def forgot_password(
             language=mail_lang,
         ),
     )
+    return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
 @router.post("/password/reset", status_code=status.HTTP_204_NO_CONTENT)
@@ -981,6 +1036,7 @@ async def provider_start(
     redirect_to: str | None = None,
     intent: OAuthIntent = OAuthIntent.LOGIN,
     lang: Language | None = None,
+    mobile_challenge: str | None = None,
 ) -> RedirectResponse:
     """Begin a federated sign-in flow, a BankID signup, or a link from /konto/.
 
@@ -988,6 +1044,11 @@ async def provider_start(
     verifier are parked in the database so the callback can be matched to this
     attempt — and to this provider, so a callback cannot be replayed against a
     different one.
+
+    When ``mobile_challenge`` (an RFC 7636 S256 PKCE challenge) is provided for
+    a Google or Microsoft ``login`` flow, the callback redirects back to the
+    mobile app (``myntos://auth/callback``) with a short-lived single-use
+    exchange code instead of setting a web session cookie.
 
     ``intent=link`` needs somebody signed in, and records who: the callback
     attaches the identity to that account and to no other. Without a session
@@ -1003,7 +1064,15 @@ async def provider_start(
     """
     identity_provider = _resolve_provider(provider)
     owner_id: int | None = None
-    if intent is OAuthIntent.LINK:
+    is_mobile = mobile_challenge is not None
+    if is_mobile:
+        if (
+            intent is not OAuthIntent.LOGIN
+            or identity_provider not in _MOBILE_OAUTH_PROVIDERS
+            or not _PKCE_PATTERN.match(mobile_challenge or "")
+        ):
+            return _mobile_failed("innlogging_ikke_mulig")
+    elif intent is OAuthIntent.LINK:
         if signed_in is None:
             return _failed("innlogging_utlopt", _FAILURE_PAGE[intent])
         # Linking any external identity provider requires POST + re-authentication
@@ -1024,16 +1093,24 @@ async def provider_start(
             owner_id=owner_id,
             redirect_to=redirect_to,
             ui_locales=ui_locales,
+            raw_redirect_to=(f"{_MOBILE_REDIRECT_PREFIX}{mobile_challenge}" if is_mobile else None),
         )
     except OidcError:
         # The provider's discovery document could not be read. Roll back the
         # flushed attempt row so failed starts do not leave orphaned rows.
         await db.rollback()
         logger.exception("could not start a %s sign-in", identity_provider.value)
+        if is_mobile:
+            return _mobile_failed("innlogging_ikke_mulig")
         return _failed("innlogging_ikke_mulig", _FAILURE_PAGE[intent])
     # 303: the browser must follow this with GET regardless of how it arrived.
     response = RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
-    bind_flow(response, state, OAUTH_ATTEMPT_LIFETIME)
+    bind_flow(
+        response,
+        state,
+        OAUTH_ATTEMPT_LIFETIME,
+        cross_site_post=(identity_provider is IdentityProvider.APPLE),
+    )
     return response
 
 
@@ -1046,6 +1123,7 @@ async def _begin(
     owner_id: int | None,
     redirect_to: str | None,
     ui_locales: Language = "nb",
+    raw_redirect_to: str | None = None,
 ) -> tuple[str, str]:
     """Park a new attempt and return the provider URL to send the browser to.
 
@@ -1063,7 +1141,9 @@ async def _begin(
         state=generate_token(),
         nonce=generate_token(),
         code_verifier=pkce.verifier,
-        redirect_to=_safe_redirect_path(redirect_to),
+        redirect_to=(
+            raw_redirect_to if raw_redirect_to is not None else _safe_redirect_path(redirect_to)
+        ),
         created_at=now,
         expires_at=now + OAUTH_ATTEMPT_LIFETIME,
         intent=intent,
@@ -1214,7 +1294,12 @@ async def start_provider_link(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="innloggingen kunne ikke starte. Det er en feil hos oss, ikke hos deg.",
         ) from error
-    bind_flow(response, state, OAUTH_ATTEMPT_LIFETIME)
+    bind_flow(
+        response,
+        state,
+        OAUTH_ATTEMPT_LIFETIME,
+        cross_site_post=(identity_provider is IdentityProvider.APPLE),
+    )
     return AuthorizationUrlResponse(authorization_url=url)
 
 
@@ -1248,27 +1333,52 @@ def _failed(marker: str, page: str = "/logg-inn/") -> RedirectResponse:
     )
 
 
-@router.get("/{provider}/callback")
-async def provider_callback(
-    provider: str,
-    client: ProviderClient,
+def _mobile_failed(marker: str) -> RedirectResponse:
+    """Send the mobile authentication session back with a fixed error marker."""
+    return RedirectResponse(
+        f"{core_brand.mobile_callback_uri()}?error={marker}",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+def _extract_mobile_challenge(attempt: OAuthLoginAttempt | None) -> str | None:
+    """Return the PKCE challenge stored for a mobile OAuth flow, or ``None``."""
+    if attempt is None or not attempt.redirect_to:
+        return None
+    if not attempt.redirect_to.startswith(_MOBILE_REDIRECT_PREFIX):
+        return None
+    challenge = attempt.redirect_to[len(_MOBILE_REDIRECT_PREFIX) :]
+    return challenge if _PKCE_PATTERN.match(challenge) else None
+
+
+def _pkce_s256(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def _apple_web_client() -> OidcClient:
+    """Sign in with Apple web client, answering 503 when not configured."""
+    return _client_for(IdentityProvider.APPLE.value)
+
+
+AppleWebClient = Annotated[OidcClient, Depends(_apple_web_client)]
+
+
+async def _complete_provider_callback(
+    *,
+    identity_provider: IdentityProvider,
+    client: OidcClient,
     request: Request,
     db: DbSession,
-    signed_in: OptionalUser,
-    current: OptionalSession,
-    post: OutgoingMail,
+    signed_in: User | None,
+    current: UserSession | None,
+    post: Mailer,
     background: BackgroundTasks,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
+    code: str | None,
+    state: str | None,
+    error: str | None,
+    full_name_override: str | None = None,
 ) -> RedirectResponse:
-    """Finish a federated flow and redirect into the frontend.
-
-    A browser is looking at this URL, so failures redirect to the page the flow
-    started from with a marker instead of returning JSON nobody will render.
-    """
-    identity_provider = _resolve_provider(provider)
-
     # Looked up before anything is decided, because the attempt is what knows
     # which page the flow started on, and a refusal belongs there.
     attempt = None
@@ -1279,18 +1389,49 @@ async def provider_callback(
                 # Matched on the provider too: an attempt started for one
                 # provider must not be completable with another's code.
                 OAuthLoginAttempt.provider == identity_provider,
+                # Never match single-use mobile exchange rows as OAuth states.
+                OAuthLoginAttempt.nonce != _MOBILE_EXCHANGE_NONCE,
             )
         )
     page = _FAILURE_PAGE[attempt.intent] if attempt is not None else "/logg-inn/"
+    mobile_challenge = _extract_mobile_challenge(attempt)
+
+    def _fail(marker: str) -> RedirectResponse:
+        if mobile_challenge is not None:
+            return _mobile_failed(marker)
+        return _failed(marker, page)
+
+    is_mobile_pkce_login = (
+        attempt is not None and mobile_challenge is not None and attempt.intent is OAuthIntent.LOGIN
+    )
 
     if error is not None:
+        now = utc_now()
         safe_error = "".join(ch for ch in error[:64] if ch.isalnum() or ch in ("_", "-", "."))
         verified_flow = (
             attempt is not None
             and state is not None
             and attempt.consumed_at is None
-            and started_here(request, state)
+            and as_utc(attempt.expires_at) > now
+            and (is_mobile_pkce_login or started_here(request, state))
         )
+        if verified_flow and attempt is not None:
+            # Consume the attempt once so a leaked state cannot replay error
+            # callbacks to inflate /drift/ counts or trigger alert mail twice.
+            claimed_err = await db.execute(
+                update(OAuthLoginAttempt)
+                .where(
+                    OAuthLoginAttempt.id == attempt.id,
+                    OAuthLoginAttempt.consumed_at.is_(None),
+                    OAuthLoginAttempt.expires_at > now,
+                )
+                .values(consumed_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            verified_flow = (cast(CursorResult[Any], claimed_err).rowcount or 0) == 1
+            if verified_flow:
+                attempt.consumed_at = now
+                await db.flush()
         if not verified_flow:
             # Unsolicited or forged callback: log at WARNING only so bots cannot
             # inject /drift/ rows or arm the 1-hour error alert quiet window.
@@ -1299,7 +1440,7 @@ async def provider_callback(
                 identity_provider.value,
                 safe_error or "<invalid>",
             )
-        elif error in {"access_denied", "user_cancel", "cancelled"}:
+        elif error in {"access_denied", "user_cancel", "cancelled", "user_cancelled_authorize"}:
             logger.warning(
                 "OAuth login cancelled by user on %s: error=%s",
                 identity_provider.value,
@@ -1311,13 +1452,18 @@ async def provider_callback(
                 identity_provider.value,
                 safe_error or "<invalid>",
             )
-        return _failed("innlogging_avbrutt", page)
+        return _fail("innlogging_avbrutt")
     if code is None or state is None:
-        return _failed("innlogging_avbrutt", page)
+        return _fail("innlogging_avbrutt")
 
     now = utc_now()
     if attempt is None or attempt.consumed_at is not None or as_utc(attempt.expires_at) <= now:
-        return _failed("innlogging_utlopt", page)
+        logger.warning(
+            "OAuth callback rejected: missing, consumed, or expired attempt on %s (mobile=%s)",
+            identity_provider.value,
+            mobile_challenge is not None,
+        )
+        return _fail("innlogging_utlopt")
 
     # Atomically claim the attempt before the exchange so concurrent callbacks
     # with the same state cannot both pass the single-use check.
@@ -1332,14 +1478,35 @@ async def provider_callback(
         .execution_options(synchronize_session=False)
     )
     if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
-        return _failed("innlogging_utlopt", page)
+        return _fail("innlogging_utlopt")
     attempt.consumed_at = now
     await db.flush()
 
-    # Only in the browser that started it (see bind_flow). Spent all the same:
-    # somebody else has its link, and it is not to be honoured again.
-    if not started_here(request, state):
-        return _failed("innlogging_annen_nettleser", page)
+    # Web flows bind the callback to the browser that started /start via a
+    # short-lived flow cookie (login-CSRF defence; see bind_flow). Spent all
+    # the same if the cookie is missing: somebody else holds the link, and it
+    # must not be honoured again.
+    #
+    # Mobile OAuth logins (mobile_challenge + intent=login) never set a session
+    # cookie in the callback: they return only a 2-minute single-use exchange
+    # code bound to the native app's in-memory RFC 7636 S256 PKCE verifier
+    # (POST /api/v1/auth/mobile/exchange), or a TOTP challenge requiring the
+    # account's 2FA code. iOS ASWebAuthenticationSession routinely drops
+    # redirect-only Set-Cookie headers on first visit or cross-app 2FA switches,
+    # so PKCE binds mobile login flows without requiring the browser cookie.
+    if is_mobile_pkce_login:
+        if not started_here(request, state):
+            logger.info(
+                "Mobile OAuth callback on %s proceeding via PKCE without flow cookie",
+                identity_provider.value,
+            )
+    elif not started_here(request, state):
+        logger.error(
+            "OAuth callback rejected: missing or mismatched flow cookie on %s (intent=%s)",
+            identity_provider.value,
+            attempt.intent.value,
+        )
+        return _fail("innlogging_annen_nettleser")
 
     try:
         profile = await client.exchange_code(
@@ -1347,7 +1514,10 @@ async def provider_callback(
         )
     except OidcError:
         logger.exception("a %s sign-in failed at the token exchange", identity_provider.value)
-        return _failed("innlogging_feilet", page)
+        return _fail("innlogging_feilet")
+
+    if full_name_override and not profile.full_name:
+        profile = replace(profile, full_name=full_name_override)
 
     reclaimed = False
     created = False
@@ -1365,6 +1535,7 @@ async def provider_callback(
                 # Whoever made the account before its owner confirmed the
                 # address goes now, with everything they could have left behind.
                 await revoke_all_sessions(db, user.id)
+                await biometric_service.revoke_all_devices(db, user.id)
                 await agent_keys.stop_keys(db, reason=AgentKeyStop.RECLAIMED, user_id=user.id)
         else:
             linked = await service.sign_in_with_linked_identity(
@@ -1373,24 +1544,65 @@ async def provider_callback(
             if linked is None:
                 return await _unlinked(db, attempt, identity_provider, profile)
             user = linked
+    except ValueError:
+        logger.exception(
+            "a %s sign-in failed while processing the profile", identity_provider.value
+        )
+        return _fail("innlogging_feilet")
     except IdentityError as rejected:
         # A refusal the user needs to understand — an unverified provider email
         # on an address that already has an account, a Google login whose
         # address is a BankID account's, a BankID that belongs to somebody
         # else, or a deactivated account. The marker is our own error code, so
         # nothing from the provider is reflected into the page.
-        return _failed(error_code(type(rejected)), page)
+        logger.warning(
+            "OAuth sign-in refused on %s: code=%s",
+            identity_provider.value,
+            error_code(type(rejected)),
+        )
+        return _fail(error_code(type(rejected)))
 
-    # Signing in via Google/Microsoft must never silently bypass confirmed
+    # Signing in via Google/Microsoft/Apple must never silently bypass confirmed
     # Myntos TOTP two-factor authentication (SEC-19).
     if (
         client.asserts_email
         and not reclaimed
         and await totp_service.has_confirmed_totp(db, user.id)
     ):
-        challenge = await totp_service.issue_login_challenge(db, user, issue_bearer_token=False)
+        challenge = await totp_service.issue_login_challenge(
+            db, user, issue_bearer_token=mobile_challenge is not None
+        )
+        if mobile_challenge is not None:
+            return RedirectResponse(
+                f"{core_brand.mobile_callback_uri()}#totp_challenge={challenge.token}",
+                status_code=status.HTTP_303_SEE_OTHER,
+            )
         return RedirectResponse(
             _frontend_url(f"/logg-inn/#totp_challenge={challenge.token}"),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    if mobile_challenge is not None:
+        # Hand off a 2-minute, single-use, PKCE-bound exchange code in the URL
+        # fragment; never put a live session token in a custom-scheme URL and
+        # never leave a web session cookie inside the system auth sheet.
+        exchange_code = generate_token()
+        db.add(
+            OAuthLoginAttempt(
+                provider=identity_provider,
+                state=hash_token(exchange_code),
+                nonce=_MOBILE_EXCHANGE_NONCE,
+                code_verifier=mobile_challenge,
+                redirect_to="mobile_exchange",
+                created_at=now,
+                expires_at=now + _MOBILE_EXCHANGE_LIFETIME,
+                intent=OAuthIntent.LOGIN,
+                user_id=user.id,
+            )
+        )
+        await db.flush()
+        return RedirectResponse(
+            f"{core_brand.mobile_callback_uri()}#code={exchange_code}",
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
@@ -1402,13 +1614,235 @@ async def provider_callback(
     )
     target = attempt.redirect_to or "/"
     if created and target == "/":
-        # Fragment (never sent to servers or Referer) so `/` can fire an opt-in
-        # sign_up conversion only for newly created OAuth accounts, never for
-        # returning sign-ins, invitations, portals, or accounting routes.
-        target = f"/#ny-konto={identity_provider.value}"
+        # Dedicated zero-accounting hand-off page so opt-in Google Ads
+        # conversion measurement can run for newly created OAuth accounts
+        # without ever loading gtm.js on the signed-in `/` dashboard (SEC-31).
+        # The fragment is never sent to servers or Referer and is stripped
+        # before any script loads; returning sign-ins skip `/registrert/`.
+        target = f"/registrert/#ny-konto={identity_provider.value}"
     response = RedirectResponse(_frontend_url(target), status_code=status.HTTP_303_SEE_OTHER)
     set_session_cookie(response, issued.token)
     return response
+
+
+@router.post("/apple/callback")
+async def apple_form_post_callback(
+    client: AppleWebClient,
+    request: Request,
+    db: DbSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
+    code: str | None = Form(default=None),
+    state: str | None = Form(default=None),
+    error: str | None = Form(default=None),
+    user: str | None = Form(default=None),
+) -> RedirectResponse:
+    """Finish a web Sign in with Apple ``response_mode=form_post`` callback.
+
+    Apple requires ``form_post`` whenever ``name`` or ``email`` scopes are
+    requested. Browsers do not send ``SameSite=Lax`` session cookies on this
+    cross-site POST, so the flow is bound by the ``SameSite=None; Secure``
+    ``__Host-`` flow cookie set by :func:`bind_flow`. Closed to API keys.
+    """
+    current: UserSession | None = None
+    signed_in: User | None = None
+    cookie_token = request.cookies.get(get_settings().session_cookie_name)
+    if cookie_token:
+        current = await resolve_session(db, cookie_token)
+        if current is not None:
+            candidate = await db.get(User, current.user_id)
+            if candidate is not None and candidate.is_active:
+                signed_in = candidate
+
+    return await _complete_provider_callback(
+        identity_provider=IdentityProvider.APPLE,
+        client=client,
+        request=request,
+        db=db,
+        signed_in=signed_in,
+        current=current,
+        post=post,
+        background=background,
+        code=code,
+        state=state,
+        error=error,
+        full_name_override=parse_apple_form_user(user),
+    )
+
+
+@router.get("/{provider}/callback")
+async def provider_callback(
+    provider: str,
+    client: ProviderClient,
+    request: Request,
+    db: DbSession,
+    signed_in: OptionalUser,
+    current: OptionalSession,
+    post: OutgoingMail,
+    background: BackgroundTasks,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    """Finish a federated flow and redirect into the frontend or mobile app.
+
+    A browser is looking at this URL, so failures redirect to the page the flow
+    started from with a marker instead of returning JSON nobody will render.
+    """
+    return await _complete_provider_callback(
+        identity_provider=_resolve_provider(provider),
+        client=client,
+        request=request,
+        db=db,
+        signed_in=signed_in,
+        current=current,
+        post=post,
+        background=background,
+        code=code,
+        state=state,
+        error=error,
+    )
+
+
+class MobileOAuthExchangeRequest(BaseModel):
+    """Redeem a single-use mobile OAuth handoff code with its PKCE verifier."""
+
+    code: str = Field(min_length=16, max_length=256)
+    code_verifier: str = Field(min_length=43, max_length=128)
+    issue_bearer_token: bool = True
+
+
+@router.post("/mobile/exchange")
+async def exchange_mobile_oauth(
+    payload: MobileOAuthExchangeRequest,
+    request: Request,
+    response: Response,
+    db: DbSession,
+) -> SessionResponse:
+    """Exchange a one-time mobile Google/Microsoft OAuth code for a Myntos session.
+
+    Verifies the RFC 7636 S256 PKCE verifier against the challenge submitted at
+    ``GET /api/v1/auth/{provider}/start?mobile_challenge=...``, atomically
+    consumes the 2-minute handoff record, and mints a revocable session carrying
+    the mobile client's User-Agent. Closed to API keys.
+    """
+    if not _PKCE_PATTERN.match(payload.code_verifier):
+        raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
+
+    now = utc_now()
+    code_hash = hash_token(payload.code.strip())
+    row = await db.scalar(
+        select(OAuthLoginAttempt).where(
+            OAuthLoginAttempt.state == code_hash,
+            OAuthLoginAttempt.nonce == _MOBILE_EXCHANGE_NONCE,
+        )
+    )
+    if (
+        row is None
+        or row.user_id is None
+        or row.consumed_at is not None
+        or as_utc(row.expires_at) <= now
+    ):
+        raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
+
+    claimed = await db.execute(
+        update(OAuthLoginAttempt)
+        .where(
+            OAuthLoginAttempt.id == row.id,
+            OAuthLoginAttempt.consumed_at.is_(None),
+            OAuthLoginAttempt.expires_at > now,
+        )
+        .values(consumed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if (cast(CursorResult[Any], claimed).rowcount or 0) != 1:
+        raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
+
+    expected_challenge = _pkce_s256(payload.code_verifier)
+    if not hmac.compare_digest(row.code_verifier, expected_challenge):
+        # Burn the stolen code permanently even though the request fails.
+        await db.commit()
+        raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
+
+    user = await db.get(User, row.user_id)
+    if user is None:
+        raise InvalidCredentialsError("ugyldig eller utløpt innloggingskode")
+    if not user.is_active:
+        raise AccountDisabledError("kontoen er deaktivert")
+    if await service.is_bankid_account(db, user.id):
+        raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
+
+    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
+
+
+class AppleNativeLoginRequest(BaseModel):
+    """Native Sign in with Apple credential from the Myntos iOS app."""
+
+    identity_token: str = Field(min_length=32, max_length=8192)
+    raw_nonce: str = Field(min_length=16, max_length=256)
+    full_name: str | None = Field(default=None, max_length=255)
+    issue_bearer_token: bool = True
+
+
+def _apple_verifier() -> AppleIdentityVerifier:
+    return get_apple_verifier()
+
+
+AppleVerifier = Annotated[AppleIdentityVerifier, Depends(_apple_verifier)]
+
+
+@router.post("/apple/native")
+async def login_apple_native(
+    payload: AppleNativeLoginRequest,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    verifier: AppleVerifier,
+) -> SessionResponse | TotpChallengeResponse:
+    """Verify a native iOS Sign in with Apple token and mint a Myntos session.
+
+    Validates the RS256 signature against Apple's published JWKS, checks
+    ``iss``, ``aud``, ``exp``, and ``sha256(raw_nonce) == nonce``, enforces all
+    Myntos identity rules (verified email linking, BankID-only protection,
+    reclamation of unconfirmed accounts, and confirmed TOTP 2FA), and returns a
+    revocable Bearer session token. Closed to API keys.
+    """
+    try:
+        profile = await verifier.verify(
+            identity_token=payload.identity_token,
+            raw_nonce=payload.raw_nonce,
+            full_name=payload.full_name,
+        )
+    except OidcError:
+        logger.warning("Native Apple sign-in token verification failed", exc_info=True)
+        raise InvalidCredentialsError(
+            "vi fikk ikke bekreftet innloggingen med Apple. Prøv igjen."
+        ) from None
+
+    try:
+        signed = await service.sign_in_with_provider(db, IdentityProvider.APPLE, profile)
+    except ValueError:
+        raise InvalidCredentialsError(
+            "Apple delte ikke e-postadressen din. Prøv igjen og tillat deling av e-post."
+        ) from None
+
+    user = signed.user
+    if signed.reclaimed:
+        await revoke_all_sessions(db, user.id)
+        await biometric_service.revoke_all_devices(db, user.id)
+        await agent_keys.stop_keys(db, reason=AgentKeyStop.RECLAIMED, user_id=user.id)
+
+    if not signed.reclaimed and await totp_service.has_confirmed_totp(db, user.id):
+        challenge = await totp_service.issue_login_challenge(
+            db, user, issue_bearer_token=payload.issue_bearer_token
+        )
+        return TotpChallengeResponse(
+            totp_required=True,
+            challenge_token=challenge.token,
+            expires_at=challenge.expires_at,
+        )
+
+    return await _sign_in(db, request, response, user, want_token=payload.issue_bearer_token)
 
 
 async def _finish_link(
@@ -1439,10 +1873,28 @@ async def _finish_link(
     not do this has to hear it somewhere other than a login page that no
     longer lets them in.
     """
-    if signed_in is None or current is None or signed_in.id != attempt.user_id:
+    if (
+        provider is IdentityProvider.APPLE
+        and signed_in is None
+        and current is None
+        and attempt.user_id is not None
+    ):
+        # Apple's cross-site form_post callback does not receive SameSite=Lax
+        # session cookies; started_here(request, state) already proved this
+        # exact browser ran re-authenticated POST /api/v1/auth/apple/link.
+        candidate = await db.get(User, attempt.user_id)
+        if candidate is not None and candidate.is_active:
+            signed_in = candidate
+
+    if (
+        signed_in is None
+        or (provider is not IdentityProvider.APPLE and current is None)
+        or signed_in.id != attempt.user_id
+    ):
         return _failed("kobling_annen_konto", _FAILURE_PAGE[OAuthIntent.LINK])
     _identity, became_bankid = await service.link_provider(db, signed_in, provider, profile)
     if became_bankid:
+        assert current is not None  # noqa: S101 - BankID always has a live session
         await revoke_all_sessions(db, signed_in.id, except_session_id=current.id)
         # A BankID account holds no keys until BankID says its terms allow it
         # (docs/integrations/bankid.md), so the ones it made before go too.

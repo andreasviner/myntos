@@ -32,7 +32,8 @@ a supplier cannot be deleted, so check the list first.
 2. Look in the list on the right that the supplier is not there already.
 3. In «Legg til», choose «Leverandør».
 4. Fill in «Navn», and «Organisasjonsnummer (valgfritt)» for a Norwegian
-   business. Fill in «Postnummer» and «Poststed» if they like.
+   business. Optionally fill in «Gateadresse (valgfritt)», «Postnummer»,
+   «Poststed» and «Land» (defaults to «Norge (NO)»).
 5. Press «Lagre». The form says «… er lagret som nr. …».
 
 ## If something stops them

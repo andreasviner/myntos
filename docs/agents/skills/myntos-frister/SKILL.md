@@ -26,10 +26,13 @@ What you must get right:
   (`skatteetaten_systembruker_klar: true`). Say so when the person asks «er det
   alt?».
 - **Weekends and Norwegian public holidays are accounted for.** Statutory
-  deadlines that fall on a Saturday, Sunday, or official Norwegian public
-  holiday (fixed holidays and Easter-based movable holidays under lov om
+  Skatteetaten deadlines that fall on a Saturday, Sunday, or official Norwegian
+  public holiday (fixed holidays and Easter-based movable holidays under lov om
   helligdager og helligdagsfred) are automatically moved to the next Norwegian
-  business day.
+  business day (skatteforvaltningsloven § 5-5 / domstolloven § 149), with
+  `opprinnelig_frist` and `flyttet_grunn` explaining why. `arsregnskap` to
+  Brønnøysundregistrene stays fixed on 31 July even on weekends because late
+  fees start on 1 August.
 
 The call only reads. It needs `read` and no approval, and any role.
 
@@ -72,8 +75,10 @@ to approve.
      payment of advance tax; the amount is Skatteetaten's and may be zero), or
      `annen_skattefrist` (an additional deadline returned by Skatteetaten).
    - `label` (Norwegian, ready to repeat), `deadline` (ISO date), `kilde`
-     (`beregnet` or `skatteetaten`), and `opprinnelig_frist` (original date
-     when Skatteetaten moved or extended the deadline).
+     (`beregnet` or `skatteetaten`), `opprinnelig_frist` (original statutory
+     date when shifted off a weekend/holiday or moved/extended by
+     Skatteetaten), and `flyttet_grunn` (Norwegian weekend/holiday name when
+     shifted off a non-business day, e.g. `søndag` or `Langfredag`, or `null`).
    - `year`: the year the duty is about, not the year the date is in. The
      skattemelding for 2026 is due in 2027.
    - `recipient`: `skatteetaten` or `bronnoysund`.
@@ -130,10 +135,12 @@ to approve.
 A VAT period from before the company's VAT registration (`vat_registered_from`
 or Enhetsregisteret's `registered_in_vat_register_on` / founding date when
 unset) is omitted unless something was booked or filed for it. A past unfiled
-VAT period with no reportable VAT lines (0 kr) and no validation attempt has
-`done: null` and is omitted from the overdue list so pre-registration,
-pre-migration, or empty 0 kr periods do not show as «Over fristen». Upcoming
-deadlines are always shown even when their current amount is 0 kr.
+VAT period with no reportable VAT lines (0 kr) and no validation attempt, or an
+older unfiled past-deadline VAT period preceding a later delivered return for
+the same melding (filed from Myntos or marked `annet_program`), is omitted from
+the overdue list so pre-registration, pre-migration, skipped, or empty 0 kr
+periods do not show as «Over fristen» (they remain visible on `/mva/`).
+Upcoming deadlines are always shown even when their current amount is 0 kr.
 
 A VAT period from before the company's books in Myntos is `null`: the old
 program filed it, or did not, and Myntos cannot see which. If it was filed

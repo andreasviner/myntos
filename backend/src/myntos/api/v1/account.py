@@ -641,12 +641,17 @@ async def enroll_biometric_device(
             "kontoen logger inn med BankID og kan ikke sette opp biometrisk nøkkel her. "
             "BankID er den eneste måten inn på kontoen."
         )
+    # Allow a fresh login (within 10 minutes) even on accounts that also have a
+    # password: someone who just signed in with Google/Microsoft/Apple on iOS
+    # and taps «Slå på» Face ID should not be blocked for an old password they
+    # never typed. Sessions older than 10 minutes still require re-auth.
     await service.confirm_identity(
         db,
         user,
         password=payload.password,
         session=session,
         action="legge til biometrisk innlogging",
+        or_recent_login=True,
     )
     await totp_service.verify_second_factor(db, user, code=payload.totp_code)
     enrolled = await biometric_service.enroll_device(

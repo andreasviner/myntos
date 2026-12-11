@@ -19,6 +19,7 @@ type SignInFacts = Pick<User, 'has_password' | 'providers'>;
 const LABELS: Record<string, string> = {
   google: 'Google',
   microsoft: 'Microsoft',
+  apple: 'Apple',
   bankid: 'BankID',
 };
 

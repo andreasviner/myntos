@@ -26,7 +26,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <h1>Utviklerinnstillinger</h1>
     </div>
     <div class="head-actions">
-      <a class="btn btn-ghost" href="/ki/selvhosting/">Hjelp til selvhosting</a>
+      <a class="btn btn-ghost" href="/ki/selvhosting/" data-ki-only>Hjelp til selvhosting</a>
       <a class="btn btn-ghost" href="/organisasjon/#selskap">Innstillinger for selskapet</a>
     </div>
   </header>
@@ -42,7 +42,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </div>
 
   <div id="dev-content" hidden>
-    <section class="card backend-card" id="ki-backend">
+    <section class="card backend-card" id="ki-backend" data-ki-only>
       <div class="section-head">
         <div>
           <div class="title-row">
@@ -1254,6 +1254,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { buildMcpClientConfigSnippet, parseRedirectUriLines } from '../lib/byraa';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
+  import { isKiAvailable } from '../lib/features';
   import { isoDate, orgnummer } from '../lib/format';
   import { setActiveCompany } from '../lib/session';
   import {
@@ -1812,8 +1813,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const sandboxEmpty = el<HTMLParagraphElement>('#sandbox-empty');
   const sandboxList = el<HTMLUListElement>('#sandbox-list');
 
-  let oauthMetadataFullUrl = `${API_BASE_URL}/api/v1/oauth/metadata`;
-  let mcpEndpointFullUrl = `${API_BASE_URL}/api/v1/mcp`;
+  const effectiveApiBase = API_BASE_URL || window.location.origin;
+  let oauthMetadataFullUrl = `${effectiveApiBase}/api/v1/oauth/metadata`;
+  let mcpEndpointFullUrl = `${effectiveApiBase}/api/v1/mcp`;
 
   function paintOAuthClients(clients: OAuthClient[]): void {
     show(oauthEmpty, clients.length === 0);
@@ -2099,9 +2101,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(kiOffBox, mayManage && !company.ki_enabled);
       syncBackendVisibility();
 
-      if (mayManage) {
-        const cfg = await getKiBackend(company.id);
-        paintConfig(cfg);
+      const kiBackendCard = el<HTMLElement>('#ki-backend');
+      const kiPluginAvailable = isKiAvailable();
+      show(kiBackendCard, kiPluginAvailable);
+
+      if (mayManage && kiPluginAvailable) {
+        try {
+          const cfg = await getKiBackend(company.id);
+          paintConfig(cfg);
+        } catch (backendError: unknown) {
+          // Selvhostet kjerne uten myntos-ki har ikke /ki/backend: skjul kortet
+          // og la API-nøkler, webhooks, MCP og sandkasser laste som normalt.
+          if (backendError instanceof ApiError && backendError.status === 404) {
+            show(kiBackendCard, false);
+          } else {
+            throw backendError;
+          }
+        }
       }
 
       await loadDeveloperPlatformCards();

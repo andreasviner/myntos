@@ -13,7 +13,9 @@ import {
   filingPage,
   isFinal,
   needsLogin,
+  outcomeBanner,
   outcomeText,
+  outcomeTone,
   pageFor,
   requestFields,
   waitingBadge,
@@ -162,6 +164,58 @@ describe('outcomeText', () => {
     expect(
       outcomeText({ status: 'failed', result: { detail: 'året er avsluttet' }, attachments: [] }),
     ).toBe('Myntos avviste det: året er avsluttet');
+  });
+});
+
+describe('outcomeTone', () => {
+  it('marks completed approvals green and refusals or uncertain runs red', () => {
+    expect(outcomeTone({ status: 'done' })).toBe('ok');
+    expect(outcomeTone({ status: 'failed' })).toBe('error');
+    expect(outcomeTone({ status: 'running' })).toBe('error');
+  });
+});
+
+describe('outcomeBanner', () => {
+  const base = {
+    kind: 'request' as const,
+    key_name: 'Claude',
+    label: 'sende skattemeldingen til kontroll hos Skatteetaten',
+    path: '/api/v1/companies/7/skattemelding/kontroll',
+    attachments: [],
+  };
+
+  it('builds a green banner with a link to the page when done', () => {
+    expect(outcomeBanner({ ...base, status: 'done', result: {} })).toEqual({
+      tone: 'ok',
+      heading: '«Claude» vil sende skattemeldingen til kontroll hos Skatteetaten',
+      message: 'Utført.',
+      link: { href: '/skattemelding/', label: 'Se Skattemelding' },
+    });
+  });
+
+  it('builds a red banner without a link when Myntos refused the request', () => {
+    expect(
+      outcomeBanner({
+        ...base,
+        status: 'failed',
+        result: { detail: 'Skjemaet mangler.' },
+      }),
+    ).toEqual({
+      tone: 'error',
+      heading: '«Claude» vil sende skattemeldingen til kontroll hos Skatteetaten',
+      message: 'Myntos avviste det: Skjemaet mangler.',
+      link: null,
+    });
+  });
+
+  it('keeps the page link when a run stopped in an uncertain state so the person can check', () => {
+    expect(outcomeBanner({ ...base, status: 'running', result: null })).toEqual({
+      tone: 'error',
+      heading: '«Claude» vil sende skattemeldingen til kontroll hos Skatteetaten',
+      message:
+        'Den ble startet, men vi vet ikke om den ble fullført. Sjekk regnskapet før du ber om den igjen.',
+      link: { href: '/skattemelding/', label: 'Se Skattemelding' },
+    });
   });
 });
 

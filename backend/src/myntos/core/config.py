@@ -6,15 +6,46 @@ documented list); in production, inject real environment variables and never
 ship a ``.env`` file.
 """
 
-from decimal import Decimal
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def active_env_files() -> tuple[Path, ...]:
+    """Locate the active deployment's ``.env`` file(s) without hardcoding ``REPO_ROOT``.
+
+    Allows a sibling product package (installing ``myntos`` as an editable core
+    dependency) to run from its own ``backend/`` directory — or pass
+    ``MYNTOS_ENV_FILE`` when running Alembic across repos — while keeping its
+    own database, storage paths, and secrets strictly isolated.
+    """
+    explicit = os.environ.get("MYNTOS_ENV_FILE", "").strip()
+    if explicit:
+        return (Path(explicit).expanduser().resolve(),)
+    cwd = Path.cwd().resolve()
+    if cwd.name == "backend" and (cwd.parent / ".env").is_file():
+        return (cwd.parent / ".env", cwd / ".env")
+    if (cwd / ".env").is_file():
+        return (cwd / ".env",)
+    return (REPO_ROOT / ".env", Path(".env"))
+
+
+def active_app_root() -> Path:
+    """Root directory of the active deployment (anchors relative ``./data`` and ``./secrets``)."""
+    explicit = os.environ.get("MYNTOS_ENV_FILE", "").strip()
+    if explicit:
+        env_path = Path(explicit).expanduser().resolve()
+        return env_path.parent
+    cwd = Path.cwd().resolve()
+    if cwd.name == "backend" and (cwd.parent / ".env").is_file():
+        return cwd.parent
+    return REPO_ROOT
 
 
 class Settings(BaseSettings):
@@ -130,17 +161,6 @@ class Settings(BaseSettings):
     # Never enabled in production.
     webhook_allow_insecure_urls: bool = False
 
-    # --- Per-company custom AI backend (Utviklerinnstillinger / Egen KI-backend) ---
-    # Fernet key used to encrypt company-provided API keys and custom headers in
-    # ``ki_custom_backend``. Falls back to ``WEBHOOK_ENCRYPTION_KEY``,
-    # ``TOTP_ENCRYPTION_KEY``, and ``GOVERNMENT_TOKEN_KEY``; fail-closed (503)
-    # when none is configured rather than storing secrets in plaintext.
-    ki_backend_encryption_key: str = ""
-    # Opt-in override for self-hosted Myntos deployments (and offline tests)
-    # that intentionally point a company's custom AI backend at local/LAN HTTP
-    # servers (e.g. Ollama on the same host). Never enabled on public myntos.no.
-    ki_backend_allow_insecure_urls: bool = False
-
     # --- Keys for agents and integrations (docs/agents-and-api.md) ---
     # What a person copies off the Tilgang page and pastes into a conversation
     # with their agent. It is good for one exchange and nothing else, and the
@@ -209,8 +229,6 @@ class Settings(BaseSettings):
     operator_key_sha256: str | None = None
     # How long a kind of failure is kept after it last happened.
     server_error_retention_days: int = 90
-    # How long anonymous, PII-redacted AI questions are kept for /drift/ review.
-    ki_question_log_retention_days: int = 30
     # Who is mailed when a kind of failure is new or open again; unset, falls
     # back to ``DEVELOPER_MAIL`` below, and if both are unset nobody is mailed
     # and the page has to be opened to be read. The mail carries the code that
@@ -339,6 +357,23 @@ class Settings(BaseSettings):
     microsoft_tenant: str = "common"
     # Derived from the tenant unless set explicitly.
     microsoft_well_known_url: str | None = None
+
+    # Sign in with Apple:
+    # - Native iOS app verifies Apple RS256 identity tokens against `apple_bundle_id`
+    #   (defaults to the active brand's mobile_bundle_id when unset).
+    # - Web Sign in with Apple is offered on /logg-inn/ and /registrer/ once the
+    #   Services ID, Team ID, Key ID, ES256 .p8 private key, and callback URL
+    #   are all set.
+    apple_bundle_id: str | None = None
+    apple_issuer: str = "https://appleid.apple.com"
+    apple_jwks_url: str = "https://appleid.apple.com/auth/keys"
+    apple_client_id: str | None = None
+    apple_team_id: str | None = None
+    apple_key_id: str | None = None
+    apple_private_key_path: Path | None = None
+    apple_private_key: SecretStr | None = None
+    apple_redirect_uri: str | None = None
+    apple_well_known_url: str = "https://appleid.apple.com/.well-known/openid-configuration"
 
     # BankID, through any OpenID Connect broker; Idura (formerly Criipto, part of
     # Stø, which runs BankID) is the documented one. docs/ARCHITECTURE.md,
@@ -496,10 +531,14 @@ class Settings(BaseSettings):
     skatteetaten_frister_api_base_url: str | None = None
     skatteetaten_krav_api_base_url: str | None = None
     # Optional dedicated host/base overrides for Skatteetaten Skattekort til
-    # arbeidsgiver and A-melding (A02/A03/A07). When unset, both fall back to
-    # {skatteetaten_api_base_url}/api/{skattekorttilarbeidsgiver|amelding}/v1.
+    # arbeidsgiver, A-melding (A02/A03), and A07 Avstemmingsrapport. When unset,
+    # Skattekort and A02/A03 fall back to
+    # {skatteetaten_api_base_url}/api/{skattekorttilarbeidsgiver|amelding}/v1,
+    # while A07 resolves to https://ameldingavstemmingsrapport.api.skatteetaten.no/v1
+    # (or -test.no/v1 when SKATTEETATEN_API_BASE_URL points at a test host).
     skatteetaten_skattekort_api_base_url: str | None = None
     skatteetaten_amelding_api_base_url: str | None = None
+    skatteetaten_amelding_avstemming_api_base_url: str | None = None
     # ID-porten plane (skattemelding) — test: https://idporten-api-test.sits.no
     #                                   prod: https://idporten.api.skatteetaten.no
     skatteetaten_idporten_api_base_url: str | None = None
@@ -509,134 +548,17 @@ class Settings(BaseSettings):
     #                  Endpoints); the -test host answers the same path.
     #                  prod: https://idporten.api.skatteetaten.no
     skatteetaten_mva_api_base_url: str | None = None
-    # Optional dedicated overrides for Skatteetaten's Maskinporten MVA lookup APIs:
-    # mvaregisteravgiftssubjekt and mvameldinginnsendingstatus. When unset, both
-    # fall back to {skatteetaten_api_base_url}/api/mva/... paths.
+    # Explicit opt-in URLs for Skatteetaten's Maskinporten MVA lookup APIs:
+    # mvaregisteravgiftssubjekt and mvameldinginnsendingstatus. When unset, each
+    # lookup stays disabled (returning a local fallback without calling
+    # Maskinporten) unless its scope is explicitly listed in MASKINPORTEN_SCOPES
+    # alongside SKATTEETATEN_API_BASE_URL.
     skatteetaten_mva_register_api_base_url: str | None = None
     skatteetaten_mva_status_api_base_url: str | None = None
     # Payload size threshold (bytes) above which skattemelding validation uses
     # Skatteetaten's asynchronous validation job API instead of the synchronous
     # endpoint (default 10 MB per Skatteetaten's v2 limit).
     skattemelding_async_threshold_bytes: int = 10 * 1024 * 1024
-
-    # --- Løynd (the model that reads an uploaded bilag) ---
-    # Optional in the same sense as the sign-in providers: without a key the
-    # model is simply not asked, and the register falls back to its own reading
-    # of the document. Inference in the EEA that keeps nothing is the reason this
-    # particular service is the one allowed to see a user's bilag: see
-    # myntos.integrations.loynd.
-    loynd_key: SecretStr | None = None
-    loynd_base_url: str = "https://api.loynd.no"
-    # The free level: Løynd's own model on its own machines in Norway.
-    loynd_model: str = "loynd-lite"
-    # The paid levels a KI plan buys (myntos.domain.ki). Løynd's live tier names
-    # by default, which follow the best model in their class, so a better model
-    # there is a better «Medium» here without a release. Løynd runs both on its
-    # own machines in Norway when they are free, and otherwise on extra
-    # inference capacity in the EU, so the key must not be one Løynd keeps in
-    # Norway (it answers 403 for these models then). Both need Myntos's own Løynd
-    # key to have prepaid credit: without it Løynd answers 402 and the request
-    # falls back to the free level.
-    loynd_model_medium: str = "medium"
-    loynd_model_thinking: str = "high"
-
-    # --- Google Cloud Vertex AI EU (the «Ultra» level, KI Pro / KI Ekspert) ---
-    # Strictly optional and strictly pinned to the EU multi-region (`eu`) or an
-    # EU single-region (`europe-*`): `myntos.integrations.vertex` refuses any
-    # non-EU location (such as `global` or `us-*`) so accounting text never
-    # leaves the EEA (CLAUDE.md rule 5). Pictures and PDFs never go here —
-    # image/PDF OCR always stays on Løynd's own machines in Norway.
-    vertex_ai_api_key: SecretStr | None = None
-    vertex_ai_project_id: str = ""
-    vertex_ai_location: str = "eu"
-    vertex_ai_model: str = "google/gemini-4-neon"
-    # Maps OpenAI-compatible `reasoning_effort` (`low`, `medium`, `high`, or
-    # empty to omit). `low` keeps latency snappy while still using Gemini's
-    # frontier reasoning; `medium` spends more thinking tokens per answer.
-    vertex_ai_reasoning_effort: str = "low"
-    # Net (ex. VAT) NOK per 1M tokens for `ultra`, including the +10 % EU
-    # regional uplift (~11 NOK/USD for Gemini 4 Neon EU: $3.30 in, $0.165
-    # ephemeral RAM cache hit at 95 % discount, $16.50 out including reasoning).
-    vertex_ai_input_nok_per_million: Decimal = Decimal("36.30")
-    vertex_ai_cached_input_nok_per_million: Decimal = Decimal("1.82")
-    vertex_ai_output_nok_per_million: Decimal = Decimal("181.50")
-
-    # --- KI reading the books (myntos.domain.analyse.jobs) ---
-    # How many runs ask Løynd at once, across every company. Two cards serve
-    # everyone, and a company whose page is open waits behind another
-    # company's whole year otherwise; two at a time is what the cards measured
-    # well at (CLAUDE.local.md, «Two cards»). The rest wait their turn.
-    ki_analysis_concurrency: int = 2
-    # The most vouchers in one question. The batch is usually smaller: it is
-    # packed to fit the answer budget below.
-    ki_analysis_batch_size: int = 20
-    # The longest answer Løynd writes to a keyed request: it clamps
-    # max_tokens to its own max_completion_tokens, 1024 for loynd-lite, and a
-    # batch whose answer would not fit is cut off at its end (docs/analyse.md,
-    # the probe). Raise it only with Løynd's setting.
-    ki_analysis_answer_tokens: int = 1024
-    # How long one batch's answer may take. Measured 17 to 26 s for a full
-    # batch at the free level, against the 20 s a bilag's few fields are
-    # allowed (myntos.integrations.loynd).
-    ki_analysis_read_timeout: float = 120.0
-
-    # --- Mollie (payment for the KI plans) ---
-    # The same provider and the same pattern as Løynd's own checkout: a one-off
-    # payment per month bought, nothing stored about the card here, and the
-    # status always re-fetched from Mollie with the server's key (a webhook is
-    # only ever a hint). Mollie B.V. is in the Netherlands. Both keys may sit in
-    # .env; mollie_mode picks one, so a deployment with only a test key can never
-    # charge anybody, and "off" (or no key for the mode) hides the purchase
-    # buttons while the free level keeps working.
-    mollie_test_key: SecretStr | None = None
-    mollie_live_key: SecretStr | None = None
-    mollie_mode: Literal["test", "live", "off"] = "test"
-    # Where Mollie POSTs "this payment changed". Only sent when it is public
-    # HTTPS: Mollie refuses a payment whose webhook it cannot reach, and a
-    # localhost URL would make every local test checkout fail. Without it the
-    # payment is settled only when the browser comes back from Mollie.
-    mollie_webhook_url: str | None = "https://api.myntos.no/api/v1/webhooks/mollie"
-    mollie_timeout_seconds: float = 15.0
-
-    # --- Monthly invoicing for KI subscriptions (myntos.domain.ki.invoicing) ---
-    # The Company.id in Myntos that issues monthly section 5-1 invoices for KI
-    # subscriptions (e.g. Lindeman Technologies AS). Left unset, monthly
-    # invoiced subscriptions cannot be started (Mollie one-off checkout, if
-    # configured, still works independently).
-    ki_billing_company_id: int | None = None
-    # How often the background job checks for subscriptions whose billing month
-    # has rolled over and issues the next monthly invoice. 0 disables the loop.
-    ki_billing_interval_seconds: int = 3600
-
-    # --- Internal quota cost inputs (never exposed via API or UI) ---
-    # Fixed monthly per-company overhead (NOK, ex. VAT) subtracted from a plan's
-    # net monthly price before deriving its weekly usage budget (for example
-    # fixed monthly external integration fees such as bank/PSD2 connectivity).
-    # Defaults to 0 in public code; set actual operator figures in `.env`.
-    ki_quota_monthly_base_cost_nok: Decimal = Decimal("0.00")
-    # Share (0 < r <= 1) of remaining monthly net plan price (after the fixed
-    # monthly base cost) allocated to the company's weekly usage budget.
-    ki_quota_budget_ratio: Decimal = Decimal("0.75")
-    # Internal per-document cost (NOK, ex. VAT) deducted from a company's active
-    # weekly quota whenever an EHF document is sent or received over Peppol
-    # beyond ``peppol_ehf_included_monthly_count``. Defaults to 0 when unset;
-    # set actual operator figures in `.env`.
-    peppol_ehf_unit_cost_nok: Decimal = Decimal("0.00")
-    # Number of sent + received Peppol EHF documents per Norwegian calendar month
-    # pre-funded out of the plan's monthly AI budget before per-EHF deductions
-    # begin (defaults to 4: e.g. 1 monthly Myntos invoice + 3 customer/supplier
-    # EHFs without moving the user's weekly KI quota percentage). Set to 0 to
-    # deduct from the very first EHF.
-    peppol_ehf_included_monthly_count: int = 4
-    # Optional monthly EHF fair-use caps (sent + received per Norwegian calendar
-    # month). When unset, falls back to the tier defaults in
-    # ``myntos.domain.ki.plans`` (100 free, 500 Start, 1500 Pluss, 5000 Pro,
-    # 20000 Ekspert). Set to 0 to disable the cap for a tier (e.g. self-hosted).
-    peppol_ehf_free_monthly_limit: int | None = None
-    peppol_ehf_start_monthly_limit: int | None = None
-    peppol_ehf_pluss_monthly_limit: int | None = None
-    peppol_ehf_pro_monthly_limit: int | None = None
-    peppol_ehf_ekspert_monthly_limit: int | None = None
 
     # --- Ademico (the Peppol access point for sending and receiving EHF) ---
     # Optional like Løynd: without credentials and the environment token nothing
@@ -683,10 +605,11 @@ class Settings(BaseSettings):
     # Open data, no credentials. Configurable only so tests can point it at a
     # stub instead of the real register.
     brreg_api_base_url: str = "https://data.brreg.no/enhetsregisteret/api"
+    brreg_regnskap_api_base_url: str = "https://data.brreg.no/regnskapsregisteret/regnskap"
 
     # --- Document storage for bilag ---
     storage_backend: Literal["local", "r2"] = "local"
-    local_storage_path: Path = REPO_ROOT / "data" / "bilag"
+    local_storage_path: Path = Field(default_factory=lambda: active_app_root() / "data" / "bilag")
     r2_account_id: str | None = None
     r2_access_key_id: str | None = None
     r2_secret_access_key: SecretStr | None = None
@@ -707,7 +630,7 @@ class Settings(BaseSettings):
     # jurisdiction, because the archive must never delete and these must
     # (myntos.storage.working).
     r2_working_bucket: str | None = None
-    local_working_path: Path = REPO_ROOT / "data" / "working"
+    local_working_path: Path = Field(default_factory=lambda: active_app_root() / "data" / "working")
 
     @property
     def maskinporten_key_file(self) -> Path | None:
@@ -750,83 +673,16 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "server_error_notify_to", "developer_mail", "ademico_api_base_url", mode="before"
+        "server_error_notify_to",
+        "developer_mail",
+        "ademico_api_base_url",
+        mode="before",
     )
     @classmethod
     def _blank_address_is_unset(cls, value: object) -> object:
         """Read blank optional address/URL env vars as unset."""
         if isinstance(value, str):
             return value.strip() or None
-        return value
-
-    @field_validator("ki_billing_company_id", mode="before")
-    @classmethod
-    def _blank_billing_company_is_unset(cls, value: object) -> object:
-        """Read ``KI_BILLING_COMPANY_ID=`` as unset."""
-        if isinstance(value, str):
-            stripped = value.strip()
-            return int(stripped) if stripped else None
-        return value
-
-    @field_validator("ki_quota_monthly_base_cost_nok", "peppol_ehf_unit_cost_nok", mode="before")
-    @classmethod
-    def _non_negative_cost_nok(cls, value: object) -> object:
-        """Read blank cost env vars as 0.00 NOK and refuse negative values."""
-        if isinstance(value, str):
-            stripped = value.strip().replace(",", ".")
-            if not stripped:
-                return Decimal("0.00")
-            value = Decimal(stripped)
-        if isinstance(value, Decimal | int | float) and Decimal(str(value)) < 0:
-            raise ValueError("quota cost must be >= 0")
-        return value
-
-    @field_validator("peppol_ehf_included_monthly_count", mode="before")
-    @classmethod
-    def _non_negative_ehf_included_monthly_count(cls, value: object) -> object:
-        """Read blank included EHF monthly count as default (4); refuse negatives."""
-        if isinstance(value, str):
-            stripped = value.strip()
-            if not stripped:
-                return 4
-            value = int(stripped)
-        if isinstance(value, int) and not isinstance(value, bool) and value < 0:
-            raise ValueError("peppol_ehf_included_monthly_count must be >= 0")
-        return value
-
-    @field_validator(
-        "peppol_ehf_free_monthly_limit",
-        "peppol_ehf_start_monthly_limit",
-        "peppol_ehf_pluss_monthly_limit",
-        "peppol_ehf_pro_monthly_limit",
-        "peppol_ehf_ekspert_monthly_limit",
-        mode="before",
-    )
-    @classmethod
-    def _non_negative_ehf_monthly_limit(cls, value: object) -> object:
-        """Read blank EHF monthly limits as unset (tier default); refuse negatives."""
-        if isinstance(value, str):
-            stripped = value.strip()
-            if not stripped:
-                return None
-            value = int(stripped)
-        if isinstance(value, int) and not isinstance(value, bool) and value < 0:
-            raise ValueError("EHF monthly limit must be >= 0")
-        return value
-
-    @field_validator("ki_quota_budget_ratio", mode="before")
-    @classmethod
-    def _valid_quota_budget_ratio(cls, value: object) -> object:
-        """Read blank ratio as 0.75 and require 0 < ratio <= 1."""
-        if isinstance(value, str):
-            stripped = value.strip().replace(",", ".")
-            if not stripped:
-                return Decimal("0.75")
-            value = Decimal(stripped)
-        if isinstance(value, Decimal | int | float):
-            dec = Decimal(str(value))
-            if dec <= 0 or dec > 1:
-                raise ValueError("ki_quota_budget_ratio must be in (0, 1]")
         return value
 
     @property
@@ -861,6 +717,11 @@ class Settings(BaseSettings):
         return _repo_relative(self.bankid_jwk_path)
 
     @property
+    def apple_private_key_file(self) -> Path | None:
+        """The Sign in with Apple ES256 .p8 key file as an absolute path, or ``None``."""
+        return _repo_relative(self.apple_private_key_path)
+
+    @property
     def session_cookie_secure(self) -> bool:
         """HTTPS-only cookies everywhere except local development.
 
@@ -878,8 +739,6 @@ class Settings(BaseSettings):
             raise ValueError("Wildcard CORS ('*') is forbidden in production")
         if self.webhook_allow_insecure_urls:
             raise ValueError("WEBHOOK_ALLOW_INSECURE_URLS must be false in production")
-        if self.ki_backend_allow_insecure_urls:
-            raise ValueError("KI_BACKEND_ALLOW_INSECURE_URLS must be false in production")
         if (
             self.smtp_host
             and self.smtp_tls_mode == "none"
@@ -920,9 +779,11 @@ def _repo_relative(path: Path | None) -> Path | None:
     """
     if path is None:
         return None
-    return path if path.is_absolute() else (REPO_ROOT / path).resolve()
+    return path if path.is_absolute() else (active_app_root() / path).resolve()
 
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    if Settings.model_config.get("env_file") is None:
+        return Settings()
+    return Settings(_env_file=active_env_files())

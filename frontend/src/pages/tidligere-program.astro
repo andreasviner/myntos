@@ -25,7 +25,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
         </div>
       </header>
       <p class="lead">
-        Slipp eksportfilene fra ditt forrige regnskapsprogram her — SAF-T, Tripletex Årsregnskap
+        Slipp eksportfilene fra ditt forrige regnskapsprogram her: SAF-T, Tripletex Årsregnskap
         (ZIP/CSV), SIE4, GBAT10, Excel/CSV eller bilagsarkiv. Myntos gjenkjenner formatet
         automatisk og viser alt før noe føres.
       </p>
@@ -911,7 +911,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     text-transform: uppercase;
     color: var(--muted);
   }
-  .dump-logo {
+  .dump-card-head :global(.dump-logo) {
     width: 2.35rem;
     height: 2.35rem;
     flex-shrink: 0;
@@ -2277,7 +2277,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
           `Leste ${review.lines.length} kontoer (debet ${kroner(review.total_debit)}, kredit ${kroner(review.total_credit)}). ` +
           (errors.length > 0
             ? `${errors.length} funn å rette før føring: ${errors[0].message}`
-            : 'Balanserer — åpne Inngående balanse for å kontrollere og føre.');
+            : 'Balanserer. Åpne Inngående balanse for å kontrollere og føre.');
         entry.statusTone = errors.length > 0 ? 'error' : 'ok';
       }
     } catch (error: unknown) {

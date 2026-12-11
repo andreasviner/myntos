@@ -223,6 +223,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <span class="dot"></span><span class="dot"></span><span class="dot"></span>
               </span>
             </span>
+            <button
+              slot="actions"
+              type="button"
+              class="btn btn-primary btn-small"
+              id="bilag-ai-fill"
+              data-ki-only
+              disabled
+            >
+              Fyll ut med KI
+            </button>
           </KiInput>
         </div>
 
@@ -292,7 +302,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <p class="manual" id="manual-row">
           <button type="button" class="btn-link" id="manual-entry">
-            Ingen bilag? Fyll inn manuelt
+            Fyll inn detaljer manuelt
           </button>
         </p>
 
@@ -578,6 +588,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </section>
   </div>
+
+  <dialog
+    class="missing-bilag-dialog"
+    id="missing-bilag-dialog"
+    aria-labelledby="missing-bilag-title"
+  >
+    <h3 id="missing-bilag-title">Mangler bilag</h3>
+    <p class="missing-bilag-text" id="missing-bilag-message"></p>
+    <p class="card-hint">
+      Legg ved kvittering eller faktura før du bokfører, så regnskapet har lovpålagt dokumentasjon.
+    </p>
+    <div class="missing-bilag-actions">
+      <button type="button" class="btn btn-primary" id="missing-bilag-attach">
+        Legg ved bilag
+      </button>
+      <button type="button" class="btn btn-ghost" id="missing-bilag-close">
+        Avbryt
+      </button>
+      <button
+        type="button"
+        class="btn-danger-link missing-bilag-override"
+        id="missing-bilag-confirm"
+        hidden
+      >
+        Bokfør uten bilag likevel
+      </button>
+    </div>
+  </dialog>
 </BaseLayout>
 
 <style>
@@ -1020,6 +1058,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.86rem;
     line-height: 1.5;
   }
+  .doc-warnings[data-severity='danger'] {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+    border-left-color: var(--danger);
+    color: var(--danger);
+    font-weight: 500;
+  }
+
+  .missing-bilag-dialog {
+    width: min(31rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.4rem 1.5rem 1.5rem;
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    overflow-y: auto;
+  }
+  .missing-bilag-dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+  .missing-bilag-dialog h3 {
+    margin: 0 0 0.6rem;
+    color: var(--danger);
+  }
+  .missing-bilag-text {
+    margin: 0 0 0.65rem;
+    line-height: 1.5;
+  }
+  .missing-bilag-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem;
+    margin-top: 1.1rem;
+  }
+  .missing-bilag-override {
+    margin-left: auto;
+  }
 
   /* Samme form som varslene fra bilaget: en ramme rundt noe du bør lese før du
      trykker, ikke en feilmelding. */
@@ -1400,7 +1477,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Summary,
   } from '../lib/api';
   import { authorOf, namesAuthors } from '../lib/authors';
+  import { parseActionHashId } from '../lib/autopost';
+  import { createPdfUrlRegistry } from '../lib/chatpdf';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { createAttachmentPreview } from '../lib/docpreview';
   import { partiesMatching, resolveParty } from '../lib/counterparty';
   import {
     foldCorrections,
@@ -1410,8 +1490,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type RegisterRow,
   } from '../lib/corrections';
   import { normaliseAmount } from '../lib/amount';
-  import { postedReceipt, submitLabel, submittingLabel } from '../lib/cashflow-form';
+  import {
+    DEFAULT_MISSING_BILAG_MESSAGE,
+    missingBilagWarning,
+    postedReceipt,
+    submitLabel,
+    submittingLabel,
+  } from '../lib/cashflow-form';
   import { el, setStatus, show } from '../lib/dom';
+  import { isKiAvailable } from '../lib/features';
   import { forwardFilesToInput, mountKiInputs, pastedFiles } from '../lib/kiinput';
   import { consumeKiHandoff } from '../lib/kirouter';
   import { netOf } from '../lib/lines';
@@ -1468,6 +1555,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const dropMore = el<HTMLParagraphElement>('#drop-more');
   const descriptionBox = el<HTMLTextAreaElement>('#description-input');
   const descriptionBusy = el<HTMLSpanElement>('#description-busy');
+  const aiFillBtn = el<HTMLButtonElement>('#bilag-ai-fill');
   const askBox = el<HTMLDivElement>('#ask-box');
   const askTurn = el<HTMLDivElement>('#ask-turn');
   const askCount = el<HTMLSpanElement>('#ask-count');
@@ -1483,6 +1571,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /* Oppdater bare tekstlinjen inne i <Loader />, så selve SVG-animasjonen ikke slettes. */
   const readingText = reading.querySelector<HTMLElement>('.myntos-loader-text') ?? reading;
   const warningList = el<HTMLUListElement>('#doc-warnings');
+  const missingBilagDialog = el<HTMLDialogElement>('#missing-bilag-dialog');
+  const missingBilagMessage = el<HTMLParagraphElement>('#missing-bilag-message');
+  const missingBilagAttach = el<HTMLButtonElement>('#missing-bilag-attach');
+  const missingBilagClose = el<HTMLButtonElement>('#missing-bilag-close');
+  const missingBilagConfirm = el<HTMLButtonElement>('#missing-bilag-confirm');
   const formFields = el<HTMLDivElement>('#form-fields');
   const manualRow = el<HTMLParagraphElement>('#manual-row');
   const body = el<HTMLTableSectionElement>('#entries');
@@ -2235,7 +2328,47 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     partyNote.hidden = true;
     warningList.replaceChildren();
     warningList.hidden = true;
+    delete warningList.dataset.severity;
   }
+
+  let lastSuggestion: InvoiceSuggestion | null = null;
+  let lastWarnedReadingKey: string | null = null;
+  let bypassMissingBilagOnce = false;
+  let pendingMissingBilagSubmit = false;
+
+  function openMissingBilagDialog(message: string, mode: 'info' | 'submit'): void {
+    missingBilagMessage.textContent = message;
+    pendingMissingBilagSubmit = mode === 'submit';
+    missingBilagConfirm.hidden = mode !== 'submit';
+    missingBilagClose.textContent = mode === 'submit' ? 'Avbryt' : 'Lukk';
+    if (!missingBilagDialog.open) {
+      missingBilagDialog.showModal();
+    }
+    missingBilagAttach.focus();
+  }
+
+  missingBilagDialog.addEventListener('close', () => {
+    pendingMissingBilagSubmit = false;
+  });
+  missingBilagClose.addEventListener('click', () => {
+    pendingMissingBilagSubmit = false;
+    missingBilagDialog.close();
+  });
+  missingBilagAttach.addEventListener('click', () => {
+    pendingMissingBilagSubmit = false;
+    missingBilagDialog.close();
+    dropzone.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    fileInput.click();
+  });
+  missingBilagConfirm.addEventListener('click', () => {
+    const shouldSubmit = pendingMissingBilagSubmit;
+    pendingMissingBilagSubmit = false;
+    missingBilagDialog.close();
+    if (shouldSubmit) {
+      bypassMissingBilagOnce = true;
+      submitForm();
+    }
+  });
 
   /**
    * What each kind of proposal is called next to the field it filled.
@@ -2256,6 +2389,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /** Put a proposal into the form, and say which parts of it came from where. */
   function applySuggestion(suggestion: InvoiceSuggestion, { keepDescription = false } = {}): void {
     clearMarks();
+    lastSuggestion = suggestion;
 
     /**
      * Mark one field with where its value came from.
@@ -2381,16 +2515,36 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // or the model never having been asked. Only mentioned where it could have
     // made a difference: a document the parser read in full needs no excuse.
     const notes = [...suggestion.warnings];
+    const missingBilagFlagged =
+      chosen.length === 0 && Boolean(suggestion.bilag_required || suggestion.bilag_warning);
+    const bilagWarningText =
+      suggestion.bilag_warning?.trim() || DEFAULT_MISSING_BILAG_MESSAGE;
+    if (missingBilagFlagged && !notes.includes(bilagWarningText)) {
+      notes.unshift(bilagWarningText);
+    }
     if (!suggestion.ki_used && suggestion.type_code === null) {
       notes.push(
-        'KI er ikke brukt på dette bilaget, så feltene er fylt ut av vår egen lesing av ' +
-          'PDF-en. Er KI slått av for selskapet, kan du slå det på igjen under KI.',
+        chosen.length > 0
+          ? 'KI er ikke brukt på dette bilaget, så feltene er fylt ut av vår egen lesing av ' +
+              'PDF-en. Er KI slått av for selskapet, kan du slå det på igjen under KI.'
+          : 'KI er ikke brukt på denne føringen. Er KI slått av for selskapet, kan du slå det ' +
+              'på igjen under KI, eller fylle ut feltene selv.',
       );
     }
     for (const warning of notes) {
       const item = document.createElement('li');
       item.textContent = warning;
       warningList.append(item);
+    }
+    if (missingBilagFlagged) {
+      warningList.dataset.severity = 'danger';
+      const warningKey = `${suggestion.reading_id ?? ''}:${bilagWarningText}`;
+      if (warningKey !== lastWarnedReadingKey) {
+        lastWarnedReadingKey = warningKey;
+        openMissingBilagDialog(bilagWarningText, 'info');
+      }
+    } else {
+      delete warningList.dataset.severity;
     }
     warningList.hidden = notes.length === 0;
   }
@@ -2485,10 +2639,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /** The question the box was last built for, so it is not rebuilt under a cursor. */
   let shown: SuggestionQuestion | null = null;
 
+  function syncAiFillButton(busy = false): void {
+    const hasInput = chosen.length > 0 || descriptionBox.value.trim() !== '';
+    aiFillBtn.disabled = busy || !hasInput;
+  }
+
   function showFiles(): void {
     el<HTMLLabelElement>('.dropzone-cta').hidden = chosen.length > 0;
     dropFiles.hidden = chosen.length === 0;
     dropMore.hidden = chosen.length === 0;
+    syncAiFillButton();
     dropFiles.replaceChildren(
       ...chosen.map((file) => {
         const row = document.createElement('li');
@@ -2749,7 +2909,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    */
   async function continueReading(why: FollowUp): Promise<void> {
     if (readingId === null) {
-      if (chosen.length > 0) await readDocuments();
+      if (chosen.length > 0 || descriptionBox.value.trim() !== '') await readDocuments();
       return;
     }
     reads += 1;
@@ -2769,6 +2929,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     showQuestion();
     submit.disabled = true;
+    syncAiFillButton(true);
     try {
       const level = ki.level('bilag');
       const suggestion = await answerSuggestion(
@@ -2790,7 +2951,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // Borte etter ti minutter, eller fordi KI ble slått av. Bilaget leses
         // på nytt, og svarene følger med til den nye lesingen.
         readingId = null;
-        if (chosen.length > 0) void readDocuments({ keepDescription });
+        if (chosen.length > 0 || descriptionBox.value.trim() !== '') {
+          void readDocuments({ keepDescription });
+        }
         return;
       }
       // The model never had them, so the end of the next round sends them.
@@ -2809,6 +2972,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         askStatus.hidden = true;
         reading.hidden = true;
         submit.disabled = false;
+        syncAiFillButton(false);
         describing(false);
         showQuestion();
       }
@@ -2877,47 +3041,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function readDocuments({
     keepDescription = ownDescription && descriptionBox.value.trim() !== '',
   } = {}): Promise<void> {
-    if (chosen.length === 0) return;
+    if (!isKiAvailable()) {
+      // Selvhostet uten myntos-ki: legg ved filene stille og åpne feltene for
+      // manuell utfylling uten å kalle /cashflow/forslag/strom (som gir 404).
+      showFiles();
+      revealFields();
+      return;
+    }
+    const typedText = descriptionBox.value.trim();
+    const isTextOnly = chosen.length === 0;
+    if (isTextOnly && typedText === '') return;
     reads += 1;
     const read = reads;
     readingId = null;
-    if (!keepDescription) {
+    lastWarnedReadingKey = null;
+    const effectiveKeep = isTextOnly ? true : keepDescription;
+    if (!effectiveKeep) {
       written = '';
       describing(true);
     } else {
-      // The sentence this reading is made with. Without it, the first time
-      // focus left the box afterwards the same sentence went to the model
-      // again, and the question box was replaced by «Oppdaterer forslaget»
-      // when somebody had only clicked on the question (2026-10-17).
       readWith = descriptionBox.value;
     }
     showFiles();
-    // Reading images is inference and not parsing, so a bilag of six
-    // screenshots is a genuine wait rather than a flicker. Say how many, so the
-    // spinner is a progress report instead of a mystery.
-    readingText.textContent =
-      chosen.length === 1
+    readingText.textContent = isTextOnly
+      ? 'Tolker beskrivelsen …'
+      : chosen.length === 1
         ? 'Leser bilaget …'
         : `Leser ${chosen.length} dokumenter … bilder tar litt tid.`;
     reading.hidden = false;
     submit.disabled = true;
+    syncAiFillButton(true);
     setStatus(formStatus, '');
-    // The questions were the last reading's, and the new one asks its own: a
-    // question answered in between would go to a reading that is gone.
     dropQuestions();
-    // The fields open before the answer arrives, because the description is
-    // written into one of them while we wait. A form that appeared only at the
-    // end would leave the typing happening somewhere the user cannot see.
     revealFields();
-    // Only a direction the user clicked. One a previous read proposed is the
-    // backend's own reading, and sending it back would present it as theirs.
     const retning = touched.has('direction') ? (currentDirection() ?? undefined) : undefined;
     const niva = ki.level('bilag');
     try {
       const suggestion = await interpretDocumentStreaming(
         company.id,
         chosen,
-        keepDescription ? descriptionBox.value : undefined,
+        effectiveKeep ? descriptionBox.value : undefined,
         {
           retning,
           niva,
@@ -2926,19 +3089,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             markRead(documents);
           },
           onNotice: (message) => {
-            // Et langt bilag sies fra om mens man venter, i samme linje som
-            // spinneren, fordi «dette tar litt tid» ikke er verdt noe når
-            // ventetiden er over.
             if (read !== reads) return;
             readingText.textContent = message;
           },
           onDescription: (piece) => {
-            // A stale read must not type into the box. Two reads can overlap —
-            // the user adds a file while the previous read is still going — and
-            // the older one's sentence arriving into the newer one's field
-            // would interleave two descriptions character by character.
-            if (read !== reads || keepDescription) return;
-            // The first piece is what the dots were waiting for.
+            if (read !== reads || effectiveKeep) return;
             describing(false);
             written += piece;
             descriptionBox.value = written;
@@ -2949,25 +3104,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       );
       ki.answered(niva, suggestion.ki_level);
       if (read !== reads) return;
-      applySuggestion(suggestion, { keepDescription });
+      applySuggestion(suggestion, { keepDescription: effectiveKeep });
       markUnread(suggestion);
       readingId = suggestion.reading_id;
       offerQuestions(suggestion.questions);
       revealFields();
-      // Svar som alt er gitt på dette bilaget, går videre til den nye lesingen.
-      // Etter `finally` under, som ellers ville sluppet knappen og feltet løs
-      // midt i oppfølgingen.
       if (answers.length > 0 && readingId !== null) {
         queueMicrotask(() => void continueReading('again'));
       }
     } catch (error: unknown) {
       if (read !== reads) return;
-      // The fields open even so. A reading that failed is precisely the case
-      // where the user has to fill them in, and leaving them shut would answer
-      // "we could not read it" with nowhere to go.
       revealFields();
-      // The upload itself is still fine, and only the reading failed, and the form
-      // is filled in by hand exactly as it was before this feature existed.
       setStatus(
         formStatus,
         error instanceof ApiError
@@ -2978,15 +3125,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         clearFile();
       }
     } finally {
-      // Only the current read owns the spinner and the submit button. An
-      // abandoned one clearing them would say "finished" while the real read is
-      // still going.
       if (read === reads) {
         reading.hidden = true;
         submit.disabled = false;
-        // Whatever happened, the field goes back to the user. A read that
-        // failed leaves them with an empty box to fill in, and a box they
-        // cannot type in is the one thing that would make that worse.
+        syncAiFillButton(false);
         describing(false);
       }
     }
@@ -3006,6 +3148,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // Svarene gjaldt dette bilaget, og lesingen de ble sendt til, likeså.
     answers = [];
     readingId = null;
+    lastSuggestion = null;
+    lastWarnedReadingKey = null;
     skipped.clear();
     dropQuestions();
     written = '';
@@ -3028,6 +3172,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // Emptied so that picking the same file again after removing it still fires
     // a change event; the array above is what we actually keep.
     fileInput.value = '';
+    if (chosen.length > 0) delete warningList.dataset.severity;
     void readDocuments();
   }
 
@@ -3084,7 +3229,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   descriptionBox.addEventListener('input', () => {
     ownDescription = true;
+    syncAiFillButton();
     scheduleReread();
+  });
+  descriptionBox.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      window.clearTimeout(rereadTimer);
+      void readDocuments({ keepDescription: descriptionBox.value.trim() !== '' });
+    }
+  });
+  aiFillBtn.addEventListener('click', () => {
+    window.clearTimeout(rereadTimer);
+    hidePostedReceipt();
+    if (chosen.length === 0 && descriptionBox.value.trim() !== '') {
+      ownDescription = true;
+      void readDocuments({ keepDescription: true });
+      return;
+    }
+    if (chosen.length > 0) {
+      void readDocuments();
+    }
   });
   // And immediately on the way out of the field, because somebody who has
   // finished typing and clicked elsewhere has finished; waiting out the timer
@@ -3245,6 +3410,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * fil er noe man slår opp om én føring, akkurat som mva-koden, ikke noe man
    * skummer nedover. Miniatyrene hentes først når detaljlinjen åpnes.
    */
+  const previewUrls = createPdfUrlRegistry();
+  window.addEventListener('pagehide', () => {
+    previewUrls.revokeAll();
+  });
+
   function fileList(bilag: AttachmentInfo[]): HTMLDivElement {
     const wrap = document.createElement('div');
     wrap.className = 'detail-files';
@@ -3253,10 +3423,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const dd = document.createElement('dd');
     const files = document.createElement('ul');
     files.className = 'bilag-files';
+    const previewPanes: HTMLElement[] = [];
     for (const attachment of bilag) {
       const link = document.createElement('a');
       link.className = 'bilag-file';
       link.href = documentUrl(company.id, attachment.id);
+      link.download = attachment.filename;
       link.title = attachment.filename;
       // Plassen står der også for en PDF, som ikke får miniatyr, så merkene
       // står under hverandre og ikke hopper etter hvilken fil som er et bilde.
@@ -3270,17 +3442,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       name.textContent = attachment.filename;
       link.append(thumb, badge, name);
       if (attachment.content_type.startsWith('image/')) watchForThumbnail(thumb, attachment.id);
+
+      const preview = createAttachmentPreview({
+        companyId: company.id,
+        attachment,
+        urlRegistry: previewUrls,
+        compact: true,
+      });
+      const actions = document.createElement('div');
+      actions.className = 'bilag-file-actions';
+      if (preview.toggleButton !== null) actions.append(preview.toggleButton);
+      if (preview.openTabButton !== null) actions.append(preview.openTabButton);
+      actions.append(preview.downloadLink);
+
       const item = document.createElement('li');
-      item.append(link);
+      item.className = 'bilag-file-entry';
+      item.append(link, actions, preview.errorNote);
       files.append(item);
+      previewPanes.push(preview.pane);
     }
-    dd.append(files);
+    dd.append(files, ...previewPanes);
     wrap.append(dt, dd);
     return wrap;
   }
 
   /** Én føring: selve linjen, detaljlinjen under, og en måte å lukke begge på. */
   interface RenderedEntry {
+    /** Selve tabellraden til føringen. */
+    row: HTMLTableRowElement;
     /** Linjen og detaljlinjen, i den rekkefølgen de skal settes inn. */
     rows: HTMLTableRowElement[];
     /** Datocellen, som en rettet føring bytter ut med en knapp. */
@@ -3289,7 +3478,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     what: HTMLTableCellElement;
     /** Vis eller skjul linjen som medlem av en sammenslått retting. */
     setVisible(visible: boolean): void;
+    /** Åpne eller lukke detaljlinjen under føringen. */
+    setDetail(open: boolean): void;
   }
+
+  const entryFocusers = new Map<number, () => HTMLTableRowElement>();
 
   /**
    * @param inGroup  Skjult under en sammenslått rad framfor å stå for seg selv.
@@ -3306,6 +3499,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   ): RenderedEntry {
     const row = document.createElement('tr');
     const isReversed = entry.reversed_by_id !== null;
+    row.id = `bilag-${entry.id}`;
     row.dataset.reversed = String(isReversed);
     row.dataset.entryId = String(entry.id);
     if (freshId !== undefined && entry.id === freshId) {
@@ -3425,6 +3619,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
 
     return {
+      row,
       rows: [row, detail],
       when,
       what,
@@ -3434,6 +3629,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // dukke opp igjen alene neste gang gruppen åpnes.
         if (!visible) setDetail(false);
       },
+      setDetail,
     };
   }
 
@@ -3470,10 +3666,26 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
 
     let open = false;
-    toggle.addEventListener('click', () => {
-      open = !open;
+    const setGroupOpen = (next: boolean): void => {
+      open = next;
       toggle.setAttribute('aria-expanded', String(open));
       for (const member of members) member.setVisible(open);
+    };
+    toggle.addEventListener('click', () => {
+      setGroupOpen(!open);
+    });
+    entryFocusers.set(row.lead.id, () => {
+      live.setDetail(true);
+      return live.row;
+    });
+    row.history.forEach((older, index) => {
+      const member = members[index];
+      if (member === undefined) return;
+      entryFocusers.set(older.id, () => {
+        setGroupOpen(true);
+        member.setDetail(true);
+        return member.row;
+      });
     });
 
     return [...live.rows, ...members.flatMap((member) => member.rows)];
@@ -3483,15 +3695,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // Over alle bilagene, også de som ligger sammenslått under en retting: en
     // føring en kollega rettet er nettopp et register med to hender i.
     marksAuthor = namesAuthors(rows.flatMap(vouchersIn));
+    previewUrls.revokeAll();
+    entryFocusers.clear();
     body.replaceChildren();
     for (const row of rows) {
-      body.append(
-        ...(row.history.length === 0
-          ? renderEntry(row.lead, false, row.lead.attachments, freshId).rows
-          : renderFolded(row, freshId)),
-      );
+      if (row.history.length === 0) {
+        const rendered = renderEntry(row.lead, false, row.lead.attachments, freshId);
+        entryFocusers.set(row.lead.id, () => {
+          rendered.setDetail(true);
+          return rendered.row;
+        });
+        body.append(...rendered.rows);
+      } else {
+        body.append(...renderFolded(row, freshId));
+      }
     }
     show(el('#entries-empty'), rows.length === 0);
+  }
+
+  function focusHashEntry(): void {
+    const targetId = parseActionHashId(window.location.hash, 'bilag');
+    if (targetId === null) return;
+    for (const prev of body.querySelectorAll<HTMLTableRowElement>('tr[data-focused="true"]')) {
+      delete prev.dataset.focused;
+    }
+    const opener = entryFocusers.get(targetId);
+    if (opener === undefined) return;
+    const targetRow = opener();
+    targetRow.dataset.focused = 'true';
+    const detailRow = targetRow.nextElementSibling;
+    const firstToggle = detailRow?.querySelector<HTMLButtonElement>('[data-doc-preview-toggle]');
+    if (firstToggle !== null && firstToggle !== undefined && firstToggle.getAttribute('aria-expanded') === 'false') {
+      firstToggle.click();
+    }
+    targetRow.scrollIntoView({ behavior: 'auto', block: 'center' });
   }
 
   // --- Oversikten -------------------------------------------------------------
@@ -4108,17 +4345,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     submit.textContent = idleLabel();
   }
 
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
+  function submitForm(): void {
+    const bypassMissingBilag = bypassMissingBilagOnce;
+    bypassMissingBilagOnce = false;
+
     const data = new FormData(form);
     // Captured before the form is reset, and every one of them: the bilag is
     // all of the documents, and archiving only the first would leave four of
     // five screenshots of a FINN purchase nowhere at all.
     const attaching = [...chosen];
 
-    busy(submittingLabel(movement(), editing !== null));
-    hidePostedReceipt();
-    setStatus(formStatus, '');
     // Captured before the request, because the handler below ends edit mode.
     const edited = editing;
     const values = {
@@ -4151,6 +4387,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       idle();
       return;
     }
+
+    if (!bypassMissingBilag) {
+      const check = missingBilagWarning({
+        fileCount: attaching.length + (edited?.attachments.length ?? 0),
+        typeCodes: lines !== null ? lines.map((line) => line.type_code) : [values.type_code],
+        catalogueTypes: catalogue?.types ?? [],
+        suggestion: lastSuggestion,
+      });
+      if (check.required) {
+        openMissingBilagDialog(check.message ?? DEFAULT_MISSING_BILAG_MESSAGE, 'submit');
+        return;
+      }
+    }
+
+    busy(submittingLabel(movement(), editing !== null));
+    hidePostedReceipt();
+    setStatus(formStatus, '');
     const saving = chosenParty().then((partyPk) => {
       values.party_id = partyPk;
       if (lines !== null) {
@@ -4210,6 +4463,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         form.reset();
         clearFile();
         descriptionBox.value = '';
+        syncAiFillButton();
         el<HTMLInputElement>('#date-input').value = todayIso();
         fillTypes();
         fillParties();
@@ -4245,6 +4499,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         );
         idle();
       });
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    submitForm();
   });
 
   void loadSession().then(async (session) => {
@@ -4278,7 +4537,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#readonly'), !mayWrite);
       // Hvilke KI-nivåer selskapet har nå. Ikke ventet på: lesingen virker på
       // «Lite» til svaret kommer.
-      if (mayWrite) void ki.refresh();
+      if (mayWrite && isKiAvailable()) void ki.refresh();
 
       fillTaxSelect(taxSelect, catalogue.tax_codes);
 
@@ -4393,6 +4652,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       loading.hidden = true;
       content.hidden = false;
+      focusHashEntry();
+      window.addEventListener('hashchange', focusHashEntry);
 
       // «Før betalingen» på /mva/. Fjernes fra adressen, så en ny lasting av
       // siden ikke fyller skjemaet en gang til over det personen har skrevet.

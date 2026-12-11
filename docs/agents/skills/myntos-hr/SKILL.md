@@ -40,7 +40,7 @@ You have an access token and the `company_id`
 ([myntos-connect](https://myntos.no/llms/skills/myntos-connect.md)). Reading
 HR data and downloading contract PDFs needs `read`; creating, updating, or
 deleting HR records needs `write` (and may pause with 202 `approval_pending` on
-«Godkjenning» — see
+«Godkjenning»; see
 [myntos-godkjenning](https://myntos.no/llms/skills/myntos-godkjenning.md)).
 Amounts and weekly hours are decimal strings (`"58000.00"`, `"37.50"`), never
 floats. Send a one-sentence `Myntos-Note` header on every write.

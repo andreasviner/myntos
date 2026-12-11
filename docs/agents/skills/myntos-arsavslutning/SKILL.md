@@ -80,7 +80,8 @@ never floats, in requests and in answers.
    with `closed` false whose `end_date` has passed.
 
 2. `GET /api/v1/companies/{company_id}/arsavslutning?aar=2025&skattekostnad=0.00`:
-   the plan. Nothing is posted. It holds `organisation_form`, `revenue`,
+   the plan (`aar` is optional and defaults to the earliest open financial year,
+   or the latest year when all are closed). Nothing is posted. It holds `organisation_form`, `revenue`,
    `costs`, `result_before_tax`, `tax`, `deferred_tax`,
    `deferred_tax_liability`, `deferred_tax_asset`, `temporary_differences`,
    `recognize_deferred_tax_asset`, `result`, the lines it would post

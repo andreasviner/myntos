@@ -6,7 +6,7 @@ description: Auto-detect export formats and bring a Norwegian company's books ov
 # The previous program: the books brought over, and the two compared
 
 A company moving to Myntos can bring its books over from **any normal
-Norwegian or Nordic/international accounting export** — Myntos automatically
+Norwegian or Nordic/international accounting export**. Myntos automatically
 detects both the export format and the source program:
 
 - **Portable Regnskapsdump** (`kronel-dump-….zip` from Kronel or
@@ -25,7 +25,7 @@ detects both the export format and the source program:
   `fiken-komplett-<firma>.zip`).
 - **Tripletex Årsregnskap CSV dump** (`Årsregnskap (YYYY) - Åpent.zip` or loose
   `Kontospesifikasjon` + `Bilagsoversikt` + `Saldobalanse` CSVs uploaded
-  together — loose CSVs are automatically bundled).
+  together; loose CSVs are automatically bundled).
 - **Nordic SIE4** (`.se` / `.si`, types 1–4, CP437/PC8 or UTF-8).
 - **Norwegian GBAT10** (multi-year voucher batches with parties, dimensions, and
   VAT).
@@ -135,7 +135,7 @@ printout, send it to `…/saft/vedlegg` instead. A SAF-T file sent to
 ## Steps: auto-detecting files and supported formats
 
 When the person uploads or hands you unknown export files, inspect them before
-choosing a route — nothing is stored or posted:
+choosing a route (nothing is stored or posted):
 
 1. `GET /api/v1/companies/{company_id}/import/formater` returns the complete
    catalogue of supported accounting programs (`programs[]`: slug, name,

@@ -19,6 +19,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +42,8 @@ from myntos.domain.identity.errors import (
     IdentityAlreadyLinkedError,
     IdentityNotFoundError,
     InvalidCredentialsError,
+    InvalidEmailError,
+    InvalidFullNameError,
     InvalidInvitationError,
     InvitationEmailMismatchError,
     InvitationNotFoundError,
@@ -94,6 +97,7 @@ _SLUG_TRANSLITERATION = str.maketrans(
 )
 _SLUG_MAX_LENGTH = 48
 _SLUG_FALLBACK = "organisasjon"
+_EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
 
 
 def normalise_email(email: str) -> str:
@@ -105,6 +109,23 @@ def normalise_email(email: str) -> str:
     from the one the user typed and expects invitations at.
     """
     return email.strip().lower()
+
+
+def validate_email_address(email: str) -> str:
+    """Validate and normalise a user-supplied email address without DNS lookups.
+
+    Raises :class:`InvalidEmailError` (a localized 422 domain refusal logged at
+    WARNING) rather than letting Pydantic's ``EmailStr`` reject user typos from
+    ``novalidate`` auth forms with an English 422 logged at ERROR on ``/drift/``.
+    """
+    normalised = normalise_email(email)
+    if not normalised:
+        raise InvalidEmailError("skriv inn en gyldig e-postadresse")
+    try:
+        validated = _EMAIL_ADAPTER.validate_python(normalised)
+    except ValidationError as error:
+        raise InvalidEmailError("skriv inn en gyldig e-postadresse") from error
+    return normalise_email(str(validated))
 
 
 def slugify(name: str) -> str:
@@ -153,6 +174,25 @@ async def is_bankid_account(db: AsyncSession, user_id: int) -> bool:
     return found is not None
 
 
+async def _purge_non_federated_credentials(db: AsyncSession, user_id: int) -> None:
+    """Remove passwordless/2FA/biometric/OAuth-code credentials owned by ``user_id``.
+
+    Shared by switching to BankID-only sign-in (where BankID's terms require
+    exclusive login) and reclaiming an unverified email account on first
+    verified provider login (so a squatter's enrolled credentials cannot survive).
+    """
+    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user_id))
+    await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user_id))
+    await db.execute(delete(UserTotp).where(UserTotp.user_id == user_id))
+    await db.execute(
+        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user_id)
+    )
+    await db.execute(delete(BiometricDevice).where(BiometricDevice.user_id == user_id))
+    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user_id))
+    await db.execute(delete(PasskeyCredential).where(PasskeyCredential.user_id == user_id))
+    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user_id))
+
+
 async def _become_bankid_only(db: AsyncSession, user: User, *, keep: UserIdentity) -> None:
     """Strip every way into ``user`` but the BankID link just made.
 
@@ -168,22 +208,11 @@ async def _become_bankid_only(db: AsyncSession, user: User, *, keep: UserIdentit
     await db.execute(
         delete(UserIdentity).where(UserIdentity.user_id == user.id, UserIdentity.id != keep.id)
     )
-    # Two-factor authentication belongs to password accounts only: a BankID
-    # account signs in with BankID alone, so TOTP secrets, recovery codes and
-    # pending login challenges go with the password.
-    await db.execute(delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id))
-    await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
-    await db.execute(delete(UserTotp).where(UserTotp.user_id == user.id))
-    await db.execute(
-        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
-    )
-    await db.execute(delete(BiometricDevice).where(BiometricDevice.user_id == user.id))
-    # Passkeys and pending OAuth authorization codes belong to non-BankID sign-in
-    # flows only: remove them so switching to BankID-only leaves no backdoor
-    # credential that could resurrect if the account later switches back to email.
-    await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
-    await db.execute(delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id))
-    await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+    # Two-factor authentication, biometrics, passkeys, and pending OAuth codes
+    # belong to non-BankID sign-in flows only: remove them so switching to
+    # BankID-only leaves no backdoor credential that could resurrect if the
+    # account later switches back to email.
+    await _purge_non_federated_credentials(db, user.id)
     await db.execute(
         update(UserEmailToken)
         .where(
@@ -375,7 +404,10 @@ async def register_with_password(
     preferred_language: str = "nb",
 ) -> tuple[User, Organization]:
     """Create an account, its first organization, and the owner membership."""
-    normalised = normalise_email(email)
+    clean_name = full_name.strip()
+    if not clean_name:
+        raise InvalidFullNameError("skriv inn navnet ditt")
+    normalised = validate_email_address(email)
     # Hash before the existence check so a weak password is rejected on its own
     # terms rather than reported as a duplicate address.
     password_hash = await hashed(password)
@@ -385,7 +417,7 @@ async def register_with_password(
     lang = "en" if preferred_language == "en" else "nb"
     user = User(
         email=normalised,
-        full_name=full_name.strip(),
+        full_name=clean_name,
         password_hash=password_hash,
         preferred_language=lang,
     )
@@ -601,9 +633,6 @@ async def sign_in_with_provider(
     :func:`sign_in_with_linked_identity` and
     :mod:`myntos.domain.identity.provider_signup` instead.
     """
-    if profile.email is None:
-        raise ValueError(f"{provider.value} asserts no email; it cannot sign in by address")
-
     identity = await _identity_for(db, provider, profile.subject)
     now = utc_now()
 
@@ -617,9 +646,13 @@ async def sign_in_with_provider(
         if await is_bankid_account(db, user.id):
             raise BankidAccountError("kontoen logger inn med BankID, så logg inn med BankID")
         identity.last_login_at = now
-        identity.email_at_provider = normalise_email(profile.email)
+        if profile.email is not None:
+            identity.email_at_provider = normalise_email(profile.email)
         user.last_login_at = now
         return ProviderSignIn(user, created=False, reclaimed=False)
+
+    if profile.email is None:
+        raise ValueError(f"{provider.value} asserts no email; it cannot sign in by address")
 
     email = normalise_email(profile.email)
     existing = await get_user_by_email(db, email)
@@ -661,21 +694,9 @@ async def sign_in_with_provider(
             user.email_verified_at = now
             user.password_hash = None
             await db.execute(delete(UserIdentity).where(UserIdentity.user_id == user.id))
-            await db.execute(
-                delete(TotpLoginChallenge).where(TotpLoginChallenge.user_id == user.id)
-            )
-            await db.execute(delete(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
-            await db.execute(delete(UserTotp).where(UserTotp.user_id == user.id))
-            await db.execute(
-                delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user.id)
-            )
-            await db.execute(delete(BiometricDevice).where(BiometricDevice.user_id == user.id))
-            # A squatter on an unverified email could have enrolled passkeys or
-            # started an OAuth authorization flow; purge both on reclaim so no
-            # passwordless login path survives.
-            await db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.user_id == user.id))
-            await db.execute(delete(PasskeyCredential).where(PasskeyCredential.user_id == user.id))
-            await db.execute(delete(OAuthAuthCode).where(OAuthAuthCode.user_id == user.id))
+            # Purge all non-federated credentials so a squatter on an unverified
+            # email cannot retain TOTP, biometric, passkey, or OAuth login paths.
+            await _purge_non_federated_credentials(db, user.id)
             reclaimed = True
 
     db.add(

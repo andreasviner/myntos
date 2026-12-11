@@ -201,7 +201,7 @@ describe('timelister translateText dictionary and regex coverage across all page
     );
     expect(translateText('Åpne tilbakemeldingssiden ↗')).toBe('Open feedback page ↗');
     expect(translateText('Skriv litt mer, minst 10 tegn, så vi forstår hva det gjelder.')).toBe(
-      'Please write a bit more — at least 10 characters — so we understand what this is about.',
+      'Please write a bit more, at least 10 characters, so we understand what this is about.',
     );
     expect(translateText('Takk! Tilbakemeldingen er sendt.')).toBe(
       'Thank you! Your feedback has been sent.',
@@ -309,7 +309,7 @@ describe('timelister translateText dictionary and regex coverage across all page
     expect(translateText('16.03.2026')).toBe('16 Mar 2026');
 
     // 404.astro
-    expect(translateText('404 — Fant ikke siden')).toBe('404 — Page not found');
+    expect(translateText('404: Fant ikke siden')).toBe('404: Page not found');
     expect(translateText('Tilbake til Min uke')).toBe('Back to My week');
   });
 });

@@ -19,6 +19,13 @@ const prodOpenApiUrl = 'https://api.myntos.no/api/v1/openapi.json';
 
 const apiSchema = [
   {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Myntos API', item: 'https://myntos.no/api/' },
+    ],
+  },
+  {
     '@type': 'WebAPI',
     name: 'Myntos API v1',
     description:
@@ -99,7 +106,7 @@ const apiSchema = [
         <article class="card">
           <h3>Frie manuelle bilag og batch</h3>
           <p>
-            Før balanserte debet/kredit-bilag mot hele NS 4102 — enkeltvis eller atomisk i batch på
+            Før balanserte debet/kredit-bilag mot hele NS 4102, enkeltvis eller atomisk i batch på
             opptil 50 bilag via <code>POST …/manuelt-bilag/batch</code>.
           </p>
         </article>
@@ -612,6 +619,7 @@ uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
           </p>
           <div class="card-links">
             <a class="btn btn-primary btn-small" href="/utvikler/">Utviklerinnstillinger</a>
+            <a class="btn btn-ghost btn-small" href="/selvhosting/">Selvhosting av Myntos</a>
             <a class="btn btn-ghost btn-small" href="/ki/selvhosting/">Selvhosting av KI-modell</a>
             <a class="btn btn-ghost btn-small" href="/webhooks/">Utgående webhooks</a>
             <a class="btn btn-ghost btn-small" href="/llms.txt">Åpne llms.txt</a>
@@ -1299,9 +1307,16 @@ uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
   }
 
   const configNode = document.getElementById('api-portal-config');
-  const config: PortalConfig = configNode
+  const rawConfig: PortalConfig = configNode
     ? (JSON.parse(configNode.textContent ?? '{}') as PortalConfig)
     : { apiBase: 'https://api.myntos.no', openApiUrl: 'https://api.myntos.no/api/v1/openapi.json' };
+  const resolvedApiBase = rawConfig.apiBase || window.location.origin;
+  const config: PortalConfig = {
+    apiBase: resolvedApiBase,
+    openApiUrl: rawConfig.openApiUrl.startsWith('/')
+      ? `${resolvedApiBase}${rawConfig.openApiUrl}`
+      : rawConfig.openApiUrl,
+  };
 
   // --- Hurtigstart-faner og kopier-knapper ---
   document.querySelectorAll<HTMLButtonElement>('[data-qs-tab]').forEach((btn) => {

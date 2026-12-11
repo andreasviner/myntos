@@ -25,12 +25,10 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos import ext
 from myntos.core.clock import utc_now
-from myntos.domain.bilag import interpretation as bilag_interpretation
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag import text as bilag_text
-from myntos.domain.ki import backend as ki_backend
-from myntos.domain.ki import service as ki_service
 from myntos.domain.ledger import (
     bankkonto,
     cashflow,
@@ -86,13 +84,13 @@ from myntos.domain.mottak.models import IncomingMailDocument, MailDocumentStatus
 from myntos.domain.mottak.service import SenderTrust
 from myntos.domain.mva.codes import CodeKind, kind_of
 from myntos.domain.parter import warnings as parter_warnings
-from myntos.domain.peppol import incoming_pdf, ubl_reader
+from myntos.domain.peppol import service as peppol_service
+from myntos.domain.peppol import ubl_reader
 from myntos.domain.peppol.models import (
     IncomingDocumentType,
     IncomingStatus,
     PeppolIncomingDocument,
 )
-from myntos.integrations import loynd
 from myntos.storage.base import DocumentStorage
 
 logger = logging.getLogger(__name__)
@@ -790,13 +788,9 @@ async def _ki_suggest_line(
     valid_tax_codes: dict[str, TaxCode],
     ki_ask_fn: KiAskFn | None = None,
 ) -> CodedLineProposal | None:
-    """Ask Løynd (or injected ``ki_ask_fn``) for account + VAT coding on one unmatched line."""
+    """Ask an installed AI plugin (or injected ``ki_ask_fn``) for account + VAT coding."""
     if not company.ki_enabled:
         return None
-    if ki_ask_fn is None:
-        has_custom = await ki_backend.has_active_custom_backend(db, company.id)
-        if not loynd.is_configured() and not has_custom:
-            return None
 
     # Offer compact list of active cost accounts (4000-7999) so the model picks real accounts.
     account_menu = "\n".join(
@@ -829,26 +823,15 @@ async def _ki_suggest_line(
 
     try:
         if ki_ask_fn is not None:
-            raw = await ki_ask_fn(system, prompt)
+            raw: str | None = await ki_ask_fn(system, prompt)
         else:
-            resolution = await ki_service.resolve(db, company.id, loynd.Level.FREE)
-            model = loynd.Model(
-                resolution.level,
-                custom=resolution.custom_target,
-                custom_free=resolution.custom_free_target,
+            raw = await ext.classify_autopost_line(
+                db, company.id, system=system, prompt=prompt, max_tokens=220
             )
-            raw = await model.complete(system=system, prompt=prompt, max_tokens=220)
-    except loynd.LoyndError as error:
-        if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
-            logger.error(
-                "KI autopost fallback failed for company %s (%s)",
-                company.id,
-                type(error).__name__,
-                exc_info=error,
-            )
-        return None
     except Exception:
         logger.exception("KI autopost fallback failed unexpectedly for company %s", company.id)
+        return None
+    if raw is None:
         return None
 
     parsed = _extract_json_object(raw)
@@ -1520,7 +1503,7 @@ async def _evaluate_mail_document(
             raw_bytes = await storage.load(mail_doc.storage_key)
             extracted = await bilag_text.extract_text_isolated(raw_bytes)
             if not extracted.is_empty:
-                reading = bilag_interpretation.read(
+                reading = ext.interpret_mail_pdf(
                     extracted.text,
                     today=today_oslo(),
                     title=extracted.title or mail_doc.filename,
@@ -1917,14 +1900,12 @@ async def _post_evaluated_ehf(
     if agent_key_id is not None:
         voucher.created_via_agent_key_id = agent_key_id
 
-    pdf_bytes, pdf_name = incoming_pdf.pdf_for(ehf_doc)
-    await bilag_service.attach_document(
+    await peppol_service.attach_incoming_ehf_documents(
         db,
         storage,
         company=company,
-        transaction=voucher,
-        content=pdf_bytes,
-        filename=pdf_name,
+        voucher=voucher,
+        document=ehf_doc,
         uploaded_by_user_id=user_id,
     )
 
@@ -2134,9 +2115,9 @@ async def run_autopost_batch(
                         agent_key_id=agent_key_id,
                     )
         except Exception as exc:
-            from myntos.api.errors import HandledError, status_for
+            from myntos.api.errors import is_handled_error, status_for
 
-            if isinstance(exc, HandledError) and status_for(exc) < 500:
+            if is_handled_error(exc) and status_for(exc) < 500:
                 logger.warning(
                     "Autopost refused for company %s %s %s: %s",
                     company.id,

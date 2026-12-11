@@ -34,10 +34,10 @@ domains.
 2. Tick or untick «Ta imot fakturaer og kvitteringer på denne e-postadressen» to
    turn email reception on or off.
 3. Under «Hvem får sende til innboksen?», choose your security mode:
-   - «Alle, med avsendervarsel» — anyone can send invoices, and Myntos flags
+   - «Alle, med avsendervarsel»: anyone can send invoices, and Myntos flags
      unknown or suspicious senders clearly under «Avsender og sikkerhet» before
      you book them.
-   - «Kun godkjente avsendere» — automatically rejects emails from everyone
+   - «Kun godkjente avsendere»: automatically rejects emails from everyone
      except your company's own Myntos users and the approved senders/domains in
      your list.
 4. To add a trusted email address (for example `faktura@leverandor.no`) or a

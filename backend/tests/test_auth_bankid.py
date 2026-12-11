@@ -395,7 +395,7 @@ def _login(client: TestClient, email: str, password: str = PASSWORD) -> Any:
 def _token_in(text: str, page: str) -> str:
     marker = f"https://app.example{page}#token="
     assert marker in text, text
-    return text.split(marker, maxsplit=1)[1].split()[0]
+    return text.split(marker, maxsplit=1)[1].split(maxsplit=1)[0]
 
 
 # --- Configuration ------------------------------------------------------------------

@@ -11,7 +11,9 @@ from myntos.core.holidays import (
     is_norwegian_business_day,
     is_norwegian_public_holiday,
     next_norwegian_business_day,
+    non_business_day_reason,
     norwegian_public_holidays,
+    shift_to_norwegian_business_day,
 )
 from myntos.domain.frister import rules as frister_rules
 from myntos.domain.mva.codes import Meldingskategori
@@ -131,20 +133,64 @@ def test_mva_deadlines_shift_off_movable_holidays() -> None:
     )
 
 
+def test_non_business_day_reason_and_shift() -> None:
+    assert non_business_day_reason(date(2027, 2, 1)) is None
+    assert non_business_day_reason(date(2027, 1, 30)) == "lørdag"
+    assert non_business_day_reason(date(2027, 1, 31)) == "søndag"
+    # Public holiday falling on a Sunday reports the holiday name rather than just "søndag".
+    assert non_business_day_reason(date(2026, 4, 5)) == "Første påskedag"
+    assert non_business_day_reason(date(2022, 4, 15)) == "Langfredag"
+    assert non_business_day_reason(date(2027, 5, 17)) == "Grunnlovsdagen / Andre pinsedag"
+
+    assert shift_to_norwegian_business_day(date(2027, 2, 10)) == (date(2027, 2, 10), None, None)
+    assert shift_to_norwegian_business_day(date(2027, 1, 31)) == (
+        date(2027, 2, 1),
+        date(2027, 1, 31),
+        "søndag",
+    )
+    assert shift_to_norwegian_business_day(date(2026, 4, 5)) == (
+        date(2026, 4, 7),
+        date(2026, 4, 5),
+        "Første påskedag",
+    )
+
+
 def test_frister_yearly_deadlines_shift_off_holidays_and_weekends() -> None:
     # Income year 2021 for AS: 2. termin forskuddsskatt falls on 15 April 2022 (Langfredag)
     # -> shifts past Easter Monday (18 April) to Tuesday 19 April 2022.
-    duties_2021 = {d.label: d.deadline for d in frister_rules.yearly("AS", 2021)}
-    assert duties_2021["Forskuddsskatt for 2021, 2. termin"] == date(2022, 4, 19)
-    # 31 July 2022 was Sunday -> Monday 1 August 2022.
-    assert duties_2021["Årsregnskapet for 2021"] == date(2022, 8, 1)
+    duties_2021 = {d.label: d for d in frister_rules.yearly("AS", 2021)}
+    forskudd2_2021 = duties_2021["Forskuddsskatt for 2021, 2. termin"]
+    assert forskudd2_2021.deadline == date(2022, 4, 19)
+    assert forskudd2_2021.opprinnelig_frist == date(2022, 4, 15)
+    assert forskudd2_2021.flyttet_grunn == "Langfredag"
+    # 31 July 2022 was Sunday -> Årsregnskapet stays fixed on 31 July (late fee starts 1 August).
+    arsregnskap_2021 = duties_2021["Årsregnskapet for 2021"]
+    assert arsregnskap_2021.deadline == date(2022, 7, 31)
+    assert arsregnskap_2021.opprinnelig_frist is None
+    assert arsregnskap_2021.flyttet_grunn is None
+    assert arsregnskap_2021.note is not None
+    assert "1. august" in arsregnskap_2021.note
 
     # Income year 2025 for AS: Skattemelding falls on 31 May 2026 (Sunday) -> Monday 1 June 2026.
-    duties_2025 = {d.label: d.deadline for d in frister_rules.yearly("AS", 2025)}
-    assert duties_2025["Skattemeldingen for 2025"] == date(2026, 6, 1)
+    duties_2025 = {d.label: d for d in frister_rules.yearly("AS", 2025)}
+    skatt_2025 = duties_2025["Skattemeldingen for 2025"]
+    assert skatt_2025.deadline == date(2026, 6, 1)
+    assert skatt_2025.opprinnelig_frist == date(2026, 5, 31)
+    assert skatt_2025.flyttet_grunn == "søndag"
+    # 31 July 2026 was Friday -> no weekend note.
+    assert duties_2025["Årsregnskapet for 2025"].deadline == date(2026, 7, 31)
+    assert duties_2025["Årsregnskapet for 2025"].note is None
 
     # Income year 2026 for AS: RF-1086 on Sun 31 Jan 2027 -> Mon 1 Feb 2027;
-    # Årsregnskap on Sat 31 Jul 2027 -> Mon 2 Aug 2027.
-    duties_2026 = {d.label: d.deadline for d in frister_rules.yearly("AS", 2026)}
-    assert duties_2026["Aksjonærregisteroppgaven for 2026"] == date(2027, 2, 1)
-    assert duties_2026["Årsregnskapet for 2026"] == date(2027, 8, 2)
+    # Årsregnskap on Sat 31 Jul 2027 stays fixed on 31 Jul 2027.
+    duties_2026 = {d.label: d for d in frister_rules.yearly("AS", 2026)}
+    aksjonaer_2026 = duties_2026["Aksjonærregisteroppgaven for 2026"]
+    assert aksjonaer_2026.deadline == date(2027, 2, 1)
+    assert aksjonaer_2026.opprinnelig_frist == date(2027, 1, 31)
+    assert aksjonaer_2026.flyttet_grunn == "søndag"
+    arsregnskap_2026 = duties_2026["Årsregnskapet for 2026"]
+    assert arsregnskap_2026.deadline == date(2027, 7, 31)
+    assert arsregnskap_2026.opprinnelig_frist is None
+    assert arsregnskap_2026.flyttet_grunn is None
+    assert arsregnskap_2026.note is not None
+    assert "1. august" in arsregnskap_2026.note

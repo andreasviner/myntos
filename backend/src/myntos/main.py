@@ -10,15 +10,15 @@ import logging
 import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from typing import TextIO
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from myntos import __version__
-from myntos.api.analyse_ki import get_analysis_ki
+from myntos import __version__, ext
 from myntos.api.deps import get_document_storage, get_mailer, get_working_files
 from myntos.api.errors import (
     OuterErrorLoggingMiddleware,
@@ -27,12 +27,13 @@ from myntos.api.errors import (
     domain_error_handler,
     http_error_handler,
     idempotency_replayed_handler,
+    register_plugin_errors,
     validation_error_handler,
 )
 from myntos.api.openapi import generate_operation_id, install_custom_openapi
 from myntos.api.v1 import client_errors
 from myntos.api.v1.feedback import keep_out_of_the_access_log
-from myntos.api.v1.router import api_router
+from myntos.api.v1.router import API_V1_ROUTERS
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.auth import idempotency
 from myntos.auth.approvals import ApprovalHeld
@@ -49,16 +50,12 @@ from myntos.core.security import (
     security_headers_middleware,
 )
 from myntos.db.session import dispose_engine, get_engine
-from myntos.domain.analyse import jobs as analyse_jobs
 from myntos.domain.byraa.errors import ByraaError
 from myntos.domain.faktura.errors import FakturaError
 from myntos.domain.feedback import service as feedback_service
 from myntos.domain.feedback.errors import FeedbackError
 from myntos.domain.identity import closure, pruning
 from myntos.domain.identity.errors import IdentityError
-from myntos.domain.ki import invoicing as ki_invoicing
-from myntos.domain.ki.errors import KiError
-from myntos.domain.ki_questions import service as ki_question_service
 from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.leverandor.errors import LeverandorError
 from myntos.domain.mottak import parser as mottak_parser
@@ -103,7 +100,6 @@ _INBOUND_EMAIL_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/inbound-email$")
 # Only company-scoped routes accept 64 MiB multipart file uploads; public/auth/
 # webhook routes never get elevated by sending Content-Type: multipart/*.
 _COMPANY_UPLOAD_PATHS = re.compile(r"^/api/v1/companies/\d+/")
-_MOLLIE_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/mollie$")
 _ADEMICO_WEBHOOK_PATH = re.compile(r"^/api/v1/webhooks/ademico$")
 
 # Where production answers, named in the published document so that a client
@@ -203,49 +199,61 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     loop.set_exception_handler(_handle_loop_exception)
 
-    try:
-        async with get_engine().connect() as connection:
-            await connection.execute(text("select 1"))
-    except Exception:  # startup must survive a database that is briefly unreachable
-        logger.warning("Could not reach the database at startup", exc_info=True)
     # SAF-T imports a restart stopped halfway start again (myntos.saft.jobs).
     # Through the dependencies, so a test's database is the one looked in and
     # its store the one the old program's documents are put in.
     sessions = app.dependency_overrides.get(get_import_sessions, get_import_sessions)
+    try:
+        if sessions is get_import_sessions:
+            async with get_engine().connect() as connection:
+                await connection.execute(text("select 1"))
+        else:
+            async with sessions()() as session:
+                await session.execute(text("select 1"))
+    except Exception:  # startup must survive a database that is briefly unreachable
+        logger.warning("Could not reach the database at startup", exc_info=True)
     storage = app.dependency_overrides.get(get_document_storage, get_document_storage)
     working = app.dependency_overrides.get(get_working_files, get_working_files)
     saft_resuming = jobs.resume_in_background(sessions, storage, working)
-    # And KI reading a company's books, with the model through its dependency
-    # too, so a test's fake Løynd answers a resumed run (docs/analyse.md «Runs»).
-    analysis = app.dependency_overrides.get(get_analysis_ki, get_analysis_ki)
-    analyse_resuming = analyse_jobs.resume_in_background(sessions, analysis)
-    purging = loop.create_task(_purge_daily(sessions, storage, working))
     # The error log's counts are written every few seconds and once more on
     # the way out, so a restart loses none of what was counted
     # (docs/operator.md). The mailer through the dependencies too, so a test's
     # outbox gets the operator's notice and no real mail leaves a test run.
     mailer = app.dependency_overrides.get(get_mailer, get_mailer)()
+    plugin_ctx = ext.PluginLifespanContext(
+        app=app,
+        loop=loop,
+        sessions=sessions,
+        storage=storage,
+        working=working,
+        mailer=mailer,
+    )
+    purging = loop.create_task(_purge_daily(sessions, storage, working, plugin_ctx))
     recording = loop.create_task(recorder.store_regularly(sessions(), mailer))
     # Ademico pushes deliveries and received EHF to the webhook as they
     # happen; this sweep, every 15 minutes, finds whatever no push brought.
     peppol_sweeping = loop.create_task(peppol_sync.sweep_regularly(sessions()))
-    # Monthly KI subscriptions renew and issue their section 5-1 invoices here.
-    ki_billing = loop.create_task(ki_invoicing.sweep_regularly(sessions, storage, mailer))
 
-    supervised: tuple[tuple[str, asyncio.Task[object], bool], ...] = (
+    supervised_list: list[tuple[str, asyncio.Task[object], bool]] = [
         ("saft_resuming", saft_resuming, False),
-        ("analyse_resuming", analyse_resuming, False),
         ("purging", purging, False),
         ("recording", recording, True),
         ("peppol_sweeping", peppol_sweeping, False),
-        ("ki_billing", ki_billing, False),
-    )
+    ]
+    for plugin in ext.loaded_plugins():
+        supervised_list.extend(plugin.start_lifespan_tasks(plugin_ctx))
+    supervised = tuple(supervised_list)
     for task_name, task, is_recorder in supervised:
         _supervise_task(task, name=task_name, is_recorder=is_recorder)
 
     try:
         yield
     finally:
+        # Let the one-shot startup resume query finish cleanly before cancelling
+        # when shutdown follows right after startup (such as short tests), so
+        # an in-flight aiosqlite worker thread does not race event-loop teardown.
+        if not saft_resuming.done():
+            await asyncio.wait({saft_resuming}, timeout=0.2)
         background_tasks = tuple(task for _, task, _ in supervised)
         for task in background_tasks:
             task.cancel()
@@ -275,6 +283,7 @@ async def _purge_daily(
     sessions: Callable[[], jobs.Sessions],
     storage: Callable[[], DocumentStorage],
     working: Callable[[], WorkingStore],
+    plugin_ctx: ext.PluginLifespanContext | None = None,
 ) -> None:
     """Delete, once a day, deleted companies whose retention has run out.
 
@@ -339,18 +348,6 @@ async def _purge_daily(
         except Exception:  # as above
             logger.exception("Could not purge the error log")
         try:
-            async with sessions()() as db:
-                days = get_settings().ki_question_log_retention_days
-                if purged := await ki_question_service.purge(db, retention_days=days):
-                    logger.info(
-                        "Deleted %d anonymous KI question log entries older than %d days",
-                        purged,
-                        days,
-                    )
-                await db.commit()
-        except Exception:  # as above
-            logger.exception("Could not purge the KI question log")
-        try:
             if swept := await jobs.sweep(sessions(), working()):
                 logger.info("Deleted %d working copies of uploads nothing needs", swept)
         except Exception:  # as above; the bucket's lifecycle rule is the backstop
@@ -362,11 +359,23 @@ async def _purge_daily(
                 await db.commit()
         except Exception:  # as above
             logger.exception("Could not prune expired idempotency records")
+        if plugin_ctx is not None:
+            for plugin in ext.loaded_plugins():
+                try:
+                    await plugin.run_daily_maintenance(plugin_ctx)
+                except Exception:  # never interrupt daily maintenance over a plugin task
+                    logger.exception("Plugin %s daily maintenance failed", plugin.name)
         await asyncio.sleep(_PURGE_INTERVAL)
 
 
-def _log_our_own(level: str) -> None:
-    """Hand the ``myntos`` loggers' records to stderr, at ``LOG_LEVEL``.
+class _MyntosStreamHandler(logging.StreamHandler[TextIO]):
+    """Marker subclass so repeated ``create_app`` calls reuse our stderr handler."""
+
+    _myntos_own: bool = True
+
+
+def _log_our_own(level: str, extra_loggers: tuple[str, ...] = ()) -> None:
+    """Hand the ``myntos`` loggers' records (and installed plugin roots) to stderr.
 
     uvicorn configures its own loggers and nobody else's, so everything below
     WARNING that Myntos itself logged went nowhere: Python's last-resort handler
@@ -380,38 +389,46 @@ def _log_our_own(level: str) -> None:
     was written to leave the user's content out (a prompt, a filename, an
     address), which is what makes turning them on safe; keep it so.
     """
-    package = logging.getLogger("myntos")
     configured = getattr(logging, level.upper(), logging.INFO)
-    # Never let LOG_LEVEL=CRITICAL drop ERROR records before RECORDER sees them:
-    # the stderr handler honors LOG_LEVEL while the logger passes ERROR+ through.
-    package.setLevel(min(configured, logging.ERROR))
-    stream_handler = next(
-        (handler for handler in package.handlers if getattr(handler, "_myntos_own", False)),
-        None,
-    )
-    if stream_handler is None:
-        stream_handler = logging.StreamHandler()
-        stream_handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
-        stream_handler._myntos_own = True  # type: ignore[attr-defined]
-        package.addHandler(stream_handler)
-    stream_handler.setLevel(configured)
+    for logger_name in ("myntos", *extra_loggers):
+        package = logging.getLogger(logger_name)
+        # Never let LOG_LEVEL=CRITICAL drop ERROR records before RECORDER sees them:
+        # the stderr handler honors LOG_LEVEL while the logger passes ERROR+ through.
+        package.setLevel(min(configured, logging.ERROR))
+        stream_handler = next(
+            (handler for handler in package.handlers if isinstance(handler, _MyntosStreamHandler)),
+            None,
+        )
+        if stream_handler is None:
+            stream_handler = _MyntosStreamHandler()
+            stream_handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+            package.addHandler(stream_handler)
+        stream_handler.setLevel(configured)
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    plugins = ext.load_plugins()
+    for plugin in plugins:
+        plugin.validate_settings(settings)
+        for source_prefix in plugin.source_prefixes:
+            recorder.register_source_prefix(source_prefix)
+    extra_loggers = tuple(prefix for plugin in plugins for prefix in plugin.logger_prefixes)
     production = settings.environment == "production"
-    _log_our_own(settings.log_level)
-    # Every ERROR under ``myntos``, kept without its data for the operator's
-    # page (docs/operator.md). The journal keeps the whole line as before.
-    recorder.install()
+    _log_our_own(settings.log_level, extra_loggers=extra_loggers)
+    # Every ERROR under ``myntos`` (and loaded plugin roots), kept without its
+    # data for the operator's page (docs/operator.md). The journal keeps the
+    # whole line as before.
+    recorder.install(extra_loggers=extra_loggers)
     if settings.operator_key_sha256 is not None and settings.operator_key_digest is None:
         logger.warning("OPERATOR_KEY_SHA256 is not a SHA-256 digest; the operator's page is off")
     # Digdir registered keys expire after at most one year; warn on startup when
     # a configured Maskinporten or ID-porten key file is within 30 days of that.
     warn_expiring_digdir_keys(settings)
 
+    brand = ext.brand()
     app = FastAPI(
-        title="Myntos API",
+        title=f"{brand.name} API",
         version=__version__,
         description=_DESCRIPTION,
         generate_unique_id_function=generate_operation_id,
@@ -430,7 +447,7 @@ def create_app() -> FastAPI:
         # Production's address in production only. A development server whose
         # document named production would aim /docs' «Try it out» there; with
         # no servers listed, a client uses the host the document came from.
-        servers=[{"url": PUBLIC_API_URL}] if production else None,
+        servers=[{"url": brand.public_api_url}] if production else None,
         lifespan=lifespan,
     )
     install_custom_openapi(app)
@@ -464,8 +481,8 @@ def create_app() -> FastAPI:
         large_bodies=((_INBOUND_EMAIL_WEBHOOK_PATH, mottak_parser.MAX_RAW_EMAIL_BYTES),),
         upload_paths=(_COMPANY_UPLOAD_PATHS,),
         small_bodies=(
-            (_MOLLIE_WEBHOOK_PATH, 16 * 1024),
             (_ADEMICO_WEBHOOK_PATH, 256 * 1024),
+            *(rule for plugin in plugins for rule in plugin.small_body_rules()),
         ),
     )
     app.add_middleware(
@@ -507,12 +524,16 @@ def create_app() -> FastAPI:
     app.add_exception_handler(FeedbackError, domain_error_handler)
     app.add_exception_handler(OperatorError, domain_error_handler)
     app.add_exception_handler(ServerErrorLogError, domain_error_handler)
-    app.add_exception_handler(KiError, domain_error_handler)
     app.add_exception_handler(TimerError, domain_error_handler)
     app.add_exception_handler(WebhookError, domain_error_handler)
     app.add_exception_handler(ByraaError, domain_error_handler)
     app.add_exception_handler(PasskeyError, domain_error_handler)
     app.add_exception_handler(OAuthMcpError, domain_error_handler)
+    for plugin in plugins:
+        plugin_bases, plugin_statuses = plugin.register_errors()
+        register_plugin_errors(plugin_bases, plugin_statuses)
+        for base in plugin_bases:
+            app.add_exception_handler(base, domain_error_handler)
     # Not an error: a key's request stored to wait for its person (rule 13).
     app.add_exception_handler(ApprovalHeld, approval_held_handler)
     # Not an error: an idempotent retry replaying its saved 2xx response.
@@ -524,7 +545,17 @@ def create_app() -> FastAPI:
     # bypass domain_error_handler; log 5xx at ERROR so they land on /drift/.
     app.add_exception_handler(StarletteHTTPException, http_error_handler)
 
-    app.include_router(api_router, prefix="/api/v1")
+    # Mount each v1 sub-router directly on ``app`` instead of stacking
+    # ``app -> v1 -> api_router -> sub_router``: FastAPI keeps nested
+    # ``include_router`` wrappers at dispatch time and re-walks the route tree
+    # once per nesting level on every request.
+    for sub_router in API_V1_ROUTERS:
+        app.include_router(sub_router, prefix="/api/v1")
+    if plugins:
+        plugin_v1 = APIRouter()
+        for plugin in plugins:
+            plugin.register_routers(plugin_v1)
+        app.include_router(plugin_v1, prefix="/api/v1")
     # Anonymous feedback and browser error reports stay anonymous in the journal too.
     keep_out_of_the_access_log()
     client_errors.keep_out_of_the_access_log()

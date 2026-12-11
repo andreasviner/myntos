@@ -257,8 +257,15 @@ UI requirement: the user must see the full aggregated melding (all lines +
   - Maskinporten read-only lookup clients live in
     `integrations/skatteetaten/mva_lookup.py` (`mvaregisteravgiftssubjekt` and
     `mvameldinginnsendingstatus`) exposed at `GET .../mva/registerstatus` and
-    `GET .../mva/innsendingsstatus?year=`, with graceful local fallback when
-    Maskinporten is not configured.
+    `GET .../mva/innsendingsstatus?year=`. Both are strictly opt-in (requiring
+    either their dedicated `SKATTEETATEN_MVA_*_API_BASE_URL` or the matching
+    scope explicitly listed in `MASKINPORTEN_SCOPES` alongside
+    `SKATTEETATEN_API_BASE_URL`) so deployments without those grants return the
+    local fallback (`oppslag_status="ikke_konfigurert"`) and hide the lookup
+    card on `/mva/` instead of firing `400 invalid_scope` grants. Note that
+    `mvaregisteravgiftssubjekt` is a restricted sharing API requiring statutory
+    *hjemmel i lov* and is closed to general end-user accounting systems (see
+    `docs/integrations/skatteetaten.md`).
   - Altinn 3 attachment filename sanitization, deduplication, size/count limits
     and RFC 5987 `Content-Disposition` rules are enforced via
     `integrations/altinn/attachments.py`.
@@ -303,6 +310,39 @@ no melding to put them in. Skatteetaten's example puts
 `<utvalgtMerknad>personkjøretøy</utvalgtMerknad>` on its tilbakeføring line;
 Myntos sends no merknad yet, and if validation ever asks for one the `avvik`
 will name it.
+
+### Termin transfers (`terminflytting`) and pre-registration code 6 (built 2026-12-08)
+
+Also in `domain/mva/adjustments.py`, `/mva-justeringer/`, and journal `MVAJ`:
+
+- **Pre-registration code 6 in the first registered termin:**
+  `domain/ledger/vatstatus.py` (`is_pre_registration_in_first_termin` /
+  `allowed_tax_codes_on`) permits SAF-T code `6` (0 %, outside the VAT act) on
+  dates inside the first registered termin before `vat_registered_from` while
+  continuing to block deductions and output VAT before `vat_registered_from`
+  and blocking all earlier termins.
+- **Code-6 reclassification (`POST …/mva/omsetning-kode6`,
+  `POST …/mva/omsetning-kode6/{id}/reversering`):** for pre-threshold sales
+  already booked on `3100` (or another income account) without a VAT code.
+  Posts `D <account> amount` (no code) / `K <account> amount` (code `6`,
+  `voucher_type="mva_kode6_ompostering"`). Net revenue effect is `0.00 kr`,
+  and the first termin's melding reports `amount` under code 6.
+- **Termin transfer (`POST …/mva/terminflytting`,
+  `POST …/mva/terminflytting/{id}/reversering`):** shifts reported basis and
+  VAT for an ordinary sales or deduction code (`3, 31, 33, 32, 5, 6, 51, 52,
+  1, 11, 13, 12`) between two distinct termins (e.g. for `etterfakturert mva`
+  when moved beyond the mval § 15-9 default). Posts two linked balanced
+  vouchers (`voucher_type="mva_terminflytting"`, paired via
+  `source_document_id="mvaflytt:<hex>:fra"` / `":til"`): the basis account
+  nets to `0.00 kr` in each termin, `2700`/`2710` adjust by the exact VAT in
+  each termin so `avstemming` stays `0.00 kr`, and clearing account `2990`
+  (Annen kortsiktig gjeld) bridges the timing difference and nets to `0.00 kr`
+  across the pair. Reversing a transfer reverses both vouchers atomically.
+- **Listing (`GET …/mva/omposteringer?aar=`):** lists both kinds for a
+  financial year along with eligible `transfer_codes` and their current rates.
+- `reverse_adjustment` (`…/spesifikasjoner/{id}/reversering`) refuses
+  `mva_terminflytting` and `mva_kode6_ompostering` vouchers (404) so half of a
+  paired transfer can never be reversed on its own.
 
 ## Two returns (built 2026-10-15)
 
@@ -442,8 +482,10 @@ What the status decides, for *new* entries only:
 - **Not registered:** code 0 for every category, so the whole amount goes to
   the category's account and nothing to 2700 or 2710; only code 0 and the
   non-deductible reverse-charge codes (82, 84, 87, 89, 92: remote services
-  bought from abroad are owed without registration) are accepted
-  (`tax_code_not_allowed`, 422, otherwise); `mva_innforsel` is refused, because
+  bought from abroad are owed without registration) are accepted — plus code 6
+  (0 %, outside the VAT act) strictly on dates before `vat_registered_from`
+  that fall inside the company's first registered termin — otherwise
+  `tax_code_not_allowed` (422); `mva_innforsel` is refused, because
   border VAT is part of what the goods cost. The company catalogue
   (`GET /companies/{id}/cashflow/types`) and the bilag proposal follow the same
   rule, so the form never offers what the register would refuse.

@@ -64,9 +64,13 @@ integers.
      before filing.
    - `result_lines`, `disposition_lines`, `balance_asset_lines`,
      `balance_equity_liability_lines`, `off_balance_lines`: whole-NOK lines
-     with current and comparative prior-year figures.
+     with current and comparative prior-year figures, plus `accounts` showing
+     which ledger accounts feed each Brønnøysund RR-0002-U line.
+   - `account_assignments`, `available_result_lines`, `available_balance_lines`:
+     full account-to-Brønnøysund mapping table for the year.
    - `draft` and `notes`: saved Hovedskjema metadata, board/general-meeting
-     fields, `prior_year_overrides`, and resolved small-company notes.
+     fields, `prior_year_overrides`, `account_mapping`, and resolved
+     small-company notes.
    - `findings` and `blocked`: every `feil` blocks filing; `merknad` is
      advisory.
    - `submission_available`, `systembruker_approved`, `id_porten_logged_in`:
@@ -90,6 +94,10 @@ integers.
     `general_meeting_cosigner`, `dividend_proposed` (decimal string).
   - `prior_year_overrides`: map of line key to whole-NOK integer for companies
     whose prior year was not kept in Myntos.
+  - `account_mapping`: optional map of GL account number (e.g. `"6500"`) to a
+    Brønnøysund RR-0002-U leaf line key (from `available_result_lines` for
+    result accounts or `available_balance_lines` for balance accounts). Custom
+    mappings are automatically inherited by subsequent years.
   - `notes`: structured small-company note fields (`regnskapsprinsipper`,
     `usikkerhet_fortsatt_drift`, `usikkerhet_fortsatt_drift_tekst`,
     `antall_aarsverk`, `har_otp_plikt`, `lonnskostnad_fritekst`,
@@ -99,6 +107,17 @@ integers.
     `laan_til_daglig_leder`, `gjeld_fritekst`, `laan_fritekst`,
     `ytterligere_opplysninger`, `egendefinerte_noter`).
   May answer 202 `approval_pending` depending on key settings.
+- `POST /api/v1/companies/{company_id}/aarsregnskap/hent-brreg` with
+  `{"aar": 2025}`: fetches last year's public annual accounts from
+  Brønnøysundregistrene's open Regnskapsregisteret API (`data.brreg.no`, no
+  authentication needed) and saves mapped `prior_year_overrides` on the draft.
+  Needs `write`.
+- `POST /api/v1/companies/{company_id}/aarsregnskap/importer-fjoraret`
+  (`multipart/form-data`, `files` + optional `aar`): auto-detects and imports
+  prior-year comparative figures from Brønnøysund RR-0002 / RR-0002-U XML (or
+  ZIP), Skatteetaten Næringsspesifikasjon XML (standalone, envelope, or ZIP),
+  or Saldobalanse CSV/TSV (honoring the company's custom `account_mapping`).
+  Needs `write`.
 
 ### 3. Preview XML and download printable PDFs
 

@@ -243,3 +243,43 @@ class SkattemeldingValidationJob(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SkattemeldingGrunnlag(Base):
+    """Per-company, per-year prior-year carry-forward values for the skattemelding.
+
+    Stores non-ledger tax values brought in from last year's skattemelding /
+    næringsspesifikasjon (or entered directly by an accountant/auditor):
+
+    - ``fremfoert_underskudd``: tax loss carried forward from prior years
+      (``underskuddTilFremfoering/fremfoertUnderskuddFraTidligereAar``).
+    - ``midlertidige_forskjeller``: structured list of ``midlertidigForskjell``
+      rows with prior-year and current-year accounting/tax values.
+    - ``inngaaende_egenkapital_overstyring``: optional override for
+      ``egenkapitalavstemming/inngaaendeEgenkapital`` when the opening balance
+      was not yet posted or came from an external prior-year return.
+    - ``source_info``: provenance metadata (e.g. imported XML/Skatteetaten year).
+    """
+
+    __tablename__ = "skattemelding_grunnlag"
+    __table_args__ = (
+        UniqueConstraint("company_id", "year", name="uq_skattemelding_grunnlag_company_year"),
+        Index("ix_skattemelding_grunnlag_company_year", "company_id", "year"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    year: Mapped[int] = mapped_column(Integer)
+    fremfoert_underskudd: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    midlertidige_forskjeller: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), default=list
+    )
+    inngaaende_egenkapital_overstyring: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    source_info: Mapped[dict[str, Any]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), default=dict
+    )
+    updated_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

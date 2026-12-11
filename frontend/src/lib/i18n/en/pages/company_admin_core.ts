@@ -68,6 +68,7 @@ const EDITABLE_FIELD_EN: Readonly<Record<string, string>> = {
   merverdiavgift: 'VAT registration',
   'registrert fra': 'VAT registration date',
   foretaksregisteret: 'Foretaksregisteret status',
+  'første regnskapsår i myntos': 'first financial year in Myntos',
 };
 
 const AML_RISK_EN: Readonly<Record<string, string>> = {
@@ -142,6 +143,52 @@ const JSON_FIELD_EN: Readonly<Record<string, string>> = {
   'Hurtigoppsett-JSON': 'Quick-setup JSON',
 };
 
+const ALTINN_PARTY_ACCESS_EN: Readonly<Record<string, string>> = {
+  'Daglig leder': 'Managing director',
+  'Styrets leder': 'Chair of the board',
+  Innehaver: 'Sole proprietor',
+  Nestleder: 'Deputy chair',
+  Styremedlem: 'Board member',
+  Varamedlem: 'Deputy board member',
+  Regnskapsfører: 'Accountant',
+  Revisor: 'Auditor',
+  Deltaker: 'Partner',
+  Komplementær: 'General partner',
+  Forretningsfører: 'Business manager',
+  Kontaktperson: 'Contact person',
+  'Norsk representant': 'Norwegian representative',
+  'Bestyrende reder': 'Managing owner',
+  Bostyrer: 'Estate trustee',
+  Signatur: 'Signatory',
+  Prokura: 'Procuration',
+  'Regnskapsfører med signeringsrettighet': 'Accountant with signing rights',
+  'Regnskapsfører uten signeringsrettighet': 'Accountant without signing rights',
+  'Regnskapsfører lønn': 'Payroll accountant',
+  'Ansvarlig revisor': 'Engagement auditor',
+  Revisormedarbeider: 'Audit associate',
+  Hovedadministrator: 'Main administrator',
+  Merverdiavgift: 'VAT',
+  'Skatt næring': 'Business tax',
+  'Regnskap og økonomi': 'Accounting and finance',
+  Lønn: 'Payroll',
+  'A-ordning': 'Payroll reporting (a-ordning)',
+  'Aksjer og eierforhold': 'Shares and ownership',
+  'Krav og utlegg': 'Tax claims and payments',
+  Skattegrunnlag: 'Tax basis',
+  Særavgifter: 'Excise duties',
+  Tilgangsstyrer: 'Access manager',
+  Klientadministrator: 'Client administrator',
+  Regnskapsmedarbeider: 'Accounting clerk',
+  'Lønn og personalmedarbeider': 'Payroll and HR clerk',
+  'Begrenset signeringsrettighet': 'Limited signing rights',
+  'Utfyller/innsender': 'Form filler/submitter',
+  'Altinn-administrator': 'Altinn administrator',
+  'API-administrator': 'API administrator',
+  Attestering: 'Attestation',
+};
+
+const ALTINN_RAW_CODE = /^[a-z0-9][a-z0-9_-]*$/i;
+
 const PATTERNS: readonly PatternRule[] = [
   // --- /nytt-selskap/ ---
   {
@@ -176,8 +223,33 @@ const PATTERNS: readonly PatternRule[] = [
     replace: ' · sub-unit of $1',
   },
   {
+    pattern: /^Satt opp som «(.+)»$/,
+    replace: 'Set up as "$1"',
+  },
+  {
     pattern: /^underenhet av ([\d\s]+)$/,
     replace: 'sub-unit of $1',
+  },
+  {
+    pattern: /^(.+?)(?: \+ (\d+) til)?$/,
+    replace: (full, head: string, extra?: string) => {
+      const parts = head.split(', ');
+      let translatedKnown = false;
+      const mapped: string[] = [];
+      for (const part of parts) {
+        if (Object.hasOwn(ALTINN_PARTY_ACCESS_EN, part)) {
+          translatedKnown = true;
+          mapped.push(ALTINN_PARTY_ACCESS_EN[part]);
+        } else if (ALTINN_RAW_CODE.test(part)) {
+          mapped.push(part);
+        } else {
+          return full;
+        }
+      }
+      if (!translatedKnown && !extra) return full;
+      const joined = mapped.join(', ');
+      return extra ? `${joined} + ${extra} more` : joined;
+    },
   },
   {
     pattern:
@@ -193,7 +265,8 @@ const PATTERNS: readonly PatternRule[] = [
 
   // --- /organisasjon/ ---
   {
-    pattern: /^Endre (navn|organisasjonsnummer|adresse|merverdiavgift|registrert fra|foretaksregisteret)$/,
+    pattern:
+      /^Endre (navn|organisasjonsnummer|adresse|merverdiavgift|registrert fra|foretaksregisteret|første regnskapsår i myntos)$/,
     replace: (_m, field) => `Edit ${EDITABLE_FIELD_EN[field] ?? field}`,
   },
   {
@@ -297,6 +370,18 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Bruk KI i Myntos for (.+)$/,
     replace: 'Use AI in Myntos for $1',
+  },
+  {
+    pattern: /^(\d+) av (\d+) aktive$/,
+    replace: '$1 of $2 active',
+  },
+  {
+    pattern: /^(.+) er koblet til\. Trykk «Test tilkobling» for å bekrefte påloggingen\.$/,
+    replace: '$1 is connected. Press "Test connection" to verify sign-in.',
+  },
+  {
+    pattern: /^(.+) er koblet fra\.$/,
+    replace: '$1 has been disconnected.',
   },
   {
     pattern:
@@ -674,6 +759,18 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Full trace ($1)',
   },
   {
+    pattern: /^Vis tidligere tilbakemeldinger \(([\d\s\u00a0]+)\)$/,
+    replace: 'Show earlier feedback ($1)',
+  },
+  {
+    pattern: /^Skjul tidligere tilbakemeldinger \(([\d\s\u00a0]+)\)$/,
+    replace: 'Hide earlier feedback ($1)',
+  },
+  {
+    pattern: /^\(([\d\s\u00a0]+) · ([\d\s\u00a0]+) ferdig\)$/,
+    replace: '($1 · $2 done)',
+  },
+  {
     pattern: /^Sendt (.+)$/,
     replace: (_m, when) => `Sent ${nbDateToEn(when)}`,
   },
@@ -712,6 +809,18 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^\+([\d\s\u00a0]+) siste 30 dager$/,
     replace: '+$1 in the last 30 days',
+  },
+  {
+    pattern:
+      /^([\d\s\u00a0]+) (bruker|brukere) · ([\d\s\u00a0]+) bekreftet i Altinn · ([\d\s\u00a0]+) ubekreftet$/,
+    replace: (_m, total, uWord, confirmed, unconfirmed) =>
+      `${total} ${uWord === 'bruker' ? 'user' : 'users'} · ${confirmed} verified in Altinn · ${unconfirmed} unverified`,
+  },
+  {
+    pattern:
+      /^([\d\s\u00a0]+) (bruker|brukere) har flere innloggingsmetoder og telles under hver metode\.$/,
+    replace: (_m, count, uWord) =>
+      `${count} ${uWord === 'bruker' ? 'user has' : 'users have'} multiple sign-in methods and ${uWord === 'bruker' ? 'is' : 'are'} counted under each method.`,
   },
   {
     pattern:
@@ -848,8 +957,8 @@ const EXACT: Record<string, string> = {
   'Ingen månedsavgift eller partnerkø. Slå på nøkler i selskapet og send ditt første kall på under to minutter.':
     'No monthly fee or partner queue. Enable keys in your company and send your first request in under two minutes.',
   'Frie manuelle bilag og batch': 'Free manual journal entries and batching',
-  'Før balanserte debet/kredit-bilag mot hele NS 4102 — enkeltvis eller atomisk i batch på opptil 50 bilag via':
-    'Post balanced debit/credit vouchers across the full NS 4102 chart — individually or atomically in batches of up to 50 vouchers via',
+  'Før balanserte debet/kredit-bilag mot hele NS 4102, enkeltvis eller atomisk i batch på opptil 50 bilag via':
+    'Post balanced debit/credit vouchers across the full NS 4102 chart, individually or atomically in batches of up to 50 vouchers via',
   'Velg mellom kontroll og full fart': 'Choose between full control and full speed',
   Krev: 'Require',
   ') per handling, la nøkkelen føre selv, eller bruk IP-låst servernøkkel (':
@@ -1228,6 +1337,13 @@ const EXACT: Record<string, string> = {
   'Siste 90 dager': 'Last 90 days',
   'Siste 30 dager': 'Last 30 days',
   'Regnskap og innleveringer': 'Bookkeeping and filings',
+  Innloggingsmetoder: 'Sign-in methods',
+  'Aktive brukere etter innloggingsmetode. Bekreftet i Altinn betyr medlemskap i minst ett aktivt selskap bekreftet i Altinn.':
+    'Active users by sign-in method. Verified in Altinn means membership in at least one active company verified in Altinn.',
+  'Bekreftet i Altinn': 'Verified in Altinn',
+  'Andel bekreftet': 'Verified share',
+  'Totalt (unike brukere)': 'Total (unique users)',
+  'Ingen brukere ennå': 'No users yet',
   'KI-analyse': 'AI analysis',
   Vindu: 'Window',
   Kjøringer: 'Runs',
@@ -1243,9 +1359,9 @@ const EXACT: Record<string, string> = {
   'Ukjent side': 'Unknown page',
   Løste: 'Resolved',
   'Lagret uten data: typen, koden som feilet og ruten som mal, aldri meldingen, verdiene, adressen eller hvem det gjaldt. Hele linjen står i journalen på maskinen, og kommandoen under hver feil finner den.':
-    'Stored without data: the exception type, the failing code, and the route template — never the message, values, address, or who was affected. The full line is in the server journal, and the command under each error locates it.',
+    'Stored without data: the exception type, the failing code, and the route template, never the message, values, address, or who was affected. The full line is in the server journal, and the command under each error locates it.',
   'Lagret uten data: typen, koden som feilet og ruten eller siden som mal, aldri meldingen, verdiene, adressen eller hvem det gjaldt. For serverfeil står hele linjen i journalen på maskinen, og kommandoen under hver feil finner den.':
-    'Stored without data: the exception type, the failing code, and the route or page template — never the message, values, address, or who was affected. For server errors, the full line is in the server journal and the command under each error locates it.',
+    'Stored without data: the exception type, the failing code, and the route or page template, never the message, values, address, or who was affected. For server errors, the full line is in the server journal and the command under each error locates it.',
   'Ingen feil her.': 'No errors here.',
   Tilbakemeldinger: 'Feedback',
   'Ikke lest ennå': 'Unread',
@@ -1255,6 +1371,7 @@ const EXACT: Record<string, string> = {
   'Avsenderen ser statusen med referansen sin. Tilbakemeldinger publiseres aldri offentlig. Svar og sletting gjøres på maskinen, for eksempel':
     'The sender sees the status using their reference. Feedback is never published publicly. Replying and deleting are done on the server, for example',
   'Ingen tilbakemeldinger her.': 'No feedback here.',
+  'Alle tilbakemeldinger er merket som ferdig.': 'All feedback items are marked as done.',
   'Spørsmål til KI': 'AI questions',
   Flate: 'Surface',
   'Alle flater': 'All surfaces',
@@ -1269,6 +1386,8 @@ const EXACT: Record<string, string> = {
   'Søk i spørsmål …': 'Search questions …',
   'Anonyme og maskerte spørsmål fra alle KI-flater i Myntos, uten kobling til selskap eller bruker. Navn, e-post, orgnr, kontonummer, telefonnummer og beløp fjernes før lagring, og spørsmålene slettes automatisk etter 30 dager.':
     'Anonymous, redacted questions from every AI surface in Myntos, with no link to any company or user. Names, emails, organisation numbers, account numbers, phone numbers, and amounts are removed before storage, and questions are deleted automatically after 30 days.',
+  'Anonyme og maskerte spørsmål, svar fra KI, brukte skills og tidligere meldinger i samme samtale fra alle KI-flater i Myntos, uten kobling til selskap, bruker eller tråd-ID. Navn, e-post, orgnr, kontonummer, telefonnummer og beløp fjernes før lagring, og loggen slettes automatisk etter 30 dager.':
+    'Anonymous, redacted questions, AI answers, skills used, and earlier messages in the same conversation across all AI surfaces in Myntos, with no link to any company, user, or thread ID. Names, emails, organisation numbers, account numbers, phone numbers, and amounts are removed before storage, and the log is deleted automatically after 30 days.',
   'Ingen KI-spørsmål her ennå.': 'No AI questions here yet.',
   'Fikk ikke hentet KI-spørsmålene.': 'Could not load AI questions.',
   Direktesvar: 'Inline answer',
@@ -1378,7 +1497,7 @@ const EXACT: Record<string, string> = {
   'Når du godkjenner, sendes dette ut av Myntos, og det kan ikke hentes tilbake.':
     'When you approve, this is sent out of Myntos and cannot be recalled.',
   'Dette kan ikke angres når det er gjort, bare rettes med en ny postering.':
-    'Once done, this cannot be undone — only corrected with a new journal entry.',
+    'Once done, this cannot be undone, only corrected with a new journal entry.',
   'Myntos avviste det.': 'Myntos rejected it.',
   'Den ble startet, men vi vet ikke om den ble fullført. Sjekk regnskapet før du ber om den igjen.':
     'It was started, but we do not know whether it completed. Check the books before requesting it again.',
@@ -1476,8 +1595,8 @@ const EXACT: Record<string, string> = {
     'This company has been struck off Enhetsregisteret. You can still set up the books to submit the final tax return: record the year, close the books on the company’s final day under Year-end closing, and submit the tax return as an advance assessment (forhåndsfastsetting).',
   'Litt om regnskapet': 'About the books',
   'Første regnskapsår i Myntos': 'First financial year in Myntos',
-  'Du kan ikke føre på datoer før dette året, og mva-satsene vi setter opp gjelder fra da.':
-    'You cannot post entries dated before this year, and the VAT rates we set up apply from this year onwards.',
+  'Velg første år du skal føre regnskap i Myntos, ikke selskapets stiftelsesår (velg for eksempel i fjor hvis du skal fullføre fjorårets regnskap). Kan endres senere under Innstillinger for selskapet → Selskapet så lenge ingen tidligere føringer eller avslutninger hindrer det. Standard mva-satser gjelder fra 2022.':
+    'Choose the first year you will keep books in Myntos, not the company’s founding year (for example, choose last year if you are finishing last year’s accounts). Can be adjusted later under Company settings → The company as long as no earlier entries or closed years prevent it. Standard VAT rates apply from 2022.',
   'Kontoen fakturaene skal betales til. Kan fylles ut senere, men en faktura kan ikke utstedes før den er på plass. Har selskapet flere kontoer, legges resten inn under Organisasjon → Selskapet.':
     'The bank account invoices should be paid into. Can be added later, but no invoice can be issued until one is set. If the company has multiple accounts, add the rest under Company settings → The company.',
   'E-faktura (EHF)': 'E-invoicing (EHF)',
@@ -1540,7 +1659,11 @@ const EXACT: Record<string, string> = {
   'Slår opp i Enhetsregisteret …': 'Looking up in Enhetsregisteret …',
   'Vi fikk ikke slått opp nummeret. Du kan skrive navnet selv.':
     'Could not look up the number. You can enter the name yourself.',
+  Slettet: 'Deleted',
   'Allerede satt opp': 'Already set up',
+  'Allerede tilgang': 'Already have access',
+  'Sett opp eget': 'Set up own books',
+  Innstillinger: 'Settings',
   'Registrert av en annen': 'Registered by someone else',
   'Henter selskapene fra Altinn …': 'Fetching companies from Altinn …',
   'Altinn har ingen selskaper registrert på deg. Du kan skrive inn nummeret selv.':
@@ -1601,6 +1724,27 @@ const EXACT: Record<string, string> = {
     'Copy the link and send it yourself. It is only shown this once because we only store a hash of it.',
   'Vi kan ikke se om e-posten kommer fram. Kommer den ikke, kopierer du lenken og sender den selv. Den vises bare denne ene gangen, for vi lagrer bare et hash av den.':
     'We cannot see whether the email arrives. If it does not, copy the link and send it yourself. It is only shown this once because we only store a hash of it.',
+  'Kontonummer': 'Bank account number',
+  Firmalogo: 'Company logo',
+  'Vises øverst til venstre på fakturaer, tilbud og purringer, og i selskapsvelgeren.':
+    'Shown at the top left on invoices, quotes, and payment reminders, and in the company selector.',
+  'I selskapsvelgeren': 'In the company selector',
+  'Gjeldende firmalogo': 'Current company logo',
+  'Ingen firmalogo er lastet opp ennå.': 'No company logo uploaded yet.',
+  'Slipp nytt bilde for å bytte': 'Drop a new image to replace',
+  'Slipp firmalogo her, eller klikk for å velge bilde':
+    'Drop company logo here, or click to choose an image',
+  'PNG, JPEG eller WebP · maks 2 MB': 'PNG, JPEG, or WebP · max 2 MB',
+  'Last opp firmalogo': 'Upload company logo',
+  'Bytt logo': 'Replace logo',
+  'Laster opp …': 'Uploading …',
+  'Fjern logo': 'Remove logo',
+  'Firmalogoen er lastet opp og vises på nye fakturaer og i selskapsvelgeren.':
+    'The company logo has been uploaded and will appear on new invoices and in the company selector.',
+  'Firmalogoen kan være maks 2 MB.': 'The company logo may be at most 2 MB.',
+  'Firmalogoen er fjernet.': 'The company logo has been removed.',
+  'Kunne ikke laste opp logoen.': 'Could not upload the logo.',
+  'Kunne ikke fjerne logoen.': 'Could not remove the logo.',
   'Ventende invitasjoner': 'Pending invitations',
   Hvem: 'Who',
   'Sendt av': 'Sent by',
@@ -1620,7 +1764,7 @@ const EXACT: Record<string, string> = {
     'All keys stop immediately, including colleagues’ keys, and cannot be re-enabled. Any pending approval requests will never be executed. Agents will need new keys if you enable this again later.',
   'Inviter en KI eller et program': 'Invite an AI or a program',
   'Med en nøkkel kan din egen KI-assistent, for eksempel ChatGPT, Claude eller en modell du kjører selv, lese og føre i regnskapet for deg. Den samme nøkkelen lar et program eller et skript du eller en utvikler har laget, koble seg til Myntos.':
-    'With a key, your own AI assistant — such as ChatGPT, Claude, or a self-hosted model — can read and record entries in your books. The same key lets a program or script written by you or a developer connect to Myntos.',
+    'With a key, your own AI assistant, such as ChatGPT, Claude, or a self-hosted model, can read and record entries in your books. The same key lets a program or script written by you or a developer connect to Myntos.',
   'Nøkler er slått av for dette selskapet.': 'Keys are disabled for this company.',
   'Før du slår det på:': 'Before you turn this on:',
   'Agenten kan lese hele regnskapet, også opplysninger om kunder, leverandører og ansatte.':
@@ -1651,7 +1795,7 @@ const EXACT: Record<string, string> = {
   'Spør meg først': 'Ask me first',
   Bokføre: 'Post',
   'Føre bilag, utstede fakturaer og kreditnotaer, importere kontoutskrifter, avslutte året. Kan ikke angres, bare rettes med en ny postering.':
-    'Post vouchers, issue invoices and credit notes, import bank statements, close the year. Cannot be undone — only corrected with a new entry.',
+    'Post vouchers, issue invoices and credit notes, import bank statements, close the year. Cannot be undone, only corrected with a new entry.',
   'Sende til Skatteetaten': 'Submit to Skatteetaten',
   'Kontrollen og innsendingen av mva-meldingen og skattemeldingen. En nøkkel som får bokføre kan be om det, og det venter alltid på at du godkjenner det med din egen ID-porten-innlogging.':
     'Validation and submission of VAT returns and tax returns. A key with posting rights can request this, and it always waits for your approval using your own ID-porten sign-in.',
@@ -1666,7 +1810,7 @@ const EXACT: Record<string, string> = {
   Integrasjonsnøkler: 'Integration keys',
   'Lag integrasjonsnøkkel': 'Create integration key',
   'En integrasjonsnøkkel lar en server selskapet bruker, for eksempel en nettbutikk eller et abonnementssystem, lage, utstede og sende fakturaer i Myntos på egen hånd. Den sender fakturaene som EHF uten å spørre deg, og virker bare fra IP-adressene du skriver inn. Den kan ikke lage kreditnotaer, føre andre bilag, flytte penger eller bestemme hvem som har tilgang. Bare eiere kan lage og se integrasjonsnøkler.':
-    'An integration key lets a server used by the company — such as a webshop or subscription system — create, issue, and send invoices in Myntos automatically. It sends invoices as EHF without asking you, and only works from the IP addresses you specify. It cannot create credit notes, post other vouchers, move money, or manage access. Only owners can create and view integration keys.',
+    'An integration key lets a server used by the company, such as a webshop or subscription system, create, issue, and send invoices in Myntos automatically. It sends invoices as EHF without asking you, and only works from the IP addresses you specify. It cannot create credit notes, post other vouchers, move money, or manage access. Only owners can create and view integration keys.',
   'Selskapets ID i Myntos, som serveren også trenger:':
     'The company’s ID in Myntos, which your server also needs:',
   'Ingen integrasjonsnøkler ennå. Trykk «Lag integrasjonsnøkkel» for å lage en.':
@@ -1706,7 +1850,7 @@ const EXACT: Record<string, string> = {
   'Fra Enhetsregisteret': 'From Enhetsregisteret (Brønnøysundregistrene)',
   'Hent på nytt': 'Refresh from register',
   Roller: 'Roles',
-  'Slik de står registrert i dag. Én rad per person: den som både er daglig leder og sitter i styret står en gang, med begge rollene. Underenheter har ingen egne roller, så da er det hovedenhetens som vises.':
+  'Slik de står registrert i dag. En rad per person: den som både er daglig leder og sitter i styret står en gang, med begge rollene. Underenheter har ingen egne roller, så da er det hovedenhetens som vises.':
     'As registered today. One row per person: someone who is both managing director and a board member appears once with both roles. Sub-units have no roles of their own, so the parent entity’s roles are shown.',
   'Merknaden sier om personen kan åpne regnskapet. Den gir ingen tilgang og tar ingen bort. Den sammenligner navn, og sier hvor sikkert det er.':
     'The note indicates whether the person can access the books. It neither grants nor revokes access. It matches names and indicates how certain the match is.',
@@ -1717,6 +1861,69 @@ const EXACT: Record<string, string> = {
   'Bruk KI i Myntos': 'Use AI in Myntos',
   'Bare eiere og administratorer kan slå KI av eller på for selskapet.':
     'Only owners and administrators can turn AI on or off for this company.',
+  'Tilkoblet e-post for KI': 'Connected email for AI',
+  'Koble til selskapets delte e-postboks (for eksempel': 'Connect the company’s shared email mailbox (for example',
+  'eller': 'or',
+  ') via Microsoft 365 / Outlook eller kryptert IMAP, slik at Myntos KI kan søke i e-poster direkte når du spør i KI-chat. Myntos ber bare om lesetilgang, synkroniserer aldri hele innboksen til databasen, og endrer eller sletter aldri e-post.':
+    ') via Microsoft 365 / Outlook or encrypted IMAP so Myntos AI can search emails live when you ask in AI chat. Myntos requests read-only access, never syncs your inbox to the database, and never modifies or deletes emails.',
+  'Koble bare til en delt selskapse-postboks, ikke en privat innboks: svar i selskapets KI-chat kan leses av andre medlemmer i samme selskap.':
+    'Only connect a shared company mailbox, not a private inbox: replies in company AI chat can be read by other members of the same company.',
+  'Bare eiere og administratorer kan se eller endre tilkoblede e-postbokser for selskapet.':
+    'Only owners and administrators can view or change connected mailboxes for this company.',
+  'E-posttilkobling for KI er ikke slått på i denne installasjonen (krypteringsnøkkel mangler).':
+    'Email connections for AI are not enabled on this installation (encryption key missing).',
+  'Ingen e-postbokser er koblet til ennå.': 'No mailboxes connected yet.',
+  'Jeg bekrefter at dette er en delt selskapse-postboks (ikke en privat innboks), og godtar at Myntos KI kan søke i den med lesetilgang når brukere i selskapet spør.':
+    'I confirm that this is a shared company mailbox (not a private inbox), and accept that Myntos AI may search it with read-only access when company members ask.',
+  'Anbefalt for bedrifter med Microsoft 365 eller Outlook. Bruker OAuth 2.0 med bare lesetilgang (':
+    'Recommended for businesses on Microsoft 365 or Outlook. Uses OAuth 2.0 with read-only access (',
+  'Visningsnavn (valgfritt)': 'Display label (optional)',
+  'For eksempel Faktura-innboks': 'For example Invoice inbox',
+  'Koble til Microsoft 365 / Outlook': 'Connect Microsoft 365 / Outlook',
+  'Microsoft 365 / Outlook-tilkobling er ikke satt opp i denne installasjonen ennå. Bruk IMAP under i mellomtiden.':
+    'Microsoft 365 / Outlook connection is not configured on this installation yet. Use IMAP below in the meantime.',
+  'Koble til via IMAP (Domeneshop, one.com, PRO ISP, Gmail / iCloud app-passord m.fl.)':
+    'Connect via IMAP (Domeneshop, one.com, PRO ISP, Gmail / iCloud app password, etc.)',
+  Leverandør: 'Provider',
+  'IMAP-tjener': 'IMAP server',
+  'Kryptering og port': 'Encryption and port',
+  'SSL/TLS (port 993)': 'SSL/TLS (port 993)',
+  'STARTTLS (port 143)': 'STARTTLS (port 143)',
+  'Brukernavn (valgfritt, standard e-postadressen)': 'Username (optional, defaults to email address)',
+  'La stå tomt for å bruke e-postadressen': 'Leave empty to use the email address',
+  'Passord eller app-passord': 'Password or app password',
+  'For eksempel Postboks faktura': 'For example Invoices mailbox',
+  Mappe: 'Folder',
+  'Koble til via IMAP': 'Connect via IMAP',
+  'Test tilkobling': 'Test connection',
+  'Tester …': 'Testing …',
+  Pause: 'Pause',
+  Aktiver: 'Enable',
+  'Koble fra': 'Disconnect',
+  Aktiv: 'Active',
+  'Postboksen er satt på pause.': 'The mailbox has been paused.',
+  'Postboksen er aktivert for Myntos KI.': 'The mailbox is active for Myntos AI.',
+  'Kryss av for bekreftelsen over før du kobler til en e-postboks.':
+    'Tick the confirmation box above before connecting a mailbox.',
+  'Sender videre til Microsoft …': 'Redirecting to Microsoft …',
+  'Microsoft 365 / Outlook-postboksen er koblet til med lesetilgang for Myntos KI.':
+    'The Microsoft 365 / Outlook mailbox is connected with read-only access for Myntos AI.',
+  'Microsoft-tilkoblingen ble avbrutt før den ble fullført.':
+    'The Microsoft connection was cancelled before completing.',
+  'Microsoft avviste tilkoblingen. Kontroller at kontoen har tilgang til e-post.':
+    'Microsoft rejected the connection. Check that the account has access to email.',
+  'Logg inn i Myntos igjen og start Microsoft-tilkoblingen på nytt.':
+    'Sign in to Myntos again and restart the Microsoft connection.',
+  'Svaret fra Microsoft var ufullstendig. Prøv å koble til på nytt.':
+    'The response from Microsoft was incomplete. Try connecting again.',
+  'Tilkoblingen ble åpnet i en annen nettleser eller økt. Start på nytt fra denne siden.':
+    'The connection was opened in a different browser or session. Start again from this page.',
+  'Tilkoblingslenken utløp eller var allerede brukt. Start på nytt.':
+    'The connection link expired or was already used. Start again.',
+  'Selskapet har allerede nådd grensen for antall tilkoblede e-postbokser.':
+    'This company has already reached the maximum number of connected mailboxes.',
+  'Klarte ikke å fullføre tilkoblingen mot Microsoft 365 / Outlook. Prøv igjen.':
+    'Could not complete the Microsoft 365 / Outlook connection. Please try again.',
   'Del data for å forbedre Myntos': 'Share data to improve Myntos',
   'Hva selskapet deler': 'What the company shares',
   'Takk :)': 'Thanks :)',
@@ -1764,6 +1971,11 @@ const EXACT: Record<string, string> = {
   'Registrert i Foretaksregisteret': 'Registered in Foretaksregisteret',
   'Da skal ordet «Foretaksregisteret» og hovedkontorets adresse stå på hvert salgsdokument. Alle AS, ASA og NUF er registrert der.':
     'The word "Foretaksregisteret" and the head-office address must then appear on every sales document. All AS, ASA, and NUF entities are registered there.',
+  'Første år du fører regnskap i Myntos (ikke stiftelsesåret). Kan endres fritt når regnskapet er tomt. Med føringer kan året flyttes tidligere når ingen år er avsluttet og eventuell inngående balanse er trukket tilbake, og fremover bare forbi tomme år. Standard mva-satser gjelder fra 2022.':
+    'The first year you keep books in Myntos (not the founding year). Can be changed freely while the books are empty. With existing entries, it can move earlier once no years are closed and any opening balance has been withdrawn, and forward only past empty years. Standard VAT rates apply from 2022.',
+  'Første regnskapsår må være et årstall mellom 2000 og 2100.':
+    'The first financial year must be a year between 2000 and 2100.',
+  'Gå til Anlegg': 'Go to Fixed assets',
   Abonnement: 'Subscription',
   'Din rolle': 'Your role',
   Organisasjonsform: 'Organisation form',
@@ -1772,9 +1984,17 @@ const EXACT: Record<string, string> = {
   'Underenhet av': 'Sub-unit of',
   'Navn, for eksempel Drift': 'Name, e.g. Operations',
   'Navn på kontoen': 'Account name',
+  'Navn på kontoen (valgfritt)': 'Account name (optional)',
+  'IBAN (valgfritt)': 'IBAN (optional)',
+  'BIC/SWIFT (valgfritt)': 'BIC/SWIFT (optional)',
+  'F.eks. NO93 8601 1117 947': 'E.g. NO93 8601 1117 947',
+  'F.eks. DNBANOKK': 'E.g. DNBANOKK',
   'Elleve siffer. Kontrollsifferet kontrolleres når du lagrer. Navnet er valgfritt og står ikke på fakturaen. Det er der for å skille kontoene fra hverandre.':
-    'Eleven digits. The check digit is validated when you save. The name is optional and does not appear on invoices — it only helps tell your accounts apart.',
+    'Eleven digits. The check digit is validated when you save. The name is optional and does not appear on invoices; it only helps tell your accounts apart.',
+  'Elleve siffer. Kontrollsifferet kontrolleres når du lagrer. Navnet er valgfritt og står ikke på fakturaen. IBAN og BIC/SWIFT er valgfritt, men kreves ved fakturering i utenlandsk valuta og vises på faktura og PDF.':
+    'Eleven digits. The check digit is validated when you save. The name is optional and does not appear on invoices. IBAN and BIC/SWIFT are optional, but required for foreign-currency invoicing and shown on invoices and PDFs.',
   'Kontoen er lagt til.': 'Bank account added.',
+  'Skriv inn et kontonummer (11 siffer).': 'Enter a bank account number (11 digits).',
   Hovedkonto: 'Primary account',
   'Gjør til hovedkonto': 'Make primary account',
   'Kontoen er fjernet.': 'Bank account removed.',
@@ -1830,7 +2050,7 @@ const EXACT: Record<string, string> = {
   'Ingen tilgang': 'No access',
   Inviter: 'Invite',
   'Navnet stemmer med en ID-porten-innlogging, altså med Folkeregisteret, samme kilde som registeret selv bruker.':
-    'The name matches an ID-porten sign-in — i.e., the National Population Register (Folkeregisteret), the same source the register uses.',
+    'The name matches an ID-porten sign-in, i.e., the National Population Register (Folkeregisteret), the same source the register uses.',
   'Navnet stemmer med navnet på en Myntos-konto, men ingen har vist gjennom ID-porten at det er samme person.':
     'The name matches a Myntos account name, but no one has verified via ID-porten that it is the same person.',
   'Invitasjonen er sendt, men ikke tatt imot ennå.':
@@ -2030,7 +2250,7 @@ const EXACT: Record<string, string> = {
     'Here you can connect your own AI model as the engine for Myntos, or jump straight to webhooks, integration keys, and API access for the company.',
   'Henter utviklerinnstillinger …': 'Loading developer settings …',
   'Bruk din egen Løynd-nøkkel, Løynd on-prem eller en selvhostet KI-modell til «Medium» og «Smart» i Myntos – uten å trenge en KI-plan i Myntos.':
-    'Use your own Løynd key, Løynd on-prem, or a self-hosted AI model for "Medium" and "Smart" in Myntos — without needing an AI plan in Myntos.',
+    'Use your own Løynd key, Løynd on-prem, or a self-hosted AI model for "Medium" and "Smart" in Myntos, without needing an AI plan in Myntos.',
   'Trenger du hjelp?': 'Need help?',
   'Krever administrator- eller eierrolle.': 'Requires administrator or owner role.',
   'Bare en Administrator eller Eier i selskapet kan se eller endre oppsettet for egen KI-backend.':
@@ -2178,7 +2398,7 @@ const EXACT: Record<string, string> = {
   'Oppsettet er kopiert som JSON (uten hemmelige nøkler).':
     'Configuration copied as JSON (without secret keys).',
   'JSON-oppsettet er lagt i tekstfeltet over – kopier det derfra.':
-    'The JSON configuration has been placed in the text box above — copy it from there.',
+    'The JSON configuration has been placed in the text box above. Copy it from there.',
   'Oppsettet er lagret og aktivert for selskapet.':
     'Configuration saved and enabled for this company.',
   'Oppsettet er lagret (egen KI-backend er slått av).':
@@ -2229,7 +2449,7 @@ const EXACT: Record<string, string> = {
     'You need the Administrator or Owner role in this company to view or configure outbound webhooks.',
   'Sikkerhet og personvern': 'Security and privacy',
   'Hendelsene inneholder bare hendelses-ID, hendelsestype, selskaps-ID, tidspunkt og ressurs-ID, aldri personopplysninger, kundenavn, bilagstekster eller vedlegg. Selskapet velger selv mottakeradressen (som kan ligge utenfor EØS), og kun offentlige HTTPS-adresser godtas.':
-    'Events contain only event ID, event type, company ID, timestamp, and resource ID — never personal data, customer names, voucher descriptions, or attachments. The company chooses the destination URL (which may be outside the EEA), and only public HTTPS addresses are accepted.',
+    'Events contain only event ID, event type, company ID, timestamp, and resource ID, never personal data, customer names, voucher descriptions, or attachments. The company chooses the destination URL (which may be outside the EEA), and only public HTTPS addresses are accepted.',
   'Ny signeringshemmelighet': 'New signing secret',
   'Kopier hemmelighet': 'Copy secret',
   'Skjul hemmelighet': 'Hide secret',

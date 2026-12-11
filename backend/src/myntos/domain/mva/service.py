@@ -371,9 +371,9 @@ async def vat_balances(
     output = ZERO
     input_ = ZERO
     import_input = ZERO
-    for number, debit, credit in await db.execute(query):
-        debit = debit or ZERO
-        credit = credit or ZERO
+    for number, raw_debit, raw_credit in await db.execute(query):
+        debit = raw_debit or ZERO
+        credit = raw_credit or ZERO
         if number == OUTPUT_VAT_ACCOUNT:
             output = credit - debit
         elif number == IMPORT_INPUT_VAT_ACCOUNT:

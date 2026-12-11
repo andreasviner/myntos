@@ -599,3 +599,281 @@ def test_eur_credit_note_with_dual_tax_total_validates(client: TestClient) -> No
     assert "<cac:BillingReference>" in xml
     assert xml.count("<cac:TaxTotal>") == 2
     assert_valid(xml)
+
+
+def _make_minimal_xlsx() -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("xl/workbook.xml", "<workbook/>")
+    return buf.getvalue()
+
+
+def _make_minimal_ods() -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+        zf.writestr("content.xml", "<office/>")
+    return buf.getvalue()
+
+
+def test_invoice_with_all_peppol_attachment_types_validates_and_locks_embedded_files(
+    client: TestClient,
+) -> None:
+    """Draft attachments in all six PEPPOL-EN16931-CL001 MIME types validate end to end.
+
+    Verifies OASIS UBL 2.1 XSD, CEN EN 16931 Schematron, and Peppol BIS Billing 3.0
+    Schematron acceptance, exact Base64 byte round-trip, filename deduplication,
+    immutability lock on embedded attachments after issue (409 locked_ehf_attachment),
+    and post-issue portal-only attachment freedom without altering frozen EHF XML.
+    """
+    import base64
+
+    company = signed_in_company(client)
+    cid = company["id"]
+    draft = create_draft(client, cid)
+    did = draft["id"]
+
+    pdf_bytes = b"%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n"
+    pdf_dup_bytes = b"%PDF-1.4\n%second copy\n%%EOF\n"
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x01" * 16
+    jpeg_bytes = b"\xff\xd8\xff\xe0" + b"\x02" * 16
+    csv_bytes = "dato;beskrivelse;timer\n2026-03-10;Rådgivning;7.5\n".encode()
+    xlsx_bytes = _make_minimal_xlsx()
+    ods_bytes = _make_minimal_ods()
+
+    uploads = [
+        ("timeliste.pdf", pdf_bytes, "application/pdf", "Timeliste mars 2026"),
+        ("timeliste.pdf", pdf_dup_bytes, "application/pdf", None),
+        ("kvittering.png", png_bytes, "image/png", "Utlegg flybillett"),
+        ("bilde.jpg", jpeg_bytes, "image/jpeg", None),
+        ("spesifikasjon.csv", csv_bytes, "text/csv", None),
+        ("timer.xlsx", xlsx_bytes, "application/octet-stream", None),
+        ("budsjett.ods", ods_bytes, "application/octet-stream", None),
+    ]
+    uploaded_ids: list[int] = []
+    for fname, raw, mime, desc in uploads:
+        data = {"description": desc} if desc is not None else {}
+        res = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg",
+            files={"file": (fname, raw, mime)},
+            data=data,
+        )
+        assert res.status_code == 201, res.text
+        body = res.json()
+        assert body["ehf_compatible"] is True
+        assert body["included_in_ehf"] is False
+        assert body["description"] == desc
+        uploaded_ids.append(body["id"])
+
+    # Draft listing includes the uploaded attachments before issue.
+    draft_view = client.get(f"/api/v1/companies/{cid}/faktura/{did}")
+    assert draft_view.status_code == 200
+    assert len(draft_view.json()["attachments"]) == len(uploads)
+
+    # Issue freezes every EHF-compatible attachment inside ehf_xml and locks them.
+    issued_res = issue(client, cid, did)
+    assert issued_res.status_code == 201, issued_res.text
+    issued_body = issued_res.json()
+    assert issued_body["has_ehf"] is True
+    assert len(issued_body["attachments"]) == len(uploads)
+    assert all(att["included_in_ehf"] is True for att in issued_body["attachments"])
+
+    xml = ehf_of(client, cid, did)
+    assert_valid(xml)
+
+    ns = {
+        "cac": "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2",
+        "cbc": "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2",
+    }
+    root = etree.fromstring(xml.encode("utf-8"), _PARSER)
+    refs = root.findall("cac:AdditionalDocumentReference", ns)
+    assert len(refs) == len(uploads)
+
+    extracted = [
+        (
+            ref.findtext("cbc:DocumentDescription", namespaces=ns),
+            ref.find("cac:Attachment/cbc:EmbeddedDocumentBinaryObject", ns),
+        )
+        for ref in refs
+    ]
+    filenames = [el.attrib["filename"] for _, el in extracted if el is not None]
+    assert filenames == [
+        "timeliste.pdf",
+        "timeliste-2.pdf",
+        "kvittering.png",
+        "bilde.jpg",
+        "spesifikasjon.csv",
+        "timer.xlsx",
+        "budsjett.ods",
+    ]
+    assert extracted[0][0] == "Timeliste mars 2026"
+    assert extracted[2][0] == "Utlegg flybillett"
+    assert base64.b64decode(extracted[0][1].text or "") == pdf_bytes
+    assert base64.b64decode(extracted[5][1].text or "") == xlsx_bytes
+    assert base64.b64decode(extracted[6][1].text or "") == ods_bytes
+
+    # Deleting an embedded EHF attachment is refused (409 locked_ehf_attachment), in nb and en.
+    locked = write(
+        client,
+        "DELETE",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg/{uploaded_ids[0]}",
+    )
+    assert locked.status_code == 409, locked.text
+    assert locked.json()["code"] == "locked_ehf_attachment"
+
+    locked_en = write(
+        client,
+        "DELETE",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg/{uploaded_ids[0]}",
+        headers={"Accept-Language": "en"},
+    )
+    assert locked_en.status_code == 409
+    assert "embedded in the issued EHF invoice" in locked_en.json()["detail"]
+
+    # Post-issue uploads stay portal/email-only, remain deletable, and never mutate frozen EHF XML.
+    post_res = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg",
+        files={"file": ("ekstra-etter-utstedelse.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert post_res.status_code == 201
+    assert post_res.json()["included_in_ehf"] is False
+    assert ehf_of(client, cid, did) == xml
+
+    del_post = write(
+        client,
+        "DELETE",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg/{post_res.json()['id']}",
+    )
+    assert del_post.status_code == 204
+
+
+def test_webp_attachment_warns_on_business_draft_and_is_omitted_from_ehf(
+    client: TestClient,
+) -> None:
+    """WebP is not in PEPPOL-EN16931-CL001: compliance warns and EHF omits it so XML stays valid."""
+    company = signed_in_company(client)
+    cid = company["id"]
+    draft = create_draft(client, cid)
+    did = draft["id"]
+
+    pdf_bytes = b"%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n"
+    webp_bytes = b"RIFF\x14\x00\x00\x00WEBPVP8 \x08\x00\x00\x00\x00\x00\x00\x00"
+
+    pdf_up = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg",
+        files={"file": ("rapport.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert pdf_up.status_code == 201
+    webp_up = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg",
+        files={"file": ("bilde.webp", webp_bytes, "image/webp")},
+    )
+    assert webp_up.status_code == 201
+    assert webp_up.json()["ehf_compatible"] is False
+
+    check = client.get(f"/api/v1/companies/{cid}/faktura/{did}/kontroll")
+    assert check.status_code == 200
+    att_warnings = [v for v in check.json() if v["field"] == "attachments"]
+    assert len(att_warnings) == 1
+    assert att_warnings[0]["severity"] == "advarsel"
+    assert "image/webp" in att_warnings[0]["message"]
+
+    issued_res = issue(client, cid, did)
+    assert issued_res.status_code == 201, issued_res.text
+    by_id = {att["id"]: att for att in issued_res.json()["attachments"]}
+    assert by_id[pdf_up.json()["id"]]["included_in_ehf"] is True
+    assert by_id[webp_up.json()["id"]]["included_in_ehf"] is False
+
+    xml = ehf_of(client, cid, did)
+    assert "rapport.pdf" in xml
+    assert "bilde.webp" not in xml
+    assert_valid(xml)
+
+    # Non-embedded WebP attachment can still be deleted after issue.
+    del_webp = write(
+        client,
+        "DELETE",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg/{webp_up.json()['id']}",
+    )
+    assert del_webp.status_code == 204
+
+
+def test_draft_ehf_attachments_enforce_15_mb_total_cap(client: TestClient) -> None:
+    """Total EHF attachment size on a draft is capped at 15 MB for Peppol delivery."""
+    company = signed_in_company(client)
+    cid = company["id"]
+    draft = create_draft(client, cid)
+    did = draft["id"]
+
+    eight_mb_pdf = b"%PDF-1.4\n" + (b"0" * (8 * 1024 * 1024))
+    first = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg",
+        files={"file": ("del1.pdf", eight_mb_pdf, "application/pdf")},
+    )
+    assert first.status_code == 201, first.text
+
+    second = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/utsendelse/faktura/{did}/vedlegg",
+        files={"file": ("del2.pdf", eight_mb_pdf, "application/pdf")},
+    )
+    assert second.status_code == 422, second.text
+    assert second.json()["code"] == "invalid_invoice_attachment"
+    assert "15 MB" in second.json()["detail"]
+
+    # Deleting the draft succeeds and cleans up its stored attachment without error.
+    deleted = write(client, "DELETE", f"/api/v1/companies/{cid}/faktura/{did}")
+    assert deleted.status_code == 204
+
+
+def test_credit_note_with_embedded_attachment_validates_against_credit_note_xsd() -> None:
+    """CreditNote UBL 2.1 puts AdditionalDocumentReference after BillingReference."""
+    from myntos.domain.faktura import ehf
+    from myntos.domain.faktura.models import DocumentType, InvoiceStatus
+
+    original = make_document(
+        document_number="42",
+        issue_date=date(2026, 3, 1),
+        status=InvoiceStatus.UTSTEDT,
+    )
+    credit = make_document(
+        document_type=DocumentType.KREDITNOTA,
+        document_number="43",
+        issue_date=date(2026, 3, 5),
+        status=InvoiceStatus.UTSTEDT,
+        payment_reference=None,
+    )
+    xml = ehf.render(
+        credit,
+        original,
+        attachments=[
+            ehf.EhfAttachment(
+                id="VEDLEGG-1",
+                filename="begrunnelse.pdf",
+                mime_type="application/pdf",
+                content=b"%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n",
+                description="Kreditnotavedlegg",
+            )
+        ],
+    )
+    assert "<cac:BillingReference>" in xml
+    assert "<cac:AdditionalDocumentReference>" in xml
+    assert_valid(xml)

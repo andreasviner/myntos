@@ -359,3 +359,103 @@ def test_maskinporten_mva_registerstatus_and_innsendingsstatus_endpoints(
         assert len(seen_paths) == 2
     finally:
         get_settings.cache_clear()
+
+
+def test_mva_lookup_configuration_requires_explicit_opt_in(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Generic SKATTEETATEN_API_BASE_URL must not activate MVA Maskinporten lookups.
+
+    Production configures Maskinporten + SKATTEETATEN_API_BASE_URL for other APIs
+    without holding ``skatteetaten:mvaregisteravgiftssubjekt`` or
+    ``skatteetaten:mvameldinginnsendingstatus``. Without explicit opt-in (either a
+    dedicated MVA lookup base URL or the scope listed in MASKINPORTEN_SCOPES),
+    both endpoints must fall back locally without requesting a Maskinporten token.
+    """
+    from myntos.core.config import Settings, get_settings
+
+    # Base production-like config: Maskinporten + generic Skatteetaten URL, no MVA lookup scopes.
+    base_cfg = Settings(
+        maskinporten_client_id="client-123",
+        maskinporten_jwk='{"kty":"RSA","kid":"k1"}',
+        maskinporten_scopes="altinn:instances.read altinn:instances.write",
+        skatteetaten_api_base_url="https://api.skatteetaten.no",
+    )
+    assert mva_lookup.is_register_configured(base_cfg) is False
+    assert mva_lookup.is_status_configured(base_cfg) is False
+
+    # Opt-in via MASKINPORTEN_SCOPES enables only the matching lookup.
+    status_only_cfg = Settings(
+        maskinporten_client_id="client-123",
+        maskinporten_jwk='{"kty":"RSA","kid":"k1"}',
+        maskinporten_scopes=f"altinn:instances.read {mva_lookup.STATUS_SCOPE}",
+        skatteetaten_api_base_url="https://api.skatteetaten.no",
+    )
+    assert mva_lookup.is_register_configured(status_only_cfg) is False
+    assert mva_lookup.is_status_configured(status_only_cfg) is True
+
+    register_only_cfg = Settings(
+        maskinporten_client_id="client-123",
+        maskinporten_jwk='{"kty":"RSA","kid":"k1"}',
+        maskinporten_scopes=f"altinn:instances.read {mva_lookup.REGISTER_SCOPE}",
+        skatteetaten_api_base_url="https://api.skatteetaten.no",
+    )
+    assert mva_lookup.is_register_configured(register_only_cfg) is True
+    assert mva_lookup.is_status_configured(register_only_cfg) is False
+
+    # Opt-in via dedicated base URL override enables only that lookup.
+    override_cfg = Settings(
+        maskinporten_client_id="client-123",
+        maskinporten_jwk='{"kty":"RSA","kid":"k1"}',
+        maskinporten_scopes="",
+        skatteetaten_mva_status_api_base_url="https://api.skatteetaten.no/api/mva/status",
+    )
+    assert mva_lookup.is_register_configured(override_cfg) is False
+    assert mva_lookup.is_status_configured(override_cfg) is True
+
+    # End-to-end with production-like env: overview hides lookups and endpoints never call
+    # Maskinporten.
+    session = register(client, "mva-optin@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    c1 = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": ORGNR,
+            "name": "OptIn AS",
+            "first_financial_year": 2026,
+            "vat_registered": True,
+        },
+    ).json()
+    cid = c1["id"]
+
+    async def _fail_if_called(*_args: Any, **_kwargs: Any) -> str:
+        raise AssertionError("Maskinporten must not be called when MVA lookup is not opted in")
+
+    monkeypatch.setattr(mva_api, "_lookup_token", _fail_if_called)
+    monkeypatch.setenv("MASKINPORTEN_CLIENT_ID", "client-123")
+    monkeypatch.setenv("MASKINPORTEN_JWK", '{"kty":"RSA","kid":"k1"}')
+    monkeypatch.setenv("MASKINPORTEN_SCOPES", "altinn:instances.read altinn:instances.write")
+    monkeypatch.setenv("SKATTEETATEN_API_BASE_URL", "https://api.skatteetaten.no")
+    monkeypatch.delenv("SKATTEETATEN_MVA_REGISTER_API_BASE_URL", raising=False)
+    monkeypatch.delenv("SKATTEETATEN_MVA_STATUS_API_BASE_URL", raising=False)
+    get_settings.cache_clear()
+    try:
+        ov = client.get(f"/api/v1/companies/{cid}/mva", params={"aar": 2026})
+        assert ov.status_code == 200, ov.text
+        assert ov.json()["register_lookup_available"] is False
+        assert ov.json()["status_lookup_available"] is False
+
+        reg = client.get(f"/api/v1/companies/{cid}/mva/registerstatus")
+        assert reg.status_code == 200, reg.text
+        assert reg.json()["kilde"] == "lokal"
+        assert reg.json()["oppslag_status"] == "ikke_konfigurert"
+
+        sub = client.get(f"/api/v1/companies/{cid}/mva/innsendingsstatus", params={"year": 2026})
+        assert sub.status_code == 200, sub.text
+        assert sub.json()["kilde"] == "lokal"
+        assert sub.json()["oppslag_status"] == "ikke_konfigurert"
+    finally:
+        get_settings.cache_clear()

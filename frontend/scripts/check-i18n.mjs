@@ -102,19 +102,24 @@ function bundleForPath(pathname) {
   if (
     path === '/' ||
     path === '/funksjoner/' ||
+    path === '/gratis-regnskapsprogram/' ||
     path === '/priser/' ||
     path === '/planer/' ||
     path === '/bankpriser/' ||
     path === '/ki/about/' ||
     path === '/ki/selvhosting/' ||
+    path === '/selvhosting/' ||
     path === '/datadeling/' ||
     path === '/personvern/' ||
+    path === '/databehandleravtale/' ||
     path === '/vilkar/' ||
     path === '/ansvar/' ||
     path === '/tilbakemelding/' ||
     path === '/404/' ||
     path === '/404.html/' ||
     path.startsWith('/kom-i-gang/') ||
+    path.startsWith('/ordbok/') ||
+    path.startsWith('/regnskapsprogram/') ||
     path.startsWith('/sammenlign/')
   ) {
     return 'public';
@@ -122,6 +127,7 @@ function bundleForPath(pathname) {
   if (
     path === '/logg-inn/' ||
     path === '/registrer/' ||
+    path === '/registrert/' ||
     path === '/glemt-passord/' ||
     path === '/nytt-passord/' ||
     path === '/bekreft-epost/' ||
@@ -357,6 +363,8 @@ const NEUTRAL_EXACT = new Set([
   '24SevenOffice',
   'Visma',
   'Visma eAccounting',
+  'Gratisregnskap.no',
+  'Regnio',
   'Unimicro',
   'DNB',
   'Nordea',
@@ -442,6 +450,8 @@ const NEUTRAL_EXACT = new Set([
   'Google Cloud (Vertex AI)',
   'Mollie (Mollie B.V.)',
   'Google, Microsoft',
+  'Microsoft 365 / Outlook',
+  'imap.domeneshop.no',
   'Google API Services User Data Policy',
   'BN Bank',
   'SpareBank 1 Nord-Norge',

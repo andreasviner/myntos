@@ -225,8 +225,16 @@ def render_ics(
             f"Frist: {frist.label}",
             f"Mottaker: {recipient}",
             f"Status: {status_text}",
-            "Se full oversikt og levering i Myntos under Frister.",
         ]
+        if frist.opprinnelig_frist is not None:
+            orig_fmt = frist.opprinnelig_frist.strftime("%d.%m.%Y")
+            if frist.flyttet_grunn:
+                description_lines.append(
+                    f"Ordinær frist: {orig_fmt} ({frist.flyttet_grunn}, flyttet til neste virkedag)"
+                )
+            else:
+                description_lines.append(f"Opprinnelig frist: {orig_fmt}")
+        description_lines.append("Se full oversikt og levering i Myntos under Frister.")
         description = "\n".join(description_lines)
 
         lines.extend(

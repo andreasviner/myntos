@@ -3,7 +3,19 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
 <AnsattLayout title="Ferie & fravær | Myntos Ansattportal">
-  <div id="ferie-banner" class="notice" hidden></div>
+  <header class="page-head">
+    <div>
+      <p id="ferie-company" class="page-eyebrow"></p>
+      <h1>Ferie &amp; fravær</h1>
+    </div>
+  </header>
+
+  <div id="ferie-banner" class="notice" role="status" aria-live="polite" hidden></div>
+
+  <section id="ferie-loading" class="card skeleton-card" aria-busy="true" aria-label="Laster ferie og fravær">
+    <span class="skeleton-bar" style="width: 15rem; height: 1.3rem;"></span>
+    <span class="skeleton-bar" style="width: 100%; height: 4rem;"></span>
+  </section>
 
   <section id="ferie-unlinked" class="card" hidden>
     <h2>Ikke koblet til ansattprofil ennå</h2>
@@ -15,14 +27,14 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       <div class="kpi"><div class="kpi-label">Tilgjengelige feriedager</div><div id="f-avail" class="kpi-value num">25</div></div>
       <div class="kpi"><div class="kpi-label">Brukt i år</div><div id="f-used" class="kpi-value num">0</div></div>
       <div class="kpi"><div class="kpi-label">Planlagt / søkt</div><div id="f-plan" class="kpi-value num">0</div></div>
-      <div class="kpi"><div class="kpi-label">Gjenstående</div><div id="f-rem" class="kpi-value num" style="color:var(--accent);">25</div></div>
+      <div class="kpi"><div class="kpi-label">Gjenstående</div><div id="f-rem" class="kpi-value kpi-value-accent num">25</div></div>
     </section>
 
     <section class="card">
       <div class="card-head">
         <h2>Søk ferie eller meld fravær</h2>
       </div>
-      <form id="absence-form" class="abs-grid">
+      <form id="absence-form" class="abs-grid" novalidate>
         <div class="field">
           <label for="ab-kind">Type</label>
           <select id="ab-kind" class="input">
@@ -45,8 +57,8 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           <label for="ab-notes">Kommentar (valgfri)</label>
           <input id="ab-notes" class="input" type="text" maxlength="500" placeholder="F.eks. Sommerferie" />
         </div>
-        <div class="field" style="justify-content:flex-end;">
-          <button class="btn btn-primary" type="submit">Send inn søknad</button>
+        <div class="form-actions">
+          <button id="btn-absence-submit" class="btn btn-primary" type="submit">Send inn søknad</button>
         </div>
       </form>
     </section>
@@ -64,7 +76,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               <th class="num">Virkedager</th>
               <th>Status</th>
               <th>Kommentar</th>
-              <th style="text-align:right;"></th>
+              <th class="actions-col"></th>
             </tr>
           </thead>
           <tbody id="abs-body"></tbody>
@@ -92,6 +104,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
     const el = $('ferie-banner');
     el.className = `notice notice-${kind}`;
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     el.textContent = msg;
     el.hidden = false;
   }
@@ -100,6 +113,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     if (!company) return;
     const cid = company.id;
     const data = await api.getFerie(cid);
+    $('ferie-loading').hidden = true;
     if (!data.has_employee_profile) {
       $('ferie-unlinked').hidden = false;
       $('ferie-root').hidden = true;
@@ -124,11 +138,11 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         (a) => `
         <tr>
           <td><strong>${escapeHtml(ABSENCE_KIND_LABELS[a.kind] ?? a.kind)}</strong></td>
-          <td class="num">${fmtDateNo(a.start_date)} – ${fmtDateNo(a.end_date)}</td>
+          <td class="mono-cell">${fmtDateNo(a.start_date)} – ${fmtDateNo(a.end_date)}</td>
           <td class="num">${fmtDays(a.workdays)}</td>
           <td><span class="badge ${a.status === 'godkjent' ? 'badge-ok' : a.status === 'avslatt' ? 'badge-err' : 'badge-warn'}">${escapeHtml(ABSENCE_STATUS_LABELS[a.status] ?? a.status)}</span></td>
-          <td class="muted-sm">${escapeHtml(a.rejection_reason ? `Avslått: ${a.rejection_reason}` : (a.notes ?? '—'))}</td>
-          <td style="text-align:right;">
+          <td class="muted-sm">${escapeHtml(a.rejection_reason ? `Avslått: ${a.rejection_reason}` : (a.notes ?? '–'))}</td>
+          <td class="actions-col">
             ${a.status === 'sokt' || a.status === 'utkast' ? `<button class="btn btn-ghost btn-sm" type="button" data-cancel="${a.id}">Trekk tilbake</button>` : ''}
           </td>
         </tr>`,
@@ -151,8 +165,12 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx || !ctx.company) return;
+      if (!ctx || !ctx.company) {
+        $('ferie-loading').hidden = true;
+        return;
+      }
       company = ctx.company;
+      $('ferie-company').textContent = company.name;
       const today = isoDate(new Date());
       $<HTMLInputElement>('ab-start').value = today;
       $<HTMLInputElement>('ab-end').value = today;
@@ -160,6 +178,10 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       $('absence-form').onsubmit = async (ev) => {
         ev.preventDefault();
         if (!company) return;
+        const submitBtn = $<HTMLButtonElement>('btn-absence-submit');
+        const idle = submitBtn.textContent ?? '';
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Sender inn …';
         try {
           await api.createAbsence(company.id, {
             kind: $<HTMLSelectElement>('ab-kind').value as
@@ -177,11 +199,15 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           await refresh();
         } catch (err) {
           showBanner(err instanceof Error ? err.message : 'Kunne ikke sende inn søknaden.', 'err');
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = idle;
         }
       };
 
       await refresh();
     } catch (err) {
+      $('ferie-loading').hidden = true;
       showBanner(err instanceof Error ? err.message : 'Kunne ikke laste ferie og fravær.', 'err');
     }
   }
@@ -193,6 +219,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   .abs-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-    gap: 0.75rem;
+    gap: 0.85rem;
   }
+  .mono-cell { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>

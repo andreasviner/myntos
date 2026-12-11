@@ -956,7 +956,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tr.append(
           cell(`${emp.full_name} (${emp.fnr_masked})`),
           cell(titleDept),
-          cell(prof?.manager_name ?? '—'),
+          cell(prof?.manager_name ?? '–'),
           cell(kin),
           cell(noticeProb),
         );
@@ -1169,7 +1169,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         const titleTd = cell(item.title, item.completed ? 'task-done' : undefined);
         const empTd = cell(item.employee_name);
-        const dueTd = cell(item.due_date ? isoDate(item.due_date) : '—');
+        const dueTd = cell(item.due_date ? isoDate(item.due_date) : '–');
         const actTd = document.createElement('td');
         if (writable) {
           const delBtn = document.createElement('button');
@@ -1222,7 +1222,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         tr.append(
           cell(cert.employee_name),
           cell(cert.name),
-          cell(issuerParts.length > 0 ? issuerParts.join(' · ') : '—'),
+          cell(issuerParts.length > 0 ? issuerParts.join(' · ') : '–'),
           cell(cert.expires_at ? isoDate(cert.expires_at) : 'Ingen'),
           statusTd,
         );
@@ -1279,7 +1279,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           cell(itemLabel),
           cell(isoDate(eq.handed_out_on)),
           retCell,
-          cell(eq.value_nok ? kroner(eq.value_nok) : '—', 'num'),
+          cell(eq.value_nok ? kroner(eq.value_nok) : '–', 'num'),
         );
 
         const actTd = document.createElement('td');

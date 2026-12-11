@@ -145,6 +145,90 @@ _OPERATOR = (
     "failures, which belong to no company. Opened by the operator key alone, never by a "
     "session or a company's key (docs/operator.md)."
 )
+_DELETE_KI_DATA = (
+    "Permanently deletes every stored KI analysis row for a company (summaries, tags, reports, "
+    "dismissals and runs): an irreversible owner action on the Analyse page, never for agent keys."
+)
+_CUSTOM_KI_BACKEND = (
+    "Configuring, testing, or removing a company's custom AI backend controls where accounting "
+    "prompts and bilag texts are sent for inference and stores encrypted API keys: an admin "
+    "privacy and security boundary, never open to agent or integration keys (rule 5)."
+)
+_KI_MAIL_MANAGEMENT = (
+    "Connecting, testing, toggling, or disconnecting read-only company mailboxes for Myntos KI "
+    "stores encrypted OAuth tokens or IMAP passwords and defines which external email inboxes KI "
+    "may query: an admin privacy and security boundary, never open to agent or integration keys "
+    "(rule 5)."
+)
+
+# Routes supplied by optional in-process plugins (such as Myntos KI) that are
+# closed to agent keys when that plugin is installed.
+_PLUGIN_NOT_FOR_AGENTS: dict[str, str] = {
+    "DELETE /api/v1/companies/{company_id}/analyse/ki-data": _DELETE_KI_DATA,
+    "POST /api/v1/webhooks/mollie": _MOLLIE_WEBHOOK,
+    "PUT /api/v1/companies/{company_id}/ki/abonnement": _KI_PURCHASE,
+    "DELETE /api/v1/companies/{company_id}/ki/abonnement": _KI_PURCHASE,
+    "GET /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
+    "PUT /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
+    "POST /api/v1/companies/{company_id}/ki/backend/test": _CUSTOM_KI_BACKEND,
+    "DELETE /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
+    "GET /api/v1/companies/{company_id}/ki/epost": _KI_MAIL_MANAGEMENT,
+    "POST /api/v1/companies/{company_id}/ki/epost/imap": _KI_MAIL_MANAGEMENT,
+    "PATCH /api/v1/companies/{company_id}/ki/epost/{mailbox_id}": _KI_MAIL_MANAGEMENT,
+    "POST /api/v1/companies/{company_id}/ki/epost/{mailbox_id}/test": _KI_MAIL_MANAGEMENT,
+    "DELETE /api/v1/companies/{company_id}/ki/epost/{mailbox_id}": _KI_MAIL_MANAGEMENT,
+    "POST /api/v1/companies/{company_id}/ki/epost/microsoft/start": _KI_MAIL_MANAGEMENT,
+    "GET /api/v1/epost-tilkobling/microsoft/callback": _KI_MAIL_MANAGEMENT,
+    "POST /api/v1/companies/{company_id}/ki/betaling": _KI_PURCHASE,
+    "GET /api/v1/companies/{company_id}/ki/betaling/{reference}": _KI_PURCHASE,
+    "GET /api/v1/drift/ki-sporsmal": _OPERATOR,
+}
+
+# Routes documented in public docs/agents/skills/ (published to myntos.no/llms/)
+# that are mounted only when the optional Myntos KI plugin is installed.
+_PLUGIN_SKILL_ROUTES: frozenset[str] = frozenset(
+    {
+        "GET /api/v1/companies/{company_id}/analyse",
+        "GET /api/v1/companies/{company_id}/analyse/datasett",
+        "GET /api/v1/companies/{company_id}/analyse/datasett/{navn}",
+        "GET /api/v1/companies/{company_id}/analyse/kjoringer/{run_id}",
+        "GET /api/v1/companies/{company_id}/analyse/rapporter",
+        "GET /api/v1/companies/{company_id}/analyse/rapporter/{report_id}",
+        "POST /api/v1/companies/{company_id}/analyse/funn/angre",
+        "POST /api/v1/companies/{company_id}/analyse/funn/avvis",
+        "POST /api/v1/companies/{company_id}/analyse/kjoringer",
+        "POST /api/v1/companies/{company_id}/analyse/kjoringer/{run_id}/avbryt",
+        "DELETE /api/v1/companies/{company_id}/ansatt/ki/samtaler/{thread_id}",
+        "GET /api/v1/companies/{company_id}/ansatt/ki/samtaler",
+        "GET /api/v1/companies/{company_id}/ansatt/ki/samtaler/{thread_id}",
+        "GET /api/v1/companies/{company_id}/ansatt/ki/status",
+        "POST /api/v1/companies/{company_id}/ansatt/ki/samtaler",
+        "POST /api/v1/companies/{company_id}/ansatt/ki/samtaler/{thread_id}/meldinger",
+        "POST /api/v1/companies/{company_id}/ansatt/ki/samtaler/{thread_id}/meldinger/strom",
+        "POST /api/v1/companies/{company_id}/ansatt/ki/samtaler/{thread_id}/utfor-forslag",
+        "POST /api/v1/companies/{company_id}/ansatt/utlegg/les-kvittering",
+        "POST /api/v1/companies/{company_id}/cashflow/forslag",
+        "POST /api/v1/companies/{company_id}/cashflow/forslag/strom",
+        "POST /api/v1/companies/{company_id}/cashflow/forslag/{reading_id}/svar",
+        "POST /api/v1/companies/{company_id}/faktura/forslag",
+        "POST /api/v1/companies/{company_id}/faktura/linjeforslag",
+        "DELETE /api/v1/companies/{company_id}/ki/samtaler/{thread_id}",
+        "GET /api/v1/companies/{company_id}/ki",
+        "GET /api/v1/companies/{company_id}/ki/fakturaer",
+        "GET /api/v1/companies/{company_id}/ki/fakturaer/{invoice_id}/pdf",
+        "GET /api/v1/companies/{company_id}/ki/samtaler",
+        "GET /api/v1/companies/{company_id}/ki/samtaler/{thread_id}",
+        "GET /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/dokumenter/{document_id}/pdf",
+        "GET /api/v1/ki/planer",
+        "POST /api/v1/companies/{company_id}/ki/les",
+        "POST /api/v1/companies/{company_id}/ki/ruter",
+        "POST /api/v1/companies/{company_id}/ki/ruter/strom",
+        "POST /api/v1/companies/{company_id}/ki/samtaler",
+        "POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/meldinger",
+        "POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/meldinger/strom",
+        "POST /api/v1/companies/{company_id}/ki/samtaler/{thread_id}/utfor-forslag",
+    }
+)
 _SHAREHOLDER_XML = (
     "Returns unmasked shareholder national IDs (fødselsnummer) in RF-1086-U XML; "
     "restricted to human users with ledger:write and never open to agent keys (docs/gdpr.md)."
@@ -157,19 +241,10 @@ _CALENDAR_FEED_TOKEN = (
     "Creates, revokes or serves a secret unauthenticated iCal subscription URL; "
     "issuing or reading raw subscription tokens stays in the browser and out of AI chats."
 )
-_DELETE_KI_DATA = (
-    "Permanently deletes every stored KI analysis row for a company (summaries, tags, reports, "
-    "dismissals and runs): an irreversible owner action on the Analyse page, never for agent keys."
-)
 _OUTBOUND_WEBHOOKS = (
     "Managing outbound webhook endpoints, rotating HMAC signing secrets, testing URLs, and reading "
     "delivery logs controls where company events leave Myntos: an admin security boundary, never "
     "open to agent or integration keys (rule 5)."
-)
-_CUSTOM_KI_BACKEND = (
-    "Configuring, testing, or removing a company's custom AI backend controls where accounting "
-    "prompts and bilag texts are sent for inference and stores encrypted API keys: an admin "
-    "privacy and security boundary, never open to agent or integration keys (rule 5)."
 )
 _ATTESTERING_CONTROLS = (
     "Configuring purchase/expense approval rules and approving or rejecting attestering requests "
@@ -210,7 +285,6 @@ _CLIENT_ERRORS = (
 # Every route is here or declares a key scope (myntos.api.deps.KEY_READ and its
 # siblings): see test_every_route_has_decided_about_keys.
 _NOT_FOR_AGENTS: dict[str, str] = {
-    "DELETE /api/v1/companies/{company_id}/analyse/ki-data": _DELETE_KI_DATA,
     "PUT /api/v1/companies/{company_id}/autopost/innstillinger": _AUTOPOST_SWITCH,
     "PUT /api/v1/companies/{company_id}/sikkerhet/2fa-policy": _SECURITY_POLICY,
     "POST /api/v1/companies/{company_id}/betalinger/remittering/{batch_id}/godkjenn": (
@@ -261,6 +335,8 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/account/totp/disable": _ACCOUNT,
     "POST /api/v1/account/totp/recovery-codes": _ACCOUNT,
     "POST /api/v1/account/totp/setup": _ACCOUNT,
+    "POST /api/v1/auth/apple/callback": _SIGN_IN,
+    "POST /api/v1/auth/apple/native": _SIGN_IN,
     "POST /api/v1/auth/bankid/link": _SIGN_IN,
     "POST /api/v1/auth/biometric/challenge": _SIGN_IN,
     "POST /api/v1/auth/biometric/verify": _SIGN_IN,
@@ -272,6 +348,7 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/auth/login/totp": _SIGN_IN,
     "POST /api/v1/auth/logout": _SIGN_IN,
     "GET /api/v1/auth/me": _SIGN_IN,
+    "POST /api/v1/auth/mobile/exchange": _SIGN_IN,
     "POST /api/v1/auth/password": _SIGN_IN,
     "POST /api/v1/auth/password/forgot": _SIGN_IN,
     "POST /api/v1/auth/password/reset": _SIGN_IN,
@@ -283,6 +360,7 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/auth/{provider}/callback": _SIGN_IN,
     "GET /api/v1/auth/{provider}/start": _SIGN_IN,
     "GET /api/v1/companies": _ONE_COMPANY,
+    "GET /api/v1/companies/logos": _ONE_COMPANY,
     "POST /api/v1/companies": _ONE_COMPANY,
     "GET /api/v1/klienter": _ONE_COMPANY,
     "GET /api/v1/organizations": _ONE_COMPANY,
@@ -356,29 +434,32 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "PUT /api/v1/companies/{company_id}/peppol/mottak": _PEPPOL_REGISTRATION,
     "PUT /api/v1/companies/{company_id}/mottak/epost-innstillinger": _EMAIL_INBOX_SECURITY,
     "POST /api/v1/webhooks/inbound-email": _INBOUND_EMAIL_WEBHOOK,
-    "POST /api/v1/webhooks/mollie": _MOLLIE_WEBHOOK,
     "POST /api/v1/webhooks/ademico": _ADEMICO_WEBHOOK,
-    "PUT /api/v1/companies/{company_id}/ki/abonnement": _KI_PURCHASE,
-    "DELETE /api/v1/companies/{company_id}/ki/abonnement": _KI_PURCHASE,
-    "GET /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
-    "PUT /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
-    "POST /api/v1/companies/{company_id}/ki/backend/test": _CUSTOM_KI_BACKEND,
-    "DELETE /api/v1/companies/{company_id}/ki/backend": _CUSTOM_KI_BACKEND,
-    "POST /api/v1/companies/{company_id}/ki/betaling": _KI_PURCHASE,
-    "GET /api/v1/companies/{company_id}/ki/betaling/{reference}": _KI_PURCHASE,
     "GET /api/v1/skatt/altinn/authorized-parties": _GOVERNMENT,
     "GET /api/v1/skatt/altinn/klienter": _GOVERNMENT,
     "GET /api/v1/skatt/idporten/callback": _GOVERNMENT,
+    "GET /api/v1/skatt/idporten/mobile/launch": _GOVERNMENT,
+    "POST /api/v1/skatt/idporten/mobile/start": _GOVERNMENT,
     "GET /api/v1/skatt/idporten/start": _GOVERNMENT,
     "GET /api/v1/skatt/status": _GOVERNMENT,
+    "POST /api/v1/klientfeil": _CLIENT_ERRORS,
     "GET /api/v1/drift/feil": _OPERATOR,
     "PUT /api/v1/drift/feil/{number}/status": _OPERATOR,
-    "GET /api/v1/drift/ki-sporsmal": _OPERATOR,
     "GET /api/v1/drift/statistikk": _OPERATOR,
     "GET /api/v1/drift/tilbakemeldinger": _OPERATOR,
     "PUT /api/v1/drift/tilbakemeldinger/{number}/status": _OPERATOR,
-    "POST /api/v1/klientfeil": _CLIENT_ERRORS,
 }
+
+
+def _active_not_for_agents() -> dict[str, str]:
+    """Core refused routes plus any plugin refused routes mounted in this environment."""
+    operations = _operations()
+    active = dict(_NOT_FOR_AGENTS)
+    for op, reason in _PLUGIN_NOT_FOR_AGENTS.items():
+        if op in operations:
+            active[op] = reason
+    return active
+
 
 # Routes that existed without an OpenAPI description on 2026-10-10. Empty
 # since 2026-10-21, when the last nine (signing in, members, invitations, the
@@ -540,10 +621,11 @@ def test_the_undescribed_list_only_shrinks() -> None:
 
 def test_every_route_is_taught_or_refused() -> None:
     """A route is named in a skill, or listed as one no key may call, with the reason."""
+    refused = _active_not_for_agents()
     untaught = sorted(
         op
         for op in _operations()
-        if op not in _taught() and op not in _NOT_FOR_AGENTS and op not in _UNTAUGHT_BEFORE_THE_RULE
+        if op not in _taught() and op not in refused and op not in _UNTAUGHT_BEFORE_THE_RULE
     )
     assert not untaught, (
         "No skill in docs/agents/skills/ names these routes (docs/agents-and-api.md "
@@ -556,10 +638,11 @@ def test_every_route_is_taught_or_refused() -> None:
 
 def test_the_untaught_list_only_shrinks() -> None:
     operations = _operations()
+    refused = _active_not_for_agents()
     stale = sorted(
         op
         for op in _UNTAUGHT_BEFORE_THE_RULE
-        if op not in operations or op in _taught() or op in _NOT_FOR_AGENTS
+        if op not in operations or op in _taught() or op in refused
     )
     assert not stale, (
         "These routes are taught or refused now, or gone. Take them off "
@@ -570,7 +653,7 @@ def test_the_untaught_list_only_shrinks() -> None:
 def test_refused_routes_exist_and_say_why() -> None:
     operations = _operations()
     scopes = _key_scopes()
-    for op, reason in _NOT_FOR_AGENTS.items():
+    for op, reason in _active_not_for_agents().items():
         assert op in operations, f"{op} is in _NOT_FOR_AGENTS but is not a route"
         assert len(reason.split()) >= 4, f"{op} needs a reason, not a label: {reason!r}"
         assert op not in _taught(), (
@@ -595,9 +678,8 @@ def test_every_route_has_decided_about_keys() -> None:
     half a feature (rule 1). So a new route says which it is.
     """
     scopes = _key_scopes()
-    undecided = sorted(
-        op for op, scope in scopes.items() if scope is None and op not in _NOT_FOR_AGENTS
-    )
+    refused = _active_not_for_agents()
+    undecided = sorted(op for op, scope in scopes.items() if scope is None and op not in refused)
     assert not undecided, (
         "These routes neither declare a key scope nor say why no key may call them. Put "
         "openapi_extra=KEY_READ, key_write('…'), key_post('…') or KEY_PREVIEW on the route "
@@ -694,7 +776,8 @@ def _skill_problems(skill: Path) -> list[str]:
     named = _routes_named_in(text)
     if not named:
         problems.append("it names no route, so it teaches nothing this test can see")
-    unknown = sorted(named - set(_operations()))
+    known = set(_operations()) | _PLUGIN_SKILL_ROUTES
+    unknown = sorted(named - known)
     if unknown:
         problems.append(f"it names routes that do not exist: {unknown}")
     return problems
@@ -769,7 +852,22 @@ _PAGES_WITHOUT_HELP: dict[str, str] = {
         "Nobody keeping books uses it, and its workflow is in docs/operator.md."
     ),
     "/funksjoner/": "The public feature list, which describes what the help explains.",
+    "/gratis-regnskapsprogram/": (
+        "Public overview of free accounting programs in Norway, read rather than used."
+    ),
+    "/ordbok/": (
+        "Public Norwegian accounting glossary index, read rather than used; interactive "
+        "account lookup is covered by Kontohjelp."
+    ),
     "/priser/": "The public price list; nothing to do there.",
+    "/regnskapsprogram/": (
+        "Public overview of Myntos by Norwegian company type (AS, ENK, holding), "
+        "read rather than used."
+    ),
+    "/registrert/": (
+        "Transient post-signup redirect hand-off for OAuth/BankID conversion measurement; "
+        "immediately sends the browser to `/` with nothing for a user to do."
+    ),
     "/sammenlign/": "Myntos compared with other programs, read rather than used.",
     "/personvern/": "The privacy statement, read rather than used.",
     "/vilkar/": "The terms, read rather than used.",

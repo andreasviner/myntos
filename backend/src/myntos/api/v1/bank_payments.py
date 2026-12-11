@@ -219,11 +219,13 @@ class OcrSettleResponse(BaseModel):
 
 
 class SupplierPaymentItemRequest(BaseModel):
-    """Supplier invoice payment instruction with optional partial amount or account override."""
+    """Supplier invoice payment instruction with optional partial amount or overrides."""
 
     supplier_invoice_id: int = Field(ge=1)
     amount: Decimal | None = Field(default=None, gt=0)
     creditor_account: str | None = Field(default=None, max_length=34)
+    creditor_bic: str | None = Field(default=None, max_length=16)
+    creditor_country: str | None = Field(default=None, max_length=8)
 
 
 class ManualPaymentItemRequest(BaseModel):
@@ -232,8 +234,8 @@ class ManualPaymentItemRequest(BaseModel):
     item_kind: Literal["mva", "skatt", "forskuddstrekk", "manuell"] = "manuell"
     creditor_name: str = Field(min_length=1, max_length=140)
     creditor_account: str = Field(min_length=11, max_length=34)
-    creditor_bic: str | None = Field(default=None, max_length=11)
-    creditor_country: str = Field(default="NO", min_length=2, max_length=2)
+    creditor_bic: str | None = Field(default=None, max_length=16)
+    creditor_country: str = Field(default="NO", max_length=8)
     amount: Decimal = Field(gt=0)
     currency: str = Field(default="NOK", min_length=3, max_length=3)
     kid: str | None = Field(default=None, max_length=25)
@@ -808,17 +810,20 @@ async def create_payment_batch(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     has_creditor_override = any(
-        (item.creditor_account or "").strip() for item in payload.supplier_items
+        (item.creditor_account or "").strip()
+        or (item.creditor_bic or "").strip()
+        or (item.creditor_country or "").strip()
+        for item in payload.supplier_items
     )
     if context.agent_key is not None:
         # Rule 5: API keys may stage a draft batch only from verified open
         # supplier invoices or posted payroll runs, never override payee bank
-        # accounts, inject arbitrary manual payouts, change tax KID, or turn off
-        # four-eyes human approval.
+        # accounts/BIC/country, inject arbitrary manual payouts, change tax KID,
+        # or turn off four-eyes human approval.
         if has_creditor_override:
             raise NotForAgentKeysError(
-                "en API-nøkkel kan ikke overstyre mottakers kontonummer i en betalingsbunt. "
-                "Personen må gjøre dette selv i Myntos."
+                "en API-nøkkel kan ikke overstyre mottakers kontonummer, BIC/SWIFT eller land "
+                "i en betalingsbunt. Personen må gjøre dette selv i Myntos."
             )
         if payload.manual_items:
             raise NotForAgentKeysError(
@@ -851,6 +856,8 @@ async def create_payment_batch(
                 supplier_invoice_id=item.supplier_invoice_id,
                 amount=item.amount,
                 creditor_account=item.creditor_account,
+                creditor_bic=item.creditor_bic,
+                creditor_country=item.creditor_country,
             )
             for item in payload.supplier_items
         ],

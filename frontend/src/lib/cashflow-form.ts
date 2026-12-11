@@ -6,7 +6,7 @@
  * mistaken for income (or a finished posting from looking like a blank reset).
  */
 
-import type { CashFlowEntry, Direction } from './api';
+import type { CashFlowEntry, CashFlowType, Direction, InvoiceSuggestion } from './api';
 import { kroner } from './format';
 
 /**
@@ -70,4 +70,77 @@ export function postedReceipt(
   else if (uploadedCount > 1) parts.push(`${uploadedCount} bilagsfiler lagret`);
 
   return { title, meta: parts.join(' · ') };
+}
+
+/**
+ * Categories that can legitimately be posted without a separate supplier
+ * invoice or store receipt (mirrors `NO_DOCUMENT_ALLOWED_TYPES` in the
+ * backend ledger catalogue). Used as a fallback when a catalogue entry does
+ * not carry `requires_bilag` yet.
+ */
+export const NO_DOCUMENT_ALLOWED_TYPES = new Set([
+  'egenkapitalinnskudd',
+  'privatuttak',
+  'bankgebyr',
+  'renteinntekt',
+  'rentekostnad',
+  'valutagevinst',
+  'valutatap',
+  'laneopptak',
+  'avdrag_lan',
+  'mva_oppgjor',
+  'mva_tilgode',
+  'forskuddstrekk',
+  'arbeidsgiveravgift',
+  'lonn',
+]);
+
+export const DEFAULT_MISSING_BILAG_MESSAGE =
+  'Etter bokføringsloven krever kjøp, utgifter og salg dokumentasjon (kvittering eller faktura). Legg ved bilaget før du bokfører.';
+
+export interface MissingBilagInput {
+  /** Total attached files (newly selected files + existing attachments on edit). */
+  fileCount: number;
+  /** Selected category code(s): single type_code or every line's type_code on a split entry. */
+  typeCodes: string[];
+  /** Company catalogue entries carrying the server's `requires_bilag` flag. */
+  catalogueTypes: Pick<CashFlowType, 'code' | 'requires_bilag'>[];
+  /** Latest AI suggestion for this draft, if any. */
+  suggestion: Pick<InvoiceSuggestion, 'bilag_required' | 'bilag_warning'> | null;
+}
+
+export interface MissingBilagCheck {
+  required: boolean;
+  message: string | null;
+}
+
+/**
+ * Decide whether posting right now lacks legally required documentation.
+ *
+ * Returns `required: false` as soon as at least one file is attached (or kept
+ * from the edited voucher). With zero files, flags the entry if either the AI
+ * flagged `bilag_required` or any selected category requires a bilag.
+ */
+export function missingBilagWarning(input: MissingBilagInput): MissingBilagCheck {
+  if (input.fileCount > 0) {
+    return { required: false, message: null };
+  }
+
+  const aiFlagged = Boolean(input.suggestion?.bilag_required || input.suggestion?.bilag_warning);
+  const byCode = new Map(input.catalogueTypes.map((item) => [item.code, item]));
+  const categoryNeedsBilag = input.typeCodes.some((code) => {
+    if (!code) return false;
+    const entry = byCode.get(code);
+    if (entry?.requires_bilag !== undefined) return entry.requires_bilag;
+    return !NO_DOCUMENT_ALLOWED_TYPES.has(code);
+  });
+
+  if (!aiFlagged && !categoryNeedsBilag) {
+    return { required: false, message: null };
+  }
+
+  return {
+    required: true,
+    message: input.suggestion?.bilag_warning?.trim() || DEFAULT_MISSING_BILAG_MESSAGE,
+  };
 }

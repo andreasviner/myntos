@@ -395,8 +395,7 @@ def _draw_header(
         page.right(right, right_y, value, size=8.5)
         right_y -= 12
 
-    y = min(left_y, right_y) - 10
-    return y
+    return min(left_y, right_y) - 10
 
 
 def _draw_table_header(page: _Page, y: float) -> float:

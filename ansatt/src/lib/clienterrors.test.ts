@@ -68,4 +68,22 @@ describe('ansatt clienterrors', () => {
     setClientErrorReportingEnabled(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('drops unowned document-URL script injections while keeping myntosInline* errors', () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://ansatt.myntos.no', pathname: '/' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const injected = new TypeError('extension crash');
+    injected.stack = 'TypeError: x\n    at https://ansatt.myntos.no/:56:10';
+    reportClientError('unhandled_error', injected);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    const owned = new TypeError('inline boot bug');
+    owned.stack = 'TypeError: x\n    at myntosInlineEarlyErrors (https://ansatt.myntos.no/:42:5)';
+    reportClientError('unhandled_error', owned);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

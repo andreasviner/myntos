@@ -1,0 +1,1249 @@
+---
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig steg-for-steg-guide for å selvhoste hele Myntos på egen server
+ * (Docker Compose, eget domene med Caddy HTTPS, eller direkte på Ubuntu/Debian).
+ *
+ * Indeksert i lib/indexing.ts. All kode i <pre>/<code> har data-no-translate
+ * slik at engelsk oversettelse ikke rører kommandoer eller konfigurasjon.
+ */
+
+const dockerCloneCmd = `git clone https://github.com/andreasviner/myntos.git
+cd myntos`;
+
+const dockerInitCmd = `# Lager minimal .env med tilfeldig databasepassord og Fernet-krypteringsnøkler
+./scripts/init-selfhost.sh`;
+
+const dockerUpCmd = `docker compose up -d --build`;
+
+const dockerVerifyCmd = `# Sjekk at API-et svarer (features: {} betyr ren selvhostet kjerne uten KI-tillegg)
+curl -s http://localhost:8080/api/v1/health`;
+
+const prodInitCmd = `# Sett ditt eget domene med en gang (setter ENVIRONMENT=production og CORS)
+./scripts/init-selfhost.sh https://regnskap.dittdomene.no`;
+
+const prodPortsSnippet = `    ports:
+      - "\${MYNTOS_HTTP_PORT:-80}:80"
+      - "443:443"`;
+
+const reverseProxyCaddy = `regnskap.dittdomene.no {
+    reverse_proxy 127.0.0.1:8080
+}`;
+
+const bareMetalBackend = `# 1. Installer avhengigheter og opprett tabeller i PostgreSQL
+cp .env.example .env
+# Rediger .env: DATABASE_URL, FRONTEND_BASE_URL, CORS_ORIGINS og Fernet-nøkler
+
+cd backend
+uv sync --no-dev
+uv run alembic upgrade head
+uv run uvicorn myntos.main:app --host 127.0.0.1 --port 8000 --proxy-headers`;
+
+const bareMetalFrontend = `# 2. Bygg statisk nettapp (tom PUBLIC_API_BASE_URL bruker samme opphav via Caddy)
+cd ../frontend
+PUBLIC_API_BASE_URL="" pnpm install --frozen-lockfile
+PUBLIC_API_BASE_URL="" pnpm build`;
+
+const bareMetalCaddy = `regnskap.dittdomene.no {
+    encode zstd gzip
+
+    handle /api/v1/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    handle {
+        root * /sti/til/myntos/frontend/dist/client
+        try_files {path} {path}/ =404
+        file_server
+    }
+}`;
+
+const mcpConfigSnippet = `{
+  "mcpServers": {
+    "myntos": {
+      "url": "https://regnskap.dittdomene.no/api/v1/mcp"
+    }
+  }
+}`;
+
+const driftKeyCmd = `docker compose exec backend python -m myntos.auth.operator`;
+
+const backupCmd = `# 1. Database (PostgreSQL)
+docker compose exec -T db pg_dump -U myntos myntos \\
+  | gzip > "myntos-db-$(date +%F).sql.gz"
+
+# 2. Bilagsarkiv og krypteringsnøkler (ta vare på alle tre sammen)
+tar -czf "myntos-bilag-$(date +%F).tar.gz" \\
+  data/bilag .env secrets/`;
+
+const upgradeCmd = `git pull
+docker compose up -d --build`;
+
+const quickSteps = [
+  {
+    name: 'Hent kildekoden',
+    text: 'Klon det offentlige Myntos-repositoriet fra GitHub til serveren eller maskinen din.',
+  },
+  {
+    name: 'Lag konfigurasjon og krypteringsnøkler',
+    text: 'Kjør ./scripts/init-selfhost.sh for å generere .env med tilfeldig databasepassord og Fernet-nøkler for 2FA, lønn og webhooks.',
+  },
+  {
+    name: 'Start PostgreSQL, backend og nettapp',
+    text: 'Kjør docker compose up -d --build. Databasen migreres automatisk og Myntos åpner på http://localhost:8080.',
+  },
+  {
+    name: 'Opprett bruker og regnskap',
+    text: 'Åpne nettleseren, lag din første konto og sett opp selskapet. E-postserver er valgfritt for å komme i gang.',
+  },
+];
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Selvhosting av Myntos',
+        item: 'https://myntos.no/selvhosting/',
+      },
+    ],
+  },
+  {
+    '@type': 'HowTo',
+    name: 'Slik selvhoster du Myntos med Docker Compose',
+    description:
+      'Steg-for-steg-guide for å kjøre hele regnskapskjernen i Myntos på din egen server med PostgreSQL, FastAPI og Caddy.',
+    totalTime: 'PT5M',
+    tool: [
+      { '@type': 'HowToTool', name: 'Docker og Docker Compose v2' },
+      { '@type': 'HowToTool', name: 'Git' },
+    ],
+    step: quickSteps.map((s, idx) => ({
+      '@type': 'HowToStep',
+      position: idx + 1,
+      name: s.name,
+      text: s.text,
+    })),
+  },
+];
+---
+
+<BaseLayout
+  title="Selvhosting av Myntos: steg-for-steg-guide"
+  description="Selvhost regnskapsprogrammet Myntos på egen server med Docker Compose, PostgreSQL og Caddy. Full bokføring, faktura, lønn, SAF-T, REST-API og MCP."
+  width="wide"
+  schema={schema}
+>
+  <header class="page-banner selfhost-hero">
+    <div class="page-banner-copy">
+      <h1>Selvhost Myntos på din egen server</h1>
+      <p class="lead">
+        Kjør hele regnskapskjernen, dokumentarkivet, REST-API-et og Remote MCP lokalt eller på egen
+        Linux-server med Docker Compose. Ingen skykonto, ingen e-postserver og ingen betalte
+        tillegg kreves for å komme i gang.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#oppsett">Hopp til steg-for-steg</a>
+        <a
+          class="btn btn-ghost"
+          href="https://github.com/andreasviner/myntos"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Se kildekoden på GitHub ↗
+        </a>
+        <a class="btn btn-ghost" href="/ki/selvhosting/">Selvhoste KI-modell i stedet?</a>
+      </div>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skjold" width={144} />
+    </div>
+  </header>
+
+  <section class="sh-section scope-section" id="hva-folger-med" aria-labelledby="scope-heading">
+    <h2 id="scope-heading">Hva som følger med, og hva som ikke gjør det</h2>
+    <p class="section-lead">
+      Myntos er publisert med offentlig kildekode under
+      <a
+        href="https://github.com/andreasviner/myntos/blob/main/LICENSE"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Elastic License 2.0 ↗
+      </a>
+      (source-available). Du kan kjøre, endre og selvhoste programmet gratis for ditt eget eller
+      bedriftens regnskap, men ikke tilby det til andre som en skytjeneste.
+    </p>
+
+    <div class="scope-grid">
+      <div class="card scope-pane scope-pane--included">
+        <div class="scope-pane-head">
+          <svg class="scope-icon scope-icon--ok" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+            <path
+              d="m6.5 10.2 2.3 2.3 4.8-5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <h3>Inkludert i selvhostet kjerne</h3>
+        </div>
+        <ul class="scope-list">
+          <li>
+            <strong>Full norsk bokføring:</strong> dobbel bokføring (NS 4102), uforanderlig
+            bilagsarkiv, periodelås, periodisering, anleggsregister og årsavslutning.
+          </li>
+          <li>
+            <strong>Faktura, leverandør og bank:</strong> salgsfaktura (§ 5-1), KID, EHF-filer,
+            leverandørreskontro, attestering, <code>camt.053</code>/<code>camt.054</code> og
+            <code>pain.001</code>.
+          </li>
+          <li>
+            <strong>Lønn, mva og innsending:</strong> lønnskjøring, a-melding, mva-melding, AS- og
+            ENK-skattemelding, RF-1086, årsregnskap (RR-0002) og SAF-T Financial.
+          </li>
+          <li>
+            <strong>API, Remote MCP og drift:</strong> fullt REST-API (<code>/api/v1</code>),
+            OAuth 2.1 + MCP-server (<code>/api/v1/mcp</code>), webhooks og <code>/drift/</code>
+            for egne serverfeil og nøkkeltall.
+          </li>
+        </ul>
+      </div>
+
+      <div class="card scope-pane scope-pane--excluded">
+        <div class="scope-pane-head">
+          <svg class="scope-icon scope-icon--muted" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+            <path
+              d="M7 10h6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+            />
+          </svg>
+          <h3>Kun på skytjenesten myntos.no</h3>
+        </div>
+        <ul class="scope-list">
+          <li>
+            <strong>Innebygd KI-tillegg (privat):</strong> innebygd KI-chat, automatisk bilagslesing
+            og OCR, «Analyse» og «KI-revisor», og fakturautkast med KI.
+          </li>
+          <li>
+            <strong>Nettappen tilpasser seg automatisk:</strong> når kjernen kjører uten KI-tillegg
+            svarer <code>/api/v1/health</code> uten <code>ki</code>, og alle innebygde KI-knapper
+            og faner skjules stille uten feilmeldinger.
+          </li>
+          <li>
+            <strong>Vil du ha KI mot egen server?</strong> Koble Claude, ChatGPT eller en lokal
+            MCP-agent rett på din egen instans via <a href="#egen-ki">Remote MCP og API</a> under.
+          </li>
+          <li>
+            <strong>Vil du bare selvhoste selve KI-modellen?</strong> Bruk i stedet
+            <a href="/ki/selvhosting/">guiden for egen KI-modell</a> mot kontoen din på myntos.no.
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="sh-section tutorial-section" id="oppsett" aria-labelledby="oppsett-heading">
+    <h2 id="oppsett-heading">Steg-for-steg: velg oppsett</h2>
+    <p class="section-lead">
+      Docker Compose er den raskeste veien. Caddy står foran både den statiske nettappen og
+      FastAPI-serveren på samme adresse, så innloggingskapsler og CORS fungerer rett ut av boksen.
+    </p>
+
+    <div class="setup-tabs" role="tablist" aria-label="Velg installasjonsmetode">
+      <button
+        type="button"
+        id="tab-docker"
+        class="tab-btn"
+        role="tab"
+        aria-selected="true"
+        aria-controls="panel-docker"
+        data-sh-tab="docker"
+      >
+        Docker Compose (anbefalt)
+      </button>
+      <button
+        type="button"
+        id="tab-https"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-https"
+        data-sh-tab="https"
+      >
+        Eget domene med HTTPS
+      </button>
+      <button
+        type="button"
+        id="tab-baremetal"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-baremetal"
+        data-sh-tab="baremetal"
+      >
+        Uten Docker (Ubuntu + Caddy)
+      </button>
+    </div>
+
+    <div id="panel-docker" role="tabpanel" aria-labelledby="tab-docker" data-sh-panel="docker">
+      <p class="prereq-line">
+        <strong>Krav:</strong> Docker, Docker Compose v2, Git og enten <code>openssl</code> eller
+        <code>python3</code>. Anbefalt minst 2 GB RAM og 10 GB disk.
+      </p>
+
+      <ol class="tutorial-steps">
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Hent kildekoden</h3>
+            <p>Klon repositoriet til serveren eller maskinen du vil kjøre Myntos på.</p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Terminal</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-docker-clone"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-docker-clone" data-no-translate><code>{dockerCloneCmd}</code></pre>
+            </div>
+          </div>
+        </li>
+
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Generer konfigurasjon og krypteringsnøkler</h3>
+            <p>
+              Skriptet lager en minimal <code>.env</code> med eget databasepassord og tre
+              Fernet-nøkler (brukt til 2FA, kryptering av fødselsnummer i lønn og webhooks). Det
+              overskriver aldri en eksisterende <code>.env</code>.
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Terminal</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-docker-init"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-docker-init" data-no-translate><code>{dockerInitCmd}</code></pre>
+            </div>
+          </div>
+        </li>
+
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Bygg og start tjenestene</h3>
+            <p>
+              Dette starter PostgreSQL 17, FastAPI-backend (som kjører
+              <code>alembic upgrade head</code> automatisk ved oppstart) og Caddy med den statiske
+              nettappen. Første bygg tar omtrent 1–2 minutter.
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Terminal</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-docker-up"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-docker-up" data-no-translate><code>{dockerUpCmd}</code></pre>
+            </div>
+          </div>
+        </li>
+
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Kontroller helsen og åpne Myntos</h3>
+            <p>
+              Åpne <code data-no-translate>http://localhost:8080</code> i nettleseren, opprett din
+              første bruker og sett opp selskapet. E-postserver trengs ikke for å registrere seg
+              eller invitere kolleger (du får en lenke du kan kopiere).
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Verifisering</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-docker-verify"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-docker-verify" data-no-translate><code>{dockerVerifyCmd}</code></pre>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </div>
+
+    <div
+      id="panel-https"
+      role="tabpanel"
+      aria-labelledby="tab-https"
+      data-sh-panel="https"
+      hidden
+    >
+      <p class="prereq-line">
+        I <code>ENVIRONMENT=production</code> krever Myntos HTTPS for innloggingskapsler og nekter
+        å starte med standard passord eller åpen CORS (<code>*</code>). Caddy ordner TLS-sertifikat
+        fra Let's Encrypt automatisk.
+      </p>
+
+      <ol class="tutorial-steps">
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Pek DNS til serveren</h3>
+            <p>
+              Opprett en <code>A</code>-post (og gjerne <code>AAAA</code>) for for eksempel
+              <code>regnskap.dittdomene.no</code> mot IP-adressen til serveren din i Norge eller
+              EØS.
+            </p>
+          </div>
+        </li>
+
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Kjør oppsettsskriptet med HTTPS-adressen</h3>
+            <p>
+              Når du sender inn en <code>https://</code>-adresse, setter skriptet automatisk
+              <code>ENVIRONMENT=production</code>, riktig <code>CORS_ORIGINS</code>,
+              <code>MYNTOS_SITE_ADDRESS</code> og port <code>80</code>.
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Terminal</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-prod-init"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-prod-init" data-no-translate><code>{prodInitCmd}</code></pre>
+            </div>
+          </div>
+        </li>
+
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Åpne port 443 for Caddy (eller bruk eksisterende proxy)</h3>
+            <p>
+              Kjører Myntos direkte på serveren, fjerner du kommentartegnet foran
+              <code>443:443</code> under <code>web:</code> i <code>docker-compose.yml</code> og
+              starter stakken med <code>docker compose up -d --build</code>:
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>docker-compose.yml</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-prod-ports"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-prod-ports" data-no-translate><code>{prodPortsSnippet}</code></pre>
+            </div>
+            <p class="step-note">
+              Har du allerede Caddy, Nginx eller Traefik på port 80/443? La
+              <code>MYNTOS_SITE_ADDRESS=:80</code> og <code>MYNTOS_HTTP_PORT=8080</code> stå i
+              <code>.env</code>, behold <code>ENVIRONMENT=production</code> og
+              <code>FRONTEND_BASE_URL=https://regnskap.dittdomene.no</code>, og send trafikken til
+              <code>127.0.0.1:8080</code>:
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Eksisterende Caddy på vertsmaskinen</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-reverse-caddy"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-reverse-caddy" data-no-translate><code>{reverseProxyCaddy}</code></pre>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </div>
+
+    <div
+      id="panel-baremetal"
+      role="tabpanel"
+      aria-labelledby="tab-baremetal"
+      data-sh-panel="baremetal"
+      hidden
+    >
+      <p class="prereq-line">
+        <strong>Krav:</strong> Ubuntu eller Debian med Python 3.12+,
+        <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener noreferrer">uv ↗</a>,
+        Node 22+, <a href="https://pnpm.io/" target="_blank" rel="noopener noreferrer">pnpm ↗</a>,
+        PostgreSQL 16+ og Caddy.
+      </p>
+
+      <ol class="tutorial-steps">
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Start backend og kjør databasemigreringer</h3>
+            <p>
+              Kjør bak <code>systemd</code> i produksjon (se også
+              <code>docs/self-hosting.md</code> i repositoriet).
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Backend (Python + uv)</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-bm-backend"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-bm-backend" data-no-translate><code>{bareMetalBackend}</code></pre>
+            </div>
+          </div>
+        </li>
+
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Bygg nettappen som rene statiske filer</h3>
+            <p>
+              Nettappen trenger ingen Node-prosess eller Cloudflare Workers i drift. Bygg med tom
+              <code>PUBLIC_API_BASE_URL=""</code> slik at alle kall går til
+              <code>/api/v1/*</code> på samme domene.
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Frontend (Astro + pnpm)</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-bm-frontend"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-bm-frontend" data-no-translate><code>{bareMetalFrontend}</code></pre>
+            </div>
+          </div>
+        </li>
+
+        <li class="tutorial-step">
+          <div class="step-body">
+            <h3>Server filene og proxy bare /api/v1/* med Caddy</h3>
+            <p>
+              Legg merke til at <code>/api/</code> er den statiske utviklersiden, mens alle
+              API-endepunkter ligger under <code>/api/v1/*</code>. Derfor sendes bare
+              <code>/api/v1/*</code> videre til uvicorn.
+            </p>
+            <div class="code-box">
+              <div class="code-box-head">
+                <span>Caddyfile</span>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-small"
+                  data-copy-target="#cmd-bm-caddy"
+                >
+                  Kopier
+                </button>
+              </div>
+              <pre id="cmd-bm-caddy" data-no-translate><code>{bareMetalCaddy}</code></pre>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="sh-section mcp-section" id="egen-ki" aria-labelledby="mcp-heading">
+    <div class="mcp-grid">
+      <div>
+        <h2 id="mcp-heading">Bruk din egen KI via Remote MCP og REST-API</h2>
+        <p class="section-lead">
+          Selv om det innebygde KI-tillegget ikke følger med i den offentlige kjernen, har
+          selvhostet Myntos full støtte for eksterne KI-agenter rett ut av boksen.
+        </p>
+        <ol class="compact-steps">
+          <li>
+            Slå på API- og agenttilgang under
+            <strong>Innstillinger for selskapet → Tilgang</strong>.
+          </li>
+          <li>
+            Lag en engangsnøkkel (<code>myntos_ck_…</code>) eller sett opp OAuth 2.1 + PKCE under
+            <a href="/utvikler/">Utviklerinnstillinger</a>.
+          </li>
+          <li>
+            Pek Claude, ChatGPT, Cursor eller en lokal MCP-klient mot
+            <code>/api/v1/mcp</code> på din egen server.
+          </li>
+          <li>
+            Alle bokføringer og innsendinger du krever godkjenning for havner i
+            <strong>Godkjenning</strong> før noe lagres endelig.
+          </li>
+        </ol>
+        <div class="actions-row">
+          <a class="btn btn-soft btn-small" href="/api/">Se API-dokumentasjon og utforsker</a>
+          <a class="btn btn-ghost btn-small" href="/llms.txt">Les llms.txt for agenter</a>
+        </div>
+      </div>
+
+      <div class="code-box mcp-code">
+        <div class="code-box-head">
+          <span>MCP-klientoppsett</span>
+          <button
+            type="button"
+            class="btn btn-ghost btn-small"
+            data-copy-target="#cmd-mcp-config"
+          >
+            Kopier
+          </button>
+        </div>
+        <pre id="cmd-mcp-config" data-no-translate><code>{mcpConfigSnippet}</code></pre>
+        <p class="code-caption">
+          Ferdig adresse og OAuth-oppsett for din egen installasjon vises alltid live på
+          <code>/utvikler/</code>.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sh-section integrations-section" id="integrasjoner" aria-labelledby="int-heading">
+    <h2 id="int-heading">Valgfrie integrasjoner i .env</h2>
+    <p class="section-lead">
+      Alt under er valgfritt og ligger stille til du fyller inn variablene i <code>.env</code>.
+      Full liste med kommentarer står i <code>.env.example</code> i repositoriet.
+    </p>
+
+    <div class="integrations-wrap">
+      <table class="data integrations-table">
+        <thead>
+          <tr>
+            <th>Funksjon</th>
+            <th>Hva du får</th>
+            <th>Nøkler i .env</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Driftskonsoll (/drift/)</strong></td>
+            <td>Oversikt over serverfeil, nettleserfeil, tilbakemeldinger og nøkkeltall uten persondata</td>
+            <td><code>OPERATOR_KEY_SHA256</code></td>
+          </tr>
+          <tr>
+            <td><strong>Utgående e-post (SMTP)</strong></td>
+            <td>Bekreftelse av e-post, glemt passord og invitasjoner sendt på e-post</td>
+            <td><code>SMTP_HOST</code>, <code>SMTP_PORT</code>, <code>MAIL_FROM</code></td>
+          </tr>
+          <tr>
+            <td><strong>Objektlagring (S3 / R2)</strong></td>
+            <td>Bilagsarkiv utenfor lokal disk (støtter Cloudflare R2 EU og MinIO/S3)</td>
+            <td><code>STORAGE_BACKEND=r2</code>, <code>R2_BUCKET</code>, <code>R2_WORKING_BUCKET</code></td>
+          </tr>
+          <tr>
+            <td><strong>Altinn og Skatteetaten</strong></td>
+            <td>Direkte levering av mva-melding, skattemelding, a-melding, RF-1086 og årsregnskap</td>
+            <td><code>MASKINPORTEN_*</code>, <code>IDPORTEN_*</code>, <code>ALTINN_*</code></td>
+          </tr>
+          <tr>
+            <td><strong>EHF over Peppol</strong></td>
+            <td>Automatisk sending og mottak via Ademico (EHF-XML kan alltid lastes ned uten)</td>
+            <td><code>ADEMICO_CLIENT_ID</code>, <code>ADEMICO_CLIENT_SECRET</code>, <code>ADEMICO_TOKEN</code></td>
+          </tr>
+          <tr>
+            <td><strong>Ekstern innlogging</strong></td>
+            <td>Logg inn med Google, Microsoft, Apple eller BankID via Idura</td>
+            <td><code>GOOGLE_*</code>, <code>MICROSOFT_*</code>, <code>APPLE_*</code>, <code>BANKID_*</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="drift-tip">
+      <div>
+        <h3>Slik slår du på /drift/ på egen server</h3>
+        <p>
+          Kjør kommandoen under, legg <code>OPERATOR_KEY_SHA256=…</code> inn i <code>.env</code>,
+          start backend på nytt og logg inn på <code>/drift/</code> med nøkkelen som skrives ut:
+        </p>
+      </div>
+      <div class="code-box">
+        <div class="code-box-head">
+          <span>Lag driftsnøkkel</span>
+          <button
+            type="button"
+            class="btn btn-ghost btn-small"
+            data-copy-target="#cmd-drift-key"
+          >
+            Kopier
+          </button>
+        </div>
+        <pre id="cmd-drift-key" data-no-translate><code>{driftKeyCmd}</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="sh-section ops-section" id="sikkerhetskopi" aria-labelledby="backup-heading">
+    <h2 id="backup-heading">Sikkerhetskopi, oppbevaring og oppdatering</h2>
+
+    <div class="legal-notice">
+      <p>
+        <strong>Husk bokføringsloven § 13:</strong> Regnskapsdata og primærdokumentasjon (bilag)
+        skal oppbevares trygt i minst <strong>5 år</strong> (10 år for enkelte bilag) innenfor
+        Norge eller EØS. Når du selvhoster, har du selv ansvaret for sikkerhetskopier,
+        tilgangskontroll og oppbevaring.
+      </p>
+    </div>
+
+    <div class="ops-grid">
+      <div>
+        <h3>Ta alltid kopi av alle tre delene sammen</h3>
+        <p>
+          PostgreSQL inneholder bokføringen, <code>data/bilag</code> inneholder alle opplastede
+          PDF-er og kvitteringsbilder, og <code>.env</code> inneholder Fernet-nøklene som dekrypterer
+          2FA-hemmeligheter og fødselsnummer i lønnsmodulen. Mister du <code>.env</code>, kan ikke
+          krypterte felter leses tilbake.
+        </p>
+        <div class="code-box">
+          <div class="code-box-head">
+            <span>Sikkerhetskopi</span>
+            <button
+              type="button"
+              class="btn btn-ghost btn-small"
+              data-copy-target="#cmd-backup"
+            >
+              Kopier
+            </button>
+          </div>
+          <pre id="cmd-backup" data-no-translate><code>{backupCmd}</code></pre>
+        </div>
+      </div>
+
+      <div>
+        <h3>Oppdatere til ny versjon</h3>
+        <p>
+          Ta alltid en fersk databasekopi før oppgradering. Backend-containeren kjører nye
+          Alembic-migreringer automatisk når den starter opp.
+        </p>
+        <div class="code-box">
+          <div class="code-box-head">
+            <span>Oppdatering</span>
+            <button
+              type="button"
+              class="btn btn-ghost btn-small"
+              data-copy-target="#cmd-upgrade"
+            >
+              Kopier
+            </button>
+          </div>
+          <pre id="cmd-upgrade" data-no-translate><code>{upgradeCmd}</code></pre>
+        </div>
+        <p class="step-note">
+          Trenger du full detaljreferanse eller vil bidra med feilrapporter? Les
+          <a
+            href="https://github.com/andreasviner/myntos/blob/main/docs/self-hosting.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            docs/self-hosting.md på GitHub ↗
+          </a>
+          eller <a href="/tilbakemelding/">meld fra her</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta-banner" aria-labelledby="cta-heading">
+    <div class="cta-banner-lead">
+      <Mascot pose="velkommen" width={86} />
+      <div class="cta-banner-copy">
+        <h2 id="cta-heading">Vil du slippe å drifte server og sikkerhetskopier selv?</h2>
+        <p>
+          Myntos på myntos.no er gratis for alltid (0 kr/mnd) med ferdig Altinn-, EHF- og
+          KI-oppsett i Norge og EU/EØS, og du kan når som helst eksportere hele regnskapet som
+          SAF-T eller portabel ZIP.
+        </p>
+      </div>
+    </div>
+    <div class="cta-actions">
+      <a class="btn btn-primary" href="/registrer/" data-auth-only="ut">Opprett gratis konto</a>
+      <a class="btn btn-primary" href="/" data-auth-only="inn">Gå til oversikten</a>
+      <a class="btn btn-ghost" href="/funksjoner/">Se alle funksjoner</a>
+    </div>
+  </section>
+</BaseLayout>
+
+<script>
+  import { t } from '../lib/i18n';
+
+  const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sh-tab]'));
+  const tabPanels = Array.from(document.querySelectorAll<HTMLElement>('[data-sh-panel]'));
+
+  function selectTab(tabId: string): void {
+    for (const btn of tabButtons) {
+      const active = btn.dataset.shTab === tabId;
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+    }
+    for (const panel of tabPanels) {
+      panel.hidden = panel.dataset.shPanel !== tabId;
+    }
+  }
+
+  for (const [index, btn] of tabButtons.entries()) {
+    btn.tabIndex = index === 0 ? 0 : -1;
+    btn.addEventListener('click', () => {
+      if (btn.dataset.shTab) selectTab(btn.dataset.shTab);
+    });
+    btn.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const delta = event.key === 'ArrowRight' ? 1 : -1;
+      const next = tabButtons[(index + delta + tabButtons.length) % tabButtons.length];
+      if (next?.dataset.shTab) {
+        selectTab(next.dataset.shTab);
+        next.focus();
+      }
+    });
+  }
+
+  for (const copyBtn of document.querySelectorAll<HTMLButtonElement>('[data-copy-target]')) {
+    copyBtn.addEventListener('click', () => {
+      const selector = copyBtn.dataset.copyTarget;
+      if (!selector) return;
+      const source = document.querySelector<HTMLElement>(selector);
+      const text = source?.textContent?.trim() ?? '';
+      if (text === '') return;
+      const original = copyBtn.textContent ?? t('Kopier', 'Copy');
+      void navigator.clipboard.writeText(text).then(() => {
+        copyBtn.textContent = t('Kopiert!', 'Copied!');
+        window.setTimeout(() => {
+          copyBtn.textContent = original;
+        }, 1800);
+      });
+    });
+  }
+</script>
+
+<style>
+  .selfhost-hero {
+    margin-bottom: 1.5rem;
+  }
+
+  .selfhost-hero h1 {
+    text-wrap: balance;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-top: 1.15rem;
+  }
+
+  .scope-section,
+  .tutorial-section,
+  .mcp-section,
+  .integrations-section,
+  .ops-section {
+    padding-top: 2rem;
+    margin-top: 2rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .scope-section {
+    margin-top: 0.5rem;
+  }
+
+  .sh-section > h2,
+  .mcp-grid h2 {
+    margin: 0 0 0.45rem;
+    text-wrap: balance;
+  }
+
+  .section-lead {
+    margin: 0 0 1.35rem;
+    color: var(--muted);
+    max-width: 58ch;
+    text-wrap: pretty;
+  }
+
+  .scope-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.1rem;
+  }
+
+  .scope-pane {
+    padding: 1.25rem 1.35rem;
+  }
+
+  .scope-pane--included {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+  }
+
+  .scope-pane-head {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .scope-pane-head h3 {
+    margin: 0;
+    font-size: 1.02rem;
+  }
+
+  .scope-icon {
+    width: 1.2rem;
+    height: 1.2rem;
+    flex: 0 0 auto;
+  }
+
+  .scope-icon--ok {
+    color: var(--accent);
+  }
+
+  .scope-icon--muted {
+    color: var(--muted);
+  }
+
+  .scope-list {
+    margin: 0;
+    padding-left: 1.15rem;
+    display: grid;
+    gap: 0.6rem;
+    font-size: 0.94rem;
+    line-height: 1.55;
+  }
+
+  .scope-list li {
+    text-wrap: pretty;
+  }
+
+  .setup-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.25rem;
+    padding-bottom: 0.9rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tab-btn {
+    appearance: none;
+    font: inherit;
+    font-size: 0.92rem;
+    font-weight: 600;
+    padding: 0.58rem 0.95rem;
+    min-height: 44px;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .tab-btn:hover {
+    background: var(--surface-2);
+  }
+
+  .tab-btn[aria-selected='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .prereq-line {
+    margin: 0 0 1.35rem;
+    padding: 0.8rem 1rem;
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 0.93rem;
+    color: var(--fg);
+    max-width: 66ch;
+    text-wrap: pretty;
+  }
+
+  .tutorial-steps {
+    list-style: none;
+    counter-reset: sh-step;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 1.5rem;
+  }
+
+  .tutorial-step {
+    counter-increment: sh-step;
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr);
+    gap: 0.9rem;
+    align-items: start;
+  }
+
+  .tutorial-step::before {
+    content: counter(sh-step);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    color: var(--accent);
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.86rem;
+    font-weight: 700;
+    margin-top: 0.1rem;
+  }
+
+  .step-body h3 {
+    margin: 0 0 0.35rem;
+    font-size: 1.04rem;
+  }
+
+  .step-body p {
+    margin: 0 0 0.75rem;
+    color: var(--muted);
+    max-width: 60ch;
+    font-size: 0.95rem;
+    text-wrap: pretty;
+  }
+
+  .step-note {
+    margin-top: 0.9rem !important;
+  }
+
+  .code-box {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  .code-box-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.45rem 0.75rem;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .code-box pre {
+    margin: 0;
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+    font-family: var(--font-numeric);
+    font-size: 0.85rem;
+    line-height: 1.55;
+    color: var(--fg-strong);
+  }
+
+  .code-caption {
+    margin: 0;
+    padding: 0.65rem 1rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface-2);
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  .mcp-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+    gap: 1.75rem;
+    align-items: start;
+  }
+
+  .compact-steps {
+    margin: 0 0 1.2rem;
+    padding-left: 1.25rem;
+    display: grid;
+    gap: 0.55rem;
+    font-size: 0.95rem;
+    max-width: 56ch;
+  }
+
+  .compact-steps li {
+    text-wrap: pretty;
+  }
+
+  .actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+
+  .integrations-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    padding: 0.25rem 1rem;
+  }
+
+  .integrations-table {
+    width: 100%;
+  }
+
+  .integrations-table code {
+    overflow-wrap: anywhere;
+  }
+
+  .drift-tip {
+    margin-top: 1.5rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 1.25rem;
+    align-items: center;
+  }
+
+  .drift-tip h3 {
+    margin: 0 0 0.35rem;
+    font-size: 1rem;
+  }
+
+  .drift-tip p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.93rem;
+    max-width: 56ch;
+    text-wrap: pretty;
+  }
+
+  .legal-notice {
+    margin: 0.5rem 0 1.4rem;
+    padding: 0.95rem 1.15rem;
+    border-radius: var(--radius-small);
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-line);
+    color: var(--warn-ink);
+    font-size: 0.94rem;
+  }
+
+  .legal-notice p {
+    margin: 0;
+    max-width: 62ch;
+    text-wrap: pretty;
+  }
+
+  .ops-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  .ops-grid h3 {
+    margin: 0 0 0.4rem;
+    font-size: 1.02rem;
+  }
+
+  .ops-grid p {
+    margin: 0 0 0.85rem;
+    color: var(--muted);
+    font-size: 0.94rem;
+    max-width: 54ch;
+    text-wrap: pretty;
+  }
+
+  .cta-banner {
+    margin-top: 2.25rem;
+  }
+
+  .cta-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+  }
+
+  @media (max-width: 56rem) {
+    .scope-grid,
+    .mcp-grid,
+    .drift-tip,
+    .ops-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 44rem) {
+    .integrations-wrap {
+      padding: 0.15rem 0.95rem;
+    }
+
+    .integrations-table thead {
+      display: none;
+    }
+
+    .integrations-table tbody,
+    .integrations-table tr,
+    .integrations-table td {
+      display: block;
+      width: 100%;
+    }
+
+    .integrations-table tr {
+      padding: 0.85rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .integrations-table tr:last-child {
+      border-bottom: 0;
+    }
+
+    .integrations-table td {
+      padding: 0.15rem 0;
+      border: 0;
+    }
+
+    .integrations-table td:last-child {
+      margin-top: 0.2rem;
+      font-size: 0.86rem;
+    }
+  }
+
+  @media (max-width: 36rem) {
+    .tutorial-step {
+      grid-template-columns: 1fr;
+      gap: 0.45rem;
+    }
+  }
+</style>

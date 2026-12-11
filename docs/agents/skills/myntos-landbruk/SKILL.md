@@ -159,7 +159,7 @@ and read the result per driftsgren from
   6 % husdyrbygg and investeringstilskudd (`myntos-anlegg`); ENK and AS
   skattemelding (`myntos-skattemelding`); two VAT returns (`myntos-mva`); and
   physical line quantities per driftsgren (`myntos-utvidet`).
-- **Not built yet** — say so plainly rather than inventing a way round it:
+- **Not built yet** (say so plainly rather than inventing a way round it):
   - Importing settlements automatically from Landbrukets Dataflyt. Each
     settlement is booked from its PDF.
   - Automatically dividing the input VAT on a single cost used by both the

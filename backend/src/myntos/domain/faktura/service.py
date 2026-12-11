@@ -33,6 +33,7 @@ the paper disagreeing about how much was actually credited.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -40,7 +41,7 @@ from decimal import Decimal
 
 from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from myntos.core.clock import utc_now
 from myntos.domain.bilag import service as bilag_service
@@ -74,6 +75,8 @@ from myntos.domain.faktura.models import (
     SalesDocument,
     SalesDocumentLine,
 )
+from myntos.domain.faktura.portal_errors import InvalidInvoiceAttachmentError
+from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.faktura.totals import (
     DocumentTotals,
     allocate_amount,
@@ -92,6 +95,7 @@ from myntos.domain.ledger.chart import (
     SALES_JOURNAL_ID,
     SALES_JOURNAL_TYPE,
 )
+from myntos.domain.ledger.country import validate_country_code
 from myntos.domain.ledger.errors import ChartIncompleteError, UnknownTaxCodeError
 from myntos.domain.ledger.models import (
     Account,
@@ -107,7 +111,9 @@ from myntos.domain.ledger.models import (
 )
 from myntos.domain.ledger.posting import ZERO
 from myntos.integrations import norgesbank
-from myntos.storage.base import DocumentStorage
+from myntos.storage.base import DocumentStorage, ObjectNotFoundError
+
+logger = logging.getLogger(__name__)
 
 # A quantity may be fractional but not unbounded -- six decimals is what the
 # column holds, and more than that is a typo rather than a measurement.
@@ -150,16 +156,26 @@ def _document_query() -> Select[tuple[SalesDocument]]:
     )
 
 
-async def get_document(db: AsyncSession, *, company: Company, document_pk: int) -> SalesDocument:
+async def get_document(
+    db: AsyncSession,
+    *,
+    company: Company,
+    document_pk: int,
+    include_ehf: bool = False,
+) -> SalesDocument:
     """One document belonging to ``company``, with its lines loaded.
 
     Scoped to the company, so a document id from another tenant is simply not
-    found — the same answer as one that never existed.
+    found — the same answer as one that never existed. Pass ``include_ehf=True``
+    only when the caller actually needs the frozen XML bytes (download/send),
+    because ``ehf_xml`` is deferred to avoid transferring base64 attachment
+    payloads on ordinary reads.
     """
+    query = _document_query()
+    if include_ehf:
+        query = query.options(undefer(SalesDocument.ehf_xml))
     document = await db.scalar(
-        _document_query().where(
-            SalesDocument.id == document_pk, SalesDocument.company_id == company.id
-        )
+        query.where(SalesDocument.id == document_pk, SalesDocument.company_id == company.id)
     )
     if document is None:
         raise InvoiceNotFoundError("finner ikke fakturaen")
@@ -521,6 +537,7 @@ async def create_draft(
     buyer_address_line: str | None = None,
     buyer_postal_code: str | None = None,
     buyer_city: str | None = None,
+    buyer_country: str | None = None,
     buyer_is_business: bool = True,
     delivery_date: date | None = None,
     delivery_place: str | None = None,
@@ -620,6 +637,11 @@ async def create_draft(
         document.buyer_address_line = buyer_address_line
         document.buyer_postal_code = buyer_postal_code
         document.buyer_city = buyer_city
+        document.buyer_country = (
+            validate_country_code(buyer_country)
+            if (buyer_country is not None and buyer_country.strip())
+            else "NO"
+        )
 
     document.lines = built_lines
     db.add(document)
@@ -638,6 +660,7 @@ async def update_draft(
     buyer_address_line: str | None = None,
     buyer_postal_code: str | None = None,
     buyer_city: str | None = None,
+    buyer_country: str | None = None,
     buyer_is_business: bool | None = None,
     delivery_date: date | None = None,
     delivery_place: str | None = None,
@@ -689,6 +712,14 @@ async def update_draft(
         document.buyer_address_line = buyer_address_line
         document.buyer_postal_code = buyer_postal_code
         document.buyer_city = buyer_city
+        if buyer_country is not None:
+            document.buyer_country = (
+                validate_country_code(buyer_country) if buyer_country.strip() else "NO"
+            )
+    elif buyer_country is not None and document.party_id is None:
+        document.buyer_country = (
+            validate_country_code(buyer_country) if buyer_country.strip() else "NO"
+        )
 
     if buyer_is_business is not None:
         document.buyer_is_business = buyer_is_business
@@ -723,17 +754,16 @@ async def update_draft(
     if document.currency_code == "NOK":
         document.exchange_rate = Decimal("1")
         document.exchange_rate_date = None
-    else:
-        if exchange_rate is not None:
-            document.exchange_rate = _validate_exchange_rate(exchange_rate)
-            document.exchange_rate_date = exchange_rate_date
-        elif document.currency_code != previous_currency:
-            # Drop the previous currency's rate so issue() fetches the new
-            # currency's Norges Bank rate rather than silently reusing a stale one.
-            document.exchange_rate = None
-            document.exchange_rate_date = None
-        elif exchange_rate_date is not None:
-            document.exchange_rate_date = exchange_rate_date
+    elif exchange_rate is not None:
+        document.exchange_rate = _validate_exchange_rate(exchange_rate)
+        document.exchange_rate_date = exchange_rate_date
+    elif document.currency_code != previous_currency:
+        # Drop the previous currency's rate so issue() fetches the new
+        # currency's Norges Bank rate rather than silently reusing a stale one.
+        document.exchange_rate = None
+        document.exchange_rate_date = None
+    elif exchange_rate_date is not None:
+        document.exchange_rate_date = exchange_rate_date
 
     next_lines: list[SalesDocumentLine] = list(document.lines)
     if lines is not None:
@@ -769,7 +799,13 @@ async def update_draft(
     return document
 
 
-async def delete_draft(db: AsyncSession, *, company: Company, document_pk: int) -> None:
+async def delete_draft(
+    db: AsyncSession,
+    *,
+    company: Company,
+    document_pk: int,
+    storage: DocumentStorage | None = None,
+) -> None:
     """Discard a draft.
 
     Legitimate precisely because a draft has no number: nothing was issued, so
@@ -788,8 +824,22 @@ async def delete_draft(db: AsyncSession, *, company: Company, document_pk: int) 
         raise InvoiceNotFoundError("finner ikke fakturaen")
     document = await get_document(db, company=company, document_pk=document_pk)
     _assert_draft(document)
+    attachment_keys = list(
+        await db.scalars(
+            select(InvoiceExtraAttachment.storage_key).where(
+                InvoiceExtraAttachment.company_id == company.id,
+                InvoiceExtraAttachment.sales_document_id == document.id,
+            )
+        )
+    )
     await db.delete(document)
     await db.flush()
+    if storage is not None:
+        for key in attachment_keys:
+            try:
+                await storage.delete(key)
+            except Exception:  # pragma: no cover - best-effort draft blob cleanup
+                logger.exception("Could not delete draft invoice attachment blob %s", key)
 
 
 def _assert_draft(document: SalesDocument) -> None:
@@ -1105,12 +1155,53 @@ async def issue(
             document.exchange_rate = fetched.kroner_per_unit
             document.exchange_rate_date = fetched.quoted_on
 
+    draft_attachments = list(
+        await db.scalars(
+            select(InvoiceExtraAttachment)
+            .where(
+                InvoiceExtraAttachment.company_id == company.id,
+                InvoiceExtraAttachment.sales_document_id == document.id,
+            )
+            .order_by(InvoiceExtraAttachment.id)
+        )
+    )
+
     violations = compliance.check(
-        document, today=issue_date, peppol_setup_required=peppol_setup_required
+        document,
+        today=issue_date,
+        peppol_setup_required=peppol_setup_required,
+        attachments=draft_attachments,
     )
     blocking = compliance.blocking(violations)
     if blocking:
         raise InvoiceNotCompliantError(blocking)
+
+    # Load all EHF-compatible attachment payloads from storage BEFORE allocating
+    # a document number or posting to the ledger, so a missing blob cannot leave
+    # a half-built invoice or consume a number from the gapless series.
+    embedded_rows: list[InvoiceExtraAttachment] = []
+    ehf_attachments: list[ehf.EhfAttachment] = []
+    for att in draft_attachments:
+        if att.content_type not in ehf.EHF_ALLOWED_MIME_TYPES:
+            continue
+        try:
+            raw_bytes = await storage.load(att.storage_key)
+        except ObjectNotFoundError as exc:
+            logger.exception("Missing draft invoice attachment blob %s at issue", att.id)
+            raise InvalidInvoiceAttachmentError(
+                f"vedlegget «{att.filename}» ble ikke funnet i lagringen; fjern det eller last "
+                f"det opp på nytt før utstedelse"
+            ) from exc
+        embedded_rows.append(att)
+        ehf_attachments.append(
+            ehf.EhfAttachment(
+                id=f"VEDLEGG-{len(ehf_attachments) + 1}",
+                filename=att.filename,
+                mime_type=att.content_type,
+                content=raw_bytes,
+                description=att.description,
+            )
+        )
 
     financial_year = await ledger_service.ensure_financial_year(
         db, company, issue_date.year, on=issue_date
@@ -1149,9 +1240,17 @@ async def issue(
     # Frozen here, not regenerated on download: from 2027 this XML *is* the sales
     # document for a business customer, and a document that is rebuilt on every
     # request is one that can quietly change after it was sent.
-    document.ehf_xml = ehf.render(document)
+    document.ehf_xml = ehf.render(document, attachments=ehf_attachments)
+    for att in embedded_rows:
+        att.included_in_ehf = True
     await _archive_pdf(
-        db, storage, company=company, document=document, transaction=transaction, user_id=user_id
+        db,
+        storage,
+        company=company,
+        document=document,
+        transaction=transaction,
+        user_id=user_id,
+        attachment_names=[att.filename for att in draft_attachments],
     )
     await db.flush()
     return document
@@ -1165,6 +1264,7 @@ async def _archive_pdf(
     document: SalesDocument,
     transaction: Transaction,
     user_id: int | None,
+    attachment_names: Sequence[str] = (),
 ) -> None:
     """File the rendered PDF in the append-only bilag archive.
 
@@ -1183,7 +1283,7 @@ async def _archive_pdf(
         storage,
         company=company,
         transaction=transaction,
-        content=pdf.render(document, logo=logo),
+        content=pdf.render(document, logo=logo, attachment_names=attachment_names),
         filename=pdf.filename_for(document),
         uploaded_by_user_id=user_id,
     )
@@ -1436,10 +1536,12 @@ def check_now(
     *,
     today: date | None = None,
     peppol_setup_required: bool = False,
+    attachments: Sequence[compliance.AttachmentLike] = (),
 ) -> list[compliance.Violation]:
     """What still stands between this draft and a lawful issue."""
     return compliance.check(
         document,
         today=today or utc_now().date(),
         peppol_setup_required=peppol_setup_required,
+        attachments=attachments,
     )

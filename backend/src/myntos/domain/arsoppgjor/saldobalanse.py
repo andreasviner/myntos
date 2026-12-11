@@ -373,7 +373,7 @@ def parse(content: bytes) -> list[SaldoRow]:
                 line_no=line_no,
                 account_number=number,
                 name=full_name,
-                debit=signed if signed > ZERO else ZERO,
+                debit=max(ZERO, signed),
                 credit=-signed if signed < ZERO else ZERO,
             )
         )

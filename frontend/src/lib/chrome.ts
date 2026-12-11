@@ -9,6 +9,7 @@
  * toggle afterwards.
  */
 
+import { isKiAvailable } from './features';
 import { shouldShowFeedbackFab } from './feedback';
 import { openFeedbackDialog } from './feedbackwidget';
 import { isEnglish, LANG_EVENT, t } from './i18n';
@@ -44,7 +45,7 @@ export function applyTheme(theme: Theme, remember = true): void {
   else delete document.documentElement.dataset.theme;
 
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (themeMeta !== null) themeMeta.content = theme === 'dark' ? '#0a100f' : '#ffffff';
+  if (themeMeta !== null) themeMeta.content = theme === 'dark' ? '#131416' : '#ffffff';
 
   // Only an actual choice is stored. Writing on every page load would turn the
   // default into a decision the visitor never made, and make a later change of
@@ -284,7 +285,10 @@ function initQuickNavPalette(): void {
   }
 
   function render(query: string): void {
-    const allMatches = filterQuickNav(ALL_QUICK_NAV_ITEMS, query);
+    const visibleItems = isKiAvailable()
+      ? ALL_QUICK_NAV_ITEMS
+      : ALL_QUICK_NAV_ITEMS.filter((item) => !item.kiOnly);
+    const allMatches = filterQuickNav(visibleItems, query);
     currentMatches = allMatches.slice(0, 12);
     activeIndex = 0;
     list!.replaceChildren();
@@ -292,8 +296,8 @@ function initQuickNavPalette(): void {
     if (countNote !== null) {
       if (allMatches.length > 12) {
         countNote.textContent = t(
-          `Viser 12 av ${allMatches.length} — skriv for å filtrere`,
-          `Showing 12 of ${allMatches.length} — type to filter`,
+          `Viser 12 av ${allMatches.length}. Skriv for å filtrere`,
+          `Showing 12 of ${allMatches.length}. Type to filter`,
         );
         countNote.hidden = false;
       } else {

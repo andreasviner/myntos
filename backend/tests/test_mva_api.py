@@ -16,7 +16,6 @@ exactly the period's VAT, and that a correction moves only the difference.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -157,7 +156,7 @@ class Skatteetaten:
 
 
 @pytest.fixture
-def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Iterator[Skatteetaten]:
+def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Skatteetaten:
     stub = Skatteetaten()
 
     def stub_client() -> httpx.AsyncClient:
@@ -182,7 +181,7 @@ def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Iterator[Skatteetaten]:
 
     monkeypatch.setattr(mva_api, "government_login_for", logged_in)
     monkeypatch.setattr(mva_api, "exchange_id_porten_token", exchanged)
-    yield stub
+    return stub
 
 
 # --- Books to file from -----------------------------------------------------------

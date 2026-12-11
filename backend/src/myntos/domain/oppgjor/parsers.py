@@ -122,8 +122,7 @@ def _normalise_header(name: str) -> str:
         .replace(".", "_")
     )
     cleaned = re.sub(r"[()/]", "", cleaned)
-    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
-    return cleaned
+    return re.sub(r"_+", "_", cleaned).strip("_")
 
 
 def _decode_csv(content: bytes | str) -> str:

@@ -16,6 +16,7 @@ RESERVED_LOCAL_PARTS: frozenset[str] = frozenset(
         "abuse",
         "admin",
         "administrator",
+        "andreas",
         "api",
         "auth",
         "bilag",

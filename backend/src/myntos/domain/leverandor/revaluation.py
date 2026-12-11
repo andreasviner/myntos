@@ -305,7 +305,7 @@ async def _open_customer_fx_positions(
         doc_tot = totals(doc)
         total_foreign = doc_tot.payable
         cred_f = credited_foreign.get(doc.id, ZERO)
-        if cred_f >= total_foreign and total_foreign > ZERO:
+        if cred_f >= total_foreign > ZERO:
             continue
         nok = nok_restatement(doc, doc_tot)
         total_nok = nok.payable_nok if nok is not None else total_foreign
@@ -549,7 +549,7 @@ async def _plan_fx_revaluation(
         else:
             fx_diff = pos.carrying_nok - closing_nok
 
-        gain = fx_diff if fx_diff > ZERO else ZERO
+        gain = max(ZERO, fx_diff)
         loss = -fx_diff if fx_diff < ZERO else ZERO
         total_gain += gain
         total_loss += loss

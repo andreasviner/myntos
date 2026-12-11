@@ -439,7 +439,7 @@ def content_disposition(filename: str) -> str:
 
 def _default_filename(data_type: str, content_type: str) -> str:
     """A filename for an upload whose caller did not name one."""
-    media_type = content_type.split(";")[0].strip().lower()
+    media_type = content_type.split(";", maxsplit=1)[0].strip().lower()
     return f"{data_type}{_EXTENSIONS.get(media_type, '')}"
 
 

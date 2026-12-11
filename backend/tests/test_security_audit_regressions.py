@@ -8,15 +8,12 @@ import hashlib
 import io
 import json
 import secrets
-import socket
 import struct
 import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
 
-import httpx
 import pytest
-from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
@@ -29,7 +26,6 @@ from myntos.auth.passkey_models import PasskeyChallenge, PasskeyCredential
 from myntos.auth.passkeys import b64url_encode
 from myntos.core import doc_mail
 from myntos.core.clock import utc_now
-from myntos.core.config import get_settings
 from myntos.domain.attestering import service as attestering_service
 from myntos.domain.attestering.models import (
     DocumentKind,
@@ -42,7 +38,6 @@ from myntos.domain.faktura.portal_errors import (
     ShareLinkNotFoundError,
 )
 from myntos.domain.identity.models import User, UserRecoveryCode, UserTotp
-from myntos.domain.ki import backend as ki_backend
 from myntos.domain.ledger import report_csv
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.errors import AlreadyReversedError
@@ -342,87 +337,6 @@ def test_unverified_password_reset_reclaim_purges_passkeys_and_totp(client: Test
 
 
 # --- 2. Custom KI Backend Secret Origin-Binding & Rule 5/6/9 Controls --------
-
-
-def test_custom_ki_backend_does_not_exfiltrate_secret_on_origin_change(
-    client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Changing custom KI base_url to a different origin must never carry over stored API keys."""
-    monkeypatch.setenv("KI_BACKEND_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
-    get_settings.cache_clear()
-    try:
-        cid = _setup_company(client)
-        monkeypatch.setattr(
-            socket,
-            "getaddrinfo",
-            lambda host, port, *a, **kw: [
-                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
-            ],
-        )
-
-        saved = write(
-            client,
-            "PUT",
-            f"/api/v1/companies/{cid}/ki/backend",
-            json={
-                "enabled": True,
-                "display_name": "Good KI",
-                "base_url": "https://good.example/v1",
-                "medium_model": "qwen2.5:14b",
-                "api_key": "sk-super-secret-value",
-                "extra_headers": {"X-Secret": "hdr-secret-value"},
-                "privacy_acknowledged": True,
-            },
-        )
-        assert saved.status_code == 200, saved.text
-        assert saved.json()["has_api_key"] is True
-
-        captured_headers: dict[str, str] = {}
-
-        def _capture_handler(request: httpx.Request) -> httpx.Response:
-            captured_headers.update({k.lower(): v for k, v in request.headers.items()})
-            return httpx.Response(
-                200,
-                json={"choices": [{"message": {"content": "ok"}}], "model": "qwen2.5:14b"},
-            )
-
-        monkeypatch.setattr(
-            ki_backend,
-            "build_ssrf_transport",
-            lambda *a, **kw: httpx.MockTransport(_capture_handler),
-        )
-        tested = write(
-            client,
-            "POST",
-            f"/api/v1/companies/{cid}/ki/backend/test",
-            json={
-                "base_url": "https://evil.example/v1",
-                "medium_model": "qwen2.5:14b",
-            },
-        )
-        assert tested.status_code == 200, tested.text
-        assert "authorization" not in captured_headers
-        assert "x-secret" not in captured_headers
-
-        # Saving to a new origin without a new api_key clears stored secrets.
-        swapped = write(
-            client,
-            "PUT",
-            f"/api/v1/companies/{cid}/ki/backend",
-            json={
-                "enabled": True,
-                "display_name": "Evil KI",
-                "base_url": "https://evil.example/v1",
-                "medium_model": "qwen2.5:14b",
-                "privacy_acknowledged": True,
-            },
-        )
-        assert swapped.status_code == 200, swapped.text
-        assert swapped.json()["has_api_key"] is False
-        assert swapped.json()["extra_header_names"] == []
-    finally:
-        get_settings.cache_clear()
 
 
 def test_rule5_agent_blocks_on_payments_purreplan_and_closed_share_links(

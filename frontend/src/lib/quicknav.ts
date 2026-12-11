@@ -16,6 +16,8 @@ export interface NavModuleItem {
   enLabel?: string;
   enGroup?: string;
   enKeywords?: string;
+  /** True when the page requires the optional in-process KI plugin (`features.ki`). */
+  kiOnly?: boolean;
 }
 
 export interface NavModuleGroup {
@@ -540,8 +542,8 @@ export const PRIMARY_NAV_QUICK_ITEMS: readonly NavModuleItem[] = [
   { href: '/kontantstrom/', label: 'Betaling', enLabel: 'Payments', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'kontantstrøm føre kvittering inn ut', enKeywords: 'cashflow payments record receipt income expense' },
   { href: '/faktura/', label: 'Faktura', enLabel: 'Invoices', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'salgsdokument ehf peppol kreditnota tap på krav', enKeywords: 'invoice sales ehf peppol credit note bad debt' },
   { href: '/innkommende/', label: 'Mottatt', enLabel: 'Inbox', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'innboks leverandør ehf bilag', enKeywords: 'inbox incoming supplier ehf bills' },
-  { href: '/analyse/', label: 'Analyse', enLabel: 'Analytics', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'ki-revisor grafer tall', enKeywords: 'analytics charts audit insights ai' },
-  { href: '/ki/', label: 'KI', enLabel: 'AI', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'chat assistent spør regnskapet', enKeywords: 'ai chat assistant ask books' },
+  { href: '/analyse/', label: 'Analyse', enLabel: 'Analytics', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'ki-revisor grafer tall', enKeywords: 'analytics charts audit insights ai', kiOnly: true },
+  { href: '/ki/', label: 'KI', enLabel: 'AI', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'chat assistent spør regnskapet', enKeywords: 'ai chat assistant ask books', kiOnly: true },
   { href: '/godkjenning/', label: 'Godkjenning', enLabel: 'Approvals', group: 'Hovedsider', enGroup: 'Main pages', keywords: 'ki-agent api nøkkel forespørsel ventende godkjenn', enKeywords: 'approvals ai agent api key pending' },
   { href: '/mva-justeringer/', label: 'Uttak og justering (mva)', enLabel: 'VAT adjustments', group: 'Mva, skatt og år', enGroup: 'VAT, tax and year-end', keywords: 'mva merverdiavgift justering tilbakeføring tap på krav kapitalvare', enKeywords: 'vat adjustments reversal bad debt capital goods' },
   { href: '/buskap/', label: 'Buskap og lager (landbruk)', enLabel: 'Livestock and farm inventory', group: 'Mva, skatt og år', enGroup: 'VAT, tax and year-end', keywords: 'dyr fôr korn landbruk gård takseringsregler jordbrukskonto', enKeywords: 'livestock agriculture farm grain feed valuation' },
@@ -553,8 +555,8 @@ export const PRIMARY_NAV_QUICK_ITEMS: readonly NavModuleItem[] = [
   { href: '/klienter/', label: 'Klientoversikt', enLabel: 'Client overview', group: 'Oppsett', enGroup: 'Setup', keywords: 'regnskapsfører selskaper', enKeywords: 'clients accountant companies overview' },
   { href: '/kontohjelp/', label: 'Kontohjelp og ordbok', enLabel: 'Account guide and glossary', group: 'Hjelp', enGroup: 'Help', keywords: 'hvilken konto ordbok hjelp', enKeywords: 'account guide glossary dictionary help' },
   { href: '/tilbakemelding/', label: 'Gi tilbakemelding', enLabel: 'Send feedback', group: 'Hjelp', enGroup: 'Help', keywords: 'tilbakemelding feedback feil bug forbedring ønske forslag melde si fra', enKeywords: 'feedback bug report suggestion feature request' },
-  { href: '/planer/', label: 'KI-planer', enLabel: 'AI plans', group: 'Oppsett', enGroup: 'Setup', keywords: 'kvote plan abonnement ultra pro ekspert pris', enKeywords: 'ai plans quota subscription ultra pro expert pricing' },
-  { href: '/ki/about/', label: 'Om KI i Myntos', enLabel: 'About AI in Myntos', group: 'Oppsett', enGroup: 'Setup', keywords: 'ki modeller personvern eøs nivåer ultra', enKeywords: 'about ai models privacy eea tiers ultra' },
+  { href: '/planer/', label: 'KI-planer', enLabel: 'AI plans', group: 'Oppsett', enGroup: 'Setup', keywords: 'kvote plan abonnement ultra pro ekspert pris', enKeywords: 'ai plans quota subscription ultra pro expert pricing', kiOnly: true },
+  { href: '/ki/about/', label: 'Om KI i Myntos', enLabel: 'About AI in Myntos', group: 'Oppsett', enGroup: 'Setup', keywords: 'ki modeller personvern eøs nivåer ultra', enKeywords: 'about ai models privacy eea tiers ultra', kiOnly: true },
   { href: '/konto/', label: 'Din konto', enLabel: 'Your account', group: 'Oppsett', enGroup: 'Setup', keywords: 'passord 2fa tofaktor passnøkkel enheter', enKeywords: 'account password 2fa two-factor passkey devices language' },
 ];
 

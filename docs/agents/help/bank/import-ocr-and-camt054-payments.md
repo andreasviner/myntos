@@ -41,12 +41,12 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
 3. Myntos archives the file without posting anything yet. Under «Importerte
    KID-filer», inspect each row's date, KID, payer, amount, matched invoice and
    status badge:
-   - «Treff» — matches an open customer invoice with sufficient remaining
+   - «Treff»: matches an open customer invoice with sufficient remaining
      balance.
-   - «Overbetaling» — payment is larger than the remaining balance on the
+   - «Overbetaling»: payment is larger than the remaining balance on the
      invoice.
-   - «Allerede betalt» — the invoice is already paid in full.
-   - «Ukjent KID» — no open customer invoice in this company has that KID.
+   - «Allerede betalt»: the invoice is already paid in full.
+   - «Ukjent KID»: no open customer invoice in this company has that KID.
 4. When the matches look right, press «Bokfør alle treff» on the file card.
    Myntos posts one permanent `innbetaling_faktura` voucher (debit `1920`,
    credit `1500`) per matched line in one atomic transaction and displays the
@@ -83,7 +83,7 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| «Denne filen er allerede importert tidligere (deduplisert med SHA-256).» | The exact same file bytes were uploaded before | Safe — no duplicate was created; review the existing card under «Importerte KID-filer» |
+| «Denne filen er allerede importert tidligere (deduplisert med SHA-256).» | The exact same file bytes were uploaded before | Safe: no duplicate was created; review the existing card under «Importerte KID-filer» |
 | No «Bokfør alle treff» button, showing «Ingen åpne treff» | Every row is already settled, unknown KID, already paid or an overpayment | Check «Ukjent KID» or «Overbetaling» rows manually under «Fakturaer» or «Bankavstemming» |
 | Settlement fails with a locked-period message | One of the payment dates falls in a locked accounting month | Because settlement is atomic, nothing was posted; unlock the month first or settle only open periods |
 | «Start bankkobling» reports provider not configured | PSD2 API credentials (such as ZTL or Aritma keys) are not yet added to the server environment | Continue using manual `camt.053` and OCR/`camt.054` file uploads until live bank credentials are configured |

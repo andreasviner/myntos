@@ -39,8 +39,9 @@ it is registered for VAT, both on the company page.
    than three are over the deadline, the link says so: «Alle frister, 5 over
    fristen →».
 3. The table has a row per deadline, soonest first:
-   - «Frist»: the date, how far off it is, and «Opprinnelig …» if Skatteetaten
-     moved or extended the deadline.
+   - «Frist»: the date, how far off it is, and either «Flyttet fra … (<dag/helligdag>)»
+     when a Skatteetaten deadline shifted off a weekend/public holiday, or
+     «Opprinnelig …» if Skatteetaten moved or extended the deadline.
    - «Hva»: what is due, such as «Mva-melding for 6. termin 2026
      (november-desember)», «Skattemeldingen for 2026» or «Forskuddsskatt for
      2026, 1. termin». Under some, a line in grey says what Myntos cannot do
@@ -66,7 +67,10 @@ it is registered for VAT, both on the company page.
    for a year. VAT periods from before the company was registered in
    Merverdiavgiftsregisteret (using «Registrert fra» or the registration date
    from Enhetsregisteret) are left out, and past unfiled 0 kr periods with no
-   reportable VAT lines are not shown as «Over fristen».
+   reportable VAT lines (as well as older unfiled past-deadline VAT periods
+   before a later delivered VAT return, filed from Myntos or marked «Sendt fra
+   et annet program») are not shown as «Over fristen» (they stay visible on
+   `/mva/`).
 
 ## If something stops them
 
@@ -83,9 +87,13 @@ it is registered for VAT, both on the company page.
 
 ## Good to know
 
-- Deadlines that fall on a Saturday, Sunday, or official Norwegian public
-  holiday (fixed holidays and Easter-based movable holidays) are automatically
-  moved to the next Norwegian business day.
+- Skatteetaten deadlines that fall on a Saturday, Sunday, or official Norwegian
+  public holiday (fixed holidays and Easter-based movable holidays) are
+  automatically moved to the next Norwegian business day (skatteforvaltningsloven
+  § 5-5 / domstolloven § 149), and Myntos shows the original date and reason
+  (e.g. «Flyttet fra 31. jan. 2027 (søndag)») on both the overview card and
+  `/frister/`. Annual accounts (`Årsregnskapet`) to Brønnøysundregistrene stay
+  fixed on 31 July even on weekends because late fees start on 1 August.
 - You can subscribe to your company's deadlines in Apple Calendar, Google
   Calendar, or Outlook from the «Abonner i kalender (.ics)» card below the
   table.

@@ -69,7 +69,7 @@ def _validate_xsd(xml_bytes: bytes, xsd_name: str, tmp_path: Path) -> None:
 
 @needs_xmllint
 @pytest.mark.parametrize(
-    "year,nsp_xsd,up_xsd",
+    ("year", "nsp_xsd", "up_xsd"),
     [
         (2025, "naeringsspesifikasjon_v6_ekstern.xsd", "skattemeldingUpersonlig_v5_ekstern.xsd"),
         (2026, "naeringsspesifikasjon_v7_ekstern.xsd", "skattemeldingUpersonlig_v6_ekstern.xsd"),
@@ -729,11 +729,12 @@ def test_async_validation_job_above_threshold_and_attachment_upload_on_submit(
         "_client",
         lambda: httpx.AsyncClient(transport=httpx.MockTransport(altinn_handler)),
     )
-    monkeypatch.setattr(
-        skatt_client,
-        "get_token_provider",
-        lambda: type("_T", (), {"get_access_token": lambda self, s: "t"})(),
-    )
+
+    class _DummyTokenProvider:
+        def get_access_token(self, scopes: object) -> str:
+            return "t"
+
+    monkeypatch.setattr(skatt_client, "get_token_provider", _DummyTokenProvider)
     try:
         # Step 1: POST /kontroll -> HTTP 202 async job handle.
         started = write(

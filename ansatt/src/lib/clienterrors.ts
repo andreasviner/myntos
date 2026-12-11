@@ -72,6 +72,28 @@ const IGNORED_URL_SCHEMES = [
   'eval',
 ];
 
+const IGNORED_MESSAGE_SUBSTRINGS = [
+  'resizeobserver loop',
+  '__gcrweb',
+  '__firefox__',
+  '_firefox_',
+  'instantsearchsdkjsbridge',
+  'zalojsv2',
+  'alipayjsbridge',
+  'weixinjsbridge',
+  '_autofillcallbackhandler',
+  'ucbrowser',
+];
+
+const TRANSIENT_TYPEERROR_SUBSTRINGS = [
+  'failed to fetch',
+  'networkerror when attempting to fetch resource',
+  'the internet connection appears to be offline',
+  'failed to fetch dynamically imported module',
+  'importing a module script failed',
+  'error loading dynamically imported module',
+];
+
 const DEFAULT_API_BASE_URL = (
   import.meta.env.PUBLIC_API_BASE_URL ?? 'http://localhost:8000'
 ).replace(/\/+$/, '');
@@ -186,6 +208,108 @@ function sanitizeFunctionName(raw: string | undefined): string {
   return cleaned;
 }
 
+function parseRawStackLine(line: string): {
+  fnName?: string;
+  urlPart: string;
+  lineNo: number;
+} | null {
+  const v8Named = /^at\s+([^\s(]+)\s+\((.+):(\d+):(\d+)\)$/.exec(line);
+  if (v8Named !== null) {
+    return {
+      fnName: v8Named[1],
+      urlPart: v8Named[2]!,
+      lineNo: Number.parseInt(v8Named[3] ?? '0', 10) || 0,
+    };
+  }
+  const v8Anon = /^at\s+(.+):(\d+):(\d+)$/.exec(line);
+  if (v8Anon !== null) {
+    return {
+      urlPart: v8Anon[1]!,
+      lineNo: Number.parseInt(v8Anon[2] ?? '0', 10) || 0,
+    };
+  }
+  const gecko = /^([^@]*)@(.+):(\d+):(\d+)$/.exec(line);
+  if (gecko !== null) {
+    return {
+      fnName: gecko[1] || undefined,
+      urlPart: gecko[2]!,
+      lineNo: Number.parseInt(gecko[3] ?? '0', 10) || 0,
+    };
+  }
+  return null;
+}
+
+function isForeignScriptUrl(rawUrl: string, origin: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (IGNORED_URL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return true;
+  if (lower.includes('googletagmanager.com') || lower.includes('siteprefs')) return true;
+  if (origin && (lower.startsWith('http://') || lower.startsWith('https://'))) {
+    try {
+      return new URL(trimmed).origin !== origin;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasForeignStackOrigin(stack: string | undefined, origin: string): boolean {
+  if (!stack) return false;
+  for (const rawLine of stack.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parsed = parseRawStackLine(line);
+    if (parsed !== null && isForeignScriptUrl(parsed.urlPart, origin)) {
+      return true;
+    }
+    const lower = line.toLowerCase();
+    if (
+      IGNORED_URL_SCHEMES.some((scheme) => scheme !== 'eval' && lower.includes(scheme)) ||
+      lower.includes('googletagmanager.com')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractErrorStack(value: unknown): string | undefined {
+  if (typeof value === 'object' && value !== null && 'stack' in value) {
+    const stack = (value as { stack?: unknown }).stack;
+    if (typeof stack === 'string') return stack;
+  }
+  return undefined;
+}
+
+function isTransientTypeErrorMessage(lowerText: string): boolean {
+  if (!lowerText) return false;
+  if (
+    lowerText === 'load failed' ||
+    lowerText === 'typeerror: load failed' ||
+    lowerText === 'uncaught typeerror: load failed'
+  ) {
+    return true;
+  }
+  return TRANSIENT_TYPEERROR_SUBSTRINGS.some((needle) => lowerText.includes(needle));
+}
+
+const INLINE_SCRIPT_FN_PREFIX = 'myntosInline';
+
+function isUnownedDocumentScriptInjection(
+  kind: ClientErrorKind,
+  frames: readonly ClientErrorFrame[],
+  page: string,
+): boolean {
+  if (kind !== 'unhandled_error' && kind !== 'unhandled_rejection') return false;
+  if (frames.length === 0) return false;
+  return (
+    frames.every((frame) => frame.file === page) &&
+    !frames.some((frame) => frame.function.startsWith(INLINE_SCRIPT_FN_PREFIX))
+  );
+}
+
 export function parseStackFrames(
   stack: string | undefined,
   origin: string,
@@ -197,36 +321,15 @@ export function parseStackFrames(
     const line = rawLine.trim();
     if (!line) continue;
 
-    let fnName: string | undefined;
-    let urlPart: string | undefined;
-    let lineNo = 0;
+    const parsed = parseRawStackLine(line);
+    if (parsed === null) continue;
 
-    const v8Named = /^at\s+([^\s(]+)\s+\((.+):(\d+):(\d+)\)$/.exec(line);
-    const v8Anon = v8Named === null ? /^at\s+(.+):(\d+):(\d+)$/.exec(line) : null;
-    const gecko =
-      v8Named === null && v8Anon === null ? /^([^@]*)@(.+):(\d+):(\d+)$/.exec(line) : null;
-
-    if (v8Named !== null) {
-      fnName = v8Named[1];
-      urlPart = v8Named[2];
-      lineNo = Number.parseInt(v8Named[3], 10) || 0;
-    } else if (v8Anon !== null) {
-      urlPart = v8Anon[1];
-      lineNo = Number.parseInt(v8Anon[2], 10) || 0;
-    } else if (gecko !== null) {
-      fnName = gecko[1] || undefined;
-      urlPart = gecko[2];
-      lineNo = Number.parseInt(gecko[3], 10) || 0;
-    } else {
-      continue;
-    }
-
-    const file = normalizeScriptFile(urlPart, origin, page);
+    const file = normalizeScriptFile(parsed.urlPart, origin, page);
     if (file === null) continue;
     frames.push({
       file,
-      line: Math.max(0, Math.min(lineNo, 1_000_000)),
-      function: sanitizeFunctionName(fnName),
+      line: Math.max(0, Math.min(parsed.lineNo, 1_000_000)),
+      function: sanitizeFunctionName(parsed.fnName),
     });
   }
   frames.reverse();
@@ -238,11 +341,11 @@ export function shouldIgnoreEvent(info: {
   filename?: string;
   error?: unknown;
   origin: string;
+  page?: string;
 }): boolean {
   const msg = (info.message ?? '').trim();
   const lowerMsg = msg.toLowerCase();
   if (msg === 'Script error.' || msg === 'Script error') return true;
-  if (lowerMsg.includes('resizeobserver loop')) return true;
 
   const errName = extractExceptionName(info.error);
   if (errName === 'AbortError') return true;
@@ -252,20 +355,35 @@ export function shouldIgnoreEvent(info: {
     info.error !== null &&
     'message' in info.error &&
     typeof (info.error as { message?: unknown }).message === 'string'
-      ? ((info.error as { message: string }).message || '').toLowerCase()
+      ? ((info.error as { message: string }).message || '').trim().toLowerCase()
       : '';
-  if (errMsg.includes('resizeobserver loop')) return true;
 
-  if (info.filename) {
-    const lowerFile = info.filename.toLowerCase();
-    if (IGNORED_URL_SCHEMES.some((scheme) => lowerFile.startsWith(scheme))) return true;
-    if (lowerFile.includes('googletagmanager.com') || lowerFile.includes('siteprefs')) return true;
-    if (info.origin && (lowerFile.startsWith('http://') || lowerFile.startsWith('https://'))) {
-      try {
-        if (new URL(info.filename).origin !== info.origin) return true;
-      } catch {
-        return true;
-      }
+  if (
+    IGNORED_MESSAGE_SUBSTRINGS.some(
+      (needle) => lowerMsg.includes(needle) || errMsg.includes(needle),
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    errName === 'TypeError' &&
+    (isTransientTypeErrorMessage(lowerMsg) || isTransientTypeErrorMessage(errMsg))
+  ) {
+    return true;
+  }
+
+  if (info.filename && isForeignScriptUrl(info.filename, info.origin)) {
+    return true;
+  }
+
+  const stack = extractErrorStack(info.error);
+  if (stack && hasForeignStackOrigin(stack, info.origin)) {
+    const page = sanitizePagePath(
+      info.page ?? (typeof window !== 'undefined' ? window.location.pathname : '/'),
+    );
+    if (parseStackFrames(stack, info.origin, page).length === 0) {
+      return true;
     }
   }
 
@@ -323,13 +441,16 @@ export function reportClientError(
   if (sending || sentCount >= MAX_REPORTS_PER_LOAD) return;
 
   try {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const payload = buildPayload(kind, error, opts);
-    if (
-      (kind === 'unhandled_error' || kind === 'unhandled_rejection') &&
-      payload.frames.length === 0 &&
-      !(error instanceof Error)
-    ) {
-      return;
+    if (kind === 'unhandled_error' || kind === 'unhandled_rejection') {
+      if (payload.frames.length === 0) {
+        if (!(error instanceof Error)) return;
+        if (hasForeignStackOrigin(extractErrorStack(error), origin)) return;
+      }
+      if (isUnownedDocumentScriptInjection(kind, payload.frames, payload.page)) {
+        return;
+      }
     }
     const top = payload.frames.at(-1);
     const key = `${payload.kind}|${payload.exception}|${payload.page}|${top?.file ?? ''}:${top?.function ?? ''}`;
@@ -357,6 +478,12 @@ export function reportUnexpectedError(error: unknown): void {
     const name = (error as { name?: unknown }).name;
     if (name === 'ApiError' || name === 'WrongCompanyError' || name === 'AbortError') {
       return;
+    }
+    if (name === 'TypeError' && 'message' in error) {
+      const msg = (error as { message?: unknown }).message;
+      if (typeof msg === 'string' && isTransientTypeErrorMessage(msg.trim().toLowerCase())) {
+        return;
+      }
     }
   }
   reportClientError('caught_error', error);

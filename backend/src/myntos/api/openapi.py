@@ -307,8 +307,8 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         "description": (
             "Statutory Norwegian financial reports: income statement (`resultatregnskap`), "
             "balance sheet (`balanse`), trial balance (`saldobalanse`), general ledger "
-            "(`hovedbok`), open customer/supplier items (`reskontro`), and VAT specification "
-            "— in JSON, PDF, and Excel CSV."
+            "(`hovedbok`), open customer/supplier items (`reskontro`), and VAT specification, "
+            "in JSON, PDF, and Excel CSV."
         ),
     },
     {
@@ -479,7 +479,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     {
         "name": "tilbakemelding",
         "description": (
-            "Anonymous public bug reports and feature requests — usable by both people and "
+            "Anonymous public bug reports and feature requests, usable by both people and "
             "AI agents with no credentials."
         ),
     },
@@ -936,6 +936,9 @@ _PUBLIC_AUTH_PATHS = frozenset(
         "/api/v1/auth/switch-to-email/confirm",
         "/api/v1/auth/{provider}/start",
         "/api/v1/auth/{provider}/callback",
+        "/api/v1/auth/apple/callback",
+        "/api/v1/auth/mobile/exchange",
+        "/api/v1/auth/apple/native",
         "/api/v1/webhooks/inbound-email",
         "/api/v1/webhooks/mollie",
         "/api/v1/webhooks/ademico",
@@ -1018,10 +1021,19 @@ def install_custom_openapi(app: FastAPI) -> None:
             servers=app.servers,
         )
 
+        from myntos import ext
+        from myntos.core.config import get_settings
+
+        brand = ext.brand()
+        website = brand.website_url.rstrip("/")
         info = schema.setdefault("info", {})
         info.setdefault(
             "contact",
-            {"name": "Myntos", "url": "https://myntos.no/api/", "email": "kontakt@myntos.no"},
+            {
+                "name": brand.legal_entity,
+                "url": f"{website}/api/",
+                "email": brand.contact_email,
+            },
         )
         info.setdefault(
             "license",
@@ -1030,13 +1042,21 @@ def install_custom_openapi(app: FastAPI) -> None:
                 "url": "https://www.elastic.co/licensing/elastic-license",
             },
         )
-        info["x-myntos-developer-portal"] = "https://myntos.no/api/"
-        info["x-myntos-llms-txt"] = "https://myntos.no/llms.txt"
+        info["x-myntos-developer-portal"] = f"{website}/api/"
+        info["x-myntos-llms-txt"] = f"{website}/llms.txt"
 
         schema["x-tagGroups"] = OPENAPI_TAG_GROUPS
 
+        schemes = {
+            k: (
+                {**v, "name": get_settings().session_cookie_name}
+                if k == "SessionCookie"
+                else dict(v)
+            )
+            for k, v in _SECURITY_SCHEMES.items()
+        }
         components = schema.setdefault("components", {})
-        components.setdefault("securitySchemes", {}).update(_SECURITY_SCHEMES)
+        components.setdefault("securitySchemes", {}).update(schemes)
         components.setdefault("schemas", {}).update(_SHARED_SCHEMAS)
         components.setdefault("headers", {}).update(_SHARED_HEADERS)
         components.setdefault("parameters", {}).update(_SHARED_PARAMETERS)

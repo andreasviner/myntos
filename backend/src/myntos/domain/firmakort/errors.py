@@ -13,7 +13,7 @@ from myntos.domain.bank.errors import (
     BankLineNotFoundError,
     InvalidBankStatementError,
 )
-from myntos.domain.ledger.errors import BankAccountNotFoundError, DuplicateBankAccountError
+from myntos.domain.ledger.errors import BankAccountNotFoundError
 
 
 class CorporateCardNotFoundError(BankAccountNotFoundError):
@@ -22,10 +22,6 @@ class CorporateCardNotFoundError(BankAccountNotFoundError):
 
 class CardTransactionNotFoundError(BankLineNotFoundError):
     """No corporate card transaction with this id belongs to the company (404)."""
-
-
-class DuplicateCorporateCardError(DuplicateBankAccountError):
-    """A corporate card with conflicting identifying attributes already exists (409)."""
 
 
 class CardTransactionStateError(BankLineAlreadyMatchedError):

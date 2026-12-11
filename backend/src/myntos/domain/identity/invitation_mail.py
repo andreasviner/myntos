@@ -52,7 +52,7 @@ from __future__ import annotations
 import html
 from datetime import datetime
 
-from myntos.core.brand import INK, LOGO_CID, LOGO_WIDTH, logo_png
+from myntos.core import brand
 from myntos.core.i18n import Language
 from myntos.core.mail import InlineImage, Mail
 from myntos.domain.identity.models import OrganizationRole
@@ -74,7 +74,7 @@ ROLE_WORDS: dict[OrganizationRole, tuple[str, str]] = {
     OrganizationRole.EMPLOYEE: (
         "ansatt",
         "kan føre egne timer i timelister og bruke ansattportalen (egne lønnsslipper, vakter, "
-        "ferie og utlegg) — uten innsyn i regnskapet eller andre ansatte",
+        "ferie og utlegg), uten innsyn i regnskapet eller andre ansatte",
     ),
 }
 
@@ -96,7 +96,7 @@ ROLE_WORDS_EN: dict[OrganizationRole, tuple[str, str]] = {
     OrganizationRole.EMPLOYEE: (
         "employee",
         "can log your own hours in Timesheets and use the Employee Portal (your own payslips, "
-        "shifts, leave, and expenses) — with no access to the company books or other employees",
+        "shifts, leave, and expenses), with no access to the company books or other employees",
     ),
 }
 
@@ -202,32 +202,34 @@ def _inviter_clause(
     language: Language = "nb",
 ) -> str:
     """Who is asking, when we know, and an honest sentence when we do not."""
+    product = brand.brand_name()
     if language == "en":
         if role is OrganizationRole.EMPLOYEE:
             if inviter is None or inviter.strip() == "":
                 return (
                     f"You have been invited to log hours and use the Employee Portal "
-                    f"for {company} on Myntos."
+                    f"for {company} on {product}."
                 )
             return (
                 f"{inviter.strip()} has invited you to log hours and use the Employee Portal "
-                f"for {company} on Myntos."
+                f"for {company} on {product}."
             )
         if inviter is None or inviter.strip() == "":
-            return f"You have been invited to keep the books for {company} on Myntos."
-        return f"{inviter.strip()} has invited you to keep the books for {company} on Myntos."
+            return f"You have been invited to keep the books for {company} on {product}."
+        return f"{inviter.strip()} has invited you to keep the books for {company} on {product}."
     if role is OrganizationRole.EMPLOYEE:
         if inviter is None or inviter.strip() == "":
             return (
-                f"Du er invitert til å føre timer og bruke ansattportalen for {company} på Myntos."
+                f"Du er invitert til å føre timer og bruke ansattportalen for {company} "
+                f"på {product}."
             )
         return (
             f"{inviter.strip()} har invitert deg til å føre timer og bruke ansattportalen for "
-            f"{company} på Myntos."
+            f"{company} på {product}."
         )
     if inviter is None or inviter.strip() == "":
-        return f"Du er invitert til å føre regnskapet for {company} på Myntos."
-    return f"{inviter.strip()} har invitert deg til å føre regnskapet for {company} på Myntos."
+        return f"Du er invitert til å føre regnskapet for {company} på {product}."
+    return f"{inviter.strip()} har invitert deg til å føre regnskapet for {company} på {product}."
 
 
 def invitation_mail(
@@ -253,6 +255,7 @@ def invitation_mail(
     second identical message look like a system that lost the first.
     """
     en = language == "en"
+    product = brand.brand_name()
     role_word, role_blurb = (ROLE_WORDS_EN if en else ROLE_WORDS)[role]
     opening = _inviter_clause(inviter_name, company, role=role, language=language)
     if en:
@@ -281,9 +284,9 @@ def invitation_mail(
             else None
         )
         subject = (
-            f"Reminder: you are invited to {company} on Myntos"
+            f"Reminder: you are invited to {company} on {product}"
             if resent
-            else f"You are invited to {company} on Myntos"
+            else f"You are invited to {company} on {product}"
         )
         greet_line = f"Hi {greeting},\n\n" if greeting is not None else ""
         text = "".join(
@@ -292,14 +295,14 @@ def invitation_mail(
                 greet_line,
                 f"{opening}\n\n",
                 f"{reminder}\n\n" if reminder is not None else "",
-                f"""Myntos is Norwegian accounting software. Your role will be {role_word}, which \
-means you {role_blurb}.
+                f"""{product} is Norwegian accounting software. Your role will be {role_word}, \
+which means you {role_blurb}.
 
 To join:
 
 {invite_url}
 
-This link is personal and valid until {deadline}. You need a Myntos account with
+This link is personal and valid until {deadline}. You need a {product} account with
 this email address ({to}) to accept it. If you do not have an account yet, you can
 create one when you follow the link.
 
@@ -308,7 +311,7 @@ its own, and no one gets access until you accept.
 
 """,
                 f"{ask}\n\n" if ask is not None else "",
-                "Best regards,\nMyntos\n",
+                f"Best regards,\n{product}\n",
             )
         )
     else:
@@ -323,9 +326,9 @@ its own, and no one gets access until you accept.
             else None
         )
         subject = (
-            f"Påminnelse: du er invitert til {company} på Myntos"
+            f"Påminnelse: du er invitert til {company} på {product}"
             if resent
-            else f"Du er invitert til {company} på Myntos"
+            else f"Du er invitert til {company} på {product}"
         )
         text = "".join(
             part
@@ -333,14 +336,14 @@ its own, and no one gets access until you accept.
                 f"Hei {greeting},\n\n" if greeting is not None else "",
                 f"{opening}\n\n",
                 f"{reminder}\n\n" if reminder is not None else "",
-                f"""Myntos er et norsk regnskapsprogram. Rollen din blir {role_word}, som betyr \
+                f"""{product} er et norsk regnskapsprogram. Rollen din blir {role_word}, som betyr \
 at du {role_blurb}.
 
 Slik blir du med:
 
 {invite_url}
 
-Lenken gjelder bare deg, og bare til {deadline}. Du trenger en Myntos-konto med
+Lenken gjelder bare deg, og bare til {deadline}. Du trenger en {product}-konto med
 denne e-postadressen ({to}) for å bruke den. Har du ingen konto, kan du opprette
 en når du følger lenken.
 
@@ -349,7 +352,7 @@ og ingen får tilgang til noe før du takker ja.
 
 """,
                 f"{ask}\n\n" if ask is not None else "",
-                "Hilsen Myntos\n",
+                f"Hilsen {product}\n",
             )
         )
 
@@ -405,15 +408,20 @@ og ingen får tilgang til noe før du takker ja.
         )
     )
 
+    ink = brand.ink_color()
+    cid = brand.logo_cid()
+    width = brand.logo_width()
+    btn = brand.button_color()
+    product = brand.brand_name()
     if en:
         role_html = (
-            f'Your role will be <strong style="color:{INK};font-weight:600;">'
+            f'Your role will be <strong style="color:{ink};font-weight:600;">'
             f"{safe_role_word}</strong>, which means you {safe_role_blurb}."
         )
         about_html = (
-            "Myntos is Norwegian accounting software. This link is personal and requires an "
-            "account with this email address. If you do not have one yet, you can create one "
-            "when you follow the link."
+            f"{html.escape(product)} is Norwegian accounting software. This link is personal and "
+            "requires an account with this email address. If you do not have one yet, you can "
+            "create one when you follow the link."
         )
         ignore_html = (
             "If this was unexpected, you do not need to do anything. The invitation expires on "
@@ -423,12 +431,13 @@ og ingen får tilgang til noe før du takker ja.
         html_lang = "en"
     else:
         role_html = (
-            f'Rollen din blir <strong style="color:{INK};font-weight:600;">'
+            f'Rollen din blir <strong style="color:{ink};font-weight:600;">'
             f"{safe_role_word}</strong>, som betyr at du {safe_role_blurb}."
         )
         about_html = (
-            "Myntos er et norsk regnskapsprogram. Lenken gjelder bare deg, og krever en konto på "
-            "denne e-postadressen. Har du ingen, oppretter du en når du følger lenken."
+            f"{html.escape(product)} er et norsk regnskapsprogram. Lenken gjelder bare deg, og "
+            "krever en konto på denne e-postadressen. Har du ingen, oppretter du en når du "
+            "følger lenken."
         )
         ignore_html = (
             "Var dette uventet, trenger du ikke gjøre noe. Invitasjonen går ut av seg selv, og "
@@ -449,30 +458,30 @@ og ingen får tilgang til noe før du takker ja.
   </head>
   <body style="margin:0;padding:24px;background:#f6f6f4;
                font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
-               color:{INK};line-height:1.55;">
+               color:{ink};line-height:1.55;">
     <div style="max-width:34rem;margin:0 auto;background:#fff;border:1px solid #e4e4df;
                 border-radius:12px;padding:28px;">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0"
              style="margin:0 0 24px;border-collapse:collapse;">
         <tr>
           <td style="padding:0 10px 0 0;vertical-align:middle;">
-            <img src="cid:{LOGO_CID}" alt="Myntos" width="{LOGO_WIDTH}" height="{LOGO_WIDTH}"
-                 style="display:block;width:{LOGO_WIDTH}px;height:{LOGO_WIDTH}px;border:0;" />
+            <img src="cid:{cid}" alt="{html.escape(product)}" width="{width}" height="{width}"
+                 style="display:block;width:{width}px;height:{width}px;border:0;" />
           </td>
           <td style="vertical-align:middle;font-size:1.35rem;font-weight:700;
-                     letter-spacing:-0.01em;color:{INK};">Myntos</td>
+                     letter-spacing:-0.01em;color:{ink};">{html.escape(product)}</td>
         </tr>
       </table>
       {greeting_markup}
       <p style="margin:0 0 10px;font-size:1.1rem;font-weight:600;line-height:1.4;
-                letter-spacing:-0.01em;color:{INK};">{safe_opening}</p>
+                letter-spacing:-0.01em;color:{ink};">{safe_opening}</p>
       <p style="margin:0 0 22px;font-size:0.95rem;color:{_QUIET};">
         {role_html}
       </p>
       {reminder_markup}
       <p style="margin:0 0 22px;">
         <a href="{safe_url}"
-           style="display:inline-block;background:#1b6b4a;color:#fff;text-decoration:none;
+           style="display:inline-block;background:{btn};color:#fff;text-decoration:none;
                   padding:13px 22px;border-radius:8px;font-weight:600;font-size:1rem;"
            >{safe_cta_label}</a>
       </p>
@@ -513,5 +522,5 @@ og ingen får tilgang til noe før du takker ja.
         subject=subject,
         text=text,
         html=html_body,
-        images=(InlineImage(cid=LOGO_CID, data=logo_png()),),
+        images=(InlineImage(cid=cid, data=brand.logo_png()),),
     )

@@ -84,7 +84,10 @@ CHECKLIST_TEMPLATES: Final[dict[str, ChecklistTemplate]] = {
             "Oppdaterte skattekort er hentet fra Skatteetaten",
             "Timer, overtid, tillegg, utlegg og fravær er kontrollert og godkjent",
             "Feriepenger, OTP og arbeidsgiveravgift etter sone er beregnet riktig",
-            "Skattetrekkskonto (1950) dekker beregnet forskuddstrekk",
+            (
+                "Forskuddstrekk er klargjort for direkte betaling til Skatteetaten "
+                "(7694 05 24802) første virkedag etter lønningsdag"
+            ),
             "A-melding (A02) er sendt innen 5. i påfølgende måned og A03 kontrollert",
             "Lønnsslipper er levert og lønnsbilag er bokført",
         ),

@@ -1,27 +1,16 @@
-"""The Myntos mark, for the messages that leave the building.
+"""Brand mark and styling for outgoing emails, OpenAPI metadata, and feeds.
 
-A logo in an email is not the same problem as a logo on a page. Three
-constraints decide everything here:
+Defaults to Myntos. A sibling product plugin may supply its own
+:class:`myntos.ext.BrandConfig` so emails and metadata carry that product's
+logo, name, and colors without modifying core code.
 
-**It cannot be a remote image.** Gmail proxies them, Outlook blocks them until
-the reader clicks "download pictures", and a URL fetched when a message is
-opened is a read receipt whether or not anyone wanted one. The mark travels
-inside the message as a related MIME part instead, so it renders offline, on the
-first open, and tells us nothing about who opened it.
-
-**It cannot be the SVG.** The site's mark is an SVG whose two fills are theme
-tokens, which is exactly what an email client will not do: Gmail strips SVG
-entirely. So this is a PNG, in the light theme's colours, on the white the card
-it sits on already is.
-
-**It has to survive being blocked anyway.** Whatever a client does, the word
-"Myntos" is next to the mark as text and in the ``alt``, so a blocked image
-leaves a brand name rather than a grey box.
-
-The file itself is ``frontend/public/favicon-96.png``, copied rather than
-imported: the backend deploys on its own and cannot reach into the frontend's
-tree at runtime. Regenerate it with ``pnpm favicons`` in ``frontend/`` and copy
-it across; the mark is authored once, in ``frontend/src/components/Logo.astro``.
+A logo in an email is not the same problem as a logo on a page:
+- **It cannot be a remote image** (proxies, image blocking, read receipts), so
+  :func:`logo_png` travels inline as a related MIME part.
+- **It cannot be an SVG** (Gmail strips SVG), so it is a 96px PNG shown at 48px
+  for 2x retina sharpness.
+- **It has to survive being blocked anyway**: the brand name sits next to the
+  mark as text and in ``alt``.
 """
 
 from __future__ import annotations
@@ -29,24 +18,72 @@ from __future__ import annotations
 from functools import lru_cache
 from importlib import resources
 
-# The Content-ID the HTML refers to as ``cid:myntos-logo``. A fixed string
-# rather than a generated one: it appears in the markup two modules away, and a
-# per-message id would have to be threaded through for no gain.
+from myntos import ext
+
+# Backwards-compatible default constants (Myntos).
 LOGO_CID = "myntos-logo"
-
-# What the mark is drawn at (96px) and shown at (48px). Two-to-one, because a
-# retina client renders an email at 2x like anything else and a 48px PNG shown
-# at 48px is visibly soft.
 LOGO_WIDTH = 48
-
-# The brand green, for the wordmark beside the mark. Written out rather than
-# taken from a token: an email has no stylesheet and no theme to resolve one
-# against.
 INK = "#1c1f1e"
 GREEN = "#0f8a68"
 
 
 @lru_cache(maxsize=1)
-def logo_png() -> bytes:
-    """The mark, as PNG bytes. Read once per process; it is 4 KB."""
+def _default_logo_png() -> bytes:
+    """Default Myntos mark as PNG bytes. Read once per process; it is 4 KB."""
     return (resources.files("myntos.core") / "assets" / "myntos-logo.png").read_bytes()
+
+
+def active_brand() -> ext.BrandConfig:
+    """Return the active deployment's :class:`~myntos.ext.BrandConfig`."""
+    return ext.brand()
+
+
+def brand_name() -> str:
+    return active_brand().name
+
+
+def logo_cid() -> str:
+    return active_brand().logo_cid
+
+
+def logo_width() -> int:
+    return active_brand().logo_width
+
+
+def ink_color() -> str:
+    return active_brand().ink_color
+
+
+def accent_color() -> str:
+    return active_brand().accent_color
+
+
+def button_color() -> str:
+    return active_brand().button_color
+
+
+def contact_email() -> str:
+    return active_brand().contact_email
+
+
+def logo_png() -> bytes:
+    """Active brand mark as PNG bytes for inline email MIME parts."""
+    loader = active_brand().logo_png_loader
+    if loader is not None:
+        return loader()
+    return _default_logo_png()
+
+
+def mobile_callback_uri() -> str:
+    """Custom-scheme OAuth callback URI for the active product's mobile app."""
+    return f"{active_brand().mobile_scheme}://auth/callback"
+
+
+def mobile_idporten_callback_uri() -> str:
+    """Custom-scheme ID-porten callback URI for the active product's mobile app."""
+    return f"{active_brand().mobile_scheme}://idporten/callback"
+
+
+def mobile_bundle_id() -> str:
+    """Default native iOS bundle identifier for Sign in with Apple."""
+    return active_brand().mobile_bundle_id

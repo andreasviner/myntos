@@ -690,13 +690,18 @@ const EXACT: Record<string, string> = {
   Fakturautkast: 'Invoice draft',
   Tilbudsutkast: 'Quote draft',
   'Kontantstrøm-bilag': 'Cash flow voucher',
+  'Reversering av bilag': 'Voucher reversal',
   'Bekreft og opprett utkast': 'Confirm and create draft',
   'Bekreft og bokfør': 'Confirm and post',
+  'Bekreft og reverser': 'Confirm and reverse',
+  'Reverserer …': 'Reversing …',
   'Åpne fakturautkast': 'Open invoice draft',
   'Åpne tilbudsutkast': 'Open quote draft',
   'Åpne manuelt bilag': 'Open manual journal entry',
   'Åpne bilag i kontantstrøm': 'Open voucher in cash flow',
+  'Åpne reverseringsbilag': 'Open reversal voucher',
   'Åpne opprettet dokument': 'Open created document',
+  Originalbilag: 'Original voucher',
   Linje: 'Line',
 
   // --- /crm/ ---
@@ -1415,6 +1420,18 @@ const EXACT: Record<string, string> = {
     'Select a CSV file with customers or suppliers first.',
   'Velg en ZIP-fil først.': 'Select a ZIP file first.',
   'Velg en produkt-CSV først.': 'Select a product CSV file first.',
+
+  // Standalone self-hosted empty states (/ki/ and /analyse/)
+  'Innebygd KI er ikke installert her': 'Built-in AI is not installed here',
+  'Denne selvhostede installasjonen kjører kjernen i Myntos uten det valgfrie KI-tillegget. Du kan fortsatt koble din egen KI-agent (for eksempel Claude, ChatGPT eller en lokal MCP-klient) rett mot regnskapet via API og Remote MCP.':
+    'This self-hosted installation runs the Myntos core without the optional AI add-on. You can still connect your own AI agent (such as Claude, ChatGPT, or a local MCP client) directly to the books via the API and Remote MCP.',
+  'API og MCP-oppsett': 'API & MCP setup',
+  'Guide til selvhosting': 'Self-hosting guide',
+  'Analyse krever KI-tillegget': 'Analysis requires the AI add-on',
+  'Denne selvhostede installasjonen kjører Myntos uten det valgfrie KI-tillegget. Alle regnskapsrapporter, budsjetter, likviditetsprognoser og avstemminger fungerer som vanlig.':
+    'This self-hosted installation runs Myntos without the optional AI add-on. All statutory accounting reports, budgets, cash flow forecasts, and reconciliations work as normal.',
+  'Åpne regnskapsrapporter': 'Open financial reports',
+  Likviditet: 'Cash flow',
 };
 
 const bundle: TranslationBundle = {

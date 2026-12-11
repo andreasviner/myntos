@@ -159,6 +159,16 @@ def test_glossary_search_matches_norwegian_and_ascii_terms() -> None:
     assert any(term.id == "arsavslutning" for term in result.glossary)
 
 
+def test_glossary_search_ranks_mva_threshold_entry_first() -> None:
+    for query in ("mva-grensen", "mva grense", "registreringsgrense mva"):
+        result = search_kontohjelp(query, category="ordbok")
+        assert result.glossary, f"No glossary hit for {query!r}"
+        assert result.glossary[0].id == "mva-grense"
+        assert "50 000 kr" in result.glossary[0].short_definition
+        assert "140 000 kr" in result.glossary[0].short_definition
+        assert "250 000 kr" in result.glossary[0].short_definition
+
+
 def test_as_vs_enk_filtering() -> None:
     enk_forskudd = search_kontohjelp("forskuddsskatt", organisation_form="ENK")
     assert [s.id for s in enk_forskudd.scenarios[:1]] == ["forskuddsskatt-enk"]

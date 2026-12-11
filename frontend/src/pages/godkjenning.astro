@@ -43,7 +43,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     styres under <a href="/organisasjon/#tilgang">Innstillinger → Tilgang</a>.
   </p>
 
-  <p class="status" id="page-status" hidden></p>
+  <p class="status" id="page-status" role="status" hidden></p>
+  <div class="status utfall-boks" id="utfall" role="status" aria-live="polite" hidden>
+    <div class="utfall-tekst">
+      <p class="utfall-tittel" id="utfall-tittel"></p>
+      <p class="utfall-melding" id="utfall-melding"></p>
+      <p class="utfall-lenke" id="utfall-lenke" hidden><a id="utfall-side" href="/"></a></p>
+    </div>
+    <button type="button" class="utfall-lukk" id="utfall-lukk">Lukk</button>
+  </div>
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter godkjenninger …" />
   </div>
@@ -85,22 +93,61 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     filingPage,
     isWaiting,
     needsLogin,
+    outcomeBanner,
     outcomeText,
     pageFor,
     requestFields,
   } from '../lib/approvals';
   import { currentCompany, loadCompanies, showWaitingCount } from '../lib/company';
-  import { el, setStatus, show } from '../lib/dom';
+  import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { fileSize, isoDate, orgnummer } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
+  const outcomeBox = el<HTMLDivElement>('#utfall');
+  const outcomeTitle = el<HTMLParagraphElement>('#utfall-tittel');
+  const outcomeMessage = el<HTMLParagraphElement>('#utfall-melding');
+  const outcomeLink = el<HTMLParagraphElement>('#utfall-lenke');
+  const outcomeLinkAnchor = el<HTMLAnchorElement>('#utfall-side');
+  const outcomeClose = el<HTMLButtonElement>('#utfall-lukk');
   let company: Company;
   // Hentes bare når noe som venter går med ID-porten-innloggingen.
   let government: Pick<GovernmentLoginStatus, 'available' | 'logged_in'> = {
     available: false,
     logged_in: false,
   };
+
+  function clearOutcome(): void {
+    show(outcomeBox, false);
+    outcomeTitle.textContent = '';
+    outcomeMessage.textContent = '';
+    outcomeLinkAnchor.textContent = '';
+    show(outcomeLink, false);
+  }
+
+  /**
+   * Viser utfallet av en godkjenning over ventelisten slik at boksen blir
+   * stående også etter at refresh() flytter kortet ned til Avgjort.
+   */
+  function showOutcome(done: Approval): void {
+    const banner = outcomeBanner(done);
+    outcomeBox.dataset.tone = banner.tone;
+    outcomeTitle.textContent = banner.heading;
+    outcomeMessage.textContent = banner.message;
+    if (banner.link !== null) {
+      outcomeLinkAnchor.href = banner.link.href;
+      outcomeLinkAnchor.textContent = banner.link.label;
+      show(outcomeLink, true);
+    } else {
+      outcomeLinkAnchor.textContent = '';
+      show(outcomeLink, false);
+    }
+    clearStatus(pageStatus);
+    show(outcomeBox, true);
+    outcomeBox.scrollIntoView({ block: 'nearest' });
+  }
+
+  outcomeClose.addEventListener('click', clearOutcome);
 
   function node<K extends keyof HTMLElementTagNameMap>(
     tag: K,
@@ -228,31 +275,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       approve.addEventListener('click', () => {
         approve.disabled = true;
         approve.textContent = 'Utfører …';
+        clearOutcome();
         // Filene kortet viste. Agenten kan legge til en mens kortet står åpent,
         // og ja-et gjelder det som sto på skjermen.
         const shownFiles = approval.files.map((file) => file.id);
         void approveRequest(company.id, approval.id, shownFiles)
           .then(async (done) => {
-            setStatus(status, outcomeText(done), done.status === 'done' ? 'ok' : undefined);
-            await refresh();
+            approve.textContent = approvalStateLabel(done.status);
+            showOutcome(done);
+            // Oppdatering av listen skjer etter at forespørselen alt er kjørt,
+            // så en feil her må ikke melde at godkjenningen mislyktes.
+            try {
+              await refresh();
+            } catch (error: unknown) {
+              setStatus(
+                pageStatus,
+                error instanceof ApiError ? error.message : 'Vi fikk ikke hentet forespørslene.',
+              );
+            }
           })
           .catch(async (error: unknown) => {
             approve.disabled = false;
             approve.textContent = 'Godkjenn';
-            setStatus(status, error instanceof ApiError ? error.message : 'Det ble ikke utført.');
-            // Innloggingen gikk ut mens siden sto åpen: kortet tilbyr den igjen.
-            if (error instanceof ApiError && error.code === 'id_porten_login_required') {
-              government = { ...government, logged_in: false };
-              await refresh();
-            }
-            // Det har kommet til en fil: kortet tegnes på nytt med den, og
-            // grunnen står på det nye kortet.
-            if (error instanceof ApiError && error.code === 'approval_changed') {
-              await refresh();
-              const fresh = document.getElementById(`godkjenning-${approval.id}`);
-              const freshStatus = fresh?.querySelector<HTMLParagraphElement>('p.status');
-              if (freshStatus) setStatus(freshStatus, error.message);
-              fresh?.scrollIntoView({ block: 'start' });
+            const message = error instanceof ApiError ? error.message : 'Det ble ikke utført.';
+            setStatus(status, message);
+            // Innloggingen gikk ut, eller en fil kom til mens kortet sto åpent:
+            // kortet tegnes på nytt, og grunnen må bli stående på det nye kortet.
+            if (
+              error instanceof ApiError &&
+              (error.code === 'id_porten_login_required' || error.code === 'approval_changed')
+            ) {
+              if (error.code === 'id_porten_login_required') {
+                government = { ...government, logged_in: false };
+              }
+              try {
+                await refresh();
+                const fresh = document.getElementById(`godkjenning-${approval.id}`);
+                const freshStatus = fresh?.querySelector<HTMLParagraphElement>('p.status');
+                if (freshStatus) setStatus(freshStatus, message);
+                fresh?.scrollIntoView({ block: 'start' });
+              } catch {
+                // Kortet ble ikke tegnet på nytt, så meldingen står der allerede.
+              }
             }
           });
       });
@@ -281,9 +345,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
       confirm.addEventListener('click', () => {
         confirm.disabled = true;
+        clearOutcome();
         const text = reason.value.trim();
         void declineRequest(company.id, approval.id, text === '' ? null : text)
-          .then(() => refresh())
+          .then(async () => {
+            try {
+              await refresh();
+            } catch (error: unknown) {
+              setStatus(
+                pageStatus,
+                error instanceof ApiError ? error.message : 'Vi fikk ikke hentet forespørslene.',
+              );
+            }
+          })
           .catch((error: unknown) => {
             confirm.disabled = false;
             setStatus(status, error instanceof ApiError ? error.message : 'Den ble ikke avvist.');
@@ -385,6 +459,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     color: var(--muted);
     margin: 0 0 0.4rem;
   }
+  .utfall-boks {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.85rem 1rem;
+    margin-bottom: 1.4rem;
+  }
+  .utfall-tekst {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .utfall-tittel {
+    margin: 0 0 0.25rem;
+    font-weight: 700;
+  }
+  .utfall-melding {
+    margin: 0;
+  }
+  .utfall-lenke {
+    margin: 0.45rem 0 0;
+  }
+  .utfall-lenke a {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+  .utfall-lukk {
+    flex-shrink: 0;
+    background: none;
+    border: none;
+    padding: 0.1rem 0.2rem;
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+    opacity: 0.85;
+  }
+  .utfall-lukk:hover {
+    opacity: 1;
+  }
   .liste {
     display: grid;
     gap: 1rem;
@@ -484,6 +601,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .liste :global(.utfall-failed),
   .liste :global(.utfall-running) {
     font-weight: 600;
+    color: var(--danger);
   }
   @media (max-width: 40rem) {
     .liste :global(.avgjort) {

@@ -124,8 +124,8 @@ export const EN_EXACT: TranslationDict = {
   'Logg ut': 'Sign out',
   'Du byttet selskap i en annen fane.': 'You switched company in another tab.',
   'Last siden på nytt': 'Reload page',
-  'Myntos Ansattportal — kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026 Lindeman Technologies':
-    'Myntos Employee Portal — strictly your own data, completely separate from accounting · © 2026 Lindeman Technologies',
+  'Myntos Ansattportal · kun dine egne opplysninger, helt adskilt fra regnskapet · © 2026 Lindeman Technologies':
+    'Myntos Employee Portal · strictly your own data, completely separate from accounting · © 2026 Lindeman Technologies',
   'Gi tilbakemelding': 'Send feedback',
   'Konto & tilgang': 'Account & access',
   Personvern: 'Privacy',
@@ -234,8 +234,8 @@ export const EN_EXACT: TranslationDict = {
   'Send utlegg/reiseregning og les kvittering med KI':
     'Submit expense/travel claims and scan receipts with AI',
   'Privat ansatt-KI': 'Private employee AI',
-  'Spør om dine egne data — null regnskapsinnsyn':
-    'Ask about your own data — zero accounting access',
+  'Spør om dine egne data · null regnskapsinnsyn':
+    'Ask about your own data · zero accounting access',
   'Ingen publiserte vakter de neste fire ukene.': 'No published shifts in the next four weeks.',
   'Ingen publiserte lønnsslipper ennå.': 'No published payslips yet.',
   Utbetalingsdato: 'Payday',
@@ -407,13 +407,13 @@ export const EN_EXACT: TranslationDict = {
   'Språk i Myntos': 'Language in Myntos',
   'Språkinnstillingen er lagret.': 'Language preference saved.',
   'Mine KI-agent- og MCP-nøkler': 'My AI agent and MCP keys',
-  'Nøkler du oppretter her er strengt avgrenset til dine egne ansattdata og timelister — aldri selskapets regnskap eller kollegers opplysninger.':
-    "Keys you create here are strictly scoped to your own employee data and timesheets — never company accounting or colleagues' information.",
+  'Nøkler du oppretter her er strengt avgrenset til dine egne ansattdata og timelister, aldri selskapets regnskap eller kollegers opplysninger.':
+    "Keys you create here are strictly scoped to your own employee data and timesheets, never company accounting or colleagues' information.",
   'Navn (f.eks. Min Claude MCP)': 'Name (e.g. My Claude MCP)',
   'Kun lese (mine vakter, ferie, lønn)': 'Read only (my shifts, vacation, pay)',
   'Lese og registrere egne timer/utlegg': 'Read and log own hours/expenses',
   'Opprett nøkkel': 'Create key',
-  'Lagre tilkoblingsnøkkelen nå (vises bare én gang):':
+  'Lagre tilkoblingsnøkkelen nå (vises bare en gang):':
     'Save the connection key now (shown only once):',
   'Du har ingen aktive agentnøkler for dette selskapet.':
     'You have no active agent keys for this company.',
@@ -428,6 +428,12 @@ export const EN_EXACT: TranslationDict = {
     'Use your regular Myntos account to view your payslips, shifts, vacation, and expenses.',
   'E-postadresse': 'Email address',
   Passord: 'Password',
+  'Glemt passordet?': 'Forgot password?',
+  'Skriv inn engangskoden fra autentiseringsappen din, eller en av gjenopprettingskodene.':
+    'Enter the one-time code from your authenticator app, or one of your recovery codes.',
+  'Engangskode eller gjenopprettingskode': 'One-time code or recovery code',
+  'Tilbake til innlogging': 'Back to sign in',
+  'Fjern vedlegg': 'Remove attachment',
   'Logg inn': 'Sign in',
   'Skriv inn 6-sifret kode fra autentiseringsappen din.':
     'Enter the 6-digit code from your authenticator app.',
@@ -445,14 +451,14 @@ export const EN_EXACT: TranslationDict = {
   Selskap: 'Company',
   'Sendt til': 'Sent to',
   'Gyldig til': 'Valid until',
-  'Ansattportalen gir deg tilgang til dine egne lønnsslipper, vakter, ferie, utlegg og timelister — helt adskilt fra selskapets regnskap og kollegers opplysninger.':
-    "The Employee Portal gives you access to your own payslips, shifts, vacation, expenses, and timesheets — completely separate from company accounting and colleagues' information.",
+  'Ansattportalen gir deg tilgang til dine egne lønnsslipper, vakter, ferie, utlegg og timelister, helt adskilt fra selskapets regnskap og kollegers opplysninger.':
+    "The Employee Portal gives you access to your own payslips, shifts, vacation, expenses, and timesheets, completely separate from company accounting and colleagues' information.",
   'Godta invitasjonen': 'Accept invitation',
   'Opprett konto og godta': 'Create account and accept',
   'Fullt navn': 'Full name',
   'Velg passord (minst 12 tegn)': 'Choose a password (at least 12 characters)',
   'Opprett konto og bli med': 'Create account and join',
-  'Jeg har allerede en Myntos-konto — logg inn': 'I already have a Myntos account — sign in',
+  'Jeg har allerede en Myntos-konto. Logg inn': 'I already have a Myntos account. Sign in',
   'Invitasjonslenken mangler kode.': 'The invitation link is missing a token.',
   'Invitasjonen er ugyldig eller utløpt.': 'The invitation is invalid or has expired.',
   'Kunne ikke godta.': 'Could not accept invitation.',
@@ -460,7 +466,7 @@ export const EN_EXACT: TranslationDict = {
 
   // --- 404.astro ---
   'Fant ikke siden': 'Page not found',
-  '404 — Fant ikke siden': '404 — Page not found',
+  '404: Fant ikke siden': '404: Page not found',
   'Adressen finnes ikke på ansatt.myntos.no.': 'This address does not exist on ansatt.myntos.no.',
   'Tilbake til oversikten': 'Back to overview',
 
@@ -492,8 +498,8 @@ export const EN_PATTERNS: readonly PatternRule[] = [
     replace: 'Hi, $1!',
   },
   {
-    pattern: /^(.+?)\s+—\s+din personlige ansattportal$/,
-    replace: '$1 — your personal employee portal',
+    pattern: /^(.+?)\s+·\s+din personlige ansattportal$/,
+    replace: '$1 · your personal employee portal',
   },
   {
     pattern: /^(-?\d+)[.,](\d+)\s+t$/,
@@ -1087,6 +1093,19 @@ export interface SetLanguageOptions {
   syncAccount?: boolean;
 }
 
+let accountLanguageSyncHandler: ((lang: AppLanguage) => Promise<unknown>) | null = null;
+
+/**
+ * Register the authenticated API callback used by `setLanguage` to persist the
+ * user's preferred language on the account. Registered by `api.ts` at module
+ * load so `i18n.ts` does not hold a circular dynamic import back to `api.ts`.
+ */
+export function registerAccountLanguageSync(
+  handler: ((lang: AppLanguage) => Promise<unknown>) | null,
+): void {
+  accountLanguageSyncHandler = handler;
+}
+
 /** Switch the UI language immediately, optionally persisting to localStorage and the account. */
 export async function setLanguage(
   lang: AppLanguage,
@@ -1108,12 +1127,11 @@ export async function setLanguage(
 
   if (
     syncAccount &&
+    accountLanguageSyncHandler !== null &&
     typeof document !== 'undefined' &&
     document.documentElement?.dataset?.auth === 'inn'
   ) {
-    void import('./api')
-      .then(({ api }) => api.updateAccountPreferences(lang))
-      .catch((error: unknown) => reportUnexpectedError(error));
+    void accountLanguageSyncHandler(lang).catch((error: unknown) => reportUnexpectedError(error));
   }
 }
 

@@ -12,8 +12,9 @@ Where each date comes from:
 - **Årsregnskap** to Regnskapsregisteret, 31 July in the year after: the
   general meeting adopts it within six months (aksjeloven § 5-5), and it is
   filed within a month of that (regnskapsloven § 8-2). Brønnøysund's late fee
-  starts on 1 August, which is why the date is the end of July and not a month
-  after whenever the meeting was held.
+  starts on 1 August (regnskapsloven § 8-3), and electronic submission stays
+  open on weekends, so 31 July is kept fixed and *not* shifted onto August even
+  when it lands on a Saturday or Sunday.
 - **Aksjonærregisteroppgaven** (RF-1086), 31 January in the year after, as
   Skatteetaten's page for the form gives it. Every aksjeselskap files it,
   whether or not anything changed, and one wound up during the year too.
@@ -27,11 +28,14 @@ Where each date comes from:
   term to three weeks after the notice when the notice is late, which only
   ever makes the real date later than the one shown here.
 
-**Weekends and Norwegian public holidays.** Statutory filing and payment
-deadlines that fall on a Saturday, Sunday, or official Norwegian public holiday
-(lov om helligdager og helligdagsfred) move to the next Norwegian business day
-via :func:`myntos.core.holidays.next_norwegian_business_day`
-(domstolloven § 149 / skattebetalingsloven § 10-2).
+**Weekends and Norwegian public holidays.** Statutory Skatteetaten filing and
+payment deadlines that fall on a Saturday, Sunday, or official Norwegian public
+holiday (lov om helligdager og helligdagsfred) move to the next Norwegian
+business day via :func:`myntos.core.holidays.shift_to_norwegian_business_day`
+(skatteforvaltningsloven § 5-5 / domstolloven § 149 / skattebetalingsloven
+§ 10-2), recording the unshifted date in ``opprinnelig_frist`` and the reason
+in ``flyttet_grunn``. Årsregnskap to Regnskapsregisteret is intentionally kept
+fixed on 31 July.
 
 **A-melding and sammenstillingsoppgave.** A-melding is due on the 5th of the
 following month (a-opplysningsloven § 4) and the annual sammenstillingsoppgave
@@ -51,7 +55,7 @@ import enum
 from dataclasses import dataclass
 from datetime import date
 
-from myntos.core.holidays import next_norwegian_business_day
+from myntos.core.holidays import next_norwegian_business_day, shift_to_norwegian_business_day
 
 
 class Kind(enum.StrEnum):
@@ -71,10 +75,23 @@ class Recipient(enum.StrEnum):
     ANSATTE = "ansatte"
 
 
+def a_melding_deadline_with_shift(year: int, month: int) -> tuple[date, date | None, str | None]:
+    """Statutory A-melding deadline with weekend/holiday shift metadata."""
+    next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return shift_to_norwegian_business_day(date(next_year, next_month, 5))
+
+
 def a_melding_deadline(year: int, month: int) -> date:
     """Statutory A-melding deadline: 5th of the following month, shifted to business day."""
     next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
     return next_norwegian_business_day(date(next_year, next_month, 5))
+
+
+def sammenstillingsoppgave_deadline_with_shift(
+    year: int,
+) -> tuple[date, date | None, str | None]:
+    """Statutory Sammenstillingsoppgave deadline (1 February) with shift metadata."""
+    return shift_to_norwegian_business_day(date(year + 1, 2, 1))
 
 
 def sammenstillingsoppgave_deadline(year: int) -> date:
@@ -118,6 +135,10 @@ class YearlyDeadline:
     #: Whether Myntos can file or send it today.
     files_from_myntos: bool
     note: str | None = None
+    #: Raw statutory date when ``deadline`` shifted off a weekend or public holiday.
+    opprinnelig_frist: date | None = None
+    #: Norwegian name of the weekend day or public holiday that caused the shift.
+    flyttet_grunn: str | None = None
 
 
 def _form(organisation_form: str | None) -> str:
@@ -150,77 +171,107 @@ _FORSKUDD_NOTE_PERSON = (
 )
 
 
+_ARSREGNSKAP_WEEKEND_NOTE = (
+    "Regnskapsregisterets forsinkelsesgebyr starter 1. august også når 31. juli faller på helg."
+)
+
+
 def _aksjeselskap(form: str, year: int) -> list[YearlyDeadline]:
     after = year + 1
     files = form in FILES_SKATTEMELDING
+    aksjonaer_due, aksjonaer_orig, aksjonaer_reason = shift_to_norwegian_business_day(
+        date(after, 1, 31)
+    )
+    forskudd1_due, forskudd1_orig, forskudd1_reason = shift_to_norwegian_business_day(
+        date(after, 2, 15)
+    )
+    forskudd2_due, forskudd2_orig, forskudd2_reason = shift_to_norwegian_business_day(
+        date(after, 4, 15)
+    )
+    skatt_due, skatt_orig, skatt_reason = shift_to_norwegian_business_day(date(after, 5, 31))
+    arsregnskap_due = date(after, 7, 31)
+    arsregnskap_note = _ARSREGNSKAP_WEEKEND_NOTE if arsregnskap_due.weekday() >= 5 else None
     return [
         YearlyDeadline(
             kind=Kind.AKSJONAERREGISTEROPPGAVE,
             year=year,
-            deadline=next_norwegian_business_day(date(after, 1, 31)),
+            deadline=aksjonaer_due,
             label=f"Aksjonærregisteroppgaven for {year}",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=True,
             note=None,
+            opprinnelig_frist=aksjonaer_orig,
+            flyttet_grunn=aksjonaer_reason,
         ),
         YearlyDeadline(
             kind=Kind.FORSKUDDSSKATT,
             year=year,
-            deadline=next_norwegian_business_day(date(after, 2, 15)),
+            deadline=forskudd1_due,
             label=f"Forskuddsskatt for {year}, 1. termin",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=False,
             note=_FORSKUDD_NOTE_SELSKAP,
+            opprinnelig_frist=forskudd1_orig,
+            flyttet_grunn=forskudd1_reason,
         ),
         YearlyDeadline(
             kind=Kind.FORSKUDDSSKATT,
             year=year,
-            deadline=next_norwegian_business_day(date(after, 4, 15)),
+            deadline=forskudd2_due,
             label=f"Forskuddsskatt for {year}, 2. termin",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=False,
             note=_FORSKUDD_NOTE_SELSKAP,
+            opprinnelig_frist=forskudd2_orig,
+            flyttet_grunn=forskudd2_reason,
         ),
         YearlyDeadline(
             kind=Kind.SKATTEMELDING,
             year=year,
-            deadline=next_norwegian_business_day(date(after, 5, 31)),
+            deadline=skatt_due,
             label=f"Skattemeldingen for {year}",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=files,
             note=None if files else "Myntos sender skattemeldingen bare for AS og ENK ennå.",
+            opprinnelig_frist=skatt_orig,
+            flyttet_grunn=skatt_reason,
         ),
         YearlyDeadline(
             kind=Kind.ARSREGNSKAP,
             year=year,
-            deadline=next_norwegian_business_day(date(after, 7, 31)),
+            deadline=arsregnskap_due,
             label=f"Årsregnskapet for {year}",
             recipient=Recipient.BRONNOYSUND,
             files_from_myntos=True,
-            note=None,
+            note=arsregnskap_note,
         ),
     ]
 
 
 def _enkeltpersonforetak(year: int) -> list[YearlyDeadline]:
-    terms = [
-        YearlyDeadline(
-            kind=Kind.FORSKUDDSSKATT,
-            year=year,
-            deadline=next_norwegian_business_day(date(year, month, 15)),
-            label=f"Forskuddsskatt for {year}, {number}. termin",
-            recipient=Recipient.SKATTEETATEN,
-            files_from_myntos=False,
-            note=_FORSKUDD_NOTE_PERSON,
+    terms: list[YearlyDeadline] = []
+    for number, month in enumerate((3, 6, 9, 12), start=1):
+        term_due, term_orig, term_reason = shift_to_norwegian_business_day(date(year, month, 15))
+        terms.append(
+            YearlyDeadline(
+                kind=Kind.FORSKUDDSSKATT,
+                year=year,
+                deadline=term_due,
+                label=f"Forskuddsskatt for {year}, {number}. termin",
+                recipient=Recipient.SKATTEETATEN,
+                files_from_myntos=False,
+                note=_FORSKUDD_NOTE_PERSON,
+                opprinnelig_frist=term_orig,
+                flyttet_grunn=term_reason,
+            )
         )
-        for number, month in enumerate((3, 6, 9, 12), start=1)
-    ]
+    skatt_due, skatt_orig, skatt_reason = shift_to_norwegian_business_day(date(year + 1, 5, 31))
     return [
         *terms,
         YearlyDeadline(
             kind=Kind.SKATTEMELDING,
             year=year,
-            deadline=next_norwegian_business_day(date(year + 1, 5, 31)),
+            deadline=skatt_due,
             label=f"Skattemeldingen for {year}",
             recipient=Recipient.SKATTEETATEN,
             files_from_myntos=True,
@@ -229,5 +280,7 @@ def _enkeltpersonforetak(year: int) -> list[YearlyDeadline]:
                 "sender næringsdelen til din personlige skattemelding, så du kan fullføre "
                 "private poster på skatteetaten.no."
             ),
+            opprinnelig_frist=skatt_orig,
+            flyttet_grunn=skatt_reason,
         ),
     ]

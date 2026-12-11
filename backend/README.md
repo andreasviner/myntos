@@ -25,7 +25,8 @@ uv run alembic upgrade head
 | `myntos.core` | Settings, security middleware, cross-cutting concerns |
 | `myntos.auth` | Two planes: Myntos login (passwords, sessions, federated OIDC login) and government auth (Maskinporten, ID-porten) |
 | `myntos.domain` | Accounting core (ledger and the cash-flow register, bilag, faktura, bank, mva, arsoppgjor) plus accounts and organizations — business logic |
-| `myntos.integrations` | Skatteetaten / Altinn / Brreg / Løynd / Norges Bank API clients |
+| `myntos.integrations` | Skatteetaten / Altinn / Brreg / Ademico (Peppol) / Norges Bank / Open Banking API clients |
+| `myntos.ext` | Optional in-process plugin hooks (`myntos.plugins` entry points) |
 | `myntos.saft` | SAF-T Financial export |
 | `myntos.db` | SQLAlchemy base + session handling (`migrations/` holds Alembic) |
 | `myntos.storage` | Document storage backends for bilag attachments |

@@ -5,6 +5,7 @@
  */
 
 import type {
+  AgentWorkState,
   Chart,
   ChartAxis,
   ChartSeries,
@@ -17,6 +18,8 @@ import type {
   OperatorKiAnalysisStats,
   OperatorKiAnalysisWindowStats,
   OperatorKiQuestionsView,
+  OperatorLoginMethodCount,
+  OperatorLoginMethodStats,
   OperatorTierStats,
   ServerErrorEntry,
   ServerErrorFrame,
@@ -94,10 +97,57 @@ export const ERROR_STATUS_LABELS: Record<ServerErrorStatus, string> = {
   resolved: 'Løst',
 };
 
+export const AGENT_WORK_LABELS: Record<AgentWorkState, string> = {
+  working: 'Modell jobber',
+  queued: 'Modell starter',
+  blocked: 'Modell stoppet',
+  idle: 'Ingen modell jobber',
+};
+
 export const SOURCE_LABELS: Record<'person' | 'agent', string> = {
   person: 'Person',
   agent: 'KI-agent',
 };
+
+export interface FeedbackSplit<T extends { status: string }> {
+  active: T[];
+  done: T[];
+}
+
+/**
+ * In the unfiltered «Alle» view, done («Ferdig») items are kept behind a
+ * toggle so the operator can scroll straight past to the next section. When
+ * filtered to a specific status (including «Ferdig»), matching items show
+ * directly.
+ */
+export function splitFeedbackByDone<T extends { status: string }>(
+  items: readonly T[],
+  filter: string,
+): FeedbackSplit<T> {
+  if (filter !== 'all') return { active: [...items], done: [] };
+  const active: T[] = [];
+  const done: T[] = [];
+  for (const item of items) {
+    if (item.status === 'done') {
+      done.push(item);
+    } else {
+      active.push(item);
+    }
+  }
+  return { active, done };
+}
+
+export function feedbackTallyLabel(activeCount: number, doneCount: number): string {
+  if (doneCount > 0) {
+    return `(${formatCount(activeCount)} · ${formatCount(doneCount)} ferdig)`;
+  }
+  return `(${formatCount(activeCount)})`;
+}
+
+export function earlierFeedbackButtonLabel(doneCount: number, expanded: boolean): string {
+  const verb = expanded ? 'Skjul' : 'Vis';
+  return `${verb} tidligere tilbakemeldinger (${formatCount(doneCount)})`;
+}
 
 export type ErrorSourceFilter = 'all' | 'server' | 'client';
 
@@ -250,6 +300,77 @@ export function tierCountLabel(tier: OperatorTierStats, totalCompanies: number):
 
 export function cancelingLabel(count: number): string | null {
   return count > 0 ? `${formatCount(count)} sagt opp` : null;
+}
+
+// --- Login methods split by Altinn confirmation -------------------------------------
+
+const ALWAYS_SHOWN_LOGIN_METHODS = new Set(['email', 'google', 'microsoft']);
+
+export interface LoginMethodRow {
+  code: string;
+  name: string;
+  confirmed: string;
+  unconfirmed: string;
+  total: string;
+  confirmedRate: string;
+}
+
+export function visibleLoginMethods(
+  stats: Pick<OperatorLoginMethodStats, 'methods'>,
+): OperatorLoginMethodCount[] {
+  return stats.methods.filter(
+    (method) => ALWAYS_SHOWN_LOGIN_METHODS.has(method.code) || method.total > 0,
+  );
+}
+
+export function loginMethodsSummary(
+  stats: Pick<OperatorLoginMethodStats, 'total' | 'confirmed' | 'unconfirmed'>,
+): string {
+  if (stats.total <= 0) return 'Ingen brukere ennå';
+  return [
+    noun(stats.total, 'bruker', 'brukere'),
+    `${formatCount(stats.confirmed)} bekreftet i Altinn`,
+    `${formatCount(stats.unconfirmed)} ubekreftet`,
+  ].join(' · ');
+}
+
+export function confirmedRateLabel(confirmed: number, total: number): string {
+  if (total <= 0) return '–';
+  return `${sharePercent(confirmed, total)} %`;
+}
+
+export function loginMethodRows(stats: OperatorLoginMethodStats): LoginMethodRow[] {
+  return visibleLoginMethods(stats).map((method) => ({
+    code: method.code,
+    name: method.name,
+    confirmed: formatCount(method.confirmed),
+    unconfirmed: formatCount(method.unconfirmed),
+    total:
+      stats.total > 0
+        ? `${formatCount(method.total)} (${sharePercent(method.total, stats.total)} %)`
+        : formatCount(method.total),
+    confirmedRate: confirmedRateLabel(method.confirmed, method.total),
+  }));
+}
+
+export function loginMethodTotalRow(
+  stats: Pick<OperatorLoginMethodStats, 'total' | 'confirmed' | 'unconfirmed'>,
+): LoginMethodRow {
+  return {
+    code: 'total',
+    name: 'Totalt (unike brukere)',
+    confirmed: formatCount(stats.confirmed),
+    unconfirmed: formatCount(stats.unconfirmed),
+    total: formatCount(stats.total),
+    confirmedRate: confirmedRateLabel(stats.confirmed, stats.total),
+  };
+}
+
+export function loginMethodsMultiNote(
+  stats: Pick<OperatorLoginMethodStats, 'multi_method'>,
+): string | null {
+  if (stats.multi_method <= 0) return null;
+  return `${noun(stats.multi_method, 'bruker', 'brukere')} har flere innloggingsmetoder og telles under hver metode.`;
 }
 
 export interface ActivityFact {

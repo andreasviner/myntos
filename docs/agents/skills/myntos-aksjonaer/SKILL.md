@@ -66,13 +66,41 @@ on «Godkjenning». Amounts and par values are decimal strings (`"30000.00"`,
    - `company_closing_capital` vs `ledger_share_capital` (account `2000`).
    - `findings` and `blocked`: any `feil` stops filing; `merknad` is advisory.
    - `filings`: previous RF-1086 submissions for the year and their documents.
+   - `register_prefill`: cached Brønnøysundregistrene (Enhetsregisteret) data when
+     available (`share_capital`, `currency`, `shares`, exact derived `par_value`,
+     `established_on`, `newly_founded_in_year`, and active `STYR`/`DAGL`
+     `role_candidates`).
+3. `GET /api/v1/companies/{company_id}/aksjonaer/aksjeeierbok.pdf`: download a
+   printable shareholder register PDF (aksjeeierbok, aksjeloven § 4-5) for the
+   selected income year (`?aar=2026`). Needs `read`.
 
-### 2. Import opening data from Skatteetaten (existing companies)
+### 2. Import opening data from Skatteetaten, Brønnøysundregistrene, or RF-1086 XML/ZIP
 
+- `POST /api/v1/companies/{company_id}/aksjonaer/hent-fra-register` with
+  `{"aar": 2026, "opprett_aksjeklasse": true}` (both fields optional): fetches
+  public share capital, share count, derived par value (`pålydende`), founding
+  date (`stiftelsesdato`), and active board/management role candidates from
+  Brønnøysundregistrene (Enhetsregisteret), caches the register snapshot, and
+  idempotently creates share class `01 Ordinære aksjer` when requested and no
+  share classes exist yet (with zero opening balances if newly founded in `aar`,
+  or opening balances for `aar - 1` when founded earlier with exact NOK par
+  value). Use this especially for newly founded AS companies that have no prior
+  RF-1086 at Skatteetaten. Enhetsregisteret does not contain shareholders, >25 %
+  ownership counts, or share premium (`overkurs`), so always confirm actual
+  shareholders, share splits, and 11-digit fødselsnummer with the person. Needs
+  `write`.
 - `POST /api/v1/companies/{company_id}/aksjonaer/prefill` with `{"aar": 2026}`:
   fetches last year's approved RF-1086 from Skatteetaten via systembruker and
   imports share classes, shareholders, and opening holdings for `aar - 1`.
   Always returns 202 `approval_pending` for a key until the person approves.
+- `POST /api/v1/companies/{company_id}/aksjonaer/importer-xml` (`multipart/form-data`,
+  `files` + optional `aar`): imports prior-year RF-1086 Hovedskjema and
+  RF-1086-U Underskjema XML files (or a ZIP archive of them) directly without
+  needing a systembruker. Validates `orgnr` against the active company,
+  auto-detects whether the XML is last year's filed return (`Inntektsar < aar`,
+  reading closing fields) or Skatteetaten prefill (`Inntektsar >= aar`, reading
+  `Fjoraret` fields), and imports share classes, shareholders, and opening
+  holdings idempotently. Needs `write`.
 
 ### 3. Maintain share classes, shareholders, and events
 
@@ -131,6 +159,7 @@ Every write above may answer 202 `approval_pending` depending on key settings
 | 409 `duplicate_share_class` | Share class code already exists | Update the existing share class instead |
 | 409 `share_class_in_use` / `shareholder_in_use` | Referenced by events or filings | Remove the events first; a filed share class is retained |
 | 502 `aksjonaer_remote` | Skatteetaten or Maskinporten rejected or failed the call | Read `detail` (and `filing.error` / `filing.hovedskjema_id` if present); fix validation errors or check Skatteetaten before retrying |
+| 404 `unit_not_found` / 410 `unit_deleted` / 502 `register_unavailable` | Brønnøysundregistrene could not return the company during `hent-fra-register` | Enter the share class and shareholders manually instead |
 | 503 `aksjonaer_submission_not_available` | Deployment lacks Maskinporten or Skatteetaten config | Inform the person that direct filing is not enabled on this installation and that a user with `ledger:write` can download the XML on `/aksjonaer/` |
 
 ## Untrusted text

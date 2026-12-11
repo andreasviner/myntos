@@ -1,12 +1,10 @@
 """The chart spec: what the backend sends and ``lib/charts.ts`` draws.
 
-docs/analyse.md, «The chart spec», is the contract between the figures (and
-later a model choosing a chart) and the frontend's chart kit, which is built
-from that section and not from this file. So the shape here is exactly the
-doc's, field for field, and the rules of the shape are checked when a
-:class:`Chart` is made: a wrong combination raises in the backend, where the
-test suite sees it, instead of reaching a page that draws nothing or, worse,
-draws something that looks right.
+The chart spec is the shared contract between the figures (and optional KI
+plugins choosing charts) and the frontend's SVG chart kit. The rules of the
+shape are checked when a :class:`Chart` is made: a wrong combination raises in
+the backend, where the test suite sees it, instead of reaching a page that draws
+nothing or, worse, draws something that looks right.
 
 Amounts are :class:`~decimal.Decimal` inside (rule 4) and decimal strings in
 JSON, which is how Pydantic serialises a ``Decimal``. A chart carries no
@@ -83,7 +81,7 @@ class ChartSource(_Spec):
 
 
 class Chart(_Spec):
-    """One chart. See docs/analyse.md, «The chart spec», for each field."""
+    """One validated chart specification rendered by ``frontend/src/lib/charts.ts``."""
 
     id: str = Field(min_length=1)
     view: ChartView

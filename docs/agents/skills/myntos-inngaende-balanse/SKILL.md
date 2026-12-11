@@ -218,6 +218,7 @@ Every finding has a `severity` (`feil` blocks, `merknad` informs), a stable
 | `ubalanse` | Debit and credit do not add up to the same | A balance sheet always balances: an account is missing or on the wrong side. Compare with the person's saldobalanse |
 | `resultatkonto` | An income or cost account (classes 3 to 8) | The saldobalanse was taken before the old year was closed. Ask for the one after the year-end, where the result is already on equity |
 | `mva_konto` | A line on 2700 or 2710 | VAT not settled at the turn of the year goes on 2740 instead, where the payment of it clears it. Move it, after telling the person |
+| `mangler_konto` | Line has no `account_number` | Choose an account from the kontoplan |
 | `ukjent_konto` | The account is not in the company's chart of accounts | Add it to the kontoplan ([myntos-kontoplan](https://myntos.no/llms/skills/myntos-kontoplan.md)) or use the account it belongs with, as the person decides |
 | `ukjent_part` | `party_id` is not a customer or supplier of this company | Look the party up again, or create it ([myntos-parter](https://myntos.no/llms/skills/myntos-parter.md)) |
 | `part_paa_feil_konto` | The party settles against another account than the line's | Customers go on 1500, suppliers on 2400; move the line or drop the party |

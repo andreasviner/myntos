@@ -20,7 +20,7 @@ date it was quoted on next to it.
 **It is still only a proposal.** What the account was actually charged includes
 the card issuer's spread and any fee, and that number lives on the bank
 statement rather than on the invoice. So the converted amount is offered as a
-starting point with its own :class:`~myntos.domain.bilag.interpretation.FieldSource`,
+starting point with its own field-source provenance (``FieldSource`` in the KI plugin),
 and the user is told to check it. Getting the user from an empty field to a
 number that is within a percent of right is worth a great deal; pretending it is
 the final number is not.

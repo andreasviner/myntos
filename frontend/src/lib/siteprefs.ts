@@ -1,22 +1,33 @@
 /**
- * Opt-in Google Ads measurement for public marketing and onboarding pages.
+ * Google Ads measurement for public marketing and onboarding pages using
+ * Google Consent Mode v2 (Advanced mode).
  *
- * Myntos keeps accounting pages free of third-party tracking scripts. The
- * Google tag (`AW-…`) is only ever loaded when ALL of the following hold:
+ * Myntos keeps accounting pages completely free of third-party tracking
+ * scripts. The Google tag (`gtag/js?id=AW-…`) is only ever loaded when ALL of
+ * the following hold:
  *
  * 1. `PUBLIC_GOOGLE_ADS_ID` is configured at build time (unset in local dev
  *    and self-hosted builds, so those make zero requests to Google and render
  *    no consent banner).
- * 2. The visitor has actively pressed «Godta» on the consent banner (Norwegian
- *    ekomloven § 3-15 + GDPR; Basic Consent Mode v2 — zero requests to Google
- *    before consent or after rejection).
- * 3. The current URL carries no tokens or personal query parameters (such as
+ * 2. The current URL carries no tokens or personal query parameters (such as
  *    `/registrer/?epost=…&neste=/invitasjon/?token=…` or `#token=…`), because
  *    Google's tag reads `window.location.href`.
- * 4. The page is a public marketing page (excluding `/tilbakemelding/`, which
- *    is anonymous by construction) for a signed-out visitor, OR one of the two
- *    explicit conversion hand-offs: post-signup confirmation (`sign_up`) and
- *    first company setup on `/nytt-selskap/` (`company_created`).
+ * 3. The page is a public marketing/onboarding page (excluding
+ *    `/tilbakemelding/`, which is anonymous by construction) for a signed-out
+ *    visitor, OR the dedicated zero-accounting `/registrert/` hand-off page
+ *    for OAuth/BankID account sign-up conversions (`sign_up`).
+ *
+ * Consent Mode v2 (Advanced mode, Norwegian ekomloven § 3-15 + GDPR):
+ * - Consent defaults to all `denied` with `ads_data_redaction: true` before
+ *   `gtag('js', ...)` and `gtag('config', ...)`.
+ * - Until the visitor actively clicks «Godta» on `#samtykke-banner`, Google
+ *   sets zero advertising cookies and sends only cookieless, redacted pings
+ *   (`gcs=G100`) so Google Ads detects the tag and can model conversions.
+ * - Clicking «Godta» calls `gtag('consent', 'update', CONSENT_GRANTED_STATE)`
+ *   to allow first-party attribution cookies (`_gcl_*`).
+ * - Clicking «Avvis» or revoking later calls `gtag('consent', 'update',
+ *   CONSENT_DENIED_STATE)` and expires any Google tracking cookies without
+ *   touching `myntos_session`.
  *
  * Never send personal data (email, name, orgnr, company name, amounts) in any
  * event parameter.
@@ -38,15 +49,24 @@ import { SESSION_EVENT, signedInHint } from './session';
 
 /** Local-storage key holding the visitor's active consent choice (`granted` | `denied`). */
 export const ADS_CONSENT_KEY = 'myntos.ads-consent';
-/** Short-lived sessionStorage key bridging BankID signup completion to `/`. */
+/** Short-lived sessionStorage key bridging BankID signup completion to `/registrert/`. */
 export const PENDING_SIGNUP_KEY = 'myntos.pending-signup';
+/**
+ * Dedicated zero-accounting hand-off page for OAuth (Google / Microsoft) and
+ * BankID sign-up conversions. Runs without `BaseLayout`, makes zero API calls,
+ * and redirects straight to `/` so `gtm.js` never touches signed-in accounting
+ * pages or dashboard DOM (SEC-31).
+ */
+export const SIGNUP_HANDOFF_PATH = '/registrert/';
 /** Marker attribute on the injected `<script>` tag to guarantee single load. */
 export const GOOGLE_TAG_SCRIPT_ATTR = 'data-myntos-google-tag';
-/** Endpoint matching the Google-only tags container snippet (`gtm.js?id=AW-…`). */
-export const GOOGLE_TAG_SCRIPT_BASE = 'https://www.googletagmanager.com/gtm.js?id=';
+/** Marker attribute on the inline `<head>` bootstrap `<script>` tag (stripped at edge for signed-in users). */
+export const GOOGLE_TAG_INIT_ATTR = 'data-myntos-google-tag-init';
+/** Official Google tag loader endpoint (`gtag/js?id=AW-…`). */
+export const GOOGLE_TAG_SCRIPT_BASE = 'https://www.googletagmanager.com/gtag/js?id=';
 
 export type AdsConsent = 'granted' | 'denied';
-export type SignupMethod = 'email' | 'bankid' | 'google' | 'microsoft';
+export type SignupMethod = 'email' | 'bankid' | 'google' | 'microsoft' | 'apple';
 
 export interface GoogleAdsEnv {
   readonly PUBLIC_GOOGLE_ADS_ID?: string;
@@ -61,12 +81,14 @@ export interface GoogleAdsConfig {
 }
 
 /**
- * Consent Mode v2 signal payloads.
+ * Consent Mode v2 signal payloads (Advanced mode).
  *
- * Even though Basic Consent Mode never loads `gtm.js` until the visitor
- * accepts, we push `consent default` (all denied) followed immediately by
- * `consent update` (all granted) before `gtag('js', new Date())` so Google
- * Tag Assistant and EEA Consent Mode verification confirm explicit consent.
+ * `consent default` is always pushed as all `denied` alongside
+ * `ads_data_redaction: true` before `gtag('js', new Date())` and
+ * `gtag('config', tagId)`. When the visitor has previously pressed «Godta»,
+ * `consent update` (all `granted`) is pushed immediately before `gtag('js')`;
+ * otherwise Google sets zero cookies and sends only cookieless, redacted pings
+ * (`gcs=G100`) until consent is actively granted.
  */
 export const CONSENT_DENIED_STATE = {
   ad_storage: 'denied',
@@ -121,8 +143,22 @@ const GOOGLE_COOKIE_EXACT: readonly string[] = [
 
 const GOOGLE_COOKIE_PREFIXES: readonly string[] = ['_gcl_', '_ga_', '_gat_'];
 
-const OAUTH_SIGNUP_METHODS: readonly ('google' | 'microsoft')[] = ['google', 'microsoft'];
-const ALL_SIGNUP_METHODS: readonly SignupMethod[] = ['email', 'bankid', 'google', 'microsoft'];
+const OAUTH_SIGNUP_METHODS: readonly ('google' | 'microsoft' | 'apple')[] = [
+  'google',
+  'microsoft',
+  'apple',
+];
+const ALL_SIGNUP_METHODS: readonly SignupMethod[] = [
+  'email',
+  'bankid',
+  'google',
+  'microsoft',
+  'apple',
+];
+
+/** Default value and currency matching the Google Ads «Registrering» event snippet. */
+export const SIGNUP_CONVERSION_VALUE = 1.0;
+export const SIGNUP_CONVERSION_CURRENCY = 'NOK';
 
 /**
  * Wait at most this long for Google's `event_callback` before continuing a
@@ -130,6 +166,13 @@ const ALL_SIGNUP_METHODS: readonly SignupMethod[] = ['email', 'bankid', 'google'
  * networks from stalling account creation.
  */
 const CONVERSION_CALLBACK_TIMEOUT_MS = 400;
+/**
+ * Upper bound on `/registrert/` where `gtm.js` is freshly injected after an
+ * external OAuth redirect. Resolves immediately once `event_callback` runs or
+ * if an ad blocker rejects the `<script>` (`onerror`), and only hits the cap
+ * on very slow networks.
+ */
+const HANDOFF_CALLBACK_TIMEOUT_MS = 1200;
 
 declare global {
   interface Window {
@@ -179,6 +222,50 @@ export function isPublicAdsPath(pathname: string): boolean {
 }
 
 /**
+ * Public paths that can carry secrets in URL fragments (`#totp_challenge=…`),
+ * which HTTP requests do not send to the Cloudflare edge worker. Those routes
+ * must never ship a static `<head>` Google tag and instead fall back to the
+ * runtime `siteprefs.ts` check after inspecting `window.location.hash`.
+ */
+const EXCLUDED_STATIC_HEAD_PATHS: readonly string[] = ['/logg-inn/'];
+
+/**
+ * Whether `pathname` may emit the static `<head>` Google tag snippet at build
+ * time (stripped at the Cloudflare edge whenever `myntos_session` or sensitive
+ * query parameters are present).
+ */
+export function isStaticHeadAdsPath(pathname: string): boolean {
+  const path = normalizeAdsPath(pathname);
+  if (EXCLUDED_STATIC_HEAD_PATHS.includes(path)) return false;
+  return isPublicAdsPath(path);
+}
+
+/**
+ * Build the inline `<head>` Google Consent Mode v2 bootstrap snippet for a
+ * validated `tagId`. Always sets `consent default` to all `denied` and
+ * `ads_data_redaction: true` before `gtag('js')` and `gtag('config', tagId)`,
+ * upgrading synchronously to `granted` only if the visitor previously clicked
+ * «Godta» (`localStorage['myntos.ads-consent'] === 'granted'`).
+ *
+ * Returns `null` for invalid or empty tag IDs.
+ */
+export function buildGoogleTagHeadInitScript(tagId: string | null | undefined): string | null {
+  const clean = cleanValue(tagId ?? undefined, TAG_ID_PATTERN);
+  if (clean === null) return null;
+  return (
+    `window.dataLayer=window.dataLayer||[];` +
+    `function gtag(){(window.dataLayer=window.dataLayer||[]).push(arguments);}` +
+    `gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:'denied'});` +
+    `gtag('set','ads_data_redaction',true);` +
+    `try{if(window.localStorage.getItem('${ADS_CONSENT_KEY}')==='granted'){` +
+    `gtag('consent','update',{ad_storage:'granted',ad_user_data:'granted',ad_personalization:'granted',analytics_storage:'granted'});` +
+    `}}catch(e){}` +
+    `gtag('js',new Date());` +
+    `gtag('config','${clean}');`
+  );
+}
+
+/**
  * True when the URL carries credentials, tokens, or personal data (such as an
  * invitation link prefilling `/registrer/?epost=…&navn=…&neste=/invitasjon/?token=…`
  * or a BankID hold `#token=…`).
@@ -223,14 +310,14 @@ export function hasSensitiveUrlData(search: string, hash: string): boolean {
  * Parse `#ny-konto=google` or `#ny-konto=microsoft` placed by the backend's
  * OAuth callback when a brand-new account is created on `/`.
  */
-export function pendingSignupMethodFromHash(hash: string): 'google' | 'microsoft' | null {
+export function pendingSignupMethodFromHash(hash: string): 'google' | 'microsoft' | 'apple' | null {
   const fragment = hash.startsWith('#') ? hash.slice(1) : hash;
   if (fragment === '') return null;
   const raw = new URLSearchParams(fragment).get('ny-konto');
   if (raw === null) return null;
   const lowered = raw.trim().toLowerCase();
-  return OAUTH_SIGNUP_METHODS.includes(lowered as 'google' | 'microsoft')
-    ? (lowered as 'google' | 'microsoft')
+  return OAUTH_SIGNUP_METHODS.includes(lowered as 'google' | 'microsoft' | 'apple')
+    ? (lowered as 'google' | 'microsoft' | 'apple')
     : null;
 }
 
@@ -244,11 +331,17 @@ export interface AdsGateContext {
   readonly minimalChrome?: boolean;
 }
 
-/** Whether `gtm.js` should be loaded automatically on page open. */
+/**
+ * Whether `gtag/js` should be loaded automatically on page open (in Advanced
+ * Consent Mode v2: cookieless `denied` until the visitor presses «Godta»,
+ * full measurement when `granted`).
+ *
+ * Never loads on signed-in pages, non-public accounting routes,
+ * `/tilbakemelding/`, URLs carrying tokens/PII, or unconfigured builds.
+ */
 export function shouldAutoLoadAdsTag(ctx: AdsGateContext): boolean {
   return (
     ctx.configured &&
-    ctx.consent === 'granted' &&
     !ctx.signedIn &&
     isPublicAdsPath(ctx.pathname) &&
     !hasSensitiveUrlData(ctx.search, ctx.hash)
@@ -310,21 +403,27 @@ export function writeAdsConsent(choice: AdsConsent): void {
 }
 
 /**
- * Remember a just-completed BankID signup across the redirect to `/` so the
- * Google tag is never loaded while `#token=…` is on `/fullfor-registrering/`.
+ * Remember a just-completed BankID signup across the redirect to `/registrert/`
+ * so the Google tag is never loaded while `#token=…` is on
+ * `/fullfor-registrering/`.
  *
- * Writes nothing unless ads tracking is configured and consent is already
- * `granted`.
+ * Writes nothing (and returns `false`) when ads measurement is unconfigured
+ * (local dev / self-hosted builds). Under Advanced Consent Mode v2, both
+ * consented and cookieless sign-up conversions are routed via `/registrert/`.
  */
 export function queuePendingSignup(
   method: SignupMethod,
   env: GoogleAdsEnv = import.meta.env,
-): void {
-  if (!isGoogleAdsConfigured(env) || readAdsConsent() !== 'granted') return;
+): boolean {
+  if (!isGoogleAdsConfigured(env)) return false;
   try {
-    sessionStore()?.setItem(PENDING_SIGNUP_KEY, method);
+    const store = sessionStore();
+    if (store === null) return false;
+    store.setItem(PENDING_SIGNUP_KEY, method);
+    return true;
   } catch {
     // Session storage unavailable; nothing to queue.
+    return false;
   }
 }
 
@@ -342,12 +441,12 @@ export function consumePendingSignup(): SignupMethod | null {
   return ALL_SIGNUP_METHODS.includes(raw as SignupMethod) ? (raw as SignupMethod) : null;
 }
 
-// --- Google tag loader & Basic Consent Mode v2 ------------------------------
+// --- Google tag loader & Advanced Consent Mode v2 ---------------------------
 
 /**
  * Install the standard `window.dataLayer` + `window.gtag` bridge.
  *
- * Uses `arguments` rather than rest parameters on purpose: Google's `gtm.js`
+ * Uses `arguments` rather than rest parameters on purpose: Google's `gtag.js`
  * inspects the pushed object's `Arguments` tag and silently ignores plain
  * arrays pushed into `dataLayer`.
  */
@@ -363,12 +462,20 @@ function ensureGtagStub(): (...args: unknown[]) => void {
 }
 
 /**
- * Inject the Google tag script (`gtm.js?id=AW-…`) once per page load, with
- * Consent Mode v2 initialised before `gtag('js', new Date())`.
+ * Inject the Google tag script (`gtag/js?id=AW-…`) once per page load, with
+ * Advanced Consent Mode v2 initialised before `gtag('js', new Date())` and
+ * `gtag('config', tagId)`.
  *
- * Callers must check consent before calling this.
+ * Always starts with `consent default` (all `denied`) + `ads_data_redaction:
+ * true`. Only pushes `consent update` (all `granted`) when `consent` is
+ * `'granted'`; otherwise Google sets zero cookies and sends only cookieless,
+ * redacted pings (`gcs=G100`).
  */
-export function loadGoogleTag(tagId: string): boolean {
+export function loadGoogleTag(
+  tagId: string,
+  consent: AdsConsent | null = 'denied',
+  onError?: () => void,
+): boolean {
   if (!TAG_ID_PATTERN.test(tagId)) return false;
   if (typeof document === 'undefined' || document.head === null) return false;
   if (document.querySelector(`script[${GOOGLE_TAG_SCRIPT_ATTR}]`) !== null) {
@@ -377,16 +484,41 @@ export function loadGoogleTag(tagId: string): boolean {
 
   const gtag = ensureGtagStub();
   gtag('consent', 'default', CONSENT_DENIED_STATE);
-  gtag('consent', 'update', CONSENT_GRANTED_STATE);
+  gtag('set', 'ads_data_redaction', true);
+  if (consent === 'granted') {
+    gtag('consent', 'update', CONSENT_GRANTED_STATE);
+  }
   gtag('js', new Date());
+  gtag('config', tagId);
 
   const script = document.createElement('script');
   script.async = true;
   script.src = `${GOOGLE_TAG_SCRIPT_BASE}${encodeURIComponent(tagId)}`;
   script.setAttribute(GOOGLE_TAG_SCRIPT_ATTR, tagId);
+  if (onError !== undefined) {
+    script.onerror = () => onError();
+  }
   // Placed at the top of <head>, matching Google's manual installation guidance.
   document.head.prepend(script);
   return true;
+}
+
+/**
+ * Upgrade an already-loaded Google tag to granted consent, or load it directly
+ * in granted mode if it was not yet injected on this page.
+ */
+export function grantGoogleTagConsent(tagId: string): boolean {
+  if (!TAG_ID_PATTERN.test(tagId)) return false;
+  if (
+    typeof document !== 'undefined' &&
+    document.querySelector(`script[${GOOGLE_TAG_SCRIPT_ATTR}]`) !== null
+  ) {
+    if (typeof window !== 'undefined' && typeof window.gtag === 'function') {
+      window.gtag('consent', 'update', CONSENT_GRANTED_STATE);
+    }
+    return true;
+  }
+  return loadGoogleTag(tagId, 'granted');
 }
 
 /** Expire any first-party Google Ads / gtag cookies on this host and apex domain. */
@@ -433,15 +565,23 @@ export function revokeGoogleTagConsent(): void {
 
 // --- Conversion events ------------------------------------------------------
 
+interface PendingConversion {
+  readonly promise: Promise<void>;
+  readonly finishEarly: () => void;
+}
+
 function fireEventWithCallback(
   eventName: string,
   params: Record<string, unknown>,
   sendTo: string | null,
-): Promise<void> {
+  conversionParams: Record<string, unknown> = {},
+  timeoutMs: number = CONVERSION_CALLBACK_TIMEOUT_MS,
+): PendingConversion {
   const gtag = ensureGtagStub();
   const totalCallbacks = sendTo !== null ? 2 : 1;
+  let finishEarly: () => void = () => undefined;
 
-  return new Promise<void>((resolve) => {
+  const promise = new Promise<void>((resolve) => {
     let remaining = totalCallbacks;
     let settled = false;
 
@@ -451,38 +591,46 @@ function fireEventWithCallback(
       window.clearTimeout(timer);
       resolve();
     };
+    finishEarly = finish;
 
     const oneDone = (): void => {
       remaining -= 1;
       if (remaining <= 0) finish();
     };
 
-    const timer = window.setTimeout(finish, CONVERSION_CALLBACK_TIMEOUT_MS);
+    const timer = window.setTimeout(finish, timeoutMs);
 
     gtag('event', eventName, {
       ...params,
       transport_type: 'beacon',
       event_callback: oneDone,
-      event_timeout: CONVERSION_CALLBACK_TIMEOUT_MS,
+      event_timeout: timeoutMs,
     });
 
     if (sendTo !== null) {
       gtag('event', 'conversion', {
         send_to: sendTo,
+        ...conversionParams,
         transport_type: 'beacon',
         event_callback: oneDone,
-        event_timeout: CONVERSION_CALLBACK_TIMEOUT_MS,
+        event_timeout: timeoutMs,
       });
     }
   });
+
+  return { promise, finishEarly };
 }
 
 /**
- * Record an account sign-up conversion when the visitor has granted consent.
+ * Record an account sign-up conversion in Advanced Consent Mode v2.
  *
  * Sends only the sign-up method (`email`, `bankid`, `google`, or `microsoft`)
- * — never an e-mail address, name, or user id. Resolves immediately with zero
- * network activity when unconfigured, unconsented, or on a sensitive URL.
+ * — never an e-mail address, name, or user id. When consent is `granted`,
+ * Google attributes using first-party ad cookies (`gcs=G111`); when undecided
+ * or `denied`, Google sends a cookieless, redacted ping (`gcs=G100`) for
+ * aggregate conversion modeling. Resolves immediately with zero network
+ * activity when unconfigured, signed in, on a non-public page, or on a
+ * sensitive URL.
  */
 export async function trackSignUp(
   method: SignupMethod,
@@ -490,15 +638,73 @@ export async function trackSignUp(
 ): Promise<void> {
   const config = googleAdsConfig(env);
   if (config.tagId === null) return;
-  if (readAdsConsent() !== 'granted') return;
   // Never inject third-party Google Ads scripts on signed-in or non-public pages (SEC-31).
   if (isCurrentlySignedIn()) return;
   if (!isPublicAdsPath(window.location.pathname)) return;
   if (hasSensitiveUrlData(window.location.search, window.location.hash)) return;
 
-  if (!loadGoogleTag(config.tagId)) return;
+  if (!loadGoogleTag(config.tagId, readAdsConsent() ?? 'denied')) return;
   const sendTo = config.signupLabel !== null ? `${config.tagId}/${config.signupLabel}` : null;
-  await fireEventWithCallback('sign_up', { method }, sendTo);
+  await fireEventWithCallback('sign_up', { method }, sendTo, {
+    value: SIGNUP_CONVERSION_VALUE,
+    currency: SIGNUP_CONVERSION_CURRENCY,
+  }).promise;
+}
+
+/**
+ * Flush a just-completed OAuth (`#ny-konto=google|microsoft`) or BankID
+ * (`myntos.pending-signup`) sign-up conversion on the dedicated `/registrert/`
+ * hand-off page.
+ *
+ * `/registrert/` renders without `BaseLayout`, calls zero API endpoints, and
+ * holds zero accounting or user DOM (SEC-31). Always strips `#ny-konto=…` and
+ * consumes the one-shot BankID flag even on unconfigured builds so a refresh
+ * never replays a conversion. Under Advanced Consent Mode v2, respects the
+ * stored consent choice (`granted` vs cookieless `denied` with
+ * `ads_data_redaction: true`). Returns `true` only when a conversion event
+ * was actually queued for delivery.
+ */
+export async function completeSignUpHandoff(
+  env: GoogleAdsEnv = import.meta.env,
+): Promise<boolean> {
+  const oauthSignup = pendingSignupMethodFromHash(window.location.hash);
+  if (oauthSignup !== null) {
+    forgetFragment();
+  }
+  const queuedSignup = consumePendingSignup();
+  const pendingSignup: SignupMethod | null = oauthSignup ?? queuedSignup;
+
+  if (normalizeAdsPath(window.location.pathname) !== SIGNUP_HANDOFF_PATH) return false;
+  if (pendingSignup === null) return false;
+
+  const config = googleAdsConfig(env);
+  if (config.tagId === null) return false;
+  if (hasSensitiveUrlData(window.location.search, window.location.hash)) return false;
+
+  let scriptFailed = false;
+  let abortWait: () => void = () => undefined;
+  const loaded = loadGoogleTag(config.tagId, readAdsConsent() ?? 'denied', () => {
+    scriptFailed = true;
+    abortWait();
+  });
+  if (!loaded) return false;
+
+  const sendTo = config.signupLabel !== null ? `${config.tagId}/${config.signupLabel}` : null;
+  const pending = fireEventWithCallback(
+    'sign_up',
+    { method: pendingSignup },
+    sendTo,
+    {
+      value: SIGNUP_CONVERSION_VALUE,
+      currency: SIGNUP_CONVERSION_CURRENCY,
+    },
+    HANDOFF_CALLBACK_TIMEOUT_MS,
+  );
+  abortWait = pending.finishEarly;
+  if (scriptFailed) pending.finishEarly();
+
+  await pending.promise;
+  return true;
 }
 
 /**
@@ -516,12 +722,12 @@ export function trackFirstCompanyCreated(
 
 function consentStatusCopy(choice: AdsConsent | null): string {
   if (choice === 'granted') {
-    return 'Du har godtatt annonsemåling på offentlige sider og ved opprettelse av konto og første selskap.';
+    return 'Du har godtatt informasjonskapsler for annonsemåling på offentlige sider og ved opprettelse av konto.';
   }
   if (choice === 'denied') {
-    return 'Du har avvist annonsemåling. Myntos laster ingen Google-skript og setter ingen annonsekapsler.';
+    return 'Du har avvist annonsekapsler. Myntos setter ingen annonsekapsler, og på offentlige sider sendes bare anonyme, kapselløse signaler i Google Consent Mode v2 (Advanced-modus).';
   }
-  return 'Du har ikke tatt stilling til annonsemåling ennå. Frem til du eventuelt trykker «Godta», lastes ingen Google-skript.';
+  return 'Du har ikke tatt stilling til annonsekapsler ennå. Ingen annonsekapsler settes før du eventuelt trykker «Godta»; inntil da sendes bare anonyme, kapselløse signaler på offentlige sider.';
 }
 
 function syncConsentPanels(choice: AdsConsent | null): void {
@@ -589,7 +795,7 @@ export function initAdsConsent(env: GoogleAdsEnv = import.meta.env): void {
         minimalChrome,
       };
       if (shouldAutoLoadAdsTag(ctx)) {
-        loadGoogleTag(config.tagId!);
+        grantGoogleTagConsent(config.tagId!);
       }
     } else {
       revokeGoogleTagConsent();
@@ -647,8 +853,9 @@ export function initAdsConsent(env: GoogleAdsEnv = import.meta.env): void {
     };
     if (banner !== null && shouldShowConsentBanner(ctx)) {
       banner.hidden = false;
-    } else if (shouldAutoLoadAdsTag(ctx)) {
-      loadGoogleTag(config.tagId!);
+    }
+    if (shouldAutoLoadAdsTag(ctx)) {
+      loadGoogleTag(config.tagId!, currentConsent ?? 'denied');
     }
   };
 

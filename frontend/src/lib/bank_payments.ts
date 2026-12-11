@@ -145,6 +145,51 @@ function formatOre(ore: bigint): string {
   return `${negative ? '-' : ''}${whole.toString()}.${cents}`;
 }
 
+/** Supported ISO 4217 currencies for ISO 20022 pain.001 outgoing payments. */
+export const SUPPORTED_PAYMENT_CURRENCIES: readonly string[] = [
+  'NOK',
+  'EUR',
+  'USD',
+  'GBP',
+  'SEK',
+  'DKK',
+  'CHF',
+  'CAD',
+  'AUD',
+  'JPY',
+  'PLN',
+  'ISK',
+  'CZK',
+  'HUF',
+  'NZD',
+  'SGD',
+  'HKD',
+  'CNY',
+];
+
+/** Advisory ISO 13616 IBAN validation (structure + mod-97). Server has the final word. */
+export function isValidIban(raw: string): boolean {
+  const cleaned = raw.trim().replace(/[\s.-]+/g, '').toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(cleaned)) return false;
+  const rearranged = cleaned.slice(4) + cleaned.slice(0, 4);
+  let remainder = 0;
+  for (const ch of rearranged) {
+    if (ch >= '0' && ch <= '9') {
+      remainder = (remainder * 10 + Number(ch)) % 97;
+    } else {
+      const code = ch.charCodeAt(0) - 65 + 10;
+      remainder = (remainder * 100 + code) % 97;
+    }
+  }
+  return remainder === 1;
+}
+
+/** Advisory ISO 9362 BIC/SWIFT format check (8 or 11 characters). Server has the final word. */
+export function isValidBic(raw: string): boolean {
+  const cleaned = raw.trim().replace(/[\s.-]+/g, '').toUpperCase();
+  return /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(cleaned);
+}
+
 /** Advisory Norwegian 11-digit bank account mod-11 check (server has the final word). */
 export function isValidNorwegianAccount(raw: string): boolean {
   const digits = raw.trim().replace(/^NO\d{2}/i, '').replace(/[\s.-]+/g, '');

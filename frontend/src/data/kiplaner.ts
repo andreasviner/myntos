@@ -1,10 +1,10 @@
 /**
  * The KI plans as /planer/, /priser/ and /ki/about/ print them.
  *
- * A copy of backend/src/myntos/domain/ki/plans.py, because those pages are
+ * Mirrors the KI plan catalog in the optional `myntos-ki` plugin, because those pages are
  * prerendered and a price belongs in the HTML a crawler, an answer engine and a
  * signed-out visitor read, not in a request made after the page has loaded.
- * backend/tests/test_ki_plans.py reads this file and fails when the two
+ * The `myntos-ki` test suite reads this file and fails when the two
  * disagree, so a price changes in both places in the same commit or not at all.
  * What is charged is always the backend's: the checkout and invoice never read this.
  *

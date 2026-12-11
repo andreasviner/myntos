@@ -76,15 +76,15 @@ CI must be green. Run the same checks locally:
 - **Legal requirements are not negotiable.** Changes touching bookkeeping
   rules (immutability of posted entries, retention, SAF-T mapping) must
   reference the relevant regulation in the PR description.
-- **KI goes through Løynd, or it does not go.** AI is welcome anywhere in the
-  product where it earns its place, but every prompt leaves through
-  `backend/src/myntos/integrations/loynd.py` — never OpenAI, Anthropic, Google
-  or a second endpoint "just for this feature". Løynd runs in Norway and stores
-  nothing, which is the only reason user documents may reach a model at all.
-  A model's answer is never posted to the ledger without a person confirming it,
-  and a new use must be described on [/ki](https://myntos.no/ki/) and in the
-  personvernerklæring in the same PR. See
-  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#ki-anywhere-in-the-product-one-provider-only).
+- **KI goes through the EEA plugin boundary, or it does not go.** Built-in AI
+  on the hosted service attaches through the extension hooks in
+  [`backend/src/myntos/ext.py`](backend/src/myntos/ext.py) and routes through
+  Løynd in Norway/EU (plus Vertex AI in the EU when a company explicitly opts
+  into «Ultra») — never an ad-hoc third-party LLM endpoint "just for this
+  feature". A model's answer is never posted to the ledger without a person
+  confirming it, and a new use must be described on [/ki/about](https://myntos.no/ki/about/)
+  and in the personvernerklæring in the same PR. See
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#ki-optional-in-process-plugin-myntos-ki-løynd-by-default--vertex-ai-eu-for-ultra).
   This is about what Myntos sends. A company's own agent reading its books with
   a key the company issued is not Myntos sending anything
   ([docs/agents-and-api.md](docs/agents-and-api.md) rule 8).

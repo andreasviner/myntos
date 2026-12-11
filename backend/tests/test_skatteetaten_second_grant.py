@@ -214,6 +214,11 @@ def test_frister_default_never_calls_network_and_opt_in_merges_skatteetaten_date
             json={
                 "frister": [
                     {
+                        "fristtype": "aksjonaerregisteroppgave",
+                        "fristdato": "2027-02-01",
+                        "inntektsaar": 2026,
+                    },
+                    {
                         "fristtype": "skattemelding",
                         "fristdato": "2027-06-30",
                         "opprinneligFristdato": "2027-05-31",
@@ -256,15 +261,26 @@ def test_frister_default_never_calls_network_and_opt_in_merges_skatteetaten_date
     }
 
     by_label = {row["label"]: row for row in live_body["frister"]}
+    # When Skatteetaten confirms the same weekend-shifted date (2027-02-01 for Sun 2027-01-31),
+    # preserve the weekend shift metadata without calling it a company-specific extension.
+    aksjonaer = by_label["Aksjonærregisteroppgaven for 2026"]
+    assert aksjonaer["deadline"] == "2027-02-01"
+    assert aksjonaer["kilde"] == "skatteetaten"
+    assert aksjonaer["opprinnelig_frist"] == "2027-01-31"
+    assert aksjonaer["flyttet_grunn"] == "søndag"
+    assert aksjonaer["note"] is None
+
     skatt = by_label["Skattemeldingen for 2026"]
     assert skatt["deadline"] == "2027-06-30"
     assert skatt["opprinnelig_frist"] == "2027-05-31"
+    assert skatt["flyttet_grunn"] is None
     assert skatt["kilde"] == "skatteetaten"
     assert "Utsatt frist bekreftet av Skatteetaten" in (skatt["note"] or "")
 
     mva5 = by_label["Mva-melding for 5. termin 2026 (september-oktober)"]
     assert mva5["deadline"] == "2026-12-15"
     assert mva5["opprinnelig_frist"] == "2026-12-10"
+    assert mva5["flyttet_grunn"] is None
     assert mva5["kilde"] == "skatteetaten"
     assert mva5["done"] is True
     assert mva5["done_by"] == "skatteetaten"

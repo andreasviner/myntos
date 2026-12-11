@@ -128,9 +128,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       {/* Det listen viser og ikke viser, sagt rett ut, så ingen misforstår. */}
       A-meldingen (den 5. hver måned) og sammenstillingsoppgaven (1. februar) vises automatisk for
       selskaper som har registrert ansatte eller bokført lønn i Myntos. Er forskuddsskatten for et
-      år null, er det ingenting å betale på de datoene. Faller en lovpålagt frist på helg eller
-      norsk offentlig helligdag (faste og bevegelige helligdager), flyttes datoen automatisk til
-      neste norske virkedag. Se også
+      år null, er det ingenting å betale på de datoene. Faller en frist hos Skatteetaten på helg
+      eller norsk offentlig helligdag (faste og bevegelige helligdager), flyttes datoen automatisk
+      til neste norske virkedag (skatteforvaltningsloven § 5-5 / domstolloven § 149). Årsregnskapet
+      til Regnskapsregisteret har fast frist 31. juli også når datoen faller på helg. Se også
       <a href="/meldinger/">Meldinger og krav</a> for brev fra Altinn og krav hos Skatteetaten.
     </p>
   </section>
@@ -187,6 +188,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: block;
     color: var(--muted);
     font-size: 0.85rem;
+  }
+  #rows :global(.frist-shift) {
+    white-space: normal;
+    max-width: 16rem;
   }
   #rows :global(.frist-note) {
     margin-top: 0.2rem;
@@ -284,7 +289,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, orgnummer } from '../lib/format';
-  import { distance, placeFor, sourceLabel, statusText, toneOf } from '../lib/frister';
+  import { distance, placeFor, shiftText, sourceLabel, statusText, toneOf } from '../lib/frister';
   import { formatOsloDateTime } from '../lib/perioder';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -318,8 +323,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const when = document.createElement('td');
     when.className = 'when';
     when.append(isoDate(frist.deadline), span('distance', distance(frist.deadline, today)));
-    if (frist.opprinnelig_frist !== null) {
-      when.append(span('distance', `Opprinnelig ${isoDate(frist.opprinnelig_frist)}`));
+    const shift = shiftText(frist);
+    if (shift !== null) {
+      when.append(span('distance frist-shift', shift));
     }
 
     const what = document.createElement('td');

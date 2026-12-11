@@ -7,9 +7,9 @@ skill: myntos-aksjonaer
 
 # Record share transfers and capital changes in the shareholder register
 
-Every change in ownership or share capital during the income year — including
+Every change in ownership or share capital during the income year, including
 share sales, inheritance, gifts, new share issues (`nyemisjon`), bonus issues
-(`fondsemisjon`), splits (`aksjesplitt`), and capital changes — must be recorded
+(`fondsemisjon`), splits (`aksjesplitt`), and capital changes, must be recorded
 under «Hendelser i året» on `/aksjonaer/` so that closing balances on 31.12 and
 Aksjonærregisteroppgaven (RF-1086) are accurate.
 

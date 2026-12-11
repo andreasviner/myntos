@@ -293,8 +293,8 @@ const EXACT: Record<string, string> = {
     'An owner or administrator must activate e-invoicing under Company settings → E-invoicing before the company can issue invoices to other businesses.',
   'Slå på mottak av e-faktura (EHF)': 'Turn on receiving e-invoices (EHF)',
   'Aktiver sending og mottak av e-faktura (EHF)': 'Activate sending and receiving of e-invoices (EHF)',
-  'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt — klart for 2027.':
-    'E-invoice sending is already active. Turn on receiving so supplier invoices arrive straight here in Received — ready for 2027.',
+  'Sending av e-faktura er allerede aktivt. Slå på mottak for å få leverandørfakturaer rett inn her under Mottatt, klart for 2027.':
+    'E-invoice sending is already active. Turn on receiving so supplier invoices arrive straight here in Received, ready for 2027.',
   'Fra 1. januar 2027 skal fakturaer til andre bedrifter sendes som e-faktura (EHF). Slå på både sending og mottak nå, så kommer leverandørfakturaer rett inn her.':
     'From 1 January 2027, invoices to other businesses must be sent as e-invoices (EHF). Turn on both sending and receiving now so supplier invoices arrive straight here.',
   'Eierskapet ble ikke bekreftet. Du kan prøve igjen når du vil aktivere e-faktura.':
@@ -320,6 +320,32 @@ const EXACT: Record<string, string> = {
   'Lim inn fakturaopplysningene fra kunden, eller beskriv salget':
     'Paste the invoice details from the customer, or describe the sale',
   'Fyll ut fakturaen': 'Fill in the invoice',
+  'Legg ved timelister, kvitteringer eller spesifikasjoner (PDF, PNG, JPEG, CSV, XLSX eller ODS, maks 10 MB per fil og 15 MB samlet). Vedlegg som legges til før utstedelse, bakes inn i EHF-filen og sendes over Peppol.':
+    'Attach timesheets, receipts, or specifications (PDF, PNG, JPEG, CSV, XLSX, or ODS, max 10 MB per file and 15 MB total). Attachments added before issuing are embedded in the EHF file and sent over Peppol.',
+  'Legg til vedlegg': 'Add attachments',
+  'Vedlegg på fakturaen': 'Invoice attachments',
+  'Ingen vedlegg på denne fakturaen.': 'No attachments on this invoice.',
+  'Inkludert i EHF': 'Included in EHF',
+  'Inkluderes i EHF': 'Included in EHF',
+  'Ikke støttet i EHF (kun portal/e-post)': 'Not supported in EHF (portal/email only)',
+  'Kun portal og e-post': 'Portal and email only',
+  'Lastes opp ved lagring (EHF)': 'Uploaded on save (EHF)',
+  'Laster opp vedlegg …': 'Uploading attachments …',
+  'Samlet størrelse på vedlegg til EHF-faktura kan være maks 15 MB.':
+    'Total size of EHF invoice attachments cannot exceed 15 MB.',
+  'Vedlegg merket «Inkludert i EHF» er bakt inn i den utstedte EHF-filen og kan ikke slettes. Nye vedlegg du laster opp etter utstedelse, følger kundeportalen og e-post.':
+    'Attachments marked "Included in EHF" are embedded in the issued EHF file and cannot be deleted. New attachments uploaded after issue are available on the customer portal and in email.',
+  'Vedlegg i PDF, PNG, JPEG, CSV, XLSX eller ODS som legges til før utstedelse, bakes inn i EHF-filen når fakturaen utstedes.':
+    'Attachments in PDF, PNG, JPEG, CSV, XLSX, or ODS added before issuing are embedded in the EHF file when the invoice is issued.',
+  'Legg til vedlegg for kundeportal og e-post': 'Add attachment for customer portal and email',
+  'Legg til vedlegg (inkluderes i EHF ved utstedelse)':
+    'Add attachment (included in EHF on issue)',
+  'Vedlegget er fjernet.': 'Attachment removed.',
+  'Vedlegget er lastet opp.': 'Attachment uploaded.',
+  'Kunne ikke fjerne vedlegget.': 'Could not remove the attachment.',
+  'Kunne ikke laste opp vedlegget.': 'Could not upload the attachment.',
+  'Vedlegget ble lastet opp, men listen ble ikke oppdatert. Last inn siden på nytt.':
+    'The attachment was uploaded, but the list could not be refreshed. Reload the page.',
   'Vi fyller inn det teksten sier, og bare det. Alt som fylles inn, merkes med KI.':
     'We fill in what the text states, and nothing else. Everything filled in is marked with AI.',
   'Skriv inn kjøperen selv': 'Enter the buyer manually',
@@ -461,13 +487,20 @@ const EXACT: Record<string, string> = {
   'Legg til linje fra produktregisteret i fast faktura':
     'Add line from product catalogue to recurring invoice',
   'Lagre fast faktura': 'Save recurring invoice',
-  'Firmalogo på faktura-PDF': 'Company logo on invoice PDF',
-  'Last opp en PNG- eller JPEG-fil (maks 512 KB). Logoen normaliseres automatisk og vises øverst til venstre på alle nye fakturaer og kreditnotaer som skrives ut eller arkiveres.':
-    'Upload a PNG or JPEG file (max 512 KB). The logo is normalised automatically and shown at the top left on all new invoices and credit notes printed or archived.',
+  'Firmalogo på faktura-PDF og i selskapsvelgeren':
+    'Company logo on invoice PDFs and in the company selector',
+  'Vises øverst til venstre på nye fakturaer, kreditnotaer, tilbud, pakksedler og purringer, og i selskapsvelgeren. Du finner den samme innstillingen under':
+    'Shown at the top left on new invoices, credit notes, quotes, packing slips, and payment reminders, and in the company selector. You can also find the same setting under',
+  'I selskapsvelgeren': 'In the company selector',
   'Gjeldende firmalogo': 'Current company logo',
   'Ingen firmalogo er lastet opp ennå.': 'No company logo uploaded yet.',
-  'Velg bildefil (PNG eller JPEG, maks 512 KB)': 'Choose image file (PNG or JPEG, max 512 KB)',
+  'Slipp nytt bilde for å bytte': 'Drop a new image to replace',
+  'Slipp firmalogo her, eller klikk for å velge bilde':
+    'Drop company logo here, or click to choose an image',
+  'PNG, JPEG eller WebP · maks 2 MB': 'PNG, JPEG, or WebP · max 2 MB',
   'Last opp firmalogo': 'Upload company logo',
+  'Bytt logo': 'Replace logo',
+  'Laster opp …': 'Uploading …',
   'Fjern logo': 'Remove logo',
 
   // =========================================================================
@@ -523,6 +556,13 @@ const EXACT: Record<string, string> = {
   'Allerede betalt (bank eller kontant)': 'Already paid (bank or cash)',
   'Hva gjaldt fakturaen?': 'What was the invoice for?',
   'Beløp i NOK (inkl. mva)': 'Amount in NOK (incl. VAT)',
+  'Beløp i NOK (valgfritt)': 'Amount in NOK (optional)',
+  'Valutakurs (valgfritt)': 'Exchange rate (optional)',
+  'Kursdato (valgfritt)': 'Rate date (optional)',
+  'Vedlegg i EHF': 'Attachments in EHF',
+  'Faktura-PDF': 'Invoice PDF',
+  'Krediterer faktura': 'Credits invoice',
+  Tillegg: 'Charge',
   'KID / betalingsreferanse': 'KID / payment reference',
   'Bank (1920)': 'Bank account (1920)',
   'Kontant (1900)': 'Cash (1900)',
@@ -651,8 +691,8 @@ const EXACT: Record<string, string> = {
   'Ingen kundegrupper ennå. Opprett en gruppe over og legg til kunder.':
     'No customer groups yet. Create a group above and add customers.',
   'Massefakturer kundegruppe': 'Batch invoice customer group',
-  'Lager ett fakturautkast per kunde i gruppen i samme operasjon. Fakturaene utstedes aldri automatisk — du går gjennom og utsteder dem under «Faktura».':
-    'Creates one invoice draft per customer in the group in a single operation. Invoices are never issued automatically — you review and issue them under "Invoices".',
+  'Lager ett fakturautkast per kunde i gruppen i samme operasjon. Fakturaene utstedes aldri automatisk. Du går gjennom og utsteder dem under «Faktura».':
+    'Creates one invoice draft per customer in the group in a single operation. Invoices are never issued automatically. You review and issue them under "Invoices".',
   'Åpne utkast under Faktura →': 'Open drafts under Invoices →',
   'Velg kundegruppe': 'Select customer group',
   'Bruk gruppens standard': 'Use group default',
@@ -882,9 +922,10 @@ const EXACT: Record<string, string> = {
     'Invoices to businesses that can receive e-invoices are sent as EHF upon issue, straight into the customer\'s accounting system, addressed to their organisation number. Customers that cannot receive EHF receive the PDF from you.',
   'Fikk ikke aktivert e-faktura akkurat nå. Prøv igjen.':
     'Could not activate e-invoicing right now. Please try again.',
-  'Firmalogoen er lastet opp og legges på nye faktura-PDF-er.':
-    'The company logo has been uploaded and will appear on new invoice PDFs.',
-  'Firmalogoen kan være maks 512 KB.': 'The company logo may be at most 512 KB.',
+  'Firmalogoen er lastet opp og legges på nye faktura-PDF-er og i selskapsvelgeren.':
+    'The company logo has been uploaded and will appear on new invoice PDFs and in the company selector.',
+  'Firmalogoen kan være maks 2 MB.': 'The company logo may be at most 2 MB.',
+  'Firmalogoen er fjernet.': 'The company logo has been removed.',
   'Foreslått av': 'Suggested by',
   'Foreslått av KI': 'Suggested by AI',
   'Forfalt nå': 'Due now',
@@ -1099,6 +1140,20 @@ const EXACT: Record<string, string> = {
   'Skriv inn et 9-sifret organisasjonsnummer først.':
     'Enter a 9-digit organisation number first.',
   'Endre navn': 'Edit name',
+  'Gateadresse (valgfritt)': 'Street address (optional)',
+  'F.eks. Storgata 1': 'E.g. Storgata 1',
+  'Standard fakturaspråk (valgfritt)': 'Default invoice language (optional)',
+  'Standard (norsk bokmål)': 'Default (Norwegian Bokmål)',
+  'Norsk (bokmål)': 'Norwegian (Bokmål)',
+  Engelsk: 'English',
+  'Brukes som forvalg på faktura og tilbud til kunden.':
+    'Used as the default language on invoices and quotes for this customer.',
+  'Type og nummer kan ikke endres på en registrert part.':
+    'Type and number cannot be changed on a registered party.',
+  'Adresse og land': 'Address and country',
+  'Standard fakturaspråk: Engelsk': 'Default invoice language: English',
+  'Skriv inn navn på kunden eller leverandøren.':
+    'Enter the name of the customer or supplier.',
   'Ikke sjekket': 'Not checked',
   'Sjekk Brreg': 'Check Brreg',
   'Uten orgnr': 'No org. no.',
@@ -1276,6 +1331,7 @@ const EXACT: Record<string, string> = {
   'Velg eller skriv inn en gyldig kostnadskonto (f.eks. 6810).':
     'Select or enter a valid expense account (e.g. 6810).',
   'Velg en mva-kode for kjøp.': 'Select a purchase VAT code.',
+  'Standard fakturaspråk': 'Default invoice language',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -1807,6 +1863,19 @@ const PATTERNS: readonly PatternRule[] = [
       'This invoice is in $1. Enter the amount in Norwegian kroner (NOK) as paid from the bank.',
   },
   {
+    pattern: /^Fakturaen er i ([A-Z]{3})\. La beløp i NOK stå tomt for å bokføre på konto 2400 i ([A-Z]{3}) med Norges Banks midkurs, eller oppgi valutakurs manuelt\.$/,
+    replace:
+      "This invoice is in $1. Leave the NOK amount empty to post to account 2400 in $2 using Norges Bank's exchange rate, or enter an exchange rate manually.",
+  },
+  {
+    pattern: /^Rabatt: (.+)$/,
+    replace: 'Discount: $1',
+  },
+  {
+    pattern: /^Tillegg: (.+)$/,
+    replace: 'Charge: $1',
+  },
+  {
     pattern: /^Godkjenn hele (.+)$/,
     replace: 'Approve entire $1',
   },
@@ -2013,6 +2082,51 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Begrunnelse: (.+)$/,
     replace: 'Reason: $1',
+  },
+  {
+    pattern: /^Vedlegg \((\d+)\)$/,
+    replace: 'Attachments ($1)',
+  },
+  {
+    pattern: /^Vedlegg på (faktura|kreditnota) (.+) til (.+)$/,
+    replace: (_m, kind, num, buyer) =>
+      `Attachments on ${translateDocKind(kind)} ${num} for ${buyer}`,
+  },
+  {
+    pattern: /^Vedlegg på utkast til (.+)$/,
+    replace: 'Attachments on draft for $1',
+  },
+  {
+    pattern: /^(\d+) av (\d+) filer · (.+) av 15 MB for EHF$/,
+    replace: '$1 of $2 files · $3 of 15 MB for EHF',
+  },
+  {
+    pattern: /^(\d+) vedlegg i EHF: (.+)$/,
+    replace: '$1 attachment(s) in EHF: $2',
+  },
+  {
+    pattern: /^Laster opp (.+) …$/,
+    replace: 'Uploading $1 …',
+  },
+  {
+    pattern: /^Filen «(.+)» er tom\.$/,
+    replace: 'The file "$1" is empty.',
+  },
+  {
+    pattern: /^Filen «(.+)» er over 10 MB\.$/,
+    replace: 'The file "$1" exceeds 10 MB.',
+  },
+  {
+    pattern: /^En faktura kan ha maks (\d+) vedlegg\.$/,
+    replace: 'An invoice can have at most $1 attachments.',
+  },
+  {
+    pattern: /^Rediger (kunde|leverandør) nr\. (.+)$/,
+    replace: (_m, kind, num) => `Edit ${kind === 'kunde' ? 'customer' : 'supplier'} no. ${num}`,
+  },
+  {
+    pattern: /^(.+) \(nr\. (.+)\) er oppdatert\.$/,
+    replace: '$1 (no. $2) has been updated.',
   },
   {
     pattern: /^Faktura (.+)$/,

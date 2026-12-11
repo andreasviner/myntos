@@ -114,7 +114,7 @@ one financial year.
   - `data/*.json` (company metadata, chart of accounts, dimensions, parties,
     products, vouchers with exact decimal lines/VAT/attachments, invoices,
     supplier invoices, fixed assets, bank accounts/rules/statements, incoming
-    documents, payroll with masked FNR only — never plaintext or ciphertext FNR —
+    documents, payroll with masked FNR only (never plaintext or ciphertext FNR),
     and statutory filings)
   - `bilag/`, `fakturaer/`, `bank/`, `mottatt/`, `lonn/`, `innleveringer/`,
     `importerte-dokumenter/`, `selskap/` (actual PDFs, images, XMLs, and logo)

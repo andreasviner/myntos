@@ -20,7 +20,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import CurrentCompany, CurrentSession, CurrentUser, DbSession, Storage
-from myntos.api.v1.companies import CompanyResponse, _company_response
+from myntos.api.v1.companies import CompanyResponse, _company_response_with_counts
 from myntos.core.clock import as_utc
 from myntos.domain.identity import closure, service
 from myntos.domain.identity.access import Permission, require_permission
@@ -137,7 +137,7 @@ async def reopen_company(company_id: int, user: CurrentUser, db: DbSession) -> C
 
     await passkey_auth.assert_company_2fa_satisfied(db, company, user)
     await closure.reopen_company(db, company)
-    return _company_response(company, membership)
+    return await _company_response_with_counts(db, company, membership)
 
 
 @router.get("/companies/{company_id}/sletting")

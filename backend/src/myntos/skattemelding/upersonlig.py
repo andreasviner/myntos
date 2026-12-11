@@ -17,7 +17,7 @@ loss carried forward), and is never written here. Two sections are not:
   Myntos cannot know it: **real estate**, whose formuesverdi Skatteetaten's
   property calculator sets, and **shares**, valued from the issuer's
   aksjonærregister or the market. The review says so for each, and the person
-  adds them on skatteetaten.no.
+  registers the tax formue valuation under Verdipapirer og formue.
 - **``opplysningOmSkattesubjekt``**: facts about the company only a person can
   state. Myntos asks one question (``harYtelseMellomAksjonaer…``, whether
   anything passed between the company and a shareholder or someone close to
@@ -98,6 +98,7 @@ def formue(
     nsp: Naeringsspesifikasjon,
     *,
     valuations: Sequence[FormueEntry] = (),
+    schema_year: int | None = None,
 ) -> tuple[Formue, list[Finding]]:
     """The formue the balance gives, plus registered tax formue values for real estate and shares.
 
@@ -106,7 +107,8 @@ def formue(
     valuations for the year (``FormueValuation``), those tax values are included
     in ``formueOgGjeld`` instead of omitting the assets.
     """
-    posts = codes.posts(nsp.year)
+    code_year = schema_year if schema_year is not None else nsp.effective_schema_year
+    posts = codes.posts(code_year)
     with_discount = without_discount = debt = ZERO
     left_out: dict[str, list[str]] = {"eiendom": [], "aksjer": []}
     for post in nsp.posts:
@@ -127,10 +129,12 @@ def formue(
             # An asset below zero (a bank account overdrawn at year end) is
             # owed, not owned.
             debt -= post.natural
-        elif posts[(post.category, post.code)].gives_discount:
-            with_discount += post.natural
         else:
-            without_discount += post.natural
+            entry = posts.get((post.category, post.code))
+            if entry is not None and entry.gives_discount:
+                with_discount += post.natural
+            else:
+                without_discount += post.natural
 
     eiendom_vals = [v for v in valuations if v.asset_kind == "eiendom"]
     verdipapir_vals = [v for v in valuations if v.asset_kind == "verdipapir"]
@@ -154,8 +158,8 @@ def formue(
                 "Fast eiendom er ikke med i formuen Myntos sender ("
                 + ", ".join(left_out["eiendom"])
                 + "). Formuesverdien settes etter Skatteetatens egne regler, ikke etter "
-                "regnskapsverdien. Registrer formuesverdien under Verdipapirer og formue, "
-                "eller legg eiendommen til under «Faste eiendommer» på skatteetaten.no.",
+                "regnskapsverdien. Registrer den skattemessige formuesverdien under "
+                "Verdipapirer og formue så Myntos tar eiendommen med i skattemeldingen.",
             )
         )
     if verdipapir_vals:
@@ -176,8 +180,8 @@ def formue(
                 "Aksjer og fondsandeler er ikke med i formuen Myntos sender ("
                 + ", ".join(left_out["aksjer"])
                 + "). Verdien for formue er selskapets formuesverdi eller kursen, ikke "
-                "kostprisen. Registrer formuesverdien under Verdipapirer og formue, eller "
-                "legg dem til på skatteetaten.no etter innsendingen.",
+                "kostprisen. Registrer den skattemessige formuesverdien under "
+                "Verdipapirer og formue så Myntos tar dem med i skattemeldingen.",
             )
         )
     if annet_vals:
@@ -195,8 +199,8 @@ def formue(
             "formue_fra_regnskapet",
             "Øvrig formue i skattemeldingen er satt til verdiene i balansen. For driftsmidler "
             "følger regnskapet i Myntos skatteverdiene, og for bank, fordringer og varer er "
-            "det normalt det samme. Er en verdi en annen for skatt, rett den på "
-            "skatteetaten.no etter innsendingen.",
+            "det normalt det samme. Er en verdi en annen for skatt, registrer den skattemessige "
+            "formuesverdien under Verdipapirer og formue før innsending.",
         )
     )
     return Formue(_kroner(with_discount), _kroner(without_discount), _kroner(debt)), findings
@@ -207,9 +211,11 @@ def additions(
     answers: Answers,
     *,
     valuations: Sequence[FormueEntry] = (),
+    schema_year: int | None = None,
+    fremfoert_underskudd: Decimal | None = None,
 ) -> tuple[dict[str, object], list[Finding]]:
     """The sections Myntos adds to the utkast, and what the review should say about them."""
-    values, findings = formue(nsp, valuations=valuations)
+    values, findings = formue(nsp, valuations=valuations, schema_year=schema_year)
     objects = [
         {
             "id": kind,
@@ -244,6 +250,14 @@ def additions(
                 "beloepSomHeltall": answers.liquidation_payout
             }
         }
+    if fremfoert_underskudd is not None and fremfoert_underskudd > ZERO:
+        sections["inntektOgUnderskudd"] = {
+            "underskuddTilFremfoering": {
+                "fremfoertUnderskuddFraTidligereAar": {
+                    "beloepSomHeltall": _kroner(fremfoert_underskudd),
+                }
+            }
+        }
     return sections, findings
 
 
@@ -253,11 +267,20 @@ def complete(
     answers: Answers,
     *,
     valuations: Sequence[FormueEntry] = (),
+    schema_year: int | None = None,
+    fremfoert_underskudd: Decimal | None = None,
 ) -> tuple[bytes, list[Finding]]:
     """The utkast with Myntos's sections added, and the review's notes about them."""
-    sections, findings = additions(nsp, answers, valuations=valuations)
+    target_schema_year = schema_year if schema_year is not None else nsp.effective_schema_year
+    sections, findings = additions(
+        nsp,
+        answers,
+        valuations=valuations,
+        schema_year=target_schema_year,
+        fremfoert_underskudd=fremfoert_underskudd,
+    )
     content, added = xmlwriter.merge(
-        schema.skattemelding_upersonlig(nsp.year), melding.content, sections
+        schema.skattemelding_upersonlig(target_schema_year), melding.content, sections
     )
     for name in sections:
         if name not in added:

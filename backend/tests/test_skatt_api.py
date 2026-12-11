@@ -27,7 +27,7 @@ from myntos.auth.idporten.vault import (
 )
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
-from tests.conftest import register
+from tests.conftest import PASSWORD, register
 
 PID = "08866995401"
 KEY = Fernet.generate_key().decode()
@@ -354,10 +354,10 @@ def test_a_refusal_is_not_reported_as_a_cancelled_login(
     has to fix it to look at the wrong thing entirely.
     """
     register(client)
-    _start(client)
+    state = _start(client)
     response = client.get(
         "/api/v1/skatt/idporten/callback"
-        "?error=invalid_scope&error_description=Scope+altinn%3Aenduser+not+registered",
+        f"?state={state}&error=invalid_scope&error_description=Scope+altinn%3Aenduser+not+registered",
         follow_redirects=False,
     )
     location = response.headers["location"]
@@ -522,3 +522,165 @@ def test_the_origin_check_does_not_block_the_callback(
     )
     assert response.status_code == 303
     assert response.headers["location"] == "https://app.example/organisasjon/"
+
+
+# --- Mobile ID-porten flow (Bearer -> ASWebAuthenticationSession / Custom Tabs) --
+
+
+def _register_bearer(client: TestClient, email: str = "mobil@example.no") -> str:
+    register(client, email, organization_name="Mobil AS", password=PASSWORD)
+    client.cookies.clear()
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": PASSWORD, "issue_bearer_token": True},
+    )
+    assert login.status_code == 200, login.text
+    token = login.json()["session_token"]
+    assert isinstance(token, str) and token
+    client.cookies.clear()
+    return token
+
+
+def test_mobile_idporten_happy_path_completes_without_web_session_cookie(
+    client: TestClient, idporten: StubIdPorten
+) -> None:
+    """A Bearer-authenticated mobile client completes ID-porten in an auth sheet."""
+    bearer = _register_bearer(client)
+    headers = {"Authorization": f"Bearer {bearer}"}
+
+    started = client.post("/api/v1/skatt/idporten/mobile/start", headers=headers)
+    assert started.status_code == 200, started.text
+    body = started.json()
+    assert body["callback_url"] == "myntos://idporten/callback"
+    assert "/api/v1/skatt/idporten/mobile/launch?t=" in body["launch_url"]
+
+    # Simulated ASWebAuthenticationSession: no web session cookie, only the launch URL.
+    client.cookies.clear()
+    launch_path = body["launch_url"].split("/api/v1/skatt/idporten/mobile/launch", 1)[1]
+    launched = client.get(
+        f"/api/v1/skatt/idporten/mobile/launch{launch_path}",
+        follow_redirects=False,
+    )
+    assert launched.status_code == 303
+    location = str(launched.headers["location"])
+    assert location.startswith("https://test.idporten.no/authorize?state=")
+    state = location.split("state=")[1]
+
+    # Browser sheet now carries the flow-binding cookie, still with no web session cookie.
+    done = client.get(
+        f"/api/v1/skatt/idporten/callback?code=auth-code&state={state}",
+        follow_redirects=False,
+    )
+    assert done.status_code == 303
+    assert done.headers["location"] == "myntos://idporten/callback?status=ok"
+
+    # Mobile app checks status with Bearer token and has a live ID-porten login.
+    client.cookies.clear()
+    status_resp = client.get("/api/v1/skatt/status", headers=headers)
+    assert status_resp.status_code == 200
+    status_body = status_resp.json()
+    assert status_body["logged_in"] is True
+    assert status_body["pid"] == "088669 *****"
+    assert status_body["linked"] is True
+
+
+def test_mobile_idporten_launch_ticket_is_single_use_and_tamper_proof(
+    client: TestClient, idporten: StubIdPorten
+) -> None:
+    """Launch tickets cannot be replayed or forged."""
+    bearer = _register_bearer(client, "replay@example.no")
+    started = client.post(
+        "/api/v1/skatt/idporten/mobile/start",
+        headers={"Authorization": f"Bearer {bearer}"},
+    )
+    assert started.status_code == 200
+    launch_path = started.json()["launch_url"].split("/api/v1/skatt/idporten/mobile/launch", 1)[1]
+
+    first = client.get(f"/api/v1/skatt/idporten/mobile/launch{launch_path}", follow_redirects=False)
+    assert first.status_code == 303
+    assert str(first.headers["location"]).startswith("https://test.idporten.no/authorize")
+
+    replay = client.get(
+        f"/api/v1/skatt/idporten/mobile/launch{launch_path}",
+        follow_redirects=False,
+    )
+    assert replay.status_code == 303
+    assert replay.headers["location"] == "myntos://idporten/callback?error=innlogging_utlopt"
+
+    tampered = client.get(
+        "/api/v1/skatt/idporten/mobile/launch?t=AAAAAAAAAAAAAAAAAAAA",
+        follow_redirects=False,
+    )
+    assert tampered.status_code == 303
+    assert tampered.headers["location"] == "myntos://idporten/callback?error=innlogging_utlopt"
+
+
+def test_mobile_idporten_launch_malformed_ticket_redirects_without_server_error(
+    client: TestClient, idporten: StubIdPorten
+) -> None:
+    """Missing, short, or overlong launch tickets redirect cleanly and never log 422s to /drift/."""
+    from myntos.domain.server_errors.recorder import RECORDER
+
+    cases = [
+        "/api/v1/skatt/idporten/mobile/launch",
+        "/api/v1/skatt/idporten/mobile/launch?t=",
+        "/api/v1/skatt/idporten/mobile/launch?t=invalid",
+        f"/api/v1/skatt/idporten/mobile/launch?t={'A' * 2049}",
+    ]
+    for url in cases:
+        response = client.get(url, follow_redirects=False)
+        assert response.status_code == 303, url
+        assert response.headers["location"] == "myntos://idporten/callback?error=innlogging_utlopt"
+
+    assert RECORDER.take() == []
+
+
+def test_mobile_idporten_callback_still_enforces_flow_cookie_and_cancel_redirect(
+    client: TestClient, idporten: StubIdPorten
+) -> None:
+    """Missing browser flow cookie is rejected; user cancel redirects back to mobile scheme."""
+    bearer = _register_bearer(client, "flow@example.no")
+    headers = {"Authorization": f"Bearer {bearer}"}
+
+    started = client.post("/api/v1/skatt/idporten/mobile/start", headers=headers)
+    launch_path = started.json()["launch_url"].split("/api/v1/skatt/idporten/mobile/launch", 1)[1]
+    launched = client.get(
+        f"/api/v1/skatt/idporten/mobile/launch{launch_path}", follow_redirects=False
+    )
+    state = str(launched.headers["location"]).split("state=")[1]
+
+    # Cancel inside the same auth sheet redirects cleanly to the mobile scheme.
+    cancelled = client.get(
+        f"/api/v1/skatt/idporten/callback?error=user_cancel&state={state}",
+        follow_redirects=False,
+    )
+    assert cancelled.status_code == 303
+    assert cancelled.headers["location"] == "myntos://idporten/callback?error=innlogging_avbrutt"
+
+    # Drop the flow cookie and attempt to finish a fresh mobile flow from another browser.
+    started2 = client.post("/api/v1/skatt/idporten/mobile/start", headers=headers)
+    launch_path2 = started2.json()["launch_url"].split("/api/v1/skatt/idporten/mobile/launch", 1)[1]
+    launched2 = client.get(
+        f"/api/v1/skatt/idporten/mobile/launch{launch_path2}", follow_redirects=False
+    )
+    state2 = str(launched2.headers["location"]).split("state=")[1]
+    client.cookies.clear()
+    wrong_browser = client.get(
+        f"/api/v1/skatt/idporten/callback?code=auth-code&state={state2}",
+        follow_redirects=False,
+    )
+    assert wrong_browser.status_code == 303
+    assert (
+        wrong_browser.headers["location"]
+        == "myntos://idporten/callback?error=innlogging_annen_nettleser"
+    )
+    assert client.get("/api/v1/skatt/status", headers=headers).json()["logged_in"] is False
+
+
+def test_mobile_idporten_start_refuses_unconfigured_deployment(client: TestClient) -> None:
+    bearer = _register_bearer(client, "unconf@example.no")
+    response = client.post(
+        "/api/v1/skatt/idporten/mobile/start",
+        headers={"Authorization": f"Bearer {bearer}"},
+    )
+    assert response.status_code == 503

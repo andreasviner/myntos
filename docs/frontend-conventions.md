@@ -432,8 +432,20 @@ Enhetsregisteret instead of leaving them false and warning about it afterwards.
   the article, rewrite the sentence («samme konto», «for hvert år», «bare
   ett») instead of putting the accent back. Older pages still have it; fix it
   when touching them.
+- No em dashes (`—`, U+2014) anywhere in user-facing copy on the website
+  (Norwegian or English, across `frontend/`, `ansatt/`, `timelister/`, and the
+  served `docs/agents/` help articles and skills). Use commas, colons,
+  semicolons, periods, parentheses, or middle dots (`·`) for UI separators, and
+  en dashes (`–`, U+2013) for empty table cells and numeric ranges.
 - Label things by what they are to the user. "Sett opp regnskapet", not "opprett
   selskap": the company already exists, it is the books that are new.
+- **Only use `kontakt@myntos.no` on the website** (and `conduct@myntos.no` for
+  Code of Conduct reports). Only `kontakt@myntos.no`, `conduct@myntos.no`,
+  `no-reply@myntos.no`, and `andreas@myntos.no` are routed to the owner's inbox;
+  the `@myntos.no` catch-all goes to the inbound invoice Email Worker and drops
+  everything else. Never invent `support@`, `personvern@`, `security@`, `post@`,
+  `faktura@`, or other `@myntos.no` addresses in pages or copy unless the owner
+  adds a Cloudflare Email Routing rule for them first.
 
 ## Every working page names its company
 
@@ -567,15 +579,15 @@ only when the visitor actively makes one — writing on every load would turn th
 default into a decision they never made, and make a later change of default
 invisible to everyone who had ever loaded the site.
 
-## Opt-in ad measurement (`lib/siteprefs.ts`)
+## Ad measurement (`lib/siteprefs.ts`)
 
-`PUBLIC_GOOGLE_ADS_ID` (set only in `frontend/.env.production`, unset in `.env.example` and self-hosted builds) enables opt-in Google Ads conversion measurement (`gtm.js?id=AW-…`) under Norwegian ekomloven § 3-15 and Google Consent Mode v2 (**Basic mode**). The module keeps a neutral filename (`lib/siteprefs.ts`, not `adstracking.ts`) and is always loaded via dynamic `import('../lib/siteprefs').catch(() => undefined)` from client `<script>` blocks so an ad blocker can never break the shared header navigation or onboarding forms:
+`PUBLIC_GOOGLE_ADS_ID` (set only in `frontend/.env.production`, unset in `.env.example` and self-hosted builds) enables Google Ads conversion measurement (`gtag/js?id=AW-…`) under Norwegian ekomloven § 3-15 and Google Consent Mode v2 (**Advanced mode**). The module keeps a neutral filename (`lib/siteprefs.ts`, not `adstracking.ts`) and is always loaded via dynamic `import('../lib/siteprefs').catch(() => undefined)` from client `<script>` blocks so an ad blocker can never break the shared header navigation or onboarding forms:
 
-- **Nothing loads before «Godta».** Until the visitor presses «Godta» on `#samtykke-banner` (which gives «Avvis» and «Godta» identical size and visual weight), zero requests go to Google. Pressing «Avvis» or revoking later (via «Informasjonskapsler» in the footer or on `/personvern/#informasjonskapsler`) pushes `consent update` to `denied` and expires Google's first-party cookies (`_gcl_*`, `_ga*`) without touching `myntos_session`.
+- **Zero ad cookies before «Godta» + edge session stripping (SEC-31).** On production builds (`PUBLIC_GOOGLE_ADS_ID` set), `BaseLayout.astro` emits the official `<head>` `gtag/js` snippet (with `consent default` all `denied` and `ads_data_redaction: true`) on eligible static marketing pages so Google Ads' `Test connection` and crawler detect `AW-…` immediately. For every request carrying the `myntos_session` cookie or sensitive query parameters (`?epost=`, `?token=`, etc.), the edge Worker (`frontend/src/worker.ts`, deployed via `wrangler.deploy.jsonc`) strips both `<script>` tags with `HTMLRewriter` before HTML reaches the browser. `/logg-inn/` (which can carry `#totp_challenge=` in the fragment) skips the static `<head>` tag and falls back to `siteprefs.ts` after checking `window.location.hash`. Pressing «Godta» on `#samtykke-banner` (which gives «Avvis» and «Godta» identical size and visual weight) calls `gtag('consent', 'update', CONSENT_GRANTED_STATE)`. Pressing «Avvis» or revoking later (via «Informasjonskapsler» in the footer or on `/personvern/#informasjonskapsler`) pushes `consent update` to `denied` and expires Google's first-party cookies (`_gcl_*`, `_ga*`) without touching `myntos_session`.
 - **Never on accounting pages or anonymous feedback.** Only signed-out visitors on `PUBLIC_PAGES` / `PUBLIC_SECTIONS` minus `/tilbakemelding/` see the banner or auto-load the tag. Signed-in accounting pages never load Google scripts.
-- **Never on URLs carrying tokens or PII.** `hasSensitiveUrlData()` refuses to load `gtm.js` whenever `search` or `hash` carries `token`, `epost`, `navn`, `ref`, or an invitation `neste=` link, because `gtm.js` reads `window.location.href`. BankID signup removes `#token=…` first and hands off via a single-use `sessionStorage` flag (`myntos.pending-signup`) to `/`; Google/Microsoft OAuth signups arrive on `/#ny-konto=…`, which is stripped before `gtm.js` loads.
-- **Two zero-PII conversions:** `sign_up` (`{ method }`) on new account creation (email, BankID, Google, Microsoft) and `company_created` on first non-sandbox (`!isSandboxOrgnr`) company setup on `/nytt-selskap/`. Optional `PUBLIC_GOOGLE_ADS_SIGNUP_LABEL` and `PUBLIC_GOOGLE_ADS_COMPANY_LABEL` env vars also emit `conversion` events with `send_to`.
-- **`dataLayer` must receive real `arguments`.** `ensureGtagStub()` uses a regular function pushing `arguments` (never a rest-parameter array), because Google's `gtm.js` ignores plain arrays pushed to `dataLayer`.
+- **Never on URLs carrying tokens or PII.** `hasSensitiveUrlData()` refuses to load `gtag/js` whenever `search` or `hash` carries `token`, `epost`, `navn`, `ref`, or an invitation `neste=` link, because `gtag/js` reads `window.location.href`. BankID signup removes `#token=…` first and hands off via a single-use `sessionStorage` flag (`myntos.pending-signup`) to `/registrert/`; Google/Microsoft OAuth signups arrive on `/registrert/#ny-konto=…`, which strips the fragment before `gtag/js` loads.
+- **Zero-PII sign-up conversion:** `sign_up` (`{ method }`) plus Google Ads `conversion` (`send_to: "${PUBLIC_GOOGLE_ADS_ID}/${PUBLIC_GOOGLE_ADS_SIGNUP_LABEL}"`, `value: 1.0`, `currency: 'NOK'`). Email signups fire on `/registrer/` right after `registerAccount()` succeeds and **before** `rememberAuth('inn')` while `/registrer/` is still a signed-out public page with no accounting DOM. Google, Microsoft, and BankID signups fire on `/registrert/` (`completeSignUpHandoff()`), a standalone zero-accounting hand-off page without `BaseLayout` or any API calls that immediately redirects to `/`. Under SEC-31, signed-in accounting pages (`/`, `/nytt-selskap/`) never inject `gtag/js`, so `trackFirstCompanyCreated()` remains a no-op.
+- **`dataLayer` must receive real `arguments`.** `ensureGtagStub()` uses a regular function pushing `arguments` (never a rest-parameter array), because Google's `gtag/js` ignores plain arrays pushed to `dataLayer`.
 
 ## What search engines and AI assistants see
 
@@ -620,13 +632,16 @@ what the old `Disallow` lines did for `/kontantstrom/` and three others.
 
 The rest of what a crawler reads lives in `BaseLayout`'s head:
 
-- **Structured data** is one schema.org `@graph`: the organisation, the site,
+- **Structured data** is one schema.org `@graph`: the organisation (with `sameAs` links to the public repository, Kronel and developer site), the site,
   the application (with `offers` at 0 NOK and what is not built yet in its
   description, because answer engines quote it) and a `WebPage` node per page.
   A page adds its own nodes with the `schema` prop, built from the same data it
-  renders: the questions on `/priser/` as `FAQPage`, each moving guide as
-  `BreadcrumbList` and `HowTo` from `data/flytting.ts`, each comparison on
-  `/sammenlign/` as `BreadcrumbList` from `data/sammenligning.ts`. Never write the text a
+  renders: the questions on `/priser/`, `/gratis-regnskapsprogram/` and
+  `/regnskapsprogram/*` as `FAQPage`, each moving guide as `BreadcrumbList` and
+  `HowTo` from `data/flytting.ts`, each comparison on `/sammenlign/*` as
+  `BreadcrumbList` from `data/sammenligning.ts`, and `/ordbok/` plus
+  `/ordbok/*` as `DefinedTermSet` / `DefinedTerm` and `BreadcrumbList` from
+  `data/ordbok.ts`. Never write the text a
   second time for the markup; Google ignores structured data that says
   something the page does not, and an assistant repeats it anyway.
 - **Every `name` on the home page is «Myntos»**, for the Google OAuth brand

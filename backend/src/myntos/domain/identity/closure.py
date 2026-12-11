@@ -44,6 +44,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# Models only, never services, for the reason erasure gives: deleting books
+# means naming every table that holds them.
+from myntos import ext
 from myntos.aarsregnskap.models import AarsregnskapFiling, AarsregnskapFilingDocument
 from myntos.aksjonaer.models import AksjonaerFiling, AksjonaerFilingDocument
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
@@ -85,10 +88,6 @@ from myntos.domain.identity.models import (
     OrganizationMembership,
     OrganizationRole,
 )
-
-# Models only, never services, for the reason erasure gives: deleting books
-# means naming every table that holds them.
-from myntos.domain.ki.models import KiCustomBackend, KiSubscription, KiSubscriptionStatus
 from myntos.domain.lager.models import PurchaseOrder
 from myntos.domain.ledger.errors import CompanyNotFoundError
 from myntos.domain.ledger.models import Company, Journal, Party, Transaction, TransactionLine
@@ -380,29 +379,8 @@ async def close_company(
         .values(active=False)
         .execution_options(synchronize_session="fetch")
     )
-    # Closed books stop calling any custom AI backend; reopening does not re-arm it.
-    await db.execute(
-        update(KiCustomBackend)
-        .where(KiCustomBackend.company_id == company.id, KiCustomBackend.enabled.is_(True))
-        .values(enabled=False)
-        .execution_options(synchronize_session="fetch")
-    )
-    # Closed books must never renew or receive another monthly KI invoice.
-    await db.execute(
-        update(KiSubscription)
-        .where(
-            KiSubscription.company_id == company.id,
-            KiSubscription.status.in_(
-                (KiSubscriptionStatus.ACTIVE.value, KiSubscriptionStatus.CANCELING.value)
-            ),
-        )
-        .values(
-            status=KiSubscriptionStatus.CANCELED.value,
-            cancel_at_period_end=True,
-            canceled_at=utc_now(),
-        )
-        .execution_options(synchronize_session="fetch")
-    )
+    # Let installed plugins disable integrations, discard credentials, and stop subscriptions.
+    await ext.on_company_close(db, company_id=company.id, now=utc_now())
     await db.execute(
         update(AgentKey)
         .where(AgentKey.company_id == company.id, AgentKey.revoked_at.is_(None))

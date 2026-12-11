@@ -54,5 +54,20 @@ describe('isIndexable', () => {
   it('indexes every comparison with another program', () => {
     expect(isIndexable('/sammenlign/')).toBe(true);
     expect(isIndexable('/sammenlign/tripletex/')).toBe(true);
+    expect(isIndexable('/sammenlign/conta/')).toBe(true);
+    expect(isIndexable('/sammenlign/poweroffice-go/')).toBe(true);
+    expect(isIndexable('/sammenlign/visma-eaccounting/')).toBe(true);
+    expect(isIndexable('/sammenlign/gratisregnskap/')).toBe(true);
+  });
+
+  it('indexes the free accounting guide, legal-form landing pages and glossary', () => {
+    expect(isIndexable('/gratis-regnskapsprogram/')).toBe(true);
+    expect(isIndexable('/regnskapsprogram/')).toBe(true);
+    expect(isIndexable('/regnskapsprogram/as/')).toBe(true);
+    expect(isIndexable('/regnskapsprogram/enk/')).toBe(true);
+    expect(isIndexable('/regnskapsprogram/holding/')).toBe(true);
+    expect(isIndexable('/ordbok/')).toBe(true);
+    expect(isIndexable('/ordbok/mva-melding/')).toBe(true);
+    expect(isIndexable('/databehandleravtale/')).toBe(true);
   });
 });

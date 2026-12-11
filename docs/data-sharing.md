@@ -64,7 +64,7 @@ breaking one breaks what a company agreed to.
    made. `ki_enabled` is not read as a yes. It lets Myntos send a bilag to a
    model to answer the company's own question, and says nothing about Myntos
    keeping it. Summaries and tags stored in the `ki_*` tables for the company's
-   own use on `/analyse/` ([analyse.md](analyse.md)) are not data sharing
+   own use on `/analyse/` (provided by the optional `myntos-ki` plugin) are not data sharing
    either: they answer the company's own question, stay scoped to its
    `company_id`, are never read for Myntos's own use, and go with the company
    at the purge.

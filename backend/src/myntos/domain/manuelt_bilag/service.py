@@ -23,12 +23,14 @@ from sqlalchemy.orm import selectinload
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
 from myntos.domain.bilag.models import VoucherExplanation
-from myntos.domain.ledger import dimensions, period_locks, posting, vatstatus
+from myntos.domain.ledger import dimensions, landbruk, period_locks, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
     CASH_ACCOUNT,
     INPUT_VAT_ACCOUNT,
+    KNOWN_ACCOUNTS,
+    LANDBRUK_ACCOUNTS_BY_NUMBER,
     MANUAL_JOURNAL_DESCRIPTION,
     MANUAL_JOURNAL_ID,
     MANUAL_JOURNAL_TYPE,
@@ -37,6 +39,7 @@ from myntos.domain.ledger.chart import (
     PAYABLES_ACCOUNT,
     RECEIVABLES_ACCOUNT,
     TAX_CODES_BY_CODE,
+    SeedAccount,
 )
 from myntos.domain.ledger.errors import (
     AlreadyReversedError,
@@ -461,7 +464,7 @@ def _split(
     return lines
 
 
-def _code_problem(code: str, tax: TaxCode | None, registered: bool, day: date) -> str | None:
+def _code_problem(code: str, tax: TaxCode | None, company: Company, day: date) -> str | None:
     if tax is None:
         return f"mva-kode {code} finnes ikke for dette selskapet"
     seed = TAX_CODES_BY_CODE.get(code)
@@ -480,13 +483,29 @@ def _code_problem(code: str, tax: TaxCode | None, registered: bool, day: date) -
             f"mva-kode {code} er omvendt avgiftsplikt uten fradrag, der avgiften blir en kostnad "
             "på en linje av sin egen. Den føres i registeret"
         )
-    allowed = vatstatus.allowed_tax_codes(registered)
+    allowed = vatstatus.allowed_tax_codes_on(company, day)
     if allowed is not None and code not in allowed:
-        return (
-            f"selskapet var ikke mva-registrert {day.isoformat()}, så mva-kode {code} kan ikke "
-            "brukes: den gir fradrag eller krever inn mva"
-        )
+        return vatstatus.code_refusal_reason(company, code, day)
     return None
+
+
+def auto_creatable_known_account(company: Company, account_number: str) -> SeedAccount | None:
+    """Return the seed for a known NS 4102 account that may be created on demand.
+
+    Myntos keeps the starter chart minimal (STANDARD_ACCOUNTS) and creates
+    on-demand NS 4102 accounts such as 2255 (Gjeld til eiere og styremedlemmer),
+    2240, 2290, 2380, 2910, 7350, and 7360 only when a feature or confirmed KI
+    chat proposal uses them. Farm-only accounts stay restricted to companies
+    with the landbruk add-on enabled, and VAT/closing accounts stay blocked by
+    :func:`_plan`.
+    """
+    cleaned = account_number.strip()
+    seed = KNOWN_ACCOUNTS.get(cleaned)
+    if seed is None:
+        return None
+    if cleaned in LANDBRUK_ACCOUNTS_BY_NUMBER and not landbruk.is_enabled(company):
+        return None
+    return seed
 
 
 async def _plan(
@@ -496,6 +515,7 @@ async def _plan(
     entry: VoucherInput,
     today: date,
     corrects_pk: int | None,
+    allow_known_accounts: bool = False,
 ) -> _Plan:
     """Every check, and the lines that would be posted. Stores nothing."""
     day = entry.occurred_on
@@ -582,13 +602,13 @@ async def _plan(
         if wanted_codes
         else {}
     )
-    registered = vatstatus.registered_on(company, day)
-
     unsplit: set[str] = set()
     on_payment_account: set[str] = set()
+    auto_created_accounts: dict[str, SeedAccount] = {}
     reported = False
     for index, line in enumerate(entry.lines, start=1):
-        where = f"Linje {index} (konto {line.account_number})"
+        account_number = line.account_number.strip()
+        where = f"Linje {index} (konto {account_number})" if account_number else f"Linje {index}"
         ok = True
         problem = _amount_problem(line)
         if problem is not None:
@@ -598,8 +618,33 @@ async def _plan(
             plan.total_debit += line.debit
             plan.total_credit += line.credit
 
-        account = accounts.get(line.account_number)
-        if account is None:
+        account = accounts.get(account_number) if account_number else None
+        if account is None and account_number and allow_known_accounts:
+            seed = auto_creatable_known_account(company, account_number)
+            if (
+                seed is not None
+                and seed.number not in _VAT_ACCOUNTS
+                and seed.number not in CLOSING_ACCOUNTS
+            ):
+                # Transient in-memory Account only: review must never mutate the
+                # database before the user confirms posting.
+                account = Account(
+                    company_id=company.id,
+                    account_number=seed.number,
+                    description=seed.description,
+                    account_type=seed.account_type,
+                    is_active=True,
+                )
+                auto_created_accounts[seed.number] = seed
+        if not account_number:
+            findings.append(
+                feil(
+                    "mangler_konto",
+                    f"{where}: mangler kontonummer. Velg en konto fra kontoplanen.",
+                )
+            )
+            ok = False
+        elif account is None:
             findings.append(
                 feil(
                     "ukjent_konto",
@@ -643,7 +688,7 @@ async def _plan(
         if line.party_pk is not None and party is None:
             findings.append(feil("ukjent_part", f"{where}: kunden eller leverandøren finnes ikke."))
             ok = False
-        elif account is not None and account.id in reskontro:
+        elif account is not None and account.id is not None and account.id in reskontro:
             if party is None:
                 unsplit.add(account.account_number)
             elif party.balance_account_id != account.id:
@@ -661,7 +706,7 @@ async def _plan(
         rate = ZERO
         if line.tax_code is not None:
             tax = codes.get(line.tax_code)
-            code_problem = _code_problem(line.tax_code, tax, registered, day)
+            code_problem = _code_problem(line.tax_code, tax, company, day)
             if code_problem is not None:
                 findings.append(feil("ugyldig_mva_kode", f"{where}: {code_problem}."))
                 ok = False
@@ -708,6 +753,15 @@ async def _plan(
                 )
             )
 
+    for number in sorted(auto_created_accounts):
+        seed = auto_created_accounts[number]
+        findings.append(
+            merknad(
+                "oppretter_konto",
+                f"Konto {seed.number} ({seed.description}) finnes ikke i kontoplanen ennå og "
+                "opprettes automatisk når bilaget bokføres.",
+            )
+        )
     for number in sorted(unsplit):
         findings.append(
             merknad(
@@ -774,13 +828,24 @@ async def review(
     entry: VoucherInput,
     today: date,
     corrects_pk: int | None = None,
+    allow_known_accounts: bool = False,
 ) -> ManualReview:
     """What posting ``entry`` would do, and what is wrong with it. Posts and stores nothing.
 
     ``corrects_pk`` reviews it as the replacement of that manual voucher, which
-    adds whether the original can be reversed now.
+    adds whether the original can be reversed now. ``allow_known_accounts``
+    treats missing on-demand NS 4102 seed accounts (such as ``2255``) as valid
+    with a notice so KI chat proposals can preview them before confirmation
+    creates them.
     """
-    plan = await _plan(db, company=company, entry=entry, today=today, corrects_pk=corrects_pk)
+    plan = await _plan(
+        db,
+        company=company,
+        entry=entry,
+        today=today,
+        corrects_pk=corrects_pk,
+        allow_known_accounts=allow_known_accounts,
+    )
     return _review(entry, plan, corrects_pk)
 
 
@@ -1104,7 +1169,6 @@ async def usable_tax_codes(db: AsyncSession, *, company: Company, on: date) -> l
     The same rules the review applies, so the page offers nothing the review
     would refuse (docs/frontend-conventions.md: don't warn where you can decide).
     """
-    registered = vatstatus.registered_on(company, on)
     found = list(
         await db.scalars(
             select(TaxCode)
@@ -1113,4 +1177,4 @@ async def usable_tax_codes(db: AsyncSession, *, company: Company, on: date) -> l
             .order_by(TaxCode.id)
         )
     )
-    return [tax for tax in found if _code_problem(tax.code, tax, registered, on) is None]
+    return [tax for tax in found if _code_problem(tax.code, tax, company, on) is None]

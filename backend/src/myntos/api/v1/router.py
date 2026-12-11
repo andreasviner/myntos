@@ -8,9 +8,7 @@ from myntos.api.v1 import (
     agent,
     aksjonaer,
     amelding,
-    analyse,
     anlegg,
-    ansatt_ki,
     ansattportal,
     approvals,
     arsoppgjor,
@@ -41,8 +39,6 @@ from myntos.api.v1 import (
     hr,
     import_detect,
     integration_keys,
-    ki,
-    ki_backend,
     klienter,
     klima,
     konsern,
@@ -91,91 +87,92 @@ from myntos.api.v1 import (
     webhooks,
 )
 
+API_V1_ROUTERS: tuple[APIRouter, ...] = (
+    health.router,
+    auth.router,
+    passkeys.router,
+    oauth_mcp.router,
+    organizations.router,
+    # Before companies: /companies/slettede must not be read as /companies/{company_id}.
+    sletting.router,
+    companies.router,
+    klienter.router,
+    byraa.router,
+    members.router,
+    parties.router,
+    crm.router,
+    cashflow.router,
+    oppgjor.router,
+    faktura.router,
+    dokument_portal.router,
+    produkter.router,
+    lager.router,
+    tilbud.router,
+    timer.router,
+    timelister_meg.router,
+    vaktplan.router,
+    purring.router,
+    leverandorfaktura.router,
+    attestering.router,
+    peppol.router,
+    mottak.router,
+    autopost.router,
+    enhetsregisteret.router,
+    skatt.router,
+    systembruker.router,
+    meldinger.router,
+    aksjonaer.router,
+    lonn.router,
+    ansattportal.router,
+    fravaer.router,
+    hr.router,
+    amelding.router,
+    aarsregnskap.router,
+    mva.router,
+    frister.router,
+    skattemelding.router,
+    skatt_ekstra.router,
+    verdipapirer.router,
+    saft.router,
+    saft_import.router,
+    saft_innlesing.router,
+    saft_vedlegg.router,
+    import_detect.router,
+    bilag.router,
+    regnskap.router,
+    budsjett.router,
+    likviditet.router,
+    konsern.router,
+    forening.router,
+    avtaler.router,
+    klima.router,
+    account.router,
+    bank.router,
+    bank_payments.router,
+    firmakort.router,
+    arsoppgjor.router,
+    avstemming.router,
+    perioder.router,
+    manuelt_bilag.router,
+    periodisering.router,
+    laan.router,
+    reise.router,
+    anlegg.router,
+    kontoplan.router,
+    kontohjelp.router,
+    dimensjoner.router,
+    landbruk.router,
+    landbruk_arsoppgjor.router,
+    mva_justering.router,
+    agent.router,
+    integration_keys.router,
+    webhooks.router,
+    approvals.router,
+    client_errors.router,
+    feedback.router,
+    operator.router,
+)
+
 api_router = APIRouter()
-api_router.include_router(health.router)
-api_router.include_router(auth.router)
-api_router.include_router(passkeys.router)
-api_router.include_router(oauth_mcp.router)
-api_router.include_router(organizations.router)
-# Before companies: /companies/slettede must not be read as /companies/{company_id}.
-api_router.include_router(sletting.router)
-api_router.include_router(companies.router)
-api_router.include_router(klienter.router)
-api_router.include_router(byraa.router)
-api_router.include_router(members.router)
-api_router.include_router(parties.router)
-api_router.include_router(crm.router)
-api_router.include_router(cashflow.router)
-api_router.include_router(oppgjor.router)
-api_router.include_router(faktura.router)
-api_router.include_router(dokument_portal.router)
-api_router.include_router(produkter.router)
-api_router.include_router(lager.router)
-api_router.include_router(tilbud.router)
-api_router.include_router(timer.router)
-api_router.include_router(timelister_meg.router)
-api_router.include_router(vaktplan.router)
-api_router.include_router(purring.router)
-api_router.include_router(leverandorfaktura.router)
-api_router.include_router(attestering.router)
-api_router.include_router(peppol.router)
-api_router.include_router(mottak.router)
-api_router.include_router(autopost.router)
-api_router.include_router(ki.router)
-api_router.include_router(ki_backend.router)
-api_router.include_router(enhetsregisteret.router)
-api_router.include_router(skatt.router)
-api_router.include_router(systembruker.router)
-api_router.include_router(meldinger.router)
-api_router.include_router(aksjonaer.router)
-api_router.include_router(lonn.router)
-api_router.include_router(ansattportal.router)
-api_router.include_router(ansatt_ki.router)
-api_router.include_router(fravaer.router)
-api_router.include_router(hr.router)
-api_router.include_router(amelding.router)
-api_router.include_router(aarsregnskap.router)
-api_router.include_router(mva.router)
-api_router.include_router(frister.router)
-api_router.include_router(skattemelding.router)
-api_router.include_router(skatt_ekstra.router)
-api_router.include_router(verdipapirer.router)
-api_router.include_router(saft.router)
-api_router.include_router(saft_import.router)
-api_router.include_router(saft_innlesing.router)
-api_router.include_router(saft_vedlegg.router)
-api_router.include_router(import_detect.router)
-api_router.include_router(bilag.router)
-api_router.include_router(regnskap.router)
-api_router.include_router(budsjett.router)
-api_router.include_router(likviditet.router)
-api_router.include_router(analyse.router)
-api_router.include_router(konsern.router)
-api_router.include_router(forening.router)
-api_router.include_router(avtaler.router)
-api_router.include_router(klima.router)
-api_router.include_router(account.router)
-api_router.include_router(bank.router)
-api_router.include_router(bank_payments.router)
-api_router.include_router(firmakort.router)
-api_router.include_router(arsoppgjor.router)
-api_router.include_router(avstemming.router)
-api_router.include_router(perioder.router)
-api_router.include_router(manuelt_bilag.router)
-api_router.include_router(periodisering.router)
-api_router.include_router(laan.router)
-api_router.include_router(reise.router)
-api_router.include_router(anlegg.router)
-api_router.include_router(kontoplan.router)
-api_router.include_router(kontohjelp.router)
-api_router.include_router(dimensjoner.router)
-api_router.include_router(landbruk.router)
-api_router.include_router(landbruk_arsoppgjor.router)
-api_router.include_router(mva_justering.router)
-api_router.include_router(agent.router)
-api_router.include_router(integration_keys.router)
-api_router.include_router(webhooks.router)
-api_router.include_router(approvals.router)
-api_router.include_router(client_errors.router)
-api_router.include_router(feedback.router)
-api_router.include_router(operator.router)
+for _router in API_V1_ROUTERS:
+    api_router.include_router(_router)

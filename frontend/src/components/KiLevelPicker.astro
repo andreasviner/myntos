@@ -124,6 +124,11 @@ const titleId = `${id}-niva-tittel`;
     background: var(--surface);
   }
 
+  :global(:root[data-theme='dark']) .ki-level-options {
+    background: var(--bg);
+    border-color: var(--border);
+  }
+
   .ki-level-option {
     position: relative;
     display: inline-flex;
@@ -154,8 +159,8 @@ const titleId = `${id}-niva-tittel`;
   }
 
   .ki-level-option input:checked + span {
-    background: var(--accent);
-    color: var(--accent-fg);
+    background: var(--accent-fill);
+    color: var(--accent-fill-fg);
   }
 
   .ki-level-option input[value='ultra']:checked + span {
@@ -169,7 +174,7 @@ const titleId = `${id}-niva-tittel`;
   }
 
   .ki-level-option input:checked:focus-visible + span {
-    outline: 2px solid var(--accent-fg);
+    outline: 2px solid var(--accent-fill-fg);
     outline-offset: -3px;
   }
 

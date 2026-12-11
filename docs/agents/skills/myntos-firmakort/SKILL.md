@@ -44,7 +44,7 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 
 ### 2. Register, update, or remove a corporate card
 
-- `POST /api/v1/companies/{company_id}/firmakort/kort`: registers a new card (`card_name`, `last_four` — 4 digits, `issuer`: `eurocard|mastercard|visa|pleo|mynt|annet`, `holder_name`, optional `employee_id`, optional `liability_account` defaulting to `"2385"`, optional `active` defaulting to `true`). Auto-seeds `2385 Kredittkortgjeld` if missing. Needs `write` scope; may answer 202 `approval_pending`.
+- `POST /api/v1/companies/{company_id}/firmakort/kort`: registers a new card (`card_name`, `last_four`: 4 digits, `issuer`: `eurocard|mastercard|visa|pleo|mynt|annet`, `holder_name`, optional `employee_id`, optional `liability_account` defaulting to `"2385"`, optional `active` defaulting to `true`). Auto-seeds `2385 Kredittkortgjeld` if missing. Needs `write` scope; may answer 202 `approval_pending`.
 - `PATCH /api/v1/companies/{company_id}/firmakort/kort/{card_id}`: updates card name, last four, issuer, holder, linked `employee_id` (pass `null` to unlink), liability account, or `active` flag (use `active: false` to retire cards with booked history). Needs `write` scope; may answer 202 `approval_pending`.
 - `DELETE /api/v1/companies/{company_id}/firmakort/kort/{card_id}`: deletes a card that has no matched or booked accounting history (answers 204). Refused with 409 if any matched or booked transaction exists. Needs `write` scope; may answer 202 `approval_pending`.
 
@@ -68,7 +68,7 @@ You have an access token and the `company_id` ([myntos-connect](https://myntos.n
 
 ### 6. Book monthly card statement settlement (`2385` vs. `1920`)
 
-- `POST /api/v1/companies/{company_id}/firmakort/kort/{card_id}/oppgjor`: posts a VAT-free monthly settlement voucher in journal `KORT` — Debit `liability_account` (default `2385`) / Credit `1920` (or `bank_account_number` / `payment_method`). Body: `{"amount": "18450.00", "settlement_date": "2026-04-05", "payment_method": "bank", "description": "Kortfaktura mars 2026"}`. Returns `voucher_no` and updated `remaining_liability_balance`. Irreversible; needs `post` scope; may answer 202 `approval_pending`.
+- `POST /api/v1/companies/{company_id}/firmakort/kort/{card_id}/oppgjor`: posts a VAT-free monthly settlement voucher in journal `KORT`: Debit `liability_account` (default `2385`) / Credit `1920` (or `bank_account_number` / `payment_method`). Body: `{"amount": "18450.00", "settlement_date": "2026-04-05", "payment_method": "bank", "description": "Kortfaktura mars 2026"}`. Returns `voucher_no` and updated `remaining_liability_balance`. Irreversible; needs `post` scope; may answer 202 `approval_pending`.
 
 ## Refusals, and what to do about each
 

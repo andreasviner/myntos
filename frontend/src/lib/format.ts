@@ -84,9 +84,25 @@ export function todayIso(): string {
  * should be shown as it is rather than cut into a shape it does not have.
  */
 export function kontonummer(value: string): string {
-  const digits = value.replace(/\D+/g, '');
-  if (digits.length !== 11) return value;
-  return `${digits.slice(0, 4)}.${digits.slice(4, 6)}.${digits.slice(6)}`;
+  const cleaned = value.trim().replace(/[\s.-]+/g, '');
+  if (!/^\d{11}$/.test(cleaned)) {
+    const upper = cleaned.toUpperCase();
+    if (/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(upper)) {
+      return formatIban(upper);
+    }
+    return value;
+  }
+  return `${cleaned.slice(0, 4)}.${cleaned.slice(4, 6)}.${cleaned.slice(6)}`;
+}
+
+/**
+ * Format an ISO 13616 IBAN in groups of four characters for display.
+ * Returns `value` unchanged if it does not match basic IBAN shape.
+ */
+export function formatIban(value: string): string {
+  const cleaned = value.trim().replace(/[\s.-]+/g, '').toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(cleaned)) return value;
+  return cleaned.replace(/(.{4})(?=.)/g, '$1 ');
 }
 
 /**

@@ -272,7 +272,7 @@ async def _bundle_loose_tripletex_csvs(
     for upload in uploads:
         name = upload.filename or ""
         head = await asyncio.to_thread(_peek, upload.file, 8192)
-        if head.startswith(_ZIP) or head.startswith(b"%PDF"):
+        if head.startswith((_ZIP, b"%PDF")):
             tagged.append((upload, False, False))
             continue
         is_ledger = formats.is_tripletex_ledger_csv(head)

@@ -3,7 +3,19 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
 ---
 
 <AnsattLayout title="Vakter | Myntos Ansattportal">
-  <div id="vakt-banner" class="notice" hidden></div>
+  <header class="page-head">
+    <div>
+      <p id="vakt-company" class="page-eyebrow"></p>
+      <h1>Vakter</h1>
+    </div>
+  </header>
+
+  <div id="vakt-banner" class="notice" role="status" aria-live="polite" hidden></div>
+
+  <section id="vakt-loading" class="card skeleton-card" aria-busy="true" aria-label="Laster vaktplan">
+    <span class="skeleton-bar" style="width: 15rem; height: 1.3rem;"></span>
+    <span class="skeleton-bar" style="width: 100%; height: 4rem;"></span>
+  </section>
 
   <section id="vakt-unlinked" class="card" hidden>
     <h2>Ikke koblet til ansattprofil ennå</h2>
@@ -24,7 +36,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               <th>Rolle / avdeling</th>
               <th class="num">Timer</th>
               <th>Status</th>
-              <th style="text-align:right;">Handling</th>
+              <th class="actions-col">Handling</th>
             </tr>
           </thead>
           <tbody id="my-shifts-body"></tbody>
@@ -44,7 +56,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               <th>Tidspunkt</th>
               <th>Rolle / avdeling</th>
               <th class="num">Timer</th>
-              <th style="text-align:right;">Handling</th>
+              <th class="actions-col">Handling</th>
             </tr>
           </thead>
           <tbody id="open-shifts-body"></tbody>
@@ -59,6 +71,21 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       <div id="swaps-box" class="muted-sm">Laster …</div>
     </section>
   </div>
+
+  <dialog id="swap-dialog" class="portal-dialog" aria-labelledby="swap-dialog-title">
+    <form id="swap-form" method="dialog" class="dialog-body" novalidate>
+      <h2 id="swap-dialog-title">Be om vaktbytte</h2>
+      <p id="swap-dialog-meta" class="muted-sm"></p>
+      <div class="field">
+        <label for="swap-reason">Begrunnelse (valgfri)</label>
+        <textarea id="swap-reason" class="input" rows="3" maxlength="400" placeholder="F.eks. Tannlegetime eller bytter gjerne med fredag"></textarea>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-ghost" id="swap-cancel">Avbryt</button>
+        <button type="submit" class="btn btn-primary" id="swap-submit">Send forespørsel</button>
+      </div>
+    </form>
+  </dialog>
 </AnsattLayout>
 
 <script>
@@ -74,11 +101,13 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
   import { requirePortalContext } from '../lib/session';
 
   let company: Company | null = null;
+  let pendingSwapShiftId: number | null = null;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
   function showBanner(msg: string, kind: 'ok' | 'err' = 'ok') {
     const el = $('vakt-banner');
     el.className = `notice notice-${kind}`;
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     el.textContent = msg;
     el.hidden = false;
   }
@@ -87,6 +116,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
     if (!company) return;
     const cid = company.id;
     const [data, swaps] = await Promise.all([api.listShifts(cid), api.listShiftSwaps(cid)]);
+    $('vakt-loading').hidden = true;
 
     if (!data.has_employee_profile) {
       $('vakt-unlinked').hidden = false;
@@ -103,33 +133,24 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         .map(
           (s) => `
           <tr>
-            <td class="num"><strong>${fmtDateNo(s.shift_date)}</strong></td>
-            <td class="num">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
+            <td class="mono-cell"><strong>${fmtDateNo(s.shift_date)}</strong></td>
+            <td class="mono-cell">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
             <td>${escapeHtml(s.role_label)}${s.department_label ? ` · ${escapeHtml(s.department_label)}` : ''}</td>
             <td class="num">${fmtHours(s.planned_hours)} t</td>
             <td><span class="badge ${s.status === 'bytte_onsket' ? 'badge-warn' : 'badge-ok'}">${escapeHtml(Object.hasOwn(SHIFT_STATUS_LABELS, s.status) ? SHIFT_STATUS_LABELS[s.status] : s.status)}</span></td>
-            <td style="text-align:right;">
-              ${s.status === 'publisert' ? `<button class="btn btn-ghost btn-sm" type="button" data-swap="${s.id}">Be om bytte</button>` : ''}
+            <td class="actions-col">
+              ${s.status === 'publisert' ? `<button class="btn btn-ghost btn-sm" type="button" data-swap="${s.id}" data-label="${escapeHtml(`${fmtDateNo(s.shift_date)} ${s.start_time}–${s.end_time}`)}">Be om bytte</button>` : ''}
             </td>
           </tr>`,
         )
         .join('');
       myBody.querySelectorAll<HTMLButtonElement>('[data-swap]').forEach((btn) => {
-        btn.onclick = async () => {
-          const reason = window.prompt(
-            t(
-              'Begrunnelse for ønsket vaktbytte (valgfri):',
-              'Reason for requested shift swap (optional):',
-            ),
-          );
-          if (reason === null) return;
-          try {
-            await api.requestShiftSwap(cid, Number(btn.dataset.swap), reason.trim() || null);
-            showBanner('Forespørsel om vaktbytte er sendt til leder.');
-            await refresh();
-          } catch (err) {
-            showBanner(err instanceof Error ? err.message : 'Kunne ikke be om bytte.', 'err');
-          }
+        btn.onclick = () => {
+          pendingSwapShiftId = Number(btn.dataset.swap);
+          $('swap-dialog-meta').textContent = btn.dataset.label ?? '';
+          $<HTMLTextAreaElement>('swap-reason').value = '';
+          ($<HTMLDialogElement>('swap-dialog')).showModal();
+          $<HTMLTextAreaElement>('swap-reason').focus();
         };
       });
     }
@@ -142,22 +163,27 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
         .map(
           (s) => `
           <tr>
-            <td class="num"><strong>${fmtDateNo(s.shift_date)}</strong></td>
-            <td class="num">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
+            <td class="mono-cell"><strong>${fmtDateNo(s.shift_date)}</strong></td>
+            <td class="mono-cell">${escapeHtml(s.start_time)}–${escapeHtml(s.end_time)}</td>
             <td>${escapeHtml(s.role_label)}${s.department_label ? ` · ${escapeHtml(s.department_label)}` : ''}</td>
             <td class="num">${fmtHours(s.planned_hours)} t</td>
-            <td style="text-align:right;"><button class="btn btn-primary btn-sm" type="button" data-claim="${s.id}">Ta vakt</button></td>
+            <td class="actions-col"><button class="btn btn-primary btn-sm" type="button" data-claim="${s.id}">Ta vakt</button></td>
           </tr>`,
         )
         .join('');
       openBody.querySelectorAll<HTMLButtonElement>('[data-claim]').forEach((btn) => {
         btn.onclick = async () => {
+          const idle = btn.textContent ?? '';
+          btn.disabled = true;
+          btn.textContent = t('Lagrer …', 'Saving …');
           try {
             await api.claimShift(cid, Number(btn.dataset.claim));
             showBanner('Vakten er nå tildelt deg!');
             await refresh();
           } catch (err) {
             showBanner(err instanceof Error ? err.message : 'Kunne ikke ta vakten.', 'err');
+            btn.disabled = false;
+            btn.textContent = idle;
           }
         };
       });
@@ -170,22 +196,69 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       swBox.innerHTML = `<table class="data-table"><thead><tr><th>Vakt</th><th>Rolle</th><th>Årsak</th><th>Status</th></tr></thead><tbody>${swaps
         .map(
           (sw) =>
-            `<tr><td class="num">${fmtDateNo(sw.shift_date)} ${escapeHtml(sw.start_time)}–${escapeHtml(sw.end_time)}</td><td>${escapeHtml(sw.role_label)}</td><td>${escapeHtml(sw.reason ?? '—')}</td><td><span class="badge">${escapeHtml(Object.hasOwn(SWAP_STATUS_LABELS, sw.status) ? SWAP_STATUS_LABELS[sw.status] : sw.status)}</span></td></tr>`,
+            `<tr><td class="mono-cell">${fmtDateNo(sw.shift_date)} ${escapeHtml(sw.start_time)}–${escapeHtml(sw.end_time)}</td><td>${escapeHtml(sw.role_label)}</td><td>${escapeHtml(sw.reason ?? '–')}</td><td><span class="badge">${escapeHtml(Object.hasOwn(SWAP_STATUS_LABELS, sw.status) ? SWAP_STATUS_LABELS[sw.status] : sw.status)}</span></td></tr>`,
         )
         .join('')}</tbody></table>`;
     }
   }
 
+  $('swap-cancel').onclick = () => {
+    ($<HTMLDialogElement>('swap-dialog')).close();
+  };
+
+  $('swap-form').onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!company || pendingSwapShiftId === null) return;
+    const btn = $<HTMLButtonElement>('swap-submit');
+    const idle = btn.textContent ?? '';
+    btn.disabled = true;
+    btn.textContent = t('Sender …', 'Sending …');
+    try {
+      const reason = $<HTMLTextAreaElement>('swap-reason').value.trim() || null;
+      await api.requestShiftSwap(company.id, pendingSwapShiftId, reason);
+      ($<HTMLDialogElement>('swap-dialog')).close();
+      showBanner('Forespørsel om vaktbytte er sendt til leder.');
+      await refresh();
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Kunne ikke be om bytte.', 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = idle;
+    }
+  };
+
   async function init() {
     try {
       const ctx = await requirePortalContext();
-      if (!ctx || !ctx.company) return;
+      if (!ctx || !ctx.company) {
+        $('vakt-loading').hidden = true;
+        return;
+      }
       company = ctx.company;
+      $('vakt-company').textContent = company.name;
       await refresh();
     } catch (err) {
+      $('vakt-loading').hidden = true;
       showBanner(err instanceof Error ? err.message : 'Kunne ikke laste vaktplanen.', 'err');
     }
   }
 
   init();
 </script>
+
+<style>
+  .mono-cell { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .portal-dialog {
+    margin: auto;
+    padding: 0;
+    width: min(28rem, calc(100vw - 1.5rem));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-lifted);
+  }
+  .portal-dialog::backdrop { background: rgb(6 19 16 / 42%); backdrop-filter: blur(3px); }
+  .dialog-body { display: grid; gap: 0.85rem; padding: 1.35rem 1.45rem; }
+  .dialog-body h2, .dialog-body p { margin: 0; }
+</style>

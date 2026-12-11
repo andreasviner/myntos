@@ -9,7 +9,6 @@ import hashlib
 import json
 import secrets
 import struct
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -141,9 +140,9 @@ def _make_assertion(
 
 
 @pytest.fixture
-def feature_client(client: TestClient) -> Iterator[TestClient]:
+def feature_client(client: TestClient) -> TestClient:
     """Return the standard test client (passkeys + oauth_mcp routers are wired in router.py)."""
-    yield client
+    return client
 
 
 # --- 1. Passkeys (WebAuthn FIDO2) & Mandatory 2FA Policy ----------------------

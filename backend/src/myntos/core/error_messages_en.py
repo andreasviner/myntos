@@ -86,6 +86,67 @@ _EXACT_EN: dict[str, str] = {
     "betalingsfrist må være mellom 0 og 365 dager": (
         "Payment terms must be between 0 and 365 days."
     ),
+    "vedleggsfilen er tom": "The attachment file is empty.",
+    "vedlegget kan være maks 10 MB": "Each attachment can be at most 10 MB.",
+    (
+        "ugyldig filformat for fakturavedlegg: bare PDF, PNG, JPEG, CSV, XLSX, ODS og WebP "
+        "er støttet"
+    ): (
+        "Unsupported invoice attachment format: only PDF, PNG, JPEG, CSV, XLSX, ODS, and WebP "
+        "are supported."
+    ),
+    "samlet størrelse på vedlegg til EHF-faktura kan være maks 15 MB": (
+        "Total size of EHF invoice attachments cannot exceed 15 MB."
+    ),
+    "vedlegget er innebygd i den utstedte EHF-fakturaen og kan ikke slettes": (
+        "This attachment is embedded in the issued EHF invoice and cannot be deleted."
+    ),
+    (
+        "E-posttilkobling for KI er ikke tilgjengelig i denne installasjonen "
+        "(krypteringsnøkkel mangler)."
+    ): (
+        "Email connections for AI are not available on this installation (encryption key missing)."
+    ),
+    "Microsoft 365 / Outlook-tilkobling er ikke satt opp i denne installasjonen ennå.": (
+        "Microsoft 365 / Outlook connection is not configured on this installation yet."
+    ),
+    "Finner ikke den tilkoblede e-postboksen.": "Connected mailbox not found.",
+    "Denne IMAP-postboksen er allerede koblet til selskapet.": (
+        "This IMAP mailbox is already connected to this company."
+    ),
+    "Bekreft at dette er en delt selskapse-postboks og at du godtar lesing med KI.": (
+        "Confirm that this is a shared company mailbox and that you accept read-only AI access."
+    ),
+    "Oppgi en gyldig e-postadresse.": "Enter a valid email address.",
+    "Oppgi vertsnavnet til IMAP-tjeneren.": "Enter the IMAP server hostname.",
+    "Bare krypterte IMAP-porter er støttet: 993 (SSL/TLS) eller 143 (STARTTLS).": (
+        "Only encrypted IMAP ports are supported: 993 (SSL/TLS) or 143 (STARTTLS)."
+    ),
+    "Direkte SSL/TLS bruker port 993.": "Direct SSL/TLS uses port 993.",
+    "STARTTLS bruker port 143.": "STARTTLS uses port 143.",
+    "IMAP-tjeneren må være et offentlig domenenavn, ikke en IP-adresse.": (
+        "The IMAP server must be a public domain name, not an IP address."
+    ),
+    "IMAP-tjeneren kan ikke peke på localhost eller lokale nettverksnavn.": (
+        "The IMAP server cannot point to localhost or local network hostnames."
+    ),
+    "IMAP-tjeneren peker på en privat, lokal eller reservert IP-adresse og er blokkert.": (
+        "The IMAP server resolves to a private, local, or reserved IP address and is blocked."
+    ),
+    "Oppgi passord eller app-passord for e-postboksen.": (
+        "Enter the password or app password for the mailbox."
+    ),
+    (
+        "Innlogging mot IMAP-tjeneren ble avvist. Kontroller brukernavn og passord "
+        "(eller app-passord ved totrinnsbekreftelse)."
+    ): (
+        "IMAP login was rejected. Check your username and password "
+        "(or app password if 2FA is enabled)."
+    ),
+    "Tilkobling OK (kun lesetilgang bekreftet).": "Connection OK (read-only access confirmed).",
+    "Tilkobling OK (Microsoft Graph Mail.Read bekreftet).": (
+        "Connection OK (Microsoft Graph Mail.Read confirmed)."
+    ),
 }
 
 # Pattern-based translations that preserve dynamic values (numbers, emails, scopes, dates).
@@ -141,7 +202,7 @@ _BY_CODE_EN: dict[str, str] = {
     # Identity & auth
     "invalid_credentials": "Incorrect email address or password.",
     "account_locked": (
-        "Too many failed attempts. Your account is temporarily locked — try again later or reset "
+        "Too many failed attempts. Your account is temporarily locked. Try again later or reset "
         "your password."
     ),
     "account_disabled": "This account has been disabled.",
@@ -149,6 +210,8 @@ _BY_CODE_EN: dict[str, str] = {
     "permission_denied": "You do not have permission to perform this action.",
     "last_owner": "This company must have at least one owner. Assign another owner first.",
     "email_already_registered": "An account with this email address already exists.",
+    "invalid_email": "Enter a valid email address.",
+    "invalid_full_name": "Enter your name.",
     "weak_password": "The password does not meet the minimum security requirements.",
     "no_password_set": "This account does not have a password set.",
     "unverified_provider_email": "Your sign-in provider did not confirm this email address.",
@@ -324,6 +387,23 @@ _BY_CODE_EN: dict[str, str] = {
     "company_orgnr_locked": (
         "The organisation number cannot be changed after ownership has been confirmed."
     ),
+    "invalid_first_financial_year": ("The first financial year must be between 2000 and 2100."),
+    "first_financial_year_change_blocked": (
+        "The first financial year cannot be changed in the company's current state."
+    ),
+    "first_financial_year_closed_year": (
+        "Cannot change the first financial year while a financial year is closed. "
+        "Reopen closed years under Year-end closing first."
+    ),
+    "first_financial_year_opening_exists": (
+        "Cannot move the first financial year earlier while an opening balance exists. "
+        "Withdraw the opening balance under Opening balance (or remove opening balances "
+        "under Fixed assets) first."
+    ),
+    "first_financial_year_entries_exist": (
+        "Cannot move the first financial year later because accounting records already exist "
+        "in earlier years. Norwegian bookkeeping law forbids hiding or removing years with entries."
+    ),
     "not_authorized_for_party": (
         "Altinn reports that you do not have the right to represent this company."
     ),
@@ -339,14 +419,16 @@ _BY_CODE_EN: dict[str, str] = {
     "invalid_orgnr": (
         "Invalid Norwegian organisation number (must be 9 digits passing the mod-11 check)."
     ),
+    "invalid_country_code": (
+        "Invalid country code. Use a two-letter ISO 3166-1 alpha-2 code "
+        "(for example NO, SE, DE, GB, or US)."
+    ),
     "invalid_period_month": "Invalid accounting month (must be between 1 and 12).",
     "unlock_reason_required": "A written reason is required to unlock a locked period.",
     "invalid_report_period": "Invalid report date range.",
     "invalid_reconciliation_period": "Invalid reconciliation period.",
     "invalid_tax_booking": "Invalid tax booking data.",
-    "invalid_bank_account": (
-        "Invalid Norwegian bank account number (must be 11 digits passing the mod-11 check)."
-    ),
+    "invalid_bank_account": ("Invalid bank account number, IBAN, or BIC/SWIFT code."),
     "invalid_amount": "Invalid monetary amount.",
     "unknown_cash_flow_type": "Unknown cash flow category.",
     "unknown_tax_code": "Unknown VAT code.",
@@ -740,6 +822,11 @@ _BY_CODE_EN: dict[str, str] = {
         "Open Banking / PSD2 credentials are not configured in this deployment."
     ),
     "open_banking_remote": "Could not reach the Open Banking / PSD2 provider right now.",
+    "invoice_extra_attachment_not_found": "Invoice attachment not found.",
+    "invalid_invoice_attachment": "Invalid invoice attachment.",
+    "locked_ehf_attachment": (
+        "This attachment is embedded in the issued EHF invoice and cannot be deleted."
+    ),
     "internal_error": "Something went wrong on our end.",
 }
 

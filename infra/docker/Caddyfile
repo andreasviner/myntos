@@ -1,0 +1,42 @@
+# Caddy configuration for self-hosted Myntos (docker-compose.yml).
+#
+# - Local / behind an existing reverse proxy: leave MYNTOS_SITE_ADDRESS=:80
+# - Direct public server with automatic Let's Encrypt HTTPS: set
+#   MYNTOS_SITE_ADDRESS=regnskap.example.no and publish ports 80 and 443.
+#
+# Note: `/api/` is the static developer portal page; all FastAPI endpoints live
+# under `/api/v1/*`, so only `/api/v1/*` is proxied to the backend container.
+
+{$MYNTOS_SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# Proxy backend API calls on the same origin (zero CORS or cookie-domain setup).
+	handle /api/v1/* {
+		reverse_proxy backend:8000
+	}
+
+	# Static Astro frontend (`dist/client`).
+	handle {
+		root * /srv
+		header {
+			X-Frame-Options "SAMEORIGIN"
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "strict-origin-when-cross-origin"
+			Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+			Cross-Origin-Opener-Policy "same-origin-allow-popups"
+			Cross-Origin-Resource-Policy "same-site"
+		}
+		header /_astro/* Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} {path}/ =404
+		file_server
+	}
+
+	handle_errors {
+		@404 expression {err.status_code} == 404
+		handle @404 {
+			root * /srv
+			rewrite * /404.html
+			file_server
+		}
+	}
+}

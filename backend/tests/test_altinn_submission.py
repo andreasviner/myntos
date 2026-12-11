@@ -15,7 +15,6 @@ token where a machine may act, and a person's where the state requires one.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -167,7 +166,7 @@ class StubAltinn:
 
 
 @pytest.fixture
-def altinn(monkeypatch: pytest.MonkeyPatch) -> Iterator[StubAltinn]:
+def altinn(monkeypatch: pytest.MonkeyPatch) -> StubAltinn:
     stub = StubAltinn()
 
     def stub_client() -> httpx.AsyncClient:
@@ -175,7 +174,7 @@ def altinn(monkeypatch: pytest.MonkeyPatch) -> Iterator[StubAltinn]:
 
     for module in (tokens_module, instances_module, skattemelding_module, mva_module):
         monkeypatch.setattr(module, "_client", stub_client)
-    yield stub
+    return stub
 
 
 class StubTokenProvider:
@@ -442,14 +441,14 @@ class StubSkatteetaten:
 
 
 @pytest.fixture
-def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> Iterator[StubSkatteetaten]:
+def skatteetaten(monkeypatch: pytest.MonkeyPatch) -> StubSkatteetaten:
     stub = StubSkatteetaten()
     monkeypatch.setattr(
         skattemelding_module,
         "_client",
         lambda: httpx.AsyncClient(transport=httpx.MockTransport(stub)),
     )
-    yield stub
+    return stub
 
 
 async def test_fetching_a_skattemelding_uses_a_maskinporten_token(

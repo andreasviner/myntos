@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.domain.altinn.models import CompanySystemUser
+from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura.models import DocumentType, InvoiceStatus, SalesDocument
 from myntos.domain.faktura.totals import totals as invoice_totals
 from myntos.domain.frister import service as frister_service
@@ -76,6 +77,8 @@ class ClientOverviewRow:
     overdue_payables_count: int
     last_voucher_date: date | None
     locked_through: str | None
+    has_logo: bool = False
+    logo_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -447,6 +450,8 @@ async def overview_for_user(
                 overdue_payables_count=overdue_pay.get(company.id, 0),
                 last_voucher_date=last_vouchers.get(company.id),
                 locked_through=locked_months.get(company.id),
+                has_logo=company.logo_storage_key is not None,
+                logo_version=logo_service.logo_version(company),
             )
         )
 

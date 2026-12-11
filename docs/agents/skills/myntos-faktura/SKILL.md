@@ -46,6 +46,7 @@ All paths are on `https://api.myntos.no`.
 - «hva står på fakturaen før jeg sender den?»
 - «utsted fakturaen»
 - «send fakturaen til kunden» / «send den som EHF» / «send faktura 12 over Peppol»
+- «legg ved timeliste / kvittering på EHF-fakturaen» / «send vedlegg med fakturaen»
 - «har kunden fått fakturaen?» / «kom EHF-en fram?»
 - «hva blir neste fakturanummer?»
 - «last ned faktura 12 som PDF» / «jeg trenger EHF-filen»
@@ -238,7 +239,8 @@ All paths are on `https://api.myntos.no`.
      fields are ignored.
    - Or typed in: `buyer_name` («Navn»), `buyer_orgnr` («Organisasjonsnummer»,
      nine digits, no spaces), `buyer_address_line` («Adresse»),
-     `buyer_postal_code` («Postnummer»), `buyer_city` («Poststed»). The law
+     `buyer_postal_code` («Postnummer»), `buyer_city` («Poststed»),
+     `buyer_country` («Land», two-letter ISO code, default `"NO"`). The law
      wants the buyer identified by an address or an orgnr; a name alone is not
      enough.
    - `buyer_is_business` («Kjøperen er bokføringspliktig (næringsdrivende)»),
@@ -324,6 +326,20 @@ All paths are on `https://api.myntos.no`.
    - If you change `delivery_date`, send `lines` again too: the VAT rate is
      read for the delivery date when the lines are saved.
    - Dates can be changed but not emptied.
+
+   **Optional: attach supporting files (vedlegg) for EHF.** While the invoice
+   is still a draft, upload timesheets, receipts, specifications, or
+   spreadsheets with
+   `POST /api/v1/companies/{company_id}/utsendelse/faktura/{document_id}/vedlegg`
+   (multipart field `file`, optional form field `description`; see
+   [myntos-utsendelse](https://myntos.no/llms/skills/myntos-utsendelse.md)).
+   Peppol-allowed formats (`PDF`, `PNG`, `JPEG`, `CSV`, `XLSX`, `ODS`; up to
+   10 MB per file, max 10 files, max 15 MB total for EHF) are automatically
+   embedded as Base64 in `cac:AdditionalDocumentReference` when the invoice is
+   issued and travel inside the EHF file over Peppol. Once issued, embedded EHF
+   attachments (`included_in_ehf: true`) are locked and cannot be deleted.
+   Attachments uploaded after issue (or in WebP) are available only on the
+   customer portal (`/vis-dokument/`) and in EEA email, not inside the EHF.
 
 8. **Review it, and show the person.**
    `GET /api/v1/companies/{company_id}/faktura/{document_id}/kontroll` runs
@@ -504,11 +520,13 @@ balance) and wait for a yes. The answer, 201, is the kreditnota. If the
 invoice went as EHF, send the kreditnota as EHF too (step 10); otherwise the
 person sends the PDF.
 
-**Company logo on invoice PDFs.** Upload a PNG or JPEG logo (max 512 KB,
-normalised automatically and embedded in newly rendered and archived PDFs):
+**Company logo on invoice PDFs and in the company selector.** Upload a PNG, JPEG
+or WebP logo (max 2 MB, normalised automatically and embedded in newly rendered
+and archived invoice, credit note, quote, packing slip and payment reminder PDFs,
+and shown in the web company selector):
 - `GET /api/v1/companies/{company_id}/faktura/logo` returns the stored JPEG
-  bytes (or 404 `logo_not_found` if none is uploaded). `Company.has_logo` says
-  whether one is set.
+  bytes (or 404 `logo_not_found` if none is uploaded). `Company.has_logo` and
+  `Company.logo_version` say whether one is set and its cache tag.
 - `PUT /api/v1/companies/{company_id}/faktura/logo` (`multipart/form-data`
   with `file`, needs `write`; may answer 202 `approval_pending`) uploads or
   replaces the logo.
@@ -629,12 +647,14 @@ corrected voucher would no longer name the invoice.
 | 404 `bank_account_not_found` | `bank_account_id` is not one of the company's | Use an `id` from `bank_accounts`, or leave it out |
 | 404 `ehf_not_available` | The document is a draft | The EHF exists from issue; use the PDF for a draft |
 | 409 `invoice_not_draft` | Issued: cannot be changed or deleted | Credit it, then issue a correct one |
+| 409 `locked_ehf_attachment` | Attachment is embedded in the frozen EHF XML of an issued invoice | Cannot be deleted; issue a credit note and new invoice if wrong |
+| 422 `invalid_invoice_attachment` | Empty file, unsupported format, over 10 MB per file, or over 15 MB total for EHF | Use PDF, PNG, JPEG, CSV, XLSX, or ODS within the size limits |
 | 409 `already_credited` | It has been credited in full already | Nothing more to credit; `credited_by_document_ids` names the credit notes |
 | 422 `credit_exceeds_invoice` | Partial credit note total exceeds `remaining_creditable` on the invoice | Reduce line quantities or prices to stay within `remaining_creditable` |
 | 422 `invalid_discount` | Both percentage and fixed document discount set, percentage outside 0..100, or discount exceeds line total | Send only one document discount mode within valid bounds |
 | 422 `invalid_language` | Language is not `"nb"` or `"en"` | Use `"nb"` or `"en"` |
 | 404 `logo_not_found` | Company has no logo uploaded | Upload one with `PUT .../faktura/logo` |
-| 422 `invalid_logo` | Unsupported image format, invalid bytes or file larger than 512 KB | Provide a valid PNG or JPEG under 512 KB |
+| 422 `invalid_logo` | Unsupported image format, invalid bytes or file larger than 2 MB | Provide a valid PNG, JPEG or WebP under 2 MB |
 | 404 `recurring_invoice_not_found` | Not one of this company's recurring templates | List templates and use the right `id` |
 | 422 `invalid_recurring_invoice` | Invalid interval, end date before next issue date, missing lines, or non-customer party | Read `detail`, fix the template and retry |
 | 409 `not_creditable` | A draft, or a kreditnota | Delete a draft instead; a kreditnota cannot be credited |

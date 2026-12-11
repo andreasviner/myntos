@@ -48,6 +48,15 @@ const capabilities = [
     text: 'Import prior years from other Norwegian programs via SAF-T and export the full ledger and archive at any time.',
   },
 ] as const;
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'About Myntos', item: 'https://myntos.no/about/' },
+    ],
+  },
+];
 ---
 
 <BaseLayout
@@ -55,6 +64,7 @@ const capabilities = [
   description="Free Norwegian bookkeeping software that will stay free: receipts, EHF invoices, payroll, VAT return, AS and ENK tax returns, RF-1086, annual accounts and SAF-T."
   width="wide"
   lang="en"
+  schema={schema}
 >
   <div class="about-prose" data-no-translate>
     <header class="page-banner about-hero">
@@ -98,7 +108,7 @@ const capabilities = [
         <p class="eyebrow">Audience</p>
         <h2>Who it is for</h2>
         <p>
-          Small Norwegian companies — sole proprietorships (ENK) and limited companies (AS) — and
+          Small Norwegian companies, both sole proprietorships (ENK) and limited companies (AS), and
           the accountants who keep their books. Built around Norwegian rules first: the data model
           follows SAF-T Financial, entries are immutable after posting, and corrections use
           reversing entries as bokføringsloven requires.
@@ -109,7 +119,7 @@ const capabilities = [
         <p class="eyebrow">Pricing</p>
         <h2>What it costs</h2>
         <p>
-          The bookkeeping software costs nothing and will stay free for good — including statutory
+          The bookkeeping software costs nothing and will stay free for good, including statutory
           filings to Altinn/Skatteetaten and the built-in AI level «Lite». The only optional paid
           offering is a monthly AI plan (<a href="/planer/" lang="nb">KI-planer</a>) for larger EU
           models, including closed-weights «Ultra» on KI Pro and KI Ekspert. We never sell or share
@@ -129,7 +139,7 @@ const capabilities = [
       <p>
         Where <strong>BankID</strong> sign-in is offered, it goes through <strong>Idura</strong>
         (part of Stø, the company behind BankID). From BankID we receive your name and a pseudonymous
-        identifier — never your email address or national identity number (fødselsnummer). BankID is
+        identifier, never your email address or national identity number (fødselsnummer). BankID is
         only linked from your account page while signed in, and replaces password/Google/Microsoft
         sign-in as BankID's terms require.
       </p>

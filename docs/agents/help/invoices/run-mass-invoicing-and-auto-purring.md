@@ -12,7 +12,7 @@ high-volume invoicing workflows in one workspace:
 
 1. **Kundegrupper og massefakturering**: group customers who receive the same fee, retainer,
    or membership charge, and generate **one draft invoice per customer** in a single atomic
-   step. Drafts are never issued automatically — you review and issue them under «Faktura».
+   step. Drafts are never issued automatically. You review and issue them under «Faktura».
 2. **Purreplan og inkasso**: define your escalation timeline under Norwegian debt-collection
    law (`inkassoforskriften §§ 1-2, 1-3` and `inkassoloven § 9`), preview overdue invoices
    ready for their next notice, issue the due reminders in batch, and build a structured
@@ -92,7 +92,7 @@ high-volume invoicing workflows in one workspace:
 
 - Mass invoicing **never auto-issues** or assigns invoice numbers; every created invoice starts
   as a safe draft (`utkast`) so you retain full control before booking revenue and VAT.
-- Automatic purring follows the exact same statutory rules as single-invoice reminders — at
+- Automatic purring follows the exact same statutory rules as single-invoice reminders: at
   most two fee-bearing notices per invoice and at least 14 days between them. See
   [Send a payment reminder or inkassovarsel](https://myntos.no/llms/help/invoices/send-a-payment-reminder.md).
 - If a fee or interest voucher from a reminder run was posted by mistake, reverse its voucher

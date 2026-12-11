@@ -139,7 +139,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   {/* Det som er ført. Ingenting forsvinner herfra: retting og reversering er
       nye bilag, og begge sider av koblingen vises. */}
   <section class="card" id="list-card" hidden>
-    <h2 class="card-title" id="list-title">Førte manuelle bilag</h2>
+    <div class="list-head">
+      <h2 class="card-title" id="list-title">Førte manuelle bilag</h2>
+      <button type="button" class="btn btn-primary btn-small" id="open-new-form" hidden>
+        Nytt manuelt bilag
+      </button>
+    </div>
     <div class="empty-box empty-box-compact" id="list-empty" hidden>
       <Mascot pose="skatt" width={100} />
       <p id="list-empty-text"></p>
@@ -222,9 +227,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #voucher-form > .card-hint {
     margin: 0.6rem 0 1rem;
   }
+  .list-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .list-head .card-title {
+    margin: 0;
+  }
   #entries :global(.entry) {
     padding: 0.9rem 0;
     border-top: 1px solid var(--border, #ddd);
+    scroll-margin-top: 5.5rem;
+  }
+  #entries :global(.entry-focused) {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    padding: 1rem;
+    margin: 0.5rem 0;
+  }
+  #entries :global(.entry-focused + .entry) {
+    border-top: none;
   }
   #entries :global(.entry:first-child) {
     border-top: none;
@@ -253,8 +280,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #entries :global(.entry .files) {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 1rem;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin: 0.75rem 0 0;
     padding: 0;
     list-style: none;
   }
@@ -267,8 +295,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import {
     ApiError,
     correctManualVoucher,
-    documentUrl,
     getKontoplan,
+    getManualVoucher,
     listManualVouchers,
     listParties,
     postManualVoucher,
@@ -285,9 +313,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type Party,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
+  import { parseActionHashId } from '../lib/autopost';
+  import { createPdfUrlRegistry } from '../lib/chatpdf';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { attachmentPreviewKind, renderAttachmentItem } from '../lib/docpreview';
   import { el, setStatus, show } from '../lib/dom';
-  import { fileSize, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import { consumeKiHandoff } from '../lib/kirouter';
   import { settleLimited } from '../lib/parallel';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -308,6 +339,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let year = new Date().getFullYear();
   let parties: Party[] = [];
   let state: ManualVoucherList | null = null;
+  const previewUrls = createPdfUrlRegistry();
+  // Når brukeren åpner et spesifikt bilag via `#bilag-<id>` (f.eks. fra KI-chat),
+  // vises det direkte øverst uten at det tomme registreringsskjemaet dekker siden.
+  let focusedEntryId: number | null = null;
+  let formCollapsedForFocus = false;
   // Bilaget skjemaet retter, eller null for et nytt. Settes bare av «Rett».
   let correcting: ManualVoucher | null = null;
   // Bilaget slik det ble kontrollert. Det er dette som føres, ikke skjemaet
@@ -327,6 +363,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function accountText(line: ManualLine): string {
+    if (line.account_number === '') return '(mangler konto)';
     return `${line.account_number} ${line.account_description ?? '(ukjent konto)'}`;
   }
 
@@ -404,7 +441,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     node.value = value;
     node.setAttribute('aria-label', label);
     if (className === 'debit' || className === 'credit') node.inputMode = 'decimal';
-    if (className === 'account') node.setAttribute('list', 'accounts');
+    if (className === 'account') {
+      node.setAttribute('list', 'accounts');
+      node.maxLength = 32;
+    }
+    if (className === 'description') node.maxLength = 255;
     return node;
   }
 
@@ -727,7 +768,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function entryNode(entry: ManualVoucher, mayWrite: boolean, closed: boolean): HTMLElement {
     const node = document.createElement('article');
-    node.className = 'entry';
+    node.id = `bilag-${entry.id}`;
+    node.className = focusedEntryId === entry.id ? 'entry entry-focused' : 'entry';
     const title = document.createElement('h3');
     title.textContent = `${entry.voucher_no} · ${isoDate(entry.occurred_on)} · ${entry.description} · ${kroner(entry.total)}`;
     node.append(title);
@@ -753,15 +795,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (entry.attachments.length > 0) {
       const files = document.createElement('ul');
       files.className = 'files';
+      let autoOpened = false;
       for (const attachment of entry.attachments) {
-        const item = document.createElement('li');
-        const link = document.createElement('a');
-        link.href = documentUrl(company.id, attachment.id);
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.textContent = `${attachment.filename} (${fileSize(attachment.byte_size)})`;
-        item.append(link);
-        files.append(item);
+        const shouldAutoOpen =
+          focusedEntryId === entry.id &&
+          !autoOpened &&
+          attachmentPreviewKind(attachment) !== null;
+        if (shouldAutoOpen) autoOpened = true;
+        files.append(
+          renderAttachmentItem({
+            companyId: company.id,
+            attachment,
+            urlRegistry: previewUrls,
+            autoOpen: shouldAutoOpen,
+          }),
+        );
       }
       node.append(files);
     }
@@ -782,8 +830,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       correct.className = 'btn btn-ghost btn-small';
       correct.textContent = 'Rett';
       correct.addEventListener('click', () => {
+        formCollapsedForFocus = false;
         resetForm(entry);
         showReview(false);
+        show(el('#open-new-form'), false);
         el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
       const reverse = document.createElement('button');
@@ -800,6 +850,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function render(): void {
     if (state === null) return;
+    previewUrls.revokeAll();
     // Spurt her, når siden tegnes, og ikke tatt vare på: selskapet på
     // skjermen kan ha byttet siden forrige gang.
     const mayWrite = canInCompany(company, 'ledger:write');
@@ -821,9 +872,35 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (!formOpen) {
       show(el('#form-card'), false);
       show(el('#review'), false);
+      show(el('#open-new-form'), false);
+    } else if (formCollapsedForFocus) {
+      show(el('#form-card'), false);
+      show(el('#review'), false);
+      show(el('#open-new-form'), true);
     } else if (el('#review').hidden) {
       show(el('#form-card'), true);
+      show(el('#open-new-form'), false);
     }
+  }
+
+  async function focusHashVoucher(): Promise<void> {
+    const targetId = parseActionHashId(window.location.hash, 'bilag');
+    if (targetId === null || company === undefined) return;
+    if (state === null || !state.entries.some((entry) => entry.id === targetId)) {
+      const fetched = await getManualVoucher(company.id, targetId).catch(() => null);
+      if (fetched === null) return;
+      const targetYear = Number(fetched.occurred_on.slice(0, 4));
+      if (Number.isInteger(targetYear) && targetYear !== year) {
+        year = targetYear;
+        await load();
+      }
+    }
+    if (state === null || !state.entries.some((entry) => entry.id === targetId)) return;
+    focusedEntryId = targetId;
+    formCollapsedForFocus = true;
+    render();
+    const target = document.getElementById(`bilag-${targetId}`);
+    target?.scrollIntoView({ behavior: 'auto', block: 'start' });
   }
 
   async function load(): Promise<void> {
@@ -851,6 +928,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function changeYear(step: number): void {
     year += step;
+    focusedEntryId = null;
+    formCollapsedForFocus = false;
     setStatus(pageStatus, '');
     setStatus(listStatus, '');
     reviewed = null;
@@ -863,6 +942,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#year-prev').addEventListener('click', () => changeYear(-1));
   el('#year-next').addEventListener('click', () => changeYear(1));
+  el('#open-new-form').addEventListener('click', () => {
+    formCollapsedForFocus = false;
+    focusedEntryId = null;
+    if (parseActionHashId(window.location.hash, 'bilag') !== null) {
+      history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+    render();
+    el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  window.addEventListener('hashchange', () => {
+    void focusHashVoucher();
+  });
+  window.addEventListener('pagehide', () => {
+    previewUrls.revokeAll();
+  });
 
   void loadSession().then(async (session) => {
     if (session === null) {
@@ -928,6 +1022,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           );
           el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
+      } else {
+        // Skjul lasteren før vi ruller ned, ellers forskyves posisjonen når
+        // lasteren forsvinner rett etterpå.
+        el('#loading').hidden = true;
+        await focusHashVoucher();
       }
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet selskapet.');

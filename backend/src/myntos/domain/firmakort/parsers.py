@@ -82,8 +82,7 @@ def _normalise_header(name: str) -> str:
         .replace(")", "")
     )
     cleaned = re.sub(r"\s+", "_", cleaned)
-    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
-    return cleaned
+    return re.sub(r"_+", "_", cleaned).strip("_")
 
 
 _DATE_HEADERS = (

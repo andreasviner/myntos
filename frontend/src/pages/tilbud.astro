@@ -138,6 +138,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <input type="text" name="buyer_city" maxlength="128" />
             </label>
           </div>
+          <label class="field">
+            <span>Land</span>
+            <select name="buyer_country" id="tilbud-buyer-country">
+              <option value="NO">Norge (NO)</option>
+            </select>
+          </label>
           <label class="check-field">
             <input type="checkbox" name="buyer_is_business" checked />
             <span>Bedriftskunde</span>
@@ -601,6 +607,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     background: var(--surface-2);
     padding: 0.9rem 1rem;
   }
+  #quotes-table :global(tr[data-focused='true']) {
+    scroll-margin-top: 5.5rem;
+  }
+  #quotes-table :global(tr[data-focused='true'] td) {
+    background: var(--accent-soft);
+  }
   #quotes-table :global(.detail-actions) {
     display: flex;
     flex-wrap: wrap;
@@ -643,7 +655,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type TilbudPrefill,
   } from '../lib/api';
   import { normaliseAmount } from '../lib/amount';
+  import { parseActionHashId } from '../lib/autopost';
   import { currentCompany, loadCompanies } from '../lib/company';
+  import { populateCountrySelect } from '../lib/countries';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, todayIso } from '../lib/format';
   import { consumeKiHandoff } from '../lib/kirouter';
@@ -715,6 +729,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let allQuotes: QuoteResponse[] = [];
   let editingQuoteId: number | null = null;
   let expandedQuoteId: number | null = null;
+  let focusedQuoteId: number | null = null;
   let previewObjectUrl: string | null = null;
   let editableLines: EditableQuoteLine[] = [];
 
@@ -968,6 +983,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     kindSelect.value = 'tilbud';
     languageSelect.value = 'nb';
     partySelect.value = '';
+    populateCountrySelect(el<HTMLSelectElement>('#tilbud-buyer-country'), 'NO');
     issueDateInput.value = today;
     validUntilInput.value = addDaysIso(today, 14);
     deliveryDateInput.value = '';
@@ -1061,6 +1077,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     formControl('buyer_address_line').value = quote.buyer_address_line ?? '';
     formControl('buyer_postal_code').value = quote.buyer_postal_code ?? '';
     formControl('buyer_city').value = quote.buyer_city ?? '';
+    populateCountrySelect(
+      el<HTMLSelectElement>('#tilbud-buyer-country'),
+      quote.buyer_country || 'NO',
+    );
     const bizCheck = formControl('buyer_is_business');
     if (bizCheck instanceof HTMLInputElement) bizCheck.checked = quote.buyer_is_business;
     formControl('buyer_reference').value = quote.buyer_reference ?? '';
@@ -1230,6 +1250,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     for (const quote of visible) {
       const tr = document.createElement('tr');
+      tr.id = `tilbud-${quote.id}`;
+      if (focusedQuoteId === quote.id) tr.dataset.focused = 'true';
 
       const numTd = document.createElement('td');
       numTd.className = 'quote-num';
@@ -1508,6 +1530,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       buyer_postal_code:
         partyId === null ? formControl('buyer_postal_code').value.trim() || null : undefined,
       buyer_city: partyId === null ? formControl('buyer_city').value.trim() || null : undefined,
+      buyer_country:
+        partyId === null ? el<HTMLSelectElement>('#tilbud-buyer-country').value || 'NO' : undefined,
       buyer_is_business: buyerIsBusiness,
       buyer_reference: formControl('buyer_reference').value.trim() || null,
       issue_date: issueDateInput.value || todayIso(),
@@ -1591,10 +1615,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#loading'), false);
       show(el('#tilbud-workspace'), true);
 
+      const focusHashQuote = (): void => {
+        const targetId = parseActionHashId(window.location.hash, 'tilbud');
+        if (targetId === null) return;
+        const found = allQuotes.find((item) => item.id === targetId);
+        if (found === undefined) return;
+        focusedQuoteId = found.id;
+        expandedQuoteId = found.id;
+        renderQuotesTable();
+        if (mayWrite() && canEditQuote(found)) {
+          loadQuoteIntoEditor(found);
+        } else {
+          document
+            .getElementById(`tilbud-${found.id}`)
+            ?.scrollIntoView({ behavior: 'auto', block: 'center' });
+        }
+      };
+
       const handoff = consumeKiHandoff('tilbud_fyll', company.id);
       if (handoff !== null && mayWrite()) {
         applyTilbudPrefill(handoff.tilbud);
+      } else {
+        focusHashQuote();
       }
+      window.addEventListener('hashchange', focusHashQuote);
     } catch (error: unknown) {
       show(el('#loading'), false);
       setStatus(

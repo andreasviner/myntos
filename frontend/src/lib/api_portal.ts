@@ -190,6 +190,9 @@ export interface InvoiceExtraAttachment {
   content_type: string;
   size_bytes: number;
   sha256: string;
+  description?: string | null;
+  ehf_compatible?: boolean;
+  included_in_ehf?: boolean;
   created_at: string;
 }
 
@@ -473,14 +476,24 @@ export function uploadInvoiceExtraAttachment(
   companyId: number,
   documentId: number,
   file: File,
+  description?: string | null,
 ): Promise<InvoiceExtraAttachment> {
   const form = new FormData();
   form.append('file', file);
+  const cleanDescription = description?.trim();
+  if (cleanDescription) form.append('description', cleanDescription);
   return request<InvoiceExtraAttachment>(
     `/api/v1/companies/${companyId}/utsendelse/faktura/${documentId}/vedlegg`,
     { method: 'POST', body: form },
   );
 }
+
+export const invoiceExtraAttachmentUrl = (
+  companyId: number,
+  documentId: number,
+  attachmentId: number,
+): string =>
+  `${API_BASE_URL}/api/v1/companies/${companyId}/utsendelse/faktura/${documentId}/vedlegg/${attachmentId}`;
 
 export function deleteInvoiceExtraAttachment(
   companyId: number,
@@ -622,11 +635,13 @@ async function publicFetch<T>(path: string, init: RequestInit = {}): Promise<T> 
   }
   const text = await response.text();
   let body: unknown = null;
+  let invalidJson = false;
   if (text) {
     try {
       body = JSON.parse(text);
     } catch {
       body = null;
+      invalidJson = true;
     }
   }
   if (!response.ok) {
@@ -644,7 +659,7 @@ async function publicFetch<T>(path: string, init: RequestInit = {}): Promise<T> 
     }
     throw err;
   }
-  if (text && body === null) {
+  if (text && invalidJson) {
     const err = new ApiError(
       response.status,
       t('Uventet svar fra serveren. Prøv igjen om litt.', 'Unexpected server response. Please try again.'),

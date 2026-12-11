@@ -17,7 +17,8 @@ reporter unless you prefer otherwise.
 In scope:
 
 - The backend API (`backend/`), including auth, storage and integration code
-- The frontend (`frontend/`)
+- The web frontends (`frontend/`, `ansatt/`, `timelister/`)
+- The Cloudflare inbound email worker (`infra/cloudflare/email-worker/`)
 - CI/CD and supply-chain issues in this repository
 
 Out of scope:

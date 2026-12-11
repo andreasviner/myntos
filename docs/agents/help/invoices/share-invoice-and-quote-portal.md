@@ -9,8 +9,8 @@ skill: myntos-utsendelse
 
 From **«Utsendelse, kundegrupper og purreplan»** (`/massefakturering/`), you can create a
 private customer link to **`/vis-dokument/`** for any issued invoice or quote, download an A4
-**pakkseddel / følgeseddel** (with or without prices), and — when the deployment has a
-dedicated EEA mail provider configured — send invoices, quotes, and reminders directly by
+**pakkseddel / følgeseddel** (with or without prices), and, when the deployment has a
+dedicated EEA mail provider configured, send invoices, quotes, and reminders directly by
 email with PDF attachments and a logged audit trail.
 
 When a customer opens a link on `/vis-dokument/`, they do not need to log in: they see the
@@ -70,8 +70,8 @@ invoice attachments, and can accept or decline an open quote directly in the bro
 
 1. The customer opens the full link (`/vis-dokument/#token=...`). The secret token stays in
    the browser fragment and is never sent in query strings.
-2. On the page they see the seller and buyer details, line items, VAT totals, and — for
-   invoices — **«Betalingsinformasjon»** with remaining amount, **«Kontonummer»**, **«KID»**,
+2. On the page they see the seller and buyer details, line items, VAT totals, and (for
+   invoices) **«Betalingsinformasjon»** with remaining amount, **«Kontonummer»**, **«KID»**,
    and **«Forfallsdato»**.
 3. Press **«Last ned PDF»** to save the official invoice or quote PDF. If extra files were
    attached to the invoice, they appear under **«Vedlegg»** with a **«Last ned»** button each.

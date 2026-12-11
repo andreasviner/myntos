@@ -55,11 +55,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             Vi sender en lenke hit for å bekrefte at adressen er din. BankID gir oss ingen adresse.
           </span>
         </label>
-        <label class="field">
-          <span>Navn på organisasjonen <span class="muted">(valgfritt)</span></span>
-          <input type="text" name="organization_name" autocomplete="organization" />
-          <span class="field-hint">Du kan endre dette senere.</span>
-        </label>
         <p class="card-hint">
           Kontoen logger bare inn med BankID, ikke med passord, Google eller Microsoft. Vil du
           heller bruke e-post og passord senere, kan du bytte under «Din konto».
@@ -180,7 +175,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (token === null) return;
     const data = new FormData(form);
     const email = String(data.get('email') ?? '').trim();
-    const organizationName = String(data.get('organization_name') ?? '').trim();
     if (email === '') {
       setStatus(status, 'Skriv inn e-postadressen kontoen skal ha.');
       return;
@@ -192,21 +186,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void completeProviderSignup({
       token,
       email,
-      organization_name: organizationName === '' ? null : organizationName,
     })
       .then(async () => {
         forgetFragment();
         rememberAuth('inn');
         // Laster aldri Google-taggen på denne siden mens #token= står i URL-en;
         // ved vanlig registrering (til /) legges en engangsmarkør i sessionStorage
-        // bare dersom besøkende allerede har godtatt annonsemåling. Lastes
-        // dynamisk så en blokkert modul aldri kan stoppe registreringen.
+        // på produksjonsbygg med Google-tagg, og nettleseren går innom
+        // /registrert/ (uten regnskaps-DOM) før / i Advanced Consent Mode v2.
+        // Lastes dynamisk så en blokkert modul aldri kan stoppe registreringen.
+        let destination = next;
         if (next === '/') {
-          await import('../lib/siteprefs')
+          const queued = await import('../lib/siteprefs')
             .then(({ queuePendingSignup }) => queuePendingSignup('bankid'))
-            .catch(() => undefined);
+            .catch(() => false);
+          if (queued) destination = '/registrert/';
         }
-        window.location.href = next;
+        window.location.href = destination;
       })
       .catch((error: unknown) => {
         if (error instanceof ApiError && error.code === 'invalid_provider_signup') {

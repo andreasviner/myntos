@@ -57,7 +57,7 @@ account with no company yet sees «Ingen regnskap ennå» instead:
    - Asking to send an invoice, create a quote/order, record a payment or
      expense, or post a manual voucher with details opens the right page
      (`/faktura/`, `/tilbud/`, `/kontantstrom/`, or `/manuelt-bilag/`) and fills
-     in the draft fields for review — nothing is ever sent or posted
+     in the draft fields for review. Nothing is ever sent or posted
      automatically.
    - Asking to open another page (such as the VAT return, bank reconciliation,
      payroll, or import from another program) goes straight to that page.

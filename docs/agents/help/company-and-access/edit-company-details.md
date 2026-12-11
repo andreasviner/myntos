@@ -43,6 +43,8 @@ typing.
      [Set the VAT registration](https://myntos.no/llms/help/company-and-access/set-vat-registration.md).
    - «Organisasjonsnummer» too:
      [Correct the organisation number](https://myntos.no/llms/help/company-and-access/correct-the-organisation-number.md).
+   - «Første regnskapsår i Myntos»:
+     [Change the first financial year](https://myntos.no/llms/help/company-and-access/change-first-financial-year.md).
 4. Press «Lagre». «Avbryt» closes the line without changing anything. The card
    says «Lagret.» when it is saved.
 
@@ -72,6 +74,7 @@ typing.
 ## Related
 
 - [See what is registered about the company](https://myntos.no/llms/help/company-and-access/see-company-details.md)
+- [Change the first financial year](https://myntos.no/llms/help/company-and-access/change-first-financial-year.md)
 - [Fetch the company from Enhetsregisteret again](https://myntos.no/llms/help/company-and-access/fetch-from-enhetsregisteret-again.md)
 - An agent with a key can read the details and fetch them from the register,
   but not edit them: [myntos-selskap](https://myntos.no/llms/skills/myntos-selskap.md)

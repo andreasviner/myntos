@@ -440,8 +440,15 @@ def vat_as_kept(line: SourceLine, file_codes: Mapping[str, str]) -> SourceLine:
     merged = _reverse_charge_merged(line, file_codes)
     if merged is not None:
         return merged
+    alone = len(line.taxes) == 1
     taxes = tuple(
-        _ordinary(line, tax, file_codes, alone=len(line.taxes) == 1) for tax in line.taxes
+        _reverse_charge_single(
+            line,
+            _ordinary(line, tax, file_codes, alone=alone),
+            file_codes,
+            alone=alone,
+        )
+        for tax in line.taxes
     )
     return line if taxes == line.taxes else replace(line, taxes=taxes)
 
@@ -487,6 +494,58 @@ def _ordinary(
         debit_tax=vat if on_debit else ZERO,
         credit_tax=ZERO if on_debit else vat,
     )
+
+
+def _reverse_charge_single(
+    line: SourceLine, tax: SourceTax, file_codes: Mapping[str, str], *, alone: bool
+) -> SourceTax:
+    """Single-entry reverse charge (Skatteetaten Doc p. 37) mapped to Myntos's internal convention.
+
+    - Deductible reverse charge (81, 83, 86, 88, 91) exports ``0.00`` tax on the
+      single basis line because output (2700) and input (2710) VAT net to zero;
+      derive the VAT from ``base * percentage / 100`` onto the line's own side.
+    - Non-deductible reverse charge (82, 84, 87, 89, 92) exports output VAT on
+      ``CreditTaxAmount`` for a debit purchase (and ``DebitTaxAmount`` for a
+      credit refund); move it onto the line's own side so ``mva.melding``
+      computes the output return line identically to locally posted vouchers.
+    """
+    stripped, spesifikasjon = split_code(tax.code)
+    standard = normalize_standard_tax_code(file_codes.get(tax.code) or stripped)
+    known = MVA_CODES.get(standard)
+    if spesifikasjon is not None or known is None or known.kind is not CodeKind.OMVENDT:
+        return tax
+    if line.amount == ZERO or min(tax.debit_tax, tax.credit_tax) < ZERO:
+        return tax
+    if tax.debit_tax and tax.credit_tax:
+        return tax
+    on_debit = line.amount > ZERO
+    if known.deductible and tax.debit_tax == ZERO and tax.credit_tax == ZERO:
+        if tax.percentage <= ZERO:
+            return tax
+        base = abs(tax.base) if tax.base != ZERO else (abs(line.amount) if alone else ZERO)
+        if base == ZERO:
+            return tax
+        vat = (base * tax.percentage / 100).quantize(ZERO)
+        return replace(
+            tax,
+            base=base,
+            debit_tax=vat if on_debit else ZERO,
+            credit_tax=ZERO if on_debit else vat,
+        )
+    if not known.deductible:
+        vat = tax.debit_tax or tax.credit_tax
+        if vat == ZERO:
+            return tax
+        base = abs(_base_of(line, tax, vat)) if alone else abs(tax.base)
+        if not _is_rate_of(base, tax.percentage, vat):
+            return tax
+        return replace(
+            tax,
+            base=base,
+            debit_tax=vat if on_debit else ZERO,
+            credit_tax=ZERO if on_debit else vat,
+        )
+    return tax
 
 
 def _reverse_charge_merged(line: SourceLine, file_codes: Mapping[str, str]) -> SourceLine | None:
@@ -1072,7 +1131,7 @@ async def plan(
                             record_id=_record_id(line, index, part, records),
                             account_number=account_number,
                             description=(text.strip() or "Bilag fra SAF-T-filen")[:255],
-                            debit=amount if amount > ZERO else ZERO,
+                            debit=max(ZERO, amount),
                             credit=-amount if amount < ZERO else ZERO,
                             party_pk=party_pk,
                             tax_code=tax_code,

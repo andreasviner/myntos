@@ -204,7 +204,7 @@ describe('ansattportal i18n runtime', () => {
     expect(translateText('Fant ikke siden | Myntos Ansattportal')).toBe(
       'Page not found | Myntos Employee Portal',
     );
-    expect(translateText('404 — Fant ikke siden')).toBe('404 — Page not found');
+    expect(translateText('404: Fant ikke siden')).toBe('404: Page not found');
     expect(translateText('Tilbake til oversikten')).toBe('Back to overview');
   });
 
@@ -226,8 +226,8 @@ describe('ansattportal i18n runtime', () => {
 
   it('translates dynamic pattern strings across all pages', () => {
     expect(translateText('Hei, Kari Nordmann!')).toBe('Hi, Kari Nordmann!');
-    expect(translateText('Fjord AS — din personlige ansattportal')).toBe(
-      'Fjord AS — your personal employee portal',
+    expect(translateText('Fjord AS · din personlige ansattportal')).toBe(
+      'Fjord AS · your personal employee portal',
     );
     expect(translateText('37,50 t')).toBe('37.50 h');
     expect(translateText('Butikkmedarbeider (7,50 t)')).toBe('Butikkmedarbeider (7.50 h)');

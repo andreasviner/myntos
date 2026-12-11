@@ -273,6 +273,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                   <input type="text" name="buyer_city" maxlength="128" />
                 </label>
               </div>
+              <label class="field">
+                <span>Land</span>
+                <select name="buyer_country" id="buyer-country">
+                  <option value="NO">Norge (NO)</option>
+                </select>
+              </label>
               <label class="check">
                 <input type="checkbox" name="save_party" />
                 <span>Lagre som kunde, så står den i listen neste gang</span>
@@ -316,7 +322,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               ingen nedtrekksliste med ett valg i: det ville lest som et
               spørsmål man forventes å ha en mening om. Har selskapet flere,
               er dette spørsmålet som gjør flere kontoer til noe annet enn en
-              liste: driftskontoen eller skattetrekkskontoen.
+              liste: driftskontoen eller en egen spare-/valutakonto.
             -->
             <label class="field" id="konto-box" hidden>
               <span>Betales til</span>
@@ -497,6 +503,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </div>
         </fieldset>
 
+        {/* Vedlegg som legges til før utstedelse, bakes inn i den frosne EHF-filen
+            (cac:AdditionalDocumentReference) når fakturaen utstedes og sendes over Peppol. */}
+        <fieldset class="group attachments-group" id="vedlegg-group">
+          <legend>Vedlegg <span class="muted">(valgfritt)</span></legend>
+          <p class="card-hint">
+            Legg ved timelister, kvitteringer eller spesifikasjoner (PDF, PNG, JPEG, CSV, XLSX
+            eller ODS, maks 10 MB per fil og 15 MB samlet). Vedlegg som legges til før utstedelse,
+            bakes inn i EHF-filen og sendes over Peppol.
+          </p>
+          <div class="vedlegg-picker">
+            <label class="field vedlegg-input-label" for="vedlegg-input">
+              <span>Legg til vedlegg</span>
+              <input
+                type="file"
+                id="vedlegg-input"
+                accept=".pdf,.png,.jpg,.jpeg,.csv,.xlsx,.ods"
+                multiple
+              />
+            </label>
+            <span class="field-hint" id="vedlegg-quota" hidden></span>
+          </div>
+          <p class="status" id="vedlegg-status" hidden></p>
+          <ul class="attachments-list" id="vedlegg-list" hidden></ul>
+        </fieldset>
+
         <div class="form-foot">
           <p class="card-hint" id="issue-hint"></p>
           <div class="form-foot-end">
@@ -603,6 +634,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               hva som skjedde da. */}
           <p class="card-hint" id="done-sending" hidden></p>
           <p class="status" id="done-status" hidden></p>
+          <div id="done-attachments" hidden>
+            <h3 class="findings-title">Vedlegg på fakturaen</h3>
+            <ul class="attachments-list" id="done-attachments-list"></ul>
+          </div>
           <div class="done-actions">
             {/* Sendingen er hovedknappen når den finnes: fra 2027 er det slik
                 en faktura til en bedrift når fram, og PDF-en er for kunder
@@ -970,6 +1005,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
 
+    {/* Vedlegg på en faktura eller et utkast: viser hvilke filer som er bakt inn i
+        EHF-filen (låst mot sletting) og lar brukeren laste ned eller legge til ekstra
+        vedlegg for kundeportal og e-post. */}
+    <div class="card" id="vedlegg-card" hidden>
+      <h2 class="card-title" id="invoice-vedlegg-title">Vedlegg</h2>
+      <p class="card-hint" id="invoice-vedlegg-hint"></p>
+      <p class="status" id="invoice-vedlegg-status" hidden></p>
+      <ul class="attachments-list" id="invoice-vedlegg-list" hidden></ul>
+      <p class="card-hint" id="invoice-vedlegg-empty" hidden>Ingen vedlegg på denne fakturaen.</p>
+      <div class="vedlegg-picker" id="invoice-vedlegg-upload-wrap" hidden>
+        <label class="field vedlegg-input-label" for="invoice-vedlegg-input">
+          <span id="invoice-vedlegg-upload-label">Legg til vedlegg</span>
+          <input
+            type="file"
+            id="invoice-vedlegg-input"
+            accept=".pdf,.png,.jpg,.jpeg,.csv,.xlsx,.ods"
+            multiple
+          />
+        </label>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-ghost" type="button" data-vedlegg-close>Lukk</button>
+      </div>
+    </div>
+
     <div class="card note-card">
       <h2 class="card-title">Om e-faktura</h2>
       <p class="card-hint" id="efaktura-note"></p>
@@ -1131,35 +1191,78 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </section>
 
-    {/* Firmalogo som vises øverst til venstre på faktura- og kreditnota-PDF. */}
+    {/* Firmalogo som vises øverst til venstre på faktura-PDF og i selskapsvelgeren. */}
     <section id="logo-section" class="workspace-stack" hidden>
       <div class="card">
-        <h2 class="card-title">Firmalogo på faktura-PDF</h2>
-        <p class="card-hint">
-          Last opp en PNG- eller JPEG-fil (maks 512 KB). Logoen normaliseres automatisk og vises
-          øverst til venstre på alle nye fakturaer og kreditnotaer som skrives ut eller arkiveres.
-        </p>
-        <p class="status" id="logo-status" hidden></p>
-
-        <div class="logo-preview-box" id="logo-preview-box" hidden>
-          <img id="logo-preview-img" alt="Gjeldende firmalogo" />
-        </div>
-        <p class="card-hint" id="logo-empty-hint">Ingen firmalogo er lastet opp ennå.</p>
-
-        <form id="logo-form" hidden>
-          <label class="field">
-            <span>Velg bildefil (PNG eller JPEG, maks 512 KB)</span>
-            <input type="file" id="logo-file" accept="image/png,image/jpeg" />
-          </label>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary" id="logo-upload-btn">
+        <div class="list-head logo-card-head">
+          <h2 class="card-title">Firmalogo på faktura-PDF og i selskapsvelgeren</h2>
+          <div class="list-head-actions" id="logo-actions" hidden>
+            <button type="button" class="btn btn-ghost btn-small" id="logo-upload-btn">
               Last opp firmalogo
             </button>
-            <button type="button" class="btn btn-ghost" id="logo-delete-btn" hidden>
+            <button type="button" class="btn btn-ghost btn-small" id="logo-delete-btn" hidden>
               Fjern logo
             </button>
           </div>
-        </form>
+        </div>
+        <p class="card-hint logo-card-hint">
+          Vises øverst til venstre på nye fakturaer, kreditnotaer, tilbud, pakksedler og purringer,
+          og i selskapsvelgeren. Du finner den samme innstillingen under
+          <a href="/organisasjon/#logo">Innstillinger for selskapet</a>.
+        </p>
+        <p class="status" id="logo-status" role="status" hidden></p>
+        <input type="file" id="logo-file" accept="image/png,image/jpeg,image/webp" hidden />
+
+        <div class="logo-dropzone" id="logo-dropzone">
+          <div class="logo-preview-wrap" id="logo-preview-wrap" hidden>
+            <div class="logo-preview-box" id="logo-preview-box"></div>
+            <span class="logo-preview-divider" aria-hidden="true"></span>
+            <div class="logo-selector-preview">
+              <span class="logo-selector-label">I selskapsvelgeren</span>
+              <div class="logo-selector-chip">
+                <span
+                  class="nav-selskap-avatar"
+                  id="logo-selector-avatar"
+                  aria-hidden="true"
+                ></span>
+                <span class="logo-selector-text">
+                  <strong id="logo-selector-name"></strong>
+                  <span id="logo-selector-orgnr"></span>
+                </span>
+              </div>
+            </div>
+            <span class="logo-drop-hint" id="logo-drop-hint" hidden>
+              <span>Slipp nytt bilde for å bytte</span>
+              <span>PNG, JPEG eller WebP · maks 2 MB</span>
+            </span>
+          </div>
+
+          <button type="button" class="logo-empty-drop" id="logo-empty-drop" hidden>
+            <span class="logo-empty-icon" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </span>
+            <span class="logo-empty-title">
+              Slipp firmalogo her, eller klikk for å velge bilde
+            </span>
+            <span class="logo-empty-format">PNG, JPEG eller WebP · maks 2 MB</span>
+          </button>
+        </div>
+        <p class="card-hint logo-empty-text" id="logo-empty-hint" hidden>
+          Ingen firmalogo er lastet opp ennå.
+        </p>
       </div>
     </section>
   </div>
@@ -1301,25 +1404,186 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .recurring-lines-wrap {
     margin: 1rem 0;
   }
-  .logo-preview-box {
-    margin: 1rem 0;
-    padding: 1rem;
-    border: 1px dashed var(--border-strong);
+  .logo-card-head {
+    margin-bottom: 0.35rem;
+  }
+  .logo-card-hint {
+    margin: 0 0 0.75rem;
+  }
+  #logo-section .status {
+    margin: 0 0 0.65rem;
+  }
+  .logo-preview-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.05rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid var(--border);
     border-radius: var(--radius-small);
+    background: var(--surface-2);
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .logo-preview-wrap[hidden] {
+    display: none;
+  }
+  .logo-dropzone[data-dragover='true'] .logo-preview-wrap {
+    border-style: dashed;
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .logo-preview-box {
+    height: 3.25rem;
+    min-width: 3.75rem;
+    max-width: 9.5rem;
+    padding: 0.3rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
     /* Faktura-PDF-en har hvitt papir, så forhåndsvisningen viser logoen mot hvitt også i mørk modus. */
     background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex: 0 0 auto;
   }
-  .logo-preview-box[hidden] {
-    display: none;
-  }
-  .logo-preview-box img {
-    max-width: 240px;
-    max-height: 96px;
+  .logo-preview-box :global(img) {
+    max-width: 8.3rem;
+    max-height: 2.6rem;
+    width: auto;
+    height: auto;
     object-fit: contain;
     display: block;
+  }
+  .logo-preview-divider {
+    width: 1px;
+    align-self: stretch;
+    margin: 0.25rem 0;
+    background: var(--border);
+    flex: 0 0 auto;
+  }
+  .logo-selector-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    min-width: 0;
+  }
+  .logo-selector-label {
+    font-size: 0.72rem;
+    line-height: 1.1;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--faint);
+    font-weight: 700;
+  }
+  .logo-selector-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.26rem 0.6rem 0.26rem 0.35rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+  .logo-selector-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.02rem;
+    line-height: 1.2;
+  }
+  .logo-selector-text strong {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .logo-selector-text span {
+    font-size: 0.74rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .logo-drop-hint {
+    margin-left: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.1rem;
+    text-align: right;
+    font-size: 0.76rem;
+    line-height: 1.3;
+    color: var(--faint);
+  }
+  .logo-drop-hint span:first-child {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .logo-empty-drop {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.7rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .logo-empty-drop:hover:not(:disabled),
+  .logo-empty-drop:focus-visible,
+  .logo-dropzone[data-dragover='true'] .logo-empty-drop {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .logo-empty-drop:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+  .logo-empty-icon {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+  }
+  .logo-empty-title {
+    font-size: 0.87rem;
+    font-weight: 500;
+    color: var(--fg-strong);
+  }
+  .logo-empty-format {
+    margin-left: auto;
+    font-size: 0.76rem;
+    color: var(--faint);
+  }
+  .logo-empty-text {
+    margin: 0;
+  }
+  @media (max-width: 640px) {
+    .logo-preview-divider {
+      display: none;
+    }
+    .logo-drop-hint {
+      margin-left: 0;
+      align-items: flex-start;
+      text-align: left;
+      flex-basis: 100%;
+    }
+    .logo-empty-format {
+      margin-left: 0;
+    }
   }
   #credit-lines-table :global(input),
   #recurring-lines-table :global(input),
@@ -1923,9 +2187,98 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #faktura-list :global(tr[data-credited='true'] td) {
     opacity: 0.55;
   }
+  #faktura-list :global(tr[data-focused='true']) {
+    scroll-margin-top: 5.5rem;
+  }
+  #faktura-list :global(tr[data-focused='true'] td) {
+    background: var(--accent-soft);
+  }
   .btn-small {
     padding: 0.35rem 0.7rem;
     font-size: 0.85rem;
+  }
+  .attachments-group {
+    margin-top: 1.1rem;
+  }
+  .vedlegg-picker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem 1.25rem;
+    margin-top: 0.5rem;
+  }
+  .vedlegg-input-label {
+    margin: 0;
+  }
+  .attachments-list {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+  }
+  #done-attachments {
+    border-top: 1px solid var(--border);
+    padding-top: 0.85rem;
+    margin: 0.85rem 0 0.5rem;
+  }
+  #vedlegg-list :global(li),
+  #done-attachments-list :global(li),
+  #invoice-vedlegg-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.8rem;
+    padding: 0.45rem 0.65rem;
+    margin-bottom: 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-2);
+    font-size: 0.9rem;
+  }
+  #vedlegg-list :global(.att-name),
+  #done-attachments-list :global(.att-name),
+  #invoice-vedlegg-list :global(.att-name) {
+    font-weight: 500;
+    word-break: break-word;
+  }
+  #vedlegg-list :global(.att-meta),
+  #done-attachments-list :global(.att-meta),
+  #invoice-vedlegg-list :global(.att-meta) {
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #vedlegg-list :global(.att-badge),
+  #done-attachments-list :global(.att-badge),
+  #invoice-vedlegg-list :global(.att-badge) {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.12rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #vedlegg-list :global(.att-badge[data-tone='warn']),
+  #done-attachments-list :global(.att-badge[data-tone='warn']),
+  #invoice-vedlegg-list :global(.att-badge[data-tone='warn']) {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  #vedlegg-list :global(.att-badge[data-tone='muted']),
+  #done-attachments-list :global(.att-badge[data-tone='muted']),
+  #invoice-vedlegg-list :global(.att-badge[data-tone='muted']) {
+    border-color: var(--border);
+    background: var(--surface);
+    color: var(--muted);
+  }
+  #vedlegg-list :global(.att-actions),
+  #done-attachments-list :global(.att-actions),
+  #invoice-vedlegg-list :global(.att-actions) {
+    margin-left: auto;
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
   }
 </style>
 
@@ -1950,6 +2303,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     generateDueRecurringDrafts,
     generateRecurringDraft,
     getExchangeRate,
+    getFaktura,
     getFakturaCatalogue,
     getForsendelse,
     getInvoiceReminders,
@@ -1976,6 +2330,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type EhfSending,
     type Faktura,
     type FakturaCatalogue,
+    type InvoiceAttachmentSummary,
     type InvoiceLanguage,
     type KiLevel,
     type LinePayload,
@@ -2000,7 +2355,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     productToInvoiceLine,
     type RawInvoiceLine,
   } from '../lib/produkter';
-  import { currentCompany, loadCompanies } from '../lib/company';
+  import { currentCompany, loadCompanies, syncUploadedCompanyLogo } from '../lib/company';
+  import {
+    MAX_LOGO_UPLOAD_BYTES,
+    blobToLogoDataUrl,
+    renderCompanyAvatar,
+  } from '../lib/companylogo';
+  import { countryDisplayName, populateCountrySelect } from '../lib/countries';
   import { isVatActiveOn } from '../lib/oppgjor';
   import { normaliseAmount } from '../lib/amount';
   import { el, setStatus, show } from '../lib/dom';
@@ -2010,7 +2371,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     completeConfirmAndActivateEhf,
     startConfirmAndActivateEhf,
   } from '../lib/ehf-setup';
-  import { isoDate, kontonummer, kroner, todayIso } from '../lib/format';
+  import {
+    deleteInvoiceExtraAttachment,
+    invoiceExtraAttachmentUrl,
+    uploadInvoiceExtraAttachment,
+  } from '../lib/api_portal';
+  import { fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
   import { mountKiInputs } from '../lib/kiinput';
   import { consumeKiHandoff } from '../lib/kirouter';
   import {
@@ -2056,6 +2422,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reminderSubmitLabel,
     summarizeReminderPosting,
   } from '../lib/purring';
+  import { parseActionHashId } from '../lib/autopost';
   import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -2070,6 +2437,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const partyNote = el<HTMLParagraphElement>('#party-note');
   const copyButton = el<HTMLButtonElement>('#copy-previous');
   const orgnrHint = el<HTMLSpanElement>('#orgnr-hint');
+  const vedleggInput = el<HTMLInputElement>('#vedlegg-input');
+  const vedleggStatus = el<HTMLParagraphElement>('#vedlegg-status');
+  const vedleggList = el<HTMLUListElement>('#vedlegg-list');
+  const vedleggQuota = el<HTMLSpanElement>('#vedlegg-quota');
+  const vedleggCard = el<HTMLDivElement>('#vedlegg-card');
+  const invoiceVedleggStatus = el<HTMLParagraphElement>('#invoice-vedlegg-status');
+  const invoiceVedleggInput = el<HTMLInputElement>('#invoice-vedlegg-input');
+
+  const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+  const MAX_EHF_TOTAL_BYTES = 15 * 1024 * 1024;
+  const MAX_ATTACHMENTS = 10;
+
+  let draftAttachments: InvoiceAttachmentSummary[] = [];
+  let pendingAttachments: File[] = [];
+  let viewingAttachments: Faktura | null = null;
 
   const ORGNR_HINT = 'Skriv nummeret, så henter vi navn og adresse fra Enhetsregisteret.';
   /** The review's main button when nothing is sent with it, as the markup has it. */
@@ -2656,6 +3038,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         buyer_address_line: partyId === null ? blank('buyer_address_line') : null,
         buyer_postal_code: partyId === null ? blank('buyer_postal_code') : null,
         buyer_city: partyId === null ? blank('buyer_city') : null,
+        buyer_country: partyId === null ? (blank('buyer_country') ?? 'NO') : null,
         buyer_is_business:
           form.querySelector<HTMLInputElement>('[name="buyer_is_business"]')?.checked ?? true,
         delivery_date: blank('delivery_date'),
@@ -2688,6 +3071,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     clearKiMarks();
     orgnrHint.textContent = ORGNR_HINT;
     setDefaults();
+    populateCountrySelect(el<HTMLSelectElement>('#buyer-country'), 'NO');
     setField('currency_code', 'NOK');
     setField('exchange_rate', '');
     setField('exchange_rate_date', '');
@@ -2702,6 +3086,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     updateBuyerContext();
     kidManual = false;
     renderKid();
+    draftAttachments = [];
+    pendingAttachments = [];
+    vedleggInput.value = '';
+    setStatus(vedleggStatus, '');
+    renderDraftAttachments();
     showStep('form');
     el('#issue-hint').textContent =
       'Ingenting utstedes før du har sett fakturaen over. Utkastet lagres i det du gjør det.';
@@ -2958,10 +3347,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(partyNote, false);
     } else {
       const place = [party.postal_code, party.city].filter(Boolean).join(' ');
-      const known = [party.orgnr, party.address_line, place].filter(
+      const countryCode = (party.country || 'NO').toUpperCase();
+      const countryPart = countryCode !== 'NO' ? countryDisplayName(countryCode) : null;
+      const known = [party.orgnr, party.address_line, place, countryPart].filter(
         (part): part is string => typeof part === 'string' && part !== '',
       );
-      const identified = party.orgnr !== null || party.address_line !== null;
+      const identified =
+        party.orgnr !== null || party.address_line !== null || party.postal_code !== null;
       partyNote.dataset.tone = identified ? 'plain' : 'warn';
       partyNote.textContent = identified
         ? known.join(' · ')
@@ -3201,6 +3593,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setField('buyer_address_line', document_.buyer_address_line ?? '');
     setField('buyer_postal_code', document_.buyer_postal_code ?? '');
     setField('buyer_city', document_.buyer_city ?? '');
+    populateCountrySelect(
+      el<HTMLSelectElement>('#buyer-country'),
+      document_.buyer_country || 'NO',
+    );
     setField('delivery_date', document_.delivery_date ?? '');
     setField('delivery_place', document_.delivery_place ?? '');
     setField('due_date', document_.due_date ?? '');
@@ -3255,6 +3651,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     if (document_.lines.length === 0) addLine();
     show(el('#vat-note'), mayWrite && !invoiceVatActive());
+    draftAttachments = [...(document_.attachments ?? [])];
+    pendingAttachments = [];
+    vedleggInput.value = '';
+    setStatus(vedleggStatus, '');
+    renderDraftAttachments();
     updateBuyerContext();
     composerOpen = true;
     showStep('form');
@@ -3547,10 +3948,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         'Identifisert med',
         saved.buyer_orgnr !== null
           ? `Organisasjonsnummer ${saved.buyer_orgnr}`
-          : [saved.buyer_address_line, saved.buyer_postal_code, saved.buyer_city]
+          : [
+              saved.buyer_address_line,
+              saved.buyer_postal_code,
+              saved.buyer_city,
+              saved.buyer_country && saved.buyer_country.toUpperCase() !== 'NO'
+                ? countryDisplayName(saved.buyer_country)
+                : null,
+            ]
               .filter((part) => part !== null && part !== '')
               .join(', ') || 'ingenting, og § 5-1-2 krever adresse eller organisasjonsnummer',
-        saved.buyer_orgnr === null && saved.buyer_address_line === null ? 'warn' : undefined,
+        saved.buyer_orgnr === null &&
+        saved.buyer_address_line === null &&
+        saved.buyer_postal_code === null
+          ? 'warn'
+          : undefined,
       ],
       ['Levert', saved.delivery_date === null ? '-' : isoDate(saved.delivery_date)],
       ['Leveringssted', saved.delivery_place ?? '-'],
@@ -3611,6 +4023,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       ]);
     }
     if (saved.markings.length > 0) rows.push(['Merking', saved.markings.join(' · ')]);
+    const savedAtts = saved.attachments ?? [];
+    if (savedAtts.length > 0) {
+      const ehfAtts = savedAtts.filter((a) => a.ehf_compatible);
+      const nonEhfAtts = savedAtts.filter((a) => !a.ehf_compatible);
+      const parts: string[] = [];
+      if (ehfAtts.length > 0) {
+        parts.push(
+          `${ehfAtts.length} ${ehfAtts.length === 1 ? 'vedlegg' : 'vedlegg'} i EHF: ` +
+            ehfAtts.map((a) => a.filename).join(', '),
+        );
+      }
+      if (nonEhfAtts.length > 0) {
+        parts.push(
+          `${nonEhfAtts.length} kun på portal/e-post: ` +
+            nonEhfAtts.map((a) => a.filename).join(', '),
+        );
+      }
+      rows.push(['Vedlegg', parts.join(' · ')]);
+    }
     if (saved.note !== null && saved.note !== '') rows.push(['Fritekst', saved.note]);
 
     const box = el<HTMLDListElement>('#review-summary');
@@ -3651,6 +4082,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const ehf = el<HTMLAnchorElement>('#done-ehf');
     ehf.href = fakturaEhfUrl(company.id, issued.id);
     show(ehf, issued.has_ehf);
+    const doneAtts = issued.attachments ?? [];
+    renderReadOnlyAttachmentList(el<HTMLUListElement>('#done-attachments-list'), issued, doneAtts);
+    show(el('#done-attachments'), doneAtts.length > 0);
     // /bilag/ has no address for one voucher, but its search reads the line
     // text, and every line of an invoice's voucher starts «Faktura <nummer>,».
     // A reversal keeps its lines' text, so a credit note in the same year turns
@@ -3741,12 +4175,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listBody.replaceChildren();
     for (const item of documents) {
       const row = document.createElement('tr');
+      row.id = `utkast-${item.id}`;
       if (item.payment_state === 'kreditert') row.dataset.credited = 'true';
 
       const actions = document.createElement('td');
       actions.className = 'row-actions';
       actions.append(link('PDF', fakturaPdfUrl(company.id, item.id)));
       if (item.has_ehf) actions.append(link('EHF', fakturaEhfUrl(company.id, item.id)));
+      const attCount = item.attachments?.length ?? 0;
+      if (attCount > 0) {
+        actions.append(button(`Vedlegg (${attCount})`, () => openAttachments(item)));
+      }
       if (mayWrite && item.status === 'utkast') {
         actions.append(
           button('Endre', () => loadIntoForm(item)),
@@ -3915,6 +4354,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const name = value(form, 'buyer_name');
     if (name === '') return;
     try {
+      const buyerLang = value(form, 'language') === 'en' ? 'en' : null;
       const party = await createParty(company.id, {
         party_type: 'kunde',
         name,
@@ -3922,6 +4362,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         address_line: blank('buyer_address_line'),
         postal_code: blank('buyer_postal_code'),
         city: blank('buyer_city'),
+        country: blank('buyer_country') ?? 'NO',
+        invoice_language: buyerLang,
       });
       parties.push(party);
       addPartyOption(party);
@@ -3952,6 +4394,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             buyer_address_line: null,
             buyer_postal_code: null,
             buyer_city: null,
+            buyer_country: null,
           }
         : body;
     const saved =
@@ -3995,6 +4438,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closeWriteOff();
     closeCredit();
     closeRefund();
+    closeAttachments();
     paying = item;
     show(paymentStatus, false);
     renderPayment(item);
@@ -4418,6 +4862,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closeReminder();
     closeWriteOff();
     closeCredit();
+    closeAttachments();
     refunding = item;
     show(refundStatus, false);
     renderRefund(item);
@@ -4550,6 +4995,328 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     close.addEventListener('click', closeRefund);
   }
 
+  // --- Vedlegg på faktura (EHF, kundeportal og e-post) -------------------------------
+
+  function attachmentBadge(
+    item: InvoiceAttachmentSummary,
+    isDraft: boolean,
+  ): { text: string; tone?: 'warn' | 'muted' } {
+    if (item.included_in_ehf) return { text: 'Inkludert i EHF' };
+    if (isDraft) {
+      return item.ehf_compatible
+        ? { text: 'Inkluderes i EHF' }
+        : { text: 'Ikke støttet i EHF (kun portal/e-post)', tone: 'warn' };
+    }
+    return { text: 'Kun portal og e-post', tone: 'muted' };
+  }
+
+  function renderReadOnlyAttachmentList(
+    target: HTMLUListElement,
+    doc: Faktura,
+    items: InvoiceAttachmentSummary[],
+    onDelete?: (att: InvoiceAttachmentSummary) => void,
+  ): void {
+    target.replaceChildren();
+    const isDraft = doc.status === 'utkast';
+    for (const att of items) {
+      const li = document.createElement('li');
+      const name = document.createElement('a');
+      name.className = 'btn-link att-name';
+      name.href = invoiceExtraAttachmentUrl(company.id, doc.id, att.id);
+      name.textContent = att.filename;
+      name.setAttribute('data-no-translate', '');
+      const meta = document.createElement('span');
+      meta.className = 'att-meta';
+      meta.textContent = fileSize(att.size_bytes);
+      const badgeInfo = attachmentBadge(att, isDraft);
+      const badge = document.createElement('span');
+      badge.className = 'att-badge';
+      if (badgeInfo.tone !== undefined) badge.dataset.tone = badgeInfo.tone;
+      badge.textContent = badgeInfo.text;
+
+      const actions = document.createElement('span');
+      actions.className = 'att-actions';
+      actions.append(link('Last ned', invoiceExtraAttachmentUrl(company.id, doc.id, att.id)));
+      if (onDelete !== undefined && mayWrite && !att.included_in_ehf) {
+        actions.append(button('Fjern', () => onDelete(att)));
+      }
+      li.append(name, meta, badge, actions);
+      target.append(li);
+    }
+  }
+
+  function renderDraftAttachments(): void {
+    vedleggList.replaceChildren();
+    const docId = editing?.id ?? null;
+    for (const att of draftAttachments) {
+      const li = document.createElement('li');
+      if (docId !== null) {
+        const name = document.createElement('a');
+        name.className = 'btn-link att-name';
+        name.href = invoiceExtraAttachmentUrl(company.id, docId, att.id);
+        name.textContent = att.filename;
+        name.setAttribute('data-no-translate', '');
+        li.append(name);
+      } else {
+        const name = document.createElement('span');
+        name.className = 'att-name';
+        name.textContent = att.filename;
+        name.setAttribute('data-no-translate', '');
+        li.append(name);
+      }
+      const meta = document.createElement('span');
+      meta.className = 'att-meta';
+      meta.textContent = fileSize(att.size_bytes);
+      const badgeInfo = attachmentBadge(att, true);
+      const badge = document.createElement('span');
+      badge.className = 'att-badge';
+      if (badgeInfo.tone !== undefined) badge.dataset.tone = badgeInfo.tone;
+      badge.textContent = badgeInfo.text;
+      const actions = document.createElement('span');
+      actions.className = 'att-actions';
+      if (docId !== null && !att.included_in_ehf) {
+        actions.append(
+          button('Fjern', () => {
+            void removeDraftAttachment(docId, att);
+          }),
+        );
+      }
+      li.append(meta, badge, actions);
+      vedleggList.append(li);
+    }
+    pendingAttachments.forEach((file, index) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'att-name';
+      name.textContent = file.name;
+      name.setAttribute('data-no-translate', '');
+      const meta = document.createElement('span');
+      meta.className = 'att-meta';
+      meta.textContent = fileSize(file.size);
+      const badge = document.createElement('span');
+      badge.className = 'att-badge';
+      badge.textContent = 'Lastes opp ved lagring (EHF)';
+      const actions = document.createElement('span');
+      actions.className = 'att-actions';
+      actions.append(
+        button('Fjern', () => {
+          pendingAttachments.splice(index, 1);
+          setStatus(vedleggStatus, '');
+          renderDraftAttachments();
+        }),
+      );
+      li.append(name, meta, badge, actions);
+      vedleggList.append(li);
+    });
+    const totalCount = draftAttachments.length + pendingAttachments.length;
+    const totalEhfBytes =
+      draftAttachments
+        .filter((a) => a.ehf_compatible)
+        .reduce((sum, a) => sum + a.size_bytes, 0) +
+      pendingAttachments.reduce((sum, f) => sum + f.size, 0);
+    show(vedleggList, totalCount > 0);
+    if (totalCount > 0) {
+      vedleggQuota.textContent = `${totalCount} av ${MAX_ATTACHMENTS} filer · ${fileSize(totalEhfBytes)} av 15 MB for EHF`;
+      show(vedleggQuota, true);
+    } else {
+      vedleggQuota.textContent = '';
+      show(vedleggQuota, false);
+    }
+  }
+
+  async function removeDraftAttachment(
+    documentId: number,
+    att: InvoiceAttachmentSummary,
+  ): Promise<void> {
+    setStatus(vedleggStatus, '');
+    try {
+      await deleteInvoiceExtraAttachment(company.id, documentId, att.id);
+      draftAttachments = draftAttachments.filter((item) => item.id !== att.id);
+      renderDraftAttachments();
+      void refresh().catch(() => undefined);
+    } catch (error: unknown) {
+      setStatus(
+        vedleggStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke fjerne vedlegget.',
+      );
+    }
+  }
+
+  async function handleDraftAttachmentPick(files: FileList | null): Promise<void> {
+    if (files === null || files.length === 0) return;
+    setStatus(vedleggStatus, '');
+    const picked = Array.from(files);
+    vedleggInput.value = '';
+
+    for (const file of picked) {
+      if (file.size === 0) {
+        setStatus(vedleggStatus, `Filen «${file.name}» er tom.`);
+        continue;
+      }
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setStatus(vedleggStatus, `Filen «${file.name}» er over 10 MB.`);
+        continue;
+      }
+      if (draftAttachments.length + pendingAttachments.length >= MAX_ATTACHMENTS) {
+        setStatus(vedleggStatus, `En faktura kan ha maks ${MAX_ATTACHMENTS} vedlegg.`);
+        break;
+      }
+      const currentEhfBytes =
+        draftAttachments
+          .filter((a) => a.ehf_compatible)
+          .reduce((sum, a) => sum + a.size_bytes, 0) +
+        pendingAttachments.reduce((sum, f) => sum + f.size, 0);
+      if (currentEhfBytes + file.size > MAX_EHF_TOTAL_BYTES) {
+        setStatus(vedleggStatus, 'Samlet størrelse på vedlegg til EHF-faktura kan være maks 15 MB.');
+        break;
+      }
+      if (editing !== null) {
+        setStatus(vedleggStatus, `Laster opp ${file.name} …`, 'ok');
+        try {
+          const uploaded = await uploadInvoiceExtraAttachment(company.id, editing.id, file);
+          draftAttachments.push({
+            id: uploaded.id,
+            filename: uploaded.filename,
+            content_type: uploaded.content_type,
+            size_bytes: uploaded.size_bytes,
+            description: uploaded.description ?? null,
+            ehf_compatible: uploaded.ehf_compatible ?? true,
+            included_in_ehf: uploaded.included_in_ehf ?? false,
+            created_at: uploaded.created_at,
+          });
+          setStatus(vedleggStatus, '');
+          renderDraftAttachments();
+          void refresh().catch(() => undefined);
+        } catch (error: unknown) {
+          setStatus(
+            vedleggStatus,
+            error instanceof ApiError ? error.message : 'Kunne ikke laste opp vedlegget.',
+          );
+          break;
+        }
+      } else {
+        pendingAttachments.push(file);
+        renderDraftAttachments();
+      }
+    }
+  }
+
+  vedleggInput.addEventListener('change', () => {
+    void handleDraftAttachmentPick(vedleggInput.files);
+  });
+
+  function closeAttachments(): void {
+    viewingAttachments = null;
+    show(vedleggCard, false);
+  }
+
+  function renderInvoiceAttachmentsCard(item: Faktura): void {
+    const kind = item.document_type === 'kreditnota' ? 'kreditnota' : 'faktura';
+    el('#invoice-vedlegg-title').textContent =
+      item.document_number !== null
+        ? `Vedlegg på ${kind} ${item.document_number} til ${item.buyer_name}`
+        : `Vedlegg på utkast til ${item.buyer_name || 'kjøper'}`;
+    el('#invoice-vedlegg-hint').textContent =
+      item.status === 'utstedt'
+        ? 'Vedlegg merket «Inkludert i EHF» er bakt inn i den utstedte EHF-filen og kan ikke slettes. Nye vedlegg du laster opp etter utstedelse, følger kundeportalen og e-post.'
+        : 'Vedlegg i PDF, PNG, JPEG, CSV, XLSX eller ODS som legges til før utstedelse, bakes inn i EHF-filen når fakturaen utstedes.';
+    const items = item.attachments ?? [];
+    const list = el<HTMLUListElement>('#invoice-vedlegg-list');
+    renderReadOnlyAttachmentList(list, item, items, (att) => {
+      void removeCardAttachment(item, att);
+    });
+    show(list, items.length > 0);
+    show(el('#invoice-vedlegg-empty'), items.length === 0);
+    el('#invoice-vedlegg-upload-label').textContent =
+      item.status === 'utstedt'
+        ? 'Legg til vedlegg for kundeportal og e-post'
+        : 'Legg til vedlegg (inkluderes i EHF ved utstedelse)';
+    show(el('#invoice-vedlegg-upload-wrap'), mayWrite);
+  }
+
+  function openAttachments(item: Faktura): void {
+    closePayment();
+    closeReminder();
+    closeWriteOff();
+    closeCredit();
+    closeRefund();
+    viewingAttachments = item;
+    setStatus(invoiceVedleggStatus, '');
+    invoiceVedleggInput.value = '';
+    renderInvoiceAttachmentsCard(item);
+    show(vedleggCard, true);
+    vedleggCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function removeCardAttachment(
+    item: Faktura,
+    att: InvoiceAttachmentSummary,
+  ): Promise<void> {
+    setStatus(invoiceVedleggStatus, '');
+    try {
+      await deleteInvoiceExtraAttachment(company.id, item.id, att.id);
+      const updated = await getFaktura(company.id, item.id);
+      viewingAttachments = updated;
+      renderInvoiceAttachmentsCard(updated);
+      if (editing?.id === updated.id) {
+        editing = updated;
+        draftAttachments = [...(updated.attachments ?? [])];
+        renderDraftAttachments();
+      }
+      await refresh();
+      setStatus(invoiceVedleggStatus, 'Vedlegget er fjernet.', 'ok');
+    } catch (error: unknown) {
+      setStatus(
+        invoiceVedleggStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke fjerne vedlegget.',
+      );
+    }
+  }
+
+  async function handleCardAttachmentUpload(files: FileList | null): Promise<void> {
+    const target = viewingAttachments;
+    if (target === null || files === null || files.length === 0) return;
+    setStatus(invoiceVedleggStatus, '');
+    const picked = Array.from(files);
+    invoiceVedleggInput.value = '';
+    for (const file of picked) {
+      setStatus(invoiceVedleggStatus, `Laster opp ${file.name} …`, 'ok');
+      try {
+        await uploadInvoiceExtraAttachment(company.id, target.id, file);
+      } catch (error: unknown) {
+        setStatus(
+          invoiceVedleggStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke laste opp vedlegget.',
+        );
+        return;
+      }
+    }
+    try {
+      const updated = await getFaktura(company.id, target.id);
+      viewingAttachments = updated;
+      renderInvoiceAttachmentsCard(updated);
+      if (editing?.id === updated.id) {
+        editing = updated;
+        draftAttachments = [...(updated.attachments ?? [])];
+        renderDraftAttachments();
+      }
+      await refresh();
+      setStatus(invoiceVedleggStatus, 'Vedlegget er lastet opp.', 'ok');
+    } catch {
+      setStatus(
+        invoiceVedleggStatus,
+        'Vedlegget ble lastet opp, men listen ble ikke oppdatert. Last inn siden på nytt.',
+      );
+    }
+  }
+
+  invoiceVedleggInput.addEventListener('change', () => {
+    void handleCardAttachmentUpload(invoiceVedleggInput.files);
+  });
+  for (const close of document.querySelectorAll<HTMLButtonElement>('[data-vedlegg-close]')) {
+    close.addEventListener('click', closeAttachments);
+  }
+
   // --- Purring, inkassovarsel og forsinkelsesrente ---------------------------------
 
   const reminderCard = el<HTMLDivElement>('#reminder-card');
@@ -4595,6 +5362,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closeWriteOff();
     closeCredit();
     closeRefund();
+    closeAttachments();
     reminding = item;
     el('#reminder-title').textContent =
       `Purring og inkassovarsel for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
@@ -4941,6 +5709,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closeReminder();
     closeCredit();
     closeRefund();
+    closeAttachments();
     writingOff = item;
     el('#writeoff-title').textContent =
       `Tapsfør fordring for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
@@ -5162,6 +5931,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     closeReminder();
     closeWriteOff();
     closeRefund();
+    closeAttachments();
     crediting = item;
     setStatus(creditStatus, '');
     el('#credit-title').textContent =
@@ -5271,10 +6041,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const recurringGenerateDueBtn = el<HTMLButtonElement>('#recurring-generate-due');
 
   const logoStatus = el<HTMLParagraphElement>('#logo-status');
+  const logoActions = el<HTMLDivElement>('#logo-actions');
+  const logoDropzone = el<HTMLDivElement>('#logo-dropzone');
+  const logoPreviewWrap = el<HTMLDivElement>('#logo-preview-wrap');
   const logoPreviewBox = el<HTMLDivElement>('#logo-preview-box');
-  const logoPreviewImg = el<HTMLImageElement>('#logo-preview-img');
+  const logoSelectorAvatar = el<HTMLSpanElement>('#logo-selector-avatar');
+  const logoSelectorName = el<HTMLElement>('#logo-selector-name');
+  const logoSelectorOrgnr = el<HTMLElement>('#logo-selector-orgnr');
+  const logoDropHint = el<HTMLSpanElement>('#logo-drop-hint');
+  const logoEmptyDrop = el<HTMLButtonElement>('#logo-empty-drop');
   const logoEmptyHint = el<HTMLParagraphElement>('#logo-empty-hint');
-  const logoForm = el<HTMLFormElement>('#logo-form');
   const logoFileInput = el<HTMLInputElement>('#logo-file');
   const logoUploadBtn = el<HTMLButtonElement>('#logo-upload-btn');
   const logoDeleteBtn = el<HTMLButtonElement>('#logo-delete-btn');
@@ -5327,74 +6103,140 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Firmalogo -------------------------------------------------------------------
 
-  function setLogoPreviewBlob(blob: Blob | null): void {
+  function setLogoPreviewData(dataUrl: string | null): void {
     if (currentLogoUrl !== null) {
       URL.revokeObjectURL(currentLogoUrl);
       currentLogoUrl = null;
     }
-    if (blob === null) {
-      logoPreviewImg.removeAttribute('src');
-      show(logoPreviewBox, false);
-      show(logoEmptyHint, true);
+    show(logoActions, mayWrite);
+    logoSelectorName.textContent = company.name;
+    logoSelectorOrgnr.textContent = orgnummer(company.orgnr);
+    if (dataUrl === null) {
+      logoPreviewBox.replaceChildren();
+      show(logoPreviewWrap, false);
+      show(logoDropHint, false);
+      show(logoEmptyDrop, mayWrite);
+      show(logoEmptyHint, !mayWrite);
       show(logoDeleteBtn, false);
+      logoUploadBtn.textContent = 'Last opp firmalogo';
       return;
     }
-    currentLogoUrl = URL.createObjectURL(blob);
-    logoPreviewImg.src = currentLogoUrl;
-    show(logoPreviewBox, true);
+    const previewImg = document.createElement('img');
+    previewImg.alt = 'Gjeldende firmalogo';
+    previewImg.src = dataUrl;
+    logoPreviewBox.replaceChildren(previewImg);
+    renderCompanyAvatar(logoSelectorAvatar, {
+      name: company.name,
+      dataUrl,
+      showInitialsFallback: true,
+    });
+    show(logoPreviewWrap, true);
+    show(logoDropHint, mayWrite);
+    show(logoEmptyDrop, false);
     show(logoEmptyHint, false);
     show(logoDeleteBtn, mayWrite);
+    logoUploadBtn.textContent = 'Bytt logo';
   }
 
-  async function refreshLogo(): Promise<void> {
-    show(logoForm, mayWrite);
+  async function refreshLogo(): Promise<string | null> {
+    show(logoActions, mayWrite);
     if (!company.has_logo) {
-      setLogoPreviewBlob(null);
-      return;
+      setLogoPreviewData(null);
+      return null;
     }
     const blob = await fetchFakturaLogo(company.id);
-    setLogoPreviewBlob(blob);
+    const dataUrl = blob === null ? null : await blobToLogoDataUrl(blob);
+    setLogoPreviewData(dataUrl);
+    return dataUrl;
   }
 
-  logoForm.addEventListener('submit', (event) => {
-    event.preventDefault();
+  async function doUploadFakturaLogo(file: File): Promise<void> {
     setStatus(logoStatus, '');
-    const file = logoFileInput.files?.[0];
-    if (!file) {
-      setStatus(logoStatus, 'Velg en PNG- eller JPEG-fil først.');
-      return;
-    }
-    if (file.size > 512 * 1024) {
-      setStatus(logoStatus, 'Firmalogoen kan være maks 512 KB.');
+    if (file.size > MAX_LOGO_UPLOAD_BYTES) {
+      setStatus(logoStatus, 'Firmalogoen kan være maks 2 MB.');
       return;
     }
     logoUploadBtn.disabled = true;
-    void uploadFakturaLogo(company.id, file)
-      .then(async (status) => {
-        company.has_logo = status.has_logo ?? true;
-        logoFileInput.value = '';
-        await refreshLogo();
-        setStatus(logoStatus, 'Firmalogoen er lastet opp og legges på nye faktura-PDF-er.', 'ok');
-      })
-      .catch((error: unknown) => {
-        setStatus(
-          logoStatus,
-          error instanceof ApiError ? error.message : 'Kunne ikke laste opp logoen.',
-        );
-      })
-      .finally(() => {
-        logoUploadBtn.disabled = false;
-      });
+    logoDeleteBtn.disabled = true;
+    logoEmptyDrop.disabled = true;
+    logoUploadBtn.textContent = 'Laster opp …';
+    try {
+      const status = await uploadFakturaLogo(company.id, file);
+      company.has_logo = status.has_logo ?? true;
+      company.logo_version = status.logo_version ?? company.logo_version ?? '1';
+      logoFileInput.value = '';
+      const dataUrl = await refreshLogo();
+      syncUploadedCompanyLogo(company, company.logo_version ?? null, dataUrl);
+      setStatus(
+        logoStatus,
+        'Firmalogoen er lastet opp og legges på nye faktura-PDF-er og i selskapsvelgeren.',
+        'ok',
+      );
+    } catch (error: unknown) {
+      logoFileInput.value = '';
+      logoUploadBtn.textContent = company.has_logo ? 'Bytt logo' : 'Last opp firmalogo';
+      setStatus(
+        logoStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke laste opp logoen.',
+      );
+    } finally {
+      logoUploadBtn.disabled = false;
+      logoDeleteBtn.disabled = false;
+      logoEmptyDrop.disabled = false;
+    }
+  }
+
+  function openFakturaLogoPicker(): void {
+    if (!mayWrite || logoUploadBtn.disabled) return;
+    logoFileInput.click();
+  }
+
+  logoUploadBtn.addEventListener('click', openFakturaLogoPicker);
+  logoEmptyDrop.addEventListener('click', openFakturaLogoPicker);
+
+  logoFileInput.addEventListener('change', () => {
+    const file = logoFileInput.files?.[0];
+    if (file !== undefined) {
+      void doUploadFakturaLogo(file);
+    }
+  });
+
+  logoDropzone.addEventListener('dragover', (event) => {
+    if (!mayWrite) return;
+    event.preventDefault();
+    logoDropzone.dataset.dragover = 'true';
+  });
+  logoDropzone.addEventListener('dragleave', (event) => {
+    if (!logoDropzone.contains(event.relatedTarget as Node | null)) {
+      delete logoDropzone.dataset.dragover;
+    }
+  });
+  logoDropzone.addEventListener('drop', (event) => {
+    if (!mayWrite) return;
+    event.preventDefault();
+    delete logoDropzone.dataset.dragover;
+    const dropped = event.dataTransfer?.files?.[0];
+    if (dropped !== undefined) {
+      void doUploadFakturaLogo(dropped);
+    }
   });
 
   logoDeleteBtn.addEventListener('click', () => {
-    if (!window.confirm('Fjerne firmalogoen fra fremtidige faktura-PDF-er?')) return;
+    if (
+      !window.confirm('Fjerne firmalogoen fra fremtidige faktura-PDF-er og selskapsvelgeren?')
+    ) {
+      return;
+    }
     logoDeleteBtn.disabled = true;
+    logoUploadBtn.disabled = true;
+    logoEmptyDrop.disabled = true;
     setStatus(logoStatus, '');
     void deleteFakturaLogo(company.id)
       .then(() => {
         company.has_logo = false;
-        setLogoPreviewBlob(null);
+        company.logo_version = null;
+        setLogoPreviewData(null);
+        syncUploadedCompanyLogo(company, null, null);
         setStatus(logoStatus, 'Firmalogoen er fjernet.', 'ok');
       })
       .catch((error: unknown) => {
@@ -5405,6 +6247,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       })
       .finally(() => {
         logoDeleteBtn.disabled = false;
+        logoUploadBtn.disabled = false;
+        logoEmptyDrop.disabled = false;
       });
   });
 
@@ -5900,14 +6744,59 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     reviewButton.disabled = true;
+    const defaultReviewLabel = reviewButton.textContent ?? 'Se over fakturaen';
     void save(built.body)
-      .then((saved) => {
-        renderReview(saved, saved.violations);
+      .then(async (saved) => {
+        let current = saved;
+        if (pendingAttachments.length > 0) {
+          reviewButton.textContent = 'Laster opp vedlegg …';
+          const remaining: File[] = [];
+          let uploadError: string | null = null;
+          for (let i = 0; i < pendingAttachments.length; i += 1) {
+            const file = pendingAttachments[i];
+            if (uploadError !== null) {
+              remaining.push(file);
+              continue;
+            }
+            try {
+              const uploaded = await uploadInvoiceExtraAttachment(company.id, current.id, file);
+              draftAttachments.push({
+                id: uploaded.id,
+                filename: uploaded.filename,
+                content_type: uploaded.content_type,
+                size_bytes: uploaded.size_bytes,
+                description: uploaded.description ?? null,
+                ehf_compatible: uploaded.ehf_compatible ?? true,
+                included_in_ehf: uploaded.included_in_ehf ?? false,
+                created_at: uploaded.created_at,
+              });
+            } catch (error: unknown) {
+              remaining.push(file);
+              uploadError =
+                error instanceof ApiError
+                  ? error.message
+                  : `Kunne ikke laste opp vedlegget «${file.name}».`;
+            }
+          }
+          pendingAttachments = remaining;
+          renderDraftAttachments();
+          if (uploadError !== null) {
+            setStatus(vedleggStatus, uploadError);
+            return;
+          }
+          current = await getFaktura(company.id, current.id);
+          editing = current;
+          draftAttachments = [...(current.attachments ?? [])];
+          renderDraftAttachments();
+          await refresh();
+        }
+        renderReview(current, current.violations);
       })
       .catch((error: unknown) => {
         setStatus(formStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke lagret.');
       })
       .finally(() => {
+        reviewButton.textContent = defaultReviewLabel;
         reviewButton.disabled = false;
       });
   });
@@ -6352,18 +7241,48 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       el('#loading').hidden = true;
       el('#content').hidden = false;
+      if (window.location.hash === '#logo') {
+        activateTab('logo');
+      }
+      async function focusHashDraft(): Promise<void> {
+        const targetId = parseActionHashId(window.location.hash, 'utkast');
+        if (targetId === null) return;
+        const found =
+          documents.find((item) => item.id === targetId) ??
+          (await getFaktura(company.id, targetId).catch(() => null));
+        if (found !== null && mayWrite && found.status === 'utkast') {
+          loadIntoForm(found);
+          return;
+        }
+        for (const prev of listBody.querySelectorAll<HTMLTableRowElement>(
+          'tr[data-focused="true"]',
+        )) {
+          delete prev.dataset.focused;
+        }
+        const row = document.getElementById(`utkast-${targetId}`);
+        if (row instanceof HTMLTableRowElement) {
+          row.dataset.focused = 'true';
+          row.scrollIntoView({ behavior: 'auto', block: 'center' });
+        }
+      }
+
       if (wantsHandoff && handoff !== null) {
         const fillText = el<HTMLTextAreaElement>('#fill-text');
         const limit = fillText.maxLength > 0 ? fillText.maxLength : 2000;
         fillText.value = handoff.text.slice(0, limit);
         el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
         if (kiOffered) void requestProposal(handoff.level);
+      } else if (parseActionHashId(window.location.hash, 'utkast') !== null) {
+        await focusHashDraft();
       } else if (wantsNew && composerOpen) {
         const target = !el('#efaktura-setup-card').hidden
           ? el('#efaktura-setup-card')
           : el('#form-card');
         target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
+      window.addEventListener('hashchange', () => {
+        void focusHashDraft();
+      });
     } catch (error: unknown) {
       el('#loading').hidden = true;
       setStatus(

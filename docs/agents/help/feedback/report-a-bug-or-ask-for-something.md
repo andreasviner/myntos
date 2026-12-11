@@ -7,7 +7,7 @@ skill: myntos-tilbakemelding
 
 # Report a bug or ask for something
 
-Anybody can tell Myntos that something is wrong or missing, signed in or not —
+Anybody can tell Myntos that something is wrong or missing, signed in or not,
 either right from the page they are on (without losing unsaved work) or on the
 full `/tilbakemelding/` page. Myntos does not automatically store who sent it:
 not the account, not the company, not the IP address. If the person wants a

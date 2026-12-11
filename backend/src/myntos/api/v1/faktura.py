@@ -33,6 +33,7 @@ independently of this endpoint.
 """
 
 import logging
+from collections.abc import Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -41,9 +42,9 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, BackgroundTasks, File, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, model_validator
 
+from myntos import ext
 from myntos.api.deps import (
     FAKTURA_INTEGRATION,
-    KEY_PREVIEW,
     KEY_READ,
     CurrentCompany,
     CurrentUser,
@@ -53,13 +54,13 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
-from myntos.api.v1.ki import KiQuestionMeta, ki_request
 from myntos.api.v1.peppol import TransmissionResponse, transmission_response
 from myntos.core.clock import as_utc, utc_now
-from myntos.domain.faktura import compliance, drafting, kid
+from myntos.domain.faktura import compliance, kid
 from myntos.domain.faktura import logo as logo_service
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import pdf as faktura_pdf
+from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS, UNITS
@@ -75,28 +76,29 @@ from myntos.domain.faktura.models import (
     SalesDocument,
     SalesDocumentLine,
 )
+from myntos.domain.faktura.portal_models import InvoiceExtraAttachment
 from myntos.domain.faktura.service import CreditSummary, LineInput
 from myntos.domain.faktura.totals import nok_restatement, totals
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.ki import backend as ki_backend
-from myntos.domain.ki_questions.models import KiQuestionSurface
-from myntos.domain.ledger import parties as party_service
-from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
-from myntos.domain.ledger.models import Company, PartyType
+from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.peppol import service as peppol_service
 from myntos.domain.peppol.models import PeppolTransmission
-from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE
 from myntos.domain.webhooks import service as webhook_service
-from myntos.integrations import ademico, brreg, loynd
+from myntos.integrations import ademico
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["faktura"])
 
 _OSLO = ZoneInfo("Europe/Oslo")
+
+
+def _oslo_today() -> date:
+    """Today in Norway, used for overdue invoice checks and default exchange-rate date."""
+    return utc_now().astimezone(_OSLO).date()
 
 
 # --- Catalogue ---------------------------------------------------------------------
@@ -244,6 +246,17 @@ class ExchangeRateResponse(BaseModel):
     source: str = "Norges Bank"
 
 
+class InvoiceAttachmentSummaryResponse(BaseModel):
+    id: int
+    filename: str
+    content_type: str
+    size_bytes: int
+    description: str | None = None
+    ehf_compatible: bool = True
+    included_in_ehf: bool = False
+    created_at: datetime
+
+
 class FakturaResponse(BaseModel):
     id: int
     document_type: DocumentType
@@ -256,6 +269,7 @@ class FakturaResponse(BaseModel):
     buyer_address_line: str | None
     buyer_postal_code: str | None
     buyer_city: str | None
+    buyer_country: str = "NO"
     buyer_is_business: bool
 
     seller_name: str
@@ -317,6 +331,10 @@ class FakturaResponse(BaseModel):
     credited_amount: Decimal = Decimal("0.00")
     remaining_creditable: Decimal | None = None
     has_ehf: bool
+    # Supplementary attachments (timesheets, receipts, spreadsheets). Files with
+    # ``ehf_compatible: true`` attached before issue are embedded in the frozen
+    # EHF XML (``included_in_ehf: true``).
+    attachments: list[InvoiceAttachmentSummaryResponse] = Field(default_factory=list)
     # The latest time the EHF was sent over Peppol, as last stored; null when
     # it never was. GET …/forsendelse asks the access point for news.
     ehf_sending: TransmissionResponse | None = None
@@ -351,6 +369,7 @@ class CreateFakturaRequest(BaseModel):
     buyer_address_line: str | None = Field(default=None, max_length=255)
     buyer_postal_code: str | None = Field(default=None, max_length=16)
     buyer_city: str | None = Field(default=None, max_length=128)
+    buyer_country: str | None = Field(default=None, max_length=8)
     # Asked, not inferred: an orgnr proves a business, but its absence does not
     # prove a consumer, and the answer decides whether the e-invoice
     # requirement applies to this document at all.
@@ -393,6 +412,7 @@ class UpdateFakturaRequest(BaseModel):
     buyer_address_line: str | None = Field(default=None, max_length=255)
     buyer_postal_code: str | None = Field(default=None, max_length=16)
     buyer_city: str | None = Field(default=None, max_length=128)
+    buyer_country: str | None = Field(default=None, max_length=8)
     buyer_is_business: bool | None = None
     delivery_date: date | None = None
     delivery_place: str | None = Field(default=None, max_length=255)
@@ -425,6 +445,7 @@ class CreditNoteRequest(BaseModel):
 
 class LogoResponse(BaseModel):
     has_logo: bool
+    logo_version: str | None = None
     content_type: str | None = None
     width_px: int | None = None
     height_px: int | None = None
@@ -544,117 +565,6 @@ class NextNumberResponse(BaseModel):
     payment_reference: str
 
 
-class DraftRequest(BaseModel):
-    """What the seller pasted or wrote: a sentence about the sale, the customer's
-    e-mail with their invoice details, or both."""
-
-    text: str = Field(min_length=1, max_length=drafting.MAX_REQUEST_CHARS)
-    level: loynd.Level = Field(
-        default=loynd.Level.FREE,
-        description=(
-            "How much model to ask: `free` (always there), `medium` or `thinking` (any active "
-            "KI plan with weekly quota left; see `GET …/ki`), or `ultra` (Google Cloud Vertex AI "
-            "in EU; requires `pro` or `ekspert`). A paid level the company cannot use right now "
-            "falls back cleanly with a warning, never refused. `ki_level` in the answer says "
-            "which level answered."
-        ),
-    )
-
-
-class DraftedLineResponse(BaseModel):
-    """One proposed line, in exactly the shape :class:`LinePayload` takes back."""
-
-    description: str
-    quantity: Decimal
-    unit_code: str
-    unit_price: Decimal
-    tax_code: str
-
-
-class LineDraftResponse(BaseModel):
-    """Proposed lines, and what the user needs to know before trusting them.
-
-    ``lines`` is empty whenever nothing usable came back — no key, no answer, or
-    an answer we could not read. That is a 200 and not an error: the form works
-    without it, and ``warnings`` says which of the three happened.
-    """
-
-    lines: list[DraftedLineResponse]
-    warnings: list[str]
-    # The level that answered, or null when no model was asked.
-    ki_level: loynd.Level | None = None
-
-
-class FakturaDraftResponse(BaseModel):
-    """A proposed invoice, named field for field as :class:`CreateFakturaRequest`.
-
-    Every field the text did not state is null; nothing is filled in by guess.
-    ``party_id`` is a registered customer of this company, chosen by this
-    endpoint and not by the model, and ``party_match`` says on what: ``orgnr``,
-    ``navn`` (the whole name) or ``delvis`` (a part of the name that fits this
-    customer and no other, which ``warnings`` then says out loud). The
-    ``buyer_*`` fields are what the text says about the buyer either way; a
-    draft with ``party_id`` takes the customer's own details and ignores them.
-
-    ``buyer_orgnr`` is read out of the text by its check digit. When the text
-    has none, names the buyer with its legal form («Hapro AS») and fits no
-    registered customer, it is looked up in Enhetsregisteret by that name and
-    kept only when exactly one live unit there has exactly that name;
-    ``buyer_orgnr_source`` says which of the two it was (``tekst`` or
-    ``enhetsregisteret``), and ``warnings`` says it out loud. The address is
-    not taken from the register here: ``GET /enhetsregisteret/{orgnr}`` gives
-    it, as it does for a number the text gave.
-
-    ``buyer_is_business`` is true when there is an organisasjonsnummer, from
-    the text or the register, or the matched customer has one, and null
-    otherwise: an orgnr proves a business, and its absence proves nothing.
-
-    ``invoice_email`` is where the text asks for the invoice to be sent. The
-    invoice has no field for it and Myntos sends nothing yet, so it is for the
-    person, who sends the PDF there.
-    """
-
-    party_id: int | None
-    party_match: drafting.MatchKind | None
-    buyer_name: str | None
-    buyer_orgnr: str | None
-    buyer_orgnr_source: drafting.OrgnrSource | None
-    buyer_address_line: str | None
-    buyer_postal_code: str | None
-    buyer_city: str | None
-    buyer_is_business: bool | None
-    invoice_email: str | None
-    delivery_date: date | None
-    delivery_place: str | None
-    due_date: date | None
-    buyer_reference: str | None
-    lines: list[DraftedLineResponse]
-    warnings: list[str]
-    # The level that answered, or null when no model was asked.
-    ki_level: loynd.Level | None = None
-
-    @classmethod
-    def nothing(cls, warning: str) -> "FakturaDraftResponse":
-        return cls(
-            party_id=None,
-            party_match=None,
-            buyer_name=None,
-            buyer_orgnr=None,
-            buyer_orgnr_source=None,
-            buyer_address_line=None,
-            buyer_postal_code=None,
-            buyer_city=None,
-            buyer_is_business=None,
-            invoice_email=None,
-            delivery_date=None,
-            delivery_place=None,
-            due_date=None,
-            buyer_reference=None,
-            lines=[],
-            warnings=[warning],
-        )
-
-
 # --- Mapping ------------------------------------------------------------------------
 
 
@@ -733,6 +643,7 @@ def _faktura_response(
     sending: PeppolTransmission | None = None,
     settlement: faktura_payments.Settlement | None = None,
     refund_settlement: faktura_payments.RefundSettlement | None = None,
+    attachments: Sequence[InvoiceExtraAttachment] = (),
     today: date | None = None,
     peppol_setup_required: bool = False,
 ) -> FakturaResponse:
@@ -749,6 +660,7 @@ def _faktura_response(
             document,
             today=today or utc_now().date(),
             peppol_setup_required=peppol_setup_required,
+            attachments=attachments,
         )
     )
     credit_ids = list(credit_summary.document_ids) if credit_summary is not None else []
@@ -773,6 +685,7 @@ def _faktura_response(
         buyer_address_line=document.buyer_address_line,
         buyer_postal_code=document.buyer_postal_code,
         buyer_city=document.buyer_city,
+        buyer_country=document.buyer_country,
         buyer_is_business=document.buyer_is_business,
         seller_name=document.seller_name,
         seller_orgnr=document.seller_orgnr,
@@ -838,7 +751,20 @@ def _faktura_response(
         credited_by_document_ids=credit_ids,
         credited_amount=credited_amount,
         remaining_creditable=remaining_creditable,
-        has_ehf=document.ehf_xml is not None,
+        has_ehf=document.has_ehf,
+        attachments=[
+            InvoiceAttachmentSummaryResponse(
+                id=att.id,
+                filename=att.filename,
+                content_type=att.content_type,
+                size_bytes=att.size_bytes,
+                description=att.description,
+                ehf_compatible=portal_service.is_ehf_compatible_type(att.content_type),
+                included_in_ehf=att.included_in_ehf,
+                created_at=as_utc(att.created_at),
+            )
+            for att in attachments
+        ],
         ehf_sending=None if sending is None else transmission_response(sending),
         payment_state=None if settlement is None else settlement.state,
         paid_amount=None if settlement is None else settlement.paid,
@@ -919,10 +845,10 @@ async def catalogue(user: CurrentUser) -> FakturaCatalogueResponse:
         default_payment_term_days=DEFAULT_PAYMENT_TERM_DAYS,
         e_invoice_mandatory_from=compliance.E_INVOICE_MANDATORY_FROM,
         # A deployment-level fact only: this endpoint has no company, and the
-        # company's own KI switch is checked where it matters, in the two
-        # drafting routes below. The page consults both before showing the boxes.
-        ai_available=loynd.is_configured(),
-        ai_max_chars=drafting.MAX_REQUEST_CHARS,
+        # company's own KI switch is checked where it matters, in the optional
+        # drafting plugin routes. The page consults both before showing the boxes.
+        ai_available=(drafting_cfg := ext.invoice_drafting_config())[0],
+        ai_max_chars=drafting_cfg[1],
     )
 
 
@@ -1002,6 +928,9 @@ async def list_faktura(
     refunded = await faktura_payments.refund_settlements(
         db, company=context.company, documents=documents
     )
+    attachments_by_doc = await portal_service.list_extra_attachments_for_documents(
+        db, company=context.company, document_pks=[d.id for d in documents]
+    )
     setup_required = await _peppol_setup_required(db, context.company)
     items = [
         _faktura_response(
@@ -1010,6 +939,7 @@ async def list_faktura(
             sending=sent.get(document.id),
             settlement=settled.get(document.id),
             refund_settlement=refunded.get(document.id),
+            attachments=attachments_by_doc.get(document.id, ()),
             peppol_setup_required=setup_required,
         )
         for document in documents
@@ -1056,6 +986,7 @@ async def create_faktura(
         buyer_address_line=payload.buyer_address_line,
         buyer_postal_code=payload.buyer_postal_code,
         buyer_city=payload.buyer_city,
+        buyer_country=payload.buyer_country,
         buyer_is_business=payload.buyer_is_business,
         delivery_date=payload.delivery_date,
         delivery_place=payload.delivery_place,
@@ -1081,10 +1012,12 @@ async def create_faktura(
 
 @router.get("/companies/{company_id}/faktura/logo", openapi_extra=KEY_READ)
 async def get_faktura_logo(context: CurrentCompany, storage: Storage) -> Response:
-    """Return the company's uploaded invoice logo image (JPEG), or 404 when none is set.
+    """Return the company's uploaded logo image (JPEG), or 404 when none is set.
 
-    Registered before ``/faktura/{document_id}`` so the literal ``logo`` segment
-    never collides with the integer document id parameter. Requires ``ledger:read``.
+    Used on invoice, credit note, quote, packing slip, and payment reminder PDFs
+    as well as in the web company selector. Registered before
+    ``/faktura/{document_id}`` so the literal ``logo`` segment never collides
+    with the integer document id parameter. Requires ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     raw, content_type = await logo_service.get_logo_bytes(storage, company=context.company)
@@ -1099,7 +1032,7 @@ async def get_faktura_logo(context: CurrentCompany, storage: Storage) -> Respons
 
 @router.put(
     "/companies/{company_id}/faktura/logo",
-    openapi_extra=key_write("laste opp firmalogo for faktura"),
+    openapi_extra=key_write("laste opp firmalogo"),
 )
 async def upload_faktura_logo(
     context: CurrentCompany,
@@ -1107,21 +1040,25 @@ async def upload_faktura_logo(
     storage: Storage,
     file: Annotated[UploadFile, File()],
 ) -> LogoResponse:
-    """Upload or replace the company logo embedded on invoice and credit-note PDFs.
+    """Upload or replace the company logo used on invoice PDFs and in the company selector.
 
-    Accepts PNG or JPEG up to 512 KB (verified by magic bytes and decoded in an
-    isolated child process). Transparent PNGs are composited onto white, EXIF
-    metadata is stripped, and the result is stored as a normalised baseline JPEG
-    so the pure-Python PDF renderer embeds it cleanly. Replaces any prior logo.
+    Accepts PNG, JPEG, or WebP up to 2 MB (verified by magic bytes and decoded in
+    an isolated child process). Transparent PNG/WebP backgrounds are composited
+    onto white, EXIF metadata is stripped, and the result is stored as a
+    normalised baseline JPEG so the pure-Python PDF renderer embeds it cleanly
+    on invoices, credit notes, quotes, packing slips, and payment reminders, and
+    the website can show it in the multi-company selector. Replaces any prior
+    logo.
 
-    Refusals: 422 ``invalid_logo`` when empty, larger than 512 KB, or not a valid
-    PNG/JPEG image. Requires ``ledger:write``.
+    Refusals: 422 ``invalid_logo`` when empty, larger than 2 MB, or not a valid
+    PNG/JPEG/WebP image. Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     content = await file.read(logo_service.MAX_LOGO_BYTES + 1)
     uploaded = await logo_service.upload_logo(db, storage, company=context.company, content=content)
     return LogoResponse(
         has_logo=True,
+        logo_version=logo_service.logo_version(context.company),
         content_type=logo_service.LOGO_CONTENT_TYPE,
         width_px=uploaded.width_px,
         height_px=uploaded.height_px,
@@ -1131,18 +1068,19 @@ async def upload_faktura_logo(
 @router.delete(
     "/companies/{company_id}/faktura/logo",
     status_code=status.HTTP_204_NO_CONTENT,
-    openapi_extra=key_write("fjerne firmalogo for faktura"),
+    openapi_extra=key_write("fjerne firmalogo"),
 )
 async def delete_faktura_logo(
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
 ) -> None:
-    """Remove the company's uploaded invoice logo from both database and storage.
+    """Remove the company's uploaded logo from both database and storage.
 
-    Future rendered PDFs will omit the logo; PDFs already archived in the bilag
-    archive keep the bytes they were issued with. Refusals: 404 ``logo_not_found``
-    when the company has no logo uploaded. Requires ``ledger:write``.
+    Future rendered PDFs and the web company selector will omit the logo; PDFs
+    already archived in the bilag archive keep the bytes they were issued with.
+    Refusals: 404 ``logo_not_found`` when the company has no logo uploaded.
+    Requires ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     await logo_service.delete_logo(db, storage, company=context.company)
@@ -1206,291 +1144,6 @@ async def get_exchange_rate(
     )
 
 
-# Said where the company has switched KI off, or the deployment has no model.
-# Turning KI off for a set of books has to cover every place it is used, or it is
-# a setting that means one thing on one page and something else on another.
-_KI_OFF = "KI er slått av for dette selskapet, så fakturaen må fylles ut for hånd."
-_NO_MODEL = "Denne installasjonen har ikke satt opp Løynd, så fakturaen må fylles ut for hånd."
-_NO_ANSWER = "Vi fikk ikke svar fra Løynd nå. Fyll ut selv, eller prøv igjen."
-
-
-def _oslo_today() -> date:
-    """Today in Norway, which is the day «i går» and «30 dager» are counted from."""
-    return utc_now().astimezone(_OSLO).date()
-
-
-async def _proposal(text: str, company: Company, *, model: loynd.Model) -> drafting.InvoiceProposal:
-    """Ask the model about ``text`` for this company, or raise loynd.LoyndError."""
-    # A company outside Merverdiavgiftsregisteret may not charge output VAT
-    # (merverdiavgiftsloven § 15-14), so the taxable options are not on the menu
-    # at all. Making the wrong answer unavailable beats catching it afterwards.
-    allowed = None if vatstatus.registered_on(company, _oslo_today()) else ("0",)
-    return await drafting.draft_invoice(
-        text,
-        ask=model.complete,
-        today=_oslo_today(),
-        allowed_tax_codes=allowed,
-        seller_orgnr=company.orgnr,
-        seller_name=company.name,
-    )
-
-
-async def _orgnr_from_register(name: str) -> tuple[str | None, list[str]]:
-    """The orgnr Enhetsregisteret has for exactly ``name``, and what to say about it.
-
-    Best effort like every register call: a slow or unreachable Brønnøysund
-    costs the person a typed number, never the proposal.
-    """
-    try:
-        units = await brreg.search_by_name(name)
-    except brreg.BrregError:
-        return None, [
-            f"Vi fikk ikke slått opp «{name}» i Enhetsregisteret nå. Skriv inn "
-            "organisasjonsnummeret selv."
-        ]
-    unit, said = drafting.match_register(name, units)
-    return (unit.orgnr if unit is not None else None), said
-
-
-def _lines(proposal: drafting.InvoiceProposal) -> list[DraftedLineResponse]:
-    return [
-        DraftedLineResponse(
-            description=line.description,
-            quantity=line.quantity,
-            unit_code=line.unit_code,
-            unit_price=line.unit_price,
-            tax_code=line.tax_code,
-        )
-        for line in proposal.lines
-    ]
-
-
-@router.post("/companies/{company_id}/faktura/forslag", openapi_extra=KEY_PREVIEW)
-async def draft_faktura(
-    payload: DraftRequest, context: CurrentCompany, db: DbSession
-) -> FakturaDraftResponse:
-    """Turn a pasted text into a proposed invoice: buyer, terms and lines.
-
-    The text is what the seller has: a sentence about the sale («10 timer
-    rådgivning til Bygg AS levert 14. oktober, 1 500 kroner timen»), the e-mail
-    in which the customer sent their invoice details (name, invoice address,
-    organisasjonsnummer, what to mark the invoice with), or both. An e-mail with
-    no sale in it is answered with the buyer and no lines, which is a normal
-    answer and not a failure.
-
-    Nothing in the answer is made up: every name, address, reference and place
-    is kept only if the same words are in the text, a date only if the text
-    names it, and the organisasjonsnummer is read out of the text by its check
-    digit rather than by the model. Which registered customer it is, is decided
-    here against this company's own customer register, which the model never
-    sees.
-
-    A buyer the text names as a company («Hapro AS», with its legal form) but
-    gives no number for, and who is not a registered customer, is looked up in
-    Enhetsregisteret by that name. Its orgnr is proposed only when exactly one
-    live unit there has exactly that name, with ``buyer_orgnr_source:
-    "enhetsregisteret"`` and a warning saying so; two or none, and the number
-    is left for the person, with a warning naming the candidates. A name
-    without its legal form is never looked up, because it may be a private
-    person's, and a person's name is not a company's to match.
-
-    Stores nothing and posts nothing. The answer is named field for field as
-    ``POST …/faktura`` takes a draft, so it can go straight into one once the
-    person has looked at it; the model's answer never reaches the ledger without
-    passing through a person and through § 5-1.
-
-    ``LEDGER_WRITE`` rather than read: nothing changes here, but this is a step
-    in writing an invoice, and a viewer has nothing to draft.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    if not context.company.ki_enabled:
-        return FakturaDraftResponse.nothing(_KI_OFF)
-    has_custom = await ki_backend.has_active_custom_backend(db, context.company.id)
-    if not loynd.is_configured() and not has_custom:
-        return FakturaDraftResponse.nothing(_NO_MODEL)
-    customers = await party_service.list_parties(
-        db, company=context.company, party_type=PartyType.KUNDE
-    )
-    ki = await ki_request(
-        db,
-        context.company.id,
-        payload.level,
-        question=KiQuestionMeta(
-            surface=KiQuestionSurface.FAKTURA,
-            text=payload.text,
-            outcome="draft",
-            route_href="/faktura/",
-            company_name=context.company.name,
-            party_names=[c.name for c in customers],
-        ),
-    )
-    if ki.model.custom is None and not loynd.is_configured():
-        return FakturaDraftResponse.nothing(_NO_MODEL)
-    try:
-        proposal = await _proposal(payload.text, context.company, model=ki.model)
-    except loynd.LoyndError as error:
-        # Not an error for the user: the form is untouched and still theirs to
-        # fill in. Logged at ERROR so Løynd outages still reach /drift/.
-        if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
-            # Omit exc_info because LoyndError messages may echo customer text.
-            logger.error(
-                "Løynd did not answer invoice draft request (%s)",
-                type(error).__name__,
-                extra={ROUTE_ATTRIBUTE: "POST /api/v1/companies/{company_id}/faktura/forslag"},
-            )
-        await ki.finish(db, outcome="error")
-        return FakturaDraftResponse.nothing(_NO_ANSWER)
-
-    header = proposal.header
-    # First, because «this came from the free model» changes how much the rest
-    # is worth.
-    warnings = await ki.finish(db)
-    warnings.extend(proposal.header_warnings)
-    # Scoped to the company by list_parties: a customer of another set of books
-    # is not a candidate, however well its name fits.
-    party, how, said = drafting.match_customer(
-        customers, name=header.buyer_name, orgnr=header.buyer_orgnr
-    )
-    warnings.extend(said)
-    if party is not None:
-        moved = drafting.differs_from(
-            header, address_line=party.address_line, postal_code=party.postal_code
-        )
-        if moved is not None:
-            warnings.append(moved)
-
-    orgnr = header.buyer_orgnr
-    orgnr_source: drafting.OrgnrSource | None = "tekst" if orgnr is not None else None
-    # Only for a buyer this company has not registered. A customer who fits is
-    # the customer, with the details on file; and when two fit (``said``), the
-    # person is choosing between them in «Kunde», where a stranger's number from
-    # the register would only add a third answer.
-    if (
-        party is None
-        and orgnr is None
-        and not said
-        and header.buyer_name is not None
-        and drafting.names_a_registered_unit(header.buyer_name)
-    ):
-        orgnr, told = await _orgnr_from_register(header.buyer_name)
-        warnings.extend(told)
-        if orgnr is not None:
-            orgnr_source = "enhetsregisteret"
-
-    if proposal.lines:
-        warnings.extend(proposal.warnings)
-    elif header.is_empty() and party is None:
-        warnings.append(
-            "Vi fant verken kjøper eller fakturalinjer i teksten. Lim inn kundens "
-            "fakturaopplysninger eller skriv hva som ble solgt, eller fyll ut selv."
-        )
-    else:
-        warnings.append("Teksten sier ikke hva som er solgt, så fakturaen har ingen linjer ennå.")
-
-    business: bool | None = None
-    if party is not None:
-        business = party.orgnr is not None
-    elif orgnr is not None:
-        business = True
-
-    return FakturaDraftResponse(
-        party_id=party.id if party is not None else None,
-        party_match=how,
-        buyer_name=header.buyer_name,
-        buyer_orgnr=orgnr,
-        buyer_orgnr_source=orgnr_source,
-        buyer_address_line=header.buyer_address_line,
-        buyer_postal_code=header.buyer_postal_code,
-        buyer_city=header.buyer_city,
-        buyer_is_business=business,
-        invoice_email=header.invoice_email,
-        delivery_date=header.delivery_date,
-        delivery_place=header.delivery_place,
-        due_date=header.due_date,
-        buyer_reference=header.buyer_reference,
-        lines=_lines(proposal),
-        warnings=warnings,
-        ki_level=ki.level,
-    )
-
-
-@router.post("/companies/{company_id}/faktura/linjeforslag", openapi_extra=KEY_PREVIEW)
-async def draft_faktura_lines(
-    payload: DraftRequest, context: CurrentCompany, db: DbSession
-) -> LineDraftResponse:
-    """Turn a description of a sale into proposed invoice lines, and nothing else.
-
-    The lines of ``POST …/faktura/forslag`` without the buyer and the terms, for
-    a form whose buyer is already filled in. The page's box under «Linjer» uses
-    it; so can an agent that knows the customer and only wants the lines laid
-    out.
-
-    Registered above the ``/{document_id}`` routes so the literal segment is the
-    obvious reading of the path. Nothing depends on the order — those are GET and
-    PATCH and this is a POST — but a route that only works because of a framework
-    detail is one that stops working when the detail changes.
-
-    Stores nothing and posts nothing. The proposal goes into the form, where the
-    user edits it, saves it as a draft and issues it exactly as they would a line
-    they typed.
-
-    ``LEDGER_WRITE`` rather than read: nothing changes here, but this is a step
-    in writing an invoice, and a viewer has nothing to draft.
-    """
-    require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    if not context.company.ki_enabled:
-        return LineDraftResponse(
-            lines=[],
-            warnings=["KI er slått av for dette selskapet, så linjene må skrives for hånd."],
-        )
-    has_custom = await ki_backend.has_active_custom_backend(db, context.company.id)
-    if not loynd.is_configured() and not has_custom:
-        return LineDraftResponse(
-            lines=[],
-            warnings=[
-                "Denne installasjonen har ikke satt opp Løynd, så linjene må skrives for hånd."
-            ],
-        )
-    ki = await ki_request(
-        db,
-        context.company.id,
-        payload.level,
-        question=KiQuestionMeta(
-            surface=KiQuestionSurface.FAKTURA,
-            text=payload.text,
-            outcome="lines",
-            route_href="/faktura/",
-            company_name=context.company.name,
-        ),
-    )
-    if ki.model.custom is None and not loynd.is_configured():
-        return LineDraftResponse(
-            lines=[],
-            warnings=[
-                "Valgt KI-nivå er ikke satt opp på egen KI-backend, så linjene må skrives for hånd."
-            ],
-        )
-    try:
-        proposal = await _proposal(payload.text, context.company, model=ki.model)
-    except loynd.LoyndError as error:
-        if not error.logged and not isinstance(error, loynd.LoyndNotConfiguredError):
-            # Omit exc_info because LoyndError messages may echo customer text.
-            logger.error(
-                "Løynd did not answer invoice lines request (%s)",
-                type(error).__name__,
-                extra={ROUTE_ATTRIBUTE: "POST /api/v1/companies/{company_id}/faktura/linjeforslag"},
-            )
-        await ki.finish(db, outcome="error")
-        return LineDraftResponse(
-            lines=[],
-            warnings=["Vi fikk ikke svar fra Løynd nå. Skriv linjene selv, eller prøv igjen."],
-        )
-    warnings = await ki.finish(db)
-    return LineDraftResponse(
-        lines=_lines(proposal), warnings=[*warnings, *proposal.warnings], ki_level=ki.level
-    )
-
-
 @router.get(
     "/companies/{company_id}/faktura/{document_id}",
     openapi_extra=KEY_READ | FAKTURA_INTEGRATION,
@@ -1543,6 +1196,9 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
     refund_settlement = await faktura_payments.refund_settlement_of(
         db, company=context.company, document=document
     )
+    attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=document.id
+    )
     setup_required = await _peppol_setup_required(db, context.company)
     return _faktura_response(
         document,
@@ -1550,6 +1206,7 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
         sending=sent.get(document.id),
         settlement=settled.get(document.id),
         refund_settlement=refund_settlement,
+        attachments=attachments,
         peppol_setup_required=setup_required,
     )
 
@@ -1587,6 +1244,7 @@ async def update_faktura(
         buyer_address_line=payload.buyer_address_line,
         buyer_postal_code=payload.buyer_postal_code,
         buyer_city=payload.buyer_city,
+        buyer_country=payload.buyer_country,
         buyer_is_business=payload.buyer_is_business,
         delivery_date=payload.delivery_date,
         delivery_place=payload.delivery_place,
@@ -1610,8 +1268,13 @@ async def update_faktura(
         exchange_rate_date=payload.exchange_rate_date,
         lines=None if payload.lines is None else [line.to_input() for line in payload.lines],
     )
+    attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=document.id
+    )
     setup_required = await _peppol_setup_required(db, context.company)
-    return _faktura_response(document, peppol_setup_required=setup_required)
+    return _faktura_response(
+        document, attachments=attachments, peppol_setup_required=setup_required
+    )
 
 
 @router.delete(
@@ -1619,14 +1282,21 @@ async def update_faktura(
     status_code=status.HTTP_204_NO_CONTENT,
     openapi_extra=key_write("slette et fakturautkast") | FAKTURA_INTEGRATION,
 )
-async def delete_faktura(document_id: int, context: CurrentCompany, db: DbSession) -> None:
+async def delete_faktura(
+    document_id: int,
+    context: CurrentCompany,
+    db: DbSession,
+    storage: Storage,
+) -> None:
     """Discard a draft.
 
     Only a draft. It has no number, so discarding it leaves no gap in the series
     — which is the whole reason numbering waits until issue.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    await faktura_service.delete_draft(db, company=context.company, document_pk=document_id)
+    await faktura_service.delete_draft(
+        db, company=context.company, document_pk=document_id, storage=storage
+    )
 
 
 @router.get("/companies/{company_id}/faktura/{document_id}/kontroll", openapi_extra=KEY_READ)
@@ -1642,10 +1312,15 @@ async def check_faktura(
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
+    attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=document.id
+    )
     setup_required = await _peppol_setup_required(db, context.company)
     return [
         ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
-        for v in faktura_service.check_now(document, peppol_setup_required=setup_required)
+        for v in faktura_service.check_now(
+            document, peppol_setup_required=setup_required, attachments=attachments
+        )
     ]
 
 
@@ -1695,8 +1370,14 @@ async def issue_faktura(
         resource_type="sales_document",
         resource_id=document.id,
     )
+    attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=document.id
+    )
     return _faktura_response(
-        document, credit_summary=summaries.get(document.id), settlement=settlement
+        document,
+        credit_summary=summaries.get(document.id),
+        settlement=settlement,
+        attachments=attachments,
     )
 
 
@@ -1824,8 +1505,14 @@ async def register_payment(
         resource_type="sales_document",
         resource_id=document.id,
     )
+    attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=document.id
+    )
     return _faktura_response(
-        document, credit_summary=summaries.get(document.id), settlement=settlement
+        document,
+        credit_summary=summaries.get(document.id),
+        settlement=settlement,
+        attachments=attachments,
     )
 
 
@@ -1891,7 +1578,7 @@ async def download_ehf(document_id: int, context: CurrentCompany, db: DbSession)
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     document = await faktura_service.get_document(
-        db, company=context.company, document_pk=document_id
+        db, company=context.company, document_pk=document_id, include_ehf=True
     )
     if document.ehf_xml is None:
         raise EhfNotAvailableError(
@@ -1916,24 +1603,33 @@ async def download_pdf(
     context: CurrentCompany,
     db: DbSession,
     storage: Storage,
+    inline: Annotated[bool, Query()] = False,
 ) -> Response:
     """The readable copy.
 
     Rendered on demand rather than served from the archive: for an issued
     document the inputs are frozen, and for a draft this is the preview that
     lets someone see the invoice before committing to it. Embeds the company's
-    uploaded logo when one is configured.
+    uploaded logo when one is configured. Pass ``?inline=1`` to render inline
+    in a browser preview frame instead of triggering a file download.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     document = await faktura_service.get_document(
         db, company=context.company, document_pk=document_id
     )
     logo = await logo_service.load_logo(storage, company=context.company)
+    extras = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=document.id
+    )
     return file_response(
-        faktura_pdf.render(document, logo=logo),
+        faktura_pdf.render(
+            document,
+            logo=logo,
+            attachment_names=[item.filename for item in extras],
+        ),
         media_type="application/pdf",
         filename=faktura_pdf.filename_for(document),
-        disposition="attachment",
+        disposition="inline" if inline else "attachment",
         fallback="faktura.pdf",
     )
 

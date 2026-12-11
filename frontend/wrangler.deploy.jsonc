@@ -1,0 +1,34 @@
+// Deployment Wrangler configuration for `myntos.no`.
+//
+// `wrangler.jsonc` stays dedicated to `@astrojs/cloudflare` during `astro build`
+// / `astro dev` (which emits a static build into `dist/client/`). On deploy
+// (`pnpm run deploy`), Wrangler publishes `dist/client/` together with
+// `src/worker.ts`, which strips the static `<head>` Google tag at Cloudflare's
+// edge whenever a request carries the `myntos_session` cookie or sensitive
+// query parameters (SEC-31), while static assets (`/_astro/*`, icons, sitemaps)
+// bypass the Worker completely.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "myntos-frontend",
+  "routes": [{ "pattern": "myntos.no", "custom_domain": true }],
+  "compatibility_date": "2026-07-01",
+  "main": "./src/worker.ts",
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": [
+      "/*",
+      "!/_astro/*",
+      "!/favicon*",
+      "!/og-image.png",
+      "!/robots.txt",
+      "!/sitemap*",
+      "!/llms*",
+      "!/.well-known/*"
+    ]
+  },
+  "observability": {
+    "enabled": true
+  }
+}

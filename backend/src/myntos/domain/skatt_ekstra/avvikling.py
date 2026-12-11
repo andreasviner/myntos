@@ -532,7 +532,7 @@ class _ProtocolPdf:
         total = len(self.pages)
         for idx, p in enumerate(self.pages, start=1):
             p.line(MARGIN, MARGIN + 10, RIGHT_X, width=0.4, grey=0.8)
-            p.text(MARGIN, MARGIN, "Utarbeidet i Myntos — Aksjeloven kapittel 16", size=7.5)
+            p.text(MARGIN, MARGIN, "Utarbeidet i Myntos · Aksjeloven kapittel 16", size=7.5)
             p.right(RIGHT_X, MARGIN, f"Side {idx} av {total}", size=7.5)
         return _build_pdf(self.pages)
 
@@ -548,7 +548,7 @@ def render_board_dissolution_pdf(
     decision_date = case.dissolution_decision_date if case is not None else None
     place = (meeting_place or company.city or "_______________").strip()
     subtitle = f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}"
-    doc = _ProtocolPdf("Styreprotokoll — Forslag om oppløsning av selskapet", subtitle)
+    doc = _ProtocolPdf("Styreprotokoll: Forslag om oppløsning av selskapet", subtitle)
 
     doc.paragraph(
         f"Dato: {_fmt_date(decision_date)}\n"
@@ -614,7 +614,7 @@ def render_gm_dissolution_pdf(
     chair = (chair_name or "_______________").strip()
     cosigner = (cosigner_name or "_______________").strip()
     subtitle = f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}"
-    doc = _ProtocolPdf("Protokoll fra ekstraordinær generalforsamling — Oppløsning", subtitle)
+    doc = _ProtocolPdf("Protokoll fra ekstraordinær generalforsamling: Oppløsning", subtitle)
 
     doc.paragraph(
         f"Dato: {_fmt_date(decision_date)}\n"
@@ -968,7 +968,7 @@ async def standalone_yearend_status(
                     f"Årsregnskapet for {year} er signert/mottatt hos Brønnøysundregistrene."
                     if rr_filed
                     else (
-                        "Utkast er opprettet — ferdigstill noter, protokoll og innsending."
+                        "Utkast er opprettet. Ferdigstill noter, protokoll og innsending."
                         if rr_has_draft
                         else f"Opprett og send årsregnskap (RR-0002) for {year}."
                     )
@@ -988,7 +988,7 @@ async def standalone_yearend_status(
                     f"RF-1086 for {year} er bekreftet levert til Skatteetaten."
                     if rf_filed
                     else (
-                        "Aksjeklasser er registrert — send RF-1086 innen 31. januar."
+                        "Aksjeklasser er registrert. Send RF-1086 innen 31. januar."
                         if rf_has_classes
                         else f"Registrer aksjeeierbok og lever RF-1086 for {year}."
                     )

@@ -74,18 +74,6 @@ class IssuedBiometricChallenge:
     expires_at: datetime
 
 
-async def clear_devices_for_user(db: AsyncSession, user_id: int) -> None:
-    """Hard-delete all biometric devices and challenges for ``user_id``.
-
-    Used on GDPR account erasure (including tombstones), switching to BankID,
-    and reclaiming an unverified account.
-    """
-    await db.execute(
-        delete(BiometricLoginChallenge).where(BiometricLoginChallenge.user_id == user_id)
-    )
-    await db.execute(delete(BiometricDevice).where(BiometricDevice.user_id == user_id))
-
-
 async def clear_challenges_for_user(db: AsyncSession, user_id: int) -> None:
     """Delete pending biometric login challenges for ``user_id``."""
     await db.execute(
