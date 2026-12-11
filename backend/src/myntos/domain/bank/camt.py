@@ -49,6 +49,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.parsers import expat
 
+from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_bytes
 from myntos.domain.bank.errors import (
     InvalidBankStatementError,
     UnbalancedBankStatementError,
@@ -183,45 +184,11 @@ class ParsedFile:
 # --- XML, with every declaration refused ---------------------------------------------
 
 
-class _DeclarationRefusedError(Exception):
-    """A DTD or an entity declaration, met inside the parser."""
-
-
-def _refuse(*_: object) -> None:
-    raise _DeclarationRefusedError
-
-
-def _refuse_external(*_: object) -> int:
-    # Typed to expat's signature for this one handler, which returns a status.
-    # It never gets to: the DOCTYPE that could declare an external entity has
-    # already been refused, and this is the belt to that braces.
-    raise _DeclarationRefusedError
-
-
 def _parse_xml(content: bytes) -> ET.Element:
-    """Parse ``content`` into an element tree, refusing any DTD.
-
-    Expat driven by hand, feeding the stdlib's own TreeBuilder, rather than
-    ``ET.fromstring``: the C accelerator behind ``fromstring`` does not expose
-    the expat handlers, and the handlers are the whole defence. The DOCTYPE
-    handler fires before any declaration inside it is read, so an entity is
-    never so much as defined, and parameter entities are switched off for good
-    measure.
-    """
-    builder = ET.TreeBuilder()
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.StartDoctypeDeclHandler = _refuse
-    parser.EntityDeclHandler = _refuse
-    parser.UnparsedEntityDeclHandler = _refuse
-    parser.NotationDeclHandler = _refuse
-    parser.ExternalEntityRefHandler = _refuse_external
-    parser.StartElementHandler = builder.start
-    parser.EndElementHandler = builder.end
-    parser.CharacterDataHandler = builder.data
+    """Parse ``content`` into an element tree, refusing any DTD."""
     try:
-        parser.Parse(content, True)
-    except _DeclarationRefusedError as error:
+        return parse_xml_bytes(content)
+    except DeclarationRefusedError as error:
         raise InvalidBankStatementError(
             "filen inneholder en DTD-deklarasjon. Det gjør aldri en kontoutskrift fra banken, "
             "så den blir ikke lest"
@@ -230,7 +197,6 @@ def _parse_xml(content: bytes) -> ET.Element:
         raise InvalidBankStatementError(
             "filen er ikke gyldig XML. Last ned kontoutskriften på nytt fra nettbanken"
         ) from error
-    return builder.close()
 
 
 def _local(tag: str) -> str:

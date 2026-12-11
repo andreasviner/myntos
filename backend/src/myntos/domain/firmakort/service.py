@@ -31,7 +31,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
-from myntos.domain.bilag.models import VoucherExplanation
 from myntos.domain.firmakort import parsers
 from myntos.domain.firmakort.errors import (
     CardTransactionNotFoundError,
@@ -63,6 +62,15 @@ from myntos.domain.ledger.errors import (
     InvalidAmountError,
     TaxCodeNotAllowedError,
 )
+from myntos.domain.ledger.lookups import (
+    MAX_EXPLANATION as MAX_EXPLANATION,
+)
+from myntos.domain.ledger.lookups import (
+    voucher_numbers_by_id as _voucher_numbers,
+)
+from myntos.domain.ledger.lookups import (
+    write_voucher_explanation as _write_explanation,
+)
 from myntos.domain.ledger.models import (
     Account,
     AccountType,
@@ -88,7 +96,6 @@ MAX_CARD_NAME = 120
 MAX_HOLDER_NAME = 160
 MAX_DESCRIPTION = 500
 MIN_EXPLANATION = 10
-MAX_EXPLANATION = 4000
 
 # Deductible domestic input VAT codes + reverse-charge foreign service/goods codes + "0".
 ALLOWED_CARD_TAX_CODES: frozenset[str] = frozenset(
@@ -338,19 +345,6 @@ async def _kort_journal(db: AsyncSession, company: Company) -> Journal:
     return journal
 
 
-async def _write_explanation(
-    db: AsyncSession, company: Company, transaction: Transaction, text: str
-) -> None:
-    db.add(
-        VoucherExplanation(
-            company_id=company.id,
-            transaction_pk=transaction.id,
-            text=text[:MAX_EXPLANATION],
-        )
-    )
-    await db.flush()
-
-
 async def _liability_balances(
     db: AsyncSession, company: Company, account_numbers: Sequence[str]
 ) -> dict[str, tuple[str, Decimal]]:
@@ -392,20 +386,6 @@ async def _liability_balances(
         bal = (Decimal(str(credit_raw)) - Decimal(str(debit_raw))).quantize(ORE)
         result[acct.account_number] = (acct.description, bal)
     return result
-
-
-async def _voucher_numbers(
-    db: AsyncSession, company: Company, pks: Sequence[int | None]
-) -> dict[int, str]:
-    ids = sorted({pk for pk in pks if pk is not None})
-    if not ids:
-        return {}
-    rows = await db.execute(
-        select(Transaction.id, Transaction.transaction_id)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .where(Journal.company_id == company.id, Transaction.id.in_(ids))
-    )
-    return {int(row[0]): str(row[1]) for row in rows}
 
 
 # --- Card CRUD ------------------------------------------------------------------

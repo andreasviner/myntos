@@ -642,6 +642,7 @@ async def resolve_access_token(db: AsyncSession, token: str) -> KeyAccess:
             .where(
                 AgentToken.token_hash == hash_token(token),
                 AgentToken.kind == AgentTokenKind.ACCESS,
+                Company.closed_at.is_(None),
             )
         )
     ).first()
@@ -694,7 +695,7 @@ async def resolve_key_for_replay(db: AsyncSession, key_id: int) -> KeyAccess:
                     CompanyMembership.user_id == AgentKey.user_id,
                 ),
             )
-            .where(AgentKey.id == key_id)
+            .where(AgentKey.id == key_id, Company.closed_at.is_(None))
         )
     ).first()
     if row is None:

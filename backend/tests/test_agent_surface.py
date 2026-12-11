@@ -454,11 +454,10 @@ _NOT_FOR_AGENTS: dict[str, str] = {
 def _active_not_for_agents() -> dict[str, str]:
     """Core refused routes plus any plugin refused routes mounted in this environment."""
     operations = _operations()
-    active = dict(_NOT_FOR_AGENTS)
-    for op, reason in _PLUGIN_NOT_FOR_AGENTS.items():
-        if op in operations:
-            active[op] = reason
-    return active
+    return {
+        **_NOT_FOR_AGENTS,
+        **{op: reason for op, reason in _PLUGIN_NOT_FOR_AGENTS.items() if op in operations},
+    }
 
 
 # Routes that existed without an OpenAPI description on 2026-10-10. Empty

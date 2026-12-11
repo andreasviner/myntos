@@ -23,6 +23,7 @@ from myntos.api.deps import (
     Storage,
     clear_session_cookie,
 )
+from myntos.auth import idempotency
 from myntos.auth.devices import describe_device
 from myntos.auth.oidc.providers import LABELS
 from myntos.auth.sessions import (
@@ -51,20 +52,21 @@ from myntos.domain.identity.models import BiometricPlatform, IdentityProvider, U
 logger = logging.getLogger(__name__)
 
 
-async def _send_quietly(post: Mailer, message: Mail) -> None:
+async def _send_quietly(post: Mailer, message: Mail, *, context: str = "account") -> None:
     try:
         await post.send(message)
     except Exception:
-        logger.exception("failed to send account security alert mail")
+        logger.exception("failed to send %s security alert mail", context)
 
 
-def _notify_security_event(
+def notify_security_event(
     background: BackgroundTasks,
     post: Mailer,
     user: User,
     *,
     event_nb: str,
     event_en: str,
+    context: str = "account",
 ) -> None:
     if not post.configured:
         return
@@ -80,7 +82,11 @@ def _notify_security_event(
             url=f"{base}/konto/",
             language=normalize_language(user.preferred_language),
         ),
+        context=context,
     )
+
+
+_notify_security_event = notify_security_event
 
 
 router = APIRouter(prefix="/account", tags=["account"])
@@ -586,6 +592,7 @@ async def totp_disable(
         db, user, password=payload.password, code=payload.code, session=session
     )
     await revoke_all_sessions(db, user.id, except_session_id=session.id)
+    await idempotency.purge_for_user(db, user_id=user.id)
     _notify_security_event(
         background,
         post,

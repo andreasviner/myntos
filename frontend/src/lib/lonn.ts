@@ -5,8 +5,6 @@
  * 2026 forskuddstrekk reform copy, AGA zone descriptions, and status badges.
  */
 
-export const SKATTEETATEN_PAYMENT_ACCOUNT_DISPLAY = '7694 05 24802';
-
 export const BANK_KID_WARNING =
   'Viktig ved betaling til Skatteetaten (7694 05 24802): Merk aldri bankoverføringen med ' +
   '«Lønn» eller «SALARY» i nettbanken, ellers kan banken fjerne KID-nummeret slik at betalingen ' +

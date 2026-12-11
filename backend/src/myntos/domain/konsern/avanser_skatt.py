@@ -30,10 +30,11 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from myntos.domain.konsern.errors import InvalidKonsernDataError
+from myntos.domain.ledger.posting import quantize_money
 
 ZERO = Decimal("0.00")
-ORE = Decimal("0.01")
 HUNDRED = Decimal("100")
+_q2 = quantize_money
 
 # Statutory Norwegian constants (2026).
 CORPORATE_TAX_RATE = Decimal("0.22")
@@ -50,10 +51,6 @@ INTEREST_CARRYFORWARD_YEARS = 10
 
 PARTNERSHIP_UPWARD_FACTOR = Decimal("1.72")
 DEFAULT_SHIELDING_RATE_PERCENT = Decimal("3.90")
-
-
-def _q2(value: Decimal) -> Decimal:
-    return value.quantize(ORE, rounding=ROUND_HALF_UP)
 
 
 def _dec(raw: Any, *, field: str, default: Decimal | None = None) -> Decimal:

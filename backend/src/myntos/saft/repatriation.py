@@ -31,8 +31,6 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import PurePosixPath
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,7 +40,10 @@ from myntos import __version__
 from myntos.aarsregnskap.models import AarsregnskapFiling
 from myntos.aksjonaer.models import AksjonaerFiling
 from myntos.amelding.models import AmeldingSubmission
+from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import utc_now
+from myntos.core.clock import zip_datetime as _zip_datetime
+from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment, VoucherExplanation
 from myntos.domain.bilag.service import sanitise_filename
@@ -63,14 +64,14 @@ from myntos.domain.peppol.models import PeppolIncomingDocument
 from myntos.saft import export as saft_export
 from myntos.saft import service as saft_service
 from myntos.saft import xlsx_export
+from myntos.saft.archive import safe_relative_path as _safe_relative_path
+from myntos.saft.archive import unique_arcname as _unique_arcname
 from myntos.saft.check import Severity
 from myntos.saft.models import ImportedDocument
 from myntos.skattemelding.models import SkattemeldingFiling
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError
 
 logger = logging.getLogger(__name__)
-
-_OSLO = ZoneInfo("Europe/Oslo")
 
 # Keep smaller archives in memory and spill larger ones to a temporary file so
 # a company with gigabytes of bilag never exhausts worker memory.
@@ -106,51 +107,6 @@ def section_7_5_filename(orgnr: str, fmt: str) -> str:
     """Download filename for the bokføringsforskriften § 7-5 letter."""
     ext = "txt" if fmt == "txt" else "pdf"
     return f"melding-paragraf-7-5-{orgnr}.{ext}"
-
-
-def _zip_datetime(moment: datetime) -> tuple[int, int, int, int, int, int]:
-    local = moment.astimezone(_OSLO)
-    year = max(1980, local.year)
-    return (year, local.month, local.day, local.hour, local.minute, local.second)
-
-
-def _unique_arcname(used: set[str], candidate: str) -> str:
-    if candidate not in used:
-        used.add(candidate)
-        return candidate
-    pure = PurePosixPath(candidate)
-    stem = pure.stem
-    suffix = pure.suffix
-    parent = "" if str(pure.parent) == "." else f"{pure.parent}/"
-    counter = 2
-    while True:
-        attempt = f"{parent}{stem}-{counter}{suffix}"
-        if attempt not in used:
-            used.add(attempt)
-            return attempt
-        counter += 1
-
-
-def _safe_relative_path(raw: str, *, fallback: str) -> str:
-    """Sanitise an imported export's relative path for safe placement inside a ZIP."""
-    cleaned_parts: list[str] = []
-    for part in raw.replace("\\", "/").split("/"):
-        piece = part.strip()
-        if not piece or piece in {".", ".."}:
-            continue
-        safe = sanitise_filename(piece)
-        if safe and safe not in {".", ".."}:
-            cleaned_parts.append(safe)
-    if not cleaned_parts:
-        return sanitise_filename(fallback)
-    return "/".join(cleaned_parts)
-
-
-def _fmt_orgnr(orgnr: str) -> str:
-    digits = "".join(ch for ch in orgnr if ch.isdigit())
-    if len(digits) == 9:
-        return f"{digits[:3]} {digits[3:6]} {digits[6:]}"
-    return orgnr
 
 
 async def _load_or_missing(
@@ -277,8 +233,7 @@ async def build_complete_export(
                         "Rett feilene under i Myntos og ta ut en ny eksport:",
                         "",
                     ]
-                    for finding in blocking:
-                        lines.append(f"- [{finding.code}] {finding.message}")
+                    lines.extend(f"- [{finding.code}] {finding.message}" for finding in blocking)
                     lines.append("")
                     add_bytes(
                         f"saft/{year}/feil.txt",
@@ -843,16 +798,14 @@ def _build_manifest(
     if warnings:
         lines.append("Merknader under eksport")
         lines.append("-----------------------")
-        for item in warnings:
-            lines.append(f"- {item}")
+        lines.extend(f"- {item}" for item in warnings)
         lines.append("")
     lines.append("Filoversikt og SHA-256-sjekksummer")
     lines.append("----------------------------------")
     if not entries:
         lines.append("(Ingen arkiverte filer i regnskapet på eksporttidspunktet.)")
     else:
-        for entry in entries:
-            lines.append(f"{entry.sha256}  {entry.byte_size:>12}  {entry.path}")
+        lines.extend(f"{entry.sha256}  {entry.byte_size:>12}  {entry.path}" for entry in entries)
     lines.append("")
     return "\n".join(lines)
 

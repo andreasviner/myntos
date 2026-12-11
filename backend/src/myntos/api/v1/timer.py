@@ -25,6 +25,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.core.clock import as_utc
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.timer import prosjekt as prosjekt_service
@@ -832,10 +833,12 @@ async def export_prosjekt_lonnsomhet_csv(
         db, company=context.company, active_only=active_only
     )
     content = prosjekt_service.render_project_profitability_csv(context.company, rows)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="prosjektlonnsomhet.csv"'},
+        filename="prosjektlonnsomhet.csv",
+        fallback="prosjektlonnsomhet.csv",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 

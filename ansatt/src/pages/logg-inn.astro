@@ -177,6 +177,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       const res = await api.login(email, password);
       if (isTotpChallenge(res)) {
         pendingChallenge = res.challenge_token;
+        $<HTMLInputElement>('password').value = '';
         $('login-form').hidden = true;
         $('totp-form').hidden = false;
         $<HTMLInputElement>('totp-code').focus();

@@ -30,7 +30,6 @@ from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import utc_now
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
-from myntos.domain.bilag.models import VoucherExplanation
 from myntos.domain.ledger import dimensions, kontoplan, parties, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
@@ -53,6 +52,12 @@ from myntos.domain.ledger.errors import (
     AlreadyReversedError,
     InactiveAccountError,
     InvalidAmountError,
+)
+from myntos.domain.ledger.lookups import (
+    MAX_EXPLANATION as MAX_EXPLANATION,
+)
+from myntos.domain.ledger.lookups import (
+    write_voucher_explanation as _write_explanation,
 )
 from myntos.domain.ledger.models import (
     Account,
@@ -86,7 +91,6 @@ ORE = Decimal("0.01")
 MIN_MONTHS = 2
 MAX_MONTHS = 60
 MIN_EXPLANATION = 10
-MAX_EXPLANATION = 4000
 MAX_DESCRIPTION = 255
 MAX_NOTE = 1000
 MAX_CANCEL_REASON = 500
@@ -717,19 +721,6 @@ async def _accrual_journal(db: AsyncSession, company: Company) -> Journal:
         db.add(journal)
         await db.flush()
     return journal
-
-
-async def _write_explanation(
-    db: AsyncSession, company: Company, transaction: Transaction, text: str
-) -> None:
-    db.add(
-        VoucherExplanation(
-            company_id=company.id,
-            transaction_pk=transaction.id,
-            text=text[:MAX_EXPLANATION],
-        )
-    )
-    await db.flush()
 
 
 async def _post_pair(

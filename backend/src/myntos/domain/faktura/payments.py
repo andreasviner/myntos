@@ -40,6 +40,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.faktura.errors import (
     NotPayableError,
     NotRefundableError,
@@ -582,11 +583,6 @@ async def refund_settlement_of(
 ) -> RefundSettlement | None:
     """:func:`refund_settlements` for one credit note; ``None`` for drafts/invoices."""
     return (await refund_settlements(db, company=company, documents=[document])).get(document.id)
-
-
-def _kroner(value: Decimal) -> str:
-    """``1250`` -> ``1 250,00``, as the person reads it on the invoice."""
-    return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
 
 
 def _format_money(currency_code: str, value: Decimal) -> str:

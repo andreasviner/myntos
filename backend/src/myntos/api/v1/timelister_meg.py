@@ -23,6 +23,7 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
+from myntos.api.files import file_response
 from myntos.core.clock import as_utc
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.timer import self_service
@@ -922,13 +923,10 @@ async def export_my_summary_csv(
         db, company=context.company, user=user, date_from=fra, date_to=til
     )
     content = self_service.render_self_summary_csv(summary)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="mine-timer-{fra.isoformat()}-{til.isoformat()}.csv"'
-            ),
-            "Cache-Control": "private, no-store",
-        },
+        filename=f"mine-timer-{fra.isoformat()}-{til.isoformat()}.csv",
+        fallback="mine-timer.csv",
+        extra_headers={"Cache-Control": "private, no-store"},
     )

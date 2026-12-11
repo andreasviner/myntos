@@ -10,8 +10,6 @@
 import { normaliseAmount } from './amount';
 import type {
   Company,
-  PaymentProvider,
-  ProviderChoice,
   SettlementRowKind,
   ZReportPaymentMethod,
 } from './api';
@@ -65,19 +63,6 @@ export const SALES_TAX_CODE_OPTIONS: readonly TaxCodeOption[] = [
     requiresVatRegistration: false,
   },
 ];
-
-export const PROVIDER_CHOICE_LABELS: Record<ProviderChoice, string> = {
-  auto: 'Automatisk gjenkjenning (Vipps / Stripe / Klarna)',
-  vipps: 'Vipps MobilePay',
-  stripe: 'Stripe',
-  klarna: 'Klarna',
-};
-
-export const PROVIDER_LABELS: Record<PaymentProvider, string> = {
-  vipps: 'Vipps MobilePay',
-  stripe: 'Stripe',
-  klarna: 'Klarna',
-};
 
 export const ALL_PROVIDER_CHOICE_LABELS: Record<ExtendedProviderChoice, string> = {
   auto: 'Automatisk gjenkjenning (Vipps / Stripe / Klarna / Zettle / SumUp / Shopify)',

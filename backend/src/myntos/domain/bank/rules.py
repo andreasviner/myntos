@@ -31,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.bank import matching
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.errors import (
@@ -136,11 +137,6 @@ class RuleSuggestion:
     party_name: str | None
     dimension_value_ids: tuple[int, ...]
     description: str
-
-
-def _kroner(value: Decimal) -> str:
-    """``1250`` -> ``1 250,00`` for safe template rendering."""
-    return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
 
 
 def _clean_optional_text(value: str | None, *, max_length: int, label: str) -> str | None:

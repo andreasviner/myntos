@@ -42,7 +42,6 @@ import hashlib
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, Form, Query, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -58,6 +57,7 @@ from myntos.api.deps import (
     Storage,
     key_post,
 )
+from myntos.core.clock import oslo_today as _today
 from myntos.core.clock import utc_now
 from myntos.domain.arsoppgjor import closing, opening, saldobalanse_pdf, winding_up
 from myntos.domain.arsoppgjor.errors import (
@@ -74,14 +74,6 @@ from myntos.saft import opening_import, reader
 from myntos.saft.errors import InvalidSaftFileError
 
 router = APIRouter(tags=["arsoppgjor"])
-
-# A year ends at midnight in Norway, not in UTC.
-_OSLO = ZoneInfo("Europe/Oslo")
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
-
 
 # --- Shapes ------------------------------------------------------------------------
 

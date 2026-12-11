@@ -40,6 +40,7 @@ from myntos.api.deps import (
     Storage,
     key_send,
 )
+from myntos.api.files import file_response
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
@@ -434,13 +435,12 @@ async def download_preview_amelding_xml(
     xml_str, filename = await service.build_preview_xml(
         db, company=context.company, year=year, month=month
     )
-    return Response(
-        content=xml_str.encode("utf-8"),
+    return file_response(
+        xml_str.encode("utf-8"),
         media_type="application/xml; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "private, no-store",
-        },
+        filename=filename,
+        fallback="a-melding.xml",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -531,13 +531,12 @@ async def download_submission_xml(
     xml_bytes, filename = await service.get_submission_xml(
         db, storage, company=context.company, amelding_id=amelding_id
     )
-    return Response(
-        content=xml_bytes,
+    return file_response(
+        xml_bytes,
         media_type="application/xml; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "private, no-store",
-        },
+        filename=filename,
+        fallback="a-melding.xml",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -652,11 +651,10 @@ async def download_sammenstilling_pdf(
     pdf_bytes, filename = await service.render_sammenstilling_for_employee(
         db, company=context.company, year=year, employee_id=employee_id
     )
-    return Response(
-        content=pdf_bytes,
+    return file_response(
+        pdf_bytes,
         media_type=PDF_CONTENT_TYPE,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "private, no-store",
-        },
+        filename=filename,
+        fallback="sammenstillingsoppgave.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )

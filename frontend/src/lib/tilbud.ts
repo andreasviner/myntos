@@ -9,7 +9,6 @@
 
 import { normaliseAmount } from './amount';
 import type {
-  InvoiceLanguage,
   Product,
   QuoteKind,
   QuoteLinePayload,
@@ -31,11 +30,6 @@ export const QUOTE_STATUS_LABELS: Readonly<Record<QuoteStatus, string>> = {
   avslatt: 'Avslått',
   utlopt: 'Utløpt',
   fakturert: 'Fakturert',
-};
-
-export const QUOTE_LANGUAGE_LABELS: Readonly<Record<InvoiceLanguage, string>> = {
-  nb: 'Norsk (bokmål)',
-  en: 'Engelsk (English)',
 };
 
 export interface EditableQuoteLine {

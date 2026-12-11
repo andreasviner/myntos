@@ -626,7 +626,7 @@ def parse_tabular_journal(
                 )
                 exch = (
                     (abs(line_amt) / curr_amt).quantize(Decimal("0.000001"))
-                    if foreign and curr_amt and curr_amt != ZERO and line_amt != ZERO
+                    if foreign and curr_amt is not None and ZERO not in (curr_amt, line_amt)
                     else None
                 )
 

@@ -23,7 +23,6 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -41,7 +40,7 @@ from myntos.api.deps import (
 )
 from myntos.api.v1.arsoppgjor import FindingResponse
 from myntos.api.v1.cashflow import AttachmentResponse, TaxCodeResponse
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today as _today
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
@@ -55,13 +54,6 @@ from myntos.domain.mva.codes import kind_of
 from myntos.domain.webhooks import service as webhook_service
 
 router = APIRouter(tags=["manuelt-bilag"])
-
-# A date is a day in Norway, not in UTC.
-_OSLO = ZoneInfo("Europe/Oslo")
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
 
 
 # --- Shapes --------------------------------------------------------------------------

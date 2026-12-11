@@ -34,6 +34,7 @@ from sqlalchemy.sql.base import ExecutableOption
 from sqlalchemy.sql.elements import ColumnElement
 
 from myntos.core.clock import utc_now
+from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.bank import camt, matching
 from myntos.domain.bank.errors import (
     BankLineAlreadyMatchedError,
@@ -1154,10 +1155,6 @@ async def create_entry_from_line(
     )
     await _link(db, line, transaction, kind=MATCH_CREATED, user_id=created_by_user_id)
     return line, transaction
-
-
-def _kroner(value: Decimal) -> str:
-    return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
 
 
 async def create_composite_from_line(

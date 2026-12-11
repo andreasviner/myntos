@@ -76,11 +76,14 @@ _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH"})
 _FORBIDDEN_PREFIXES = (
     "/api/v1/auth/",
     "/api/v1/oauth/",
+    "/api/v1/idporten/",
     "/api/v1/agent/token",
     "/api/v1/agent/revoke",
     "/api/v1/account/totp",
     "/api/v1/account/devices",
     "/api/v1/account/passkeys",
+    "/api/v1/account/switch-to-email",
+    "/api/v1/account/password",
     "/api/v1/drift/",
     "/api/v1/klientfeil",
     "/api/v1/webhooks/",
@@ -135,7 +138,8 @@ def _session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
 
 
 def _is_forbidden_path(path: str) -> bool:
-    return path.startswith(_FORBIDDEN_PREFIXES) or path.endswith(_FORBIDDEN_SUFFIXES)
+    normalized = path.rstrip("/")
+    return normalized.startswith(_FORBIDDEN_PREFIXES) or normalized.endswith(_FORBIDDEN_SUFFIXES)
 
 
 def _validate_header(raw: str) -> str:

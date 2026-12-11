@@ -32,6 +32,8 @@ from xml.parsers import expat
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
+from myntos.core.xml_safe import DeclarationRefusedError, make_safe_parser
+from myntos.core.xml_safe import local_name as _local
 from myntos.domain.arsoppgjor import saldobalanse
 from myntos.domain.arsoppgjor.errors import InvalidSaldobalanseError
 from myntos.saft import archive as export_archive
@@ -269,22 +271,6 @@ class _HeaderDoneError(Exception):
     pass
 
 
-class _HeaderRefusedError(Exception):
-    pass
-
-
-def _refuse_dtd(*_: object) -> None:
-    raise _HeaderRefusedError
-
-
-def _refuse_ext(*_: object) -> int:
-    raise _HeaderRefusedError
-
-
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
 def _sniff_saft_header(stream: reader.Readable) -> _SaftHeaderMeta:
     """Read ONLY ``<Header>`` of a SAF-T XML stream safely with Expat (no DTD)."""
     builder = ET.TreeBuilder()
@@ -314,13 +300,7 @@ def _sniff_saft_header(stream: reader.Readable) -> _SaftHeaderMeta:
         if in_header:
             builder.data(text)
 
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.StartDoctypeDeclHandler = _refuse_dtd
-    parser.EntityDeclHandler = _refuse_dtd
-    parser.UnparsedEntityDeclHandler = _refuse_dtd
-    parser.NotationDeclHandler = _refuse_dtd
-    parser.ExternalEntityRefHandler = _refuse_ext
+    parser = make_safe_parser()
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CharacterDataHandler = data
@@ -331,7 +311,7 @@ def _sniff_saft_header(stream: reader.Readable) -> _SaftHeaderMeta:
             parser.Parse(chunk, False)
     except _HeaderDoneError:
         pass
-    except (_HeaderRefusedError, expat.ExpatError, EOFError, zipfile.BadZipFile):
+    except (DeclarationRefusedError, expat.ExpatError, EOFError, zipfile.BadZipFile):
         return _SaftHeaderMeta()
 
     if header_root is None:

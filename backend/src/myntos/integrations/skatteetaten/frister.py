@@ -21,13 +21,16 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 import httpx
 
 from myntos.core.config import Settings, get_settings
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten._common import clean_text as _clean_text
+from myntos.integrations.skatteetaten._common import parse_error_payload
+from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -106,22 +109,6 @@ def base_url(settings: Settings | None = None) -> str:
             "Skatteetaten Frister API er ikke konfigurert på denne installasjonen."
         )
     return f"{raw}{_BASE_PATH}"
-
-
-def _parse_date(value: Any) -> date | None:
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if not isinstance(value, str):
-        return None
-    raw = value.strip()
-    if len(raw) < 10:
-        return None
-    try:
-        return date.fromisoformat(raw[:10])
-    except ValueError:
-        return None
 
 
 def _parse_int(value: Any) -> int | None:
@@ -209,34 +196,14 @@ def _extract_naering(raw: dict[str, Any], period: dict[str, Any]) -> str | None:
 
 
 def _parse_error(response: httpx.Response) -> SkatteetatenFristerError:
-    code: str | None = None
-    correlation_id: str | None = None
-    try:
-        payload: Any = response.json()
-    except ValueError:
-        payload = None
-    if isinstance(payload, dict):
-        raw_code = payload.get("kode") or payload.get("code")
-        raw_corr = payload.get("korrelasjonsid") or payload.get("correlationId")
-        if isinstance(raw_code, str) and raw_code.strip():
-            code = raw_code.strip()
-        if isinstance(raw_corr, str) and raw_corr.strip():
-            correlation_id = raw_corr.strip()
+    default = f"Skatteetaten Frister API svarte HTTP {response.status_code}."
+    parsed = parse_error_payload(response, default_message=default)
     return SkatteetatenFristerError(
-        f"Skatteetaten Frister API svarte HTTP {response.status_code}.",
+        default,
         status_code=response.status_code,
-        code=code,
-        correlation_id=correlation_id,
+        code=parsed.code,
+        correlation_id=parsed.correlation_id,
     )
-
-
-def _clean_text(value: Any, *, max_len: int = 240) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = " ".join(value.split()).strip()
-    if not cleaned:
-        return None
-    return cleaned[:max_len]
 
 
 def _parse_item(raw: Any) -> SkatteetatenFrist | None:

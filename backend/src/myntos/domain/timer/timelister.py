@@ -24,6 +24,7 @@ from sqlalchemy.orm import selectinload
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.identity.models import User
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.lonn import service as lonn_service
 from myntos.domain.lonn.errors import PayrollRunStateError
 from myntos.domain.lonn.models import (
@@ -180,10 +181,6 @@ class TimesheetPayrollTransferResult:
     transferred_entry_count: int
     variable_lines: tuple[TransferredVariableLineSummary, ...]
     total_transferred_amount: Decimal
-
-
-def _q2(value: Decimal) -> Decimal:
-    return value.quantize(_TWO_DECIMALS, rounding=ROUND_HALF_UP)
 
 
 def _checked_opt_money(value: Decimal | None, *, field: str) -> Decimal | None:

@@ -9,7 +9,6 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -24,7 +23,9 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.core.clock import as_utc, utc_now
+from myntos.api.files import file_response
+from myntos.core.clock import as_utc
+from myntos.core.clock import oslo_today as _today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.models import PartyType
 from myntos.domain.skatt_ekstra import avvikling, fiskeri, migrering, mva_ekstra, toll
@@ -32,12 +33,7 @@ from myntos.domain.skatt_ekstra.models import CustomsDeclaration
 
 router = APIRouter(tags=["utvidet"])
 
-_OSLO = ZoneInfo("Europe/Oslo")
 _ZERO = Decimal("0.00")
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
 
 
 # --- Shared response shapes -----------------------------------------------------
@@ -512,10 +508,12 @@ async def get_mva_kompensasjon(
     if output_format == "xml":
         suffix = f"-t{period}" if period is not None else ""
         filename = f"mva-kompensasjon-{context.company.orgnr}-{chosen_year}{suffix}.xml"
-        return Response(
-            content=summary.xml.encode("utf-8"),
+        return file_response(
+            summary.xml.encode("utf-8"),
             media_type="application/xml; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            filename=filename,
+            fallback="mva-kompensasjon.xml",
+            extra_headers={"Cache-Control": "private, no-store"},
         )
     return MvaCompensationResponse(
         company_id=context.company.id,
@@ -599,10 +597,12 @@ async def get_mva_oss_voec(
     if output_format == "csv":
         suffix = f"-Q{quarter}" if quarter is not None else ""
         filename = f"oss-voec-{context.company.orgnr}-{chosen_year}{suffix}.csv"
-        return Response(
-            content=summary.csv_content.encode("utf-8"),
+        return file_response(
+            summary.csv_content.encode("utf-8"),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            filename=filename,
+            fallback="oss-voec.csv",
+            extra_headers={"Cache-Control": "private, no-store"},
         )
     return OssVoecResponse(
         company_id=context.company.id,
@@ -993,10 +993,12 @@ async def download_liquidation_protocol_pdf(
         chair_name=moteleder,
         cosigner_name=medundertegner,
     )
-    return Response(
-        content=pdf_bytes,
+    return file_response(
+        pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        filename=filename,
+        fallback="avviklingsprotokoll.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 

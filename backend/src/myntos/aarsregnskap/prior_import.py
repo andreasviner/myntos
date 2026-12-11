@@ -25,12 +25,13 @@ from __future__ import annotations
 import base64
 import csv
 import io
-import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from xml.parsers import expat
 
 from myntos.aarsregnskap.compute import (
     ALL_OVERRIDE_KEYS,
@@ -43,6 +44,7 @@ from myntos.aarsregnskap.compute import (
     round_kr,
 )
 from myntos.aarsregnskap.errors import InvalidAarsregnskapDataError
+from myntos.core import xml_safe
 from myntos.domain.ledger.models import AccountType
 from myntos.skattemelding import codes as skatt_codes
 from myntos.skattemelding.naeringsspesifikasjon import SECTIONS as NSP_SECTIONS
@@ -50,7 +52,7 @@ from myntos.skattemelding.naeringsspesifikasjon import SECTIONS as NSP_SECTIONS
 ZERO = Decimal("0")
 _MAX_UPLOAD_FILES = 200
 _MAX_UNPACKED_BYTES = 25 * 1024 * 1024
-_DTD_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_ZIP_CHUNK_BYTES = 64 * 1024
 
 # Reverse ORID lookup tables: orid -> leaf_key
 _ORID_CURRENT_TO_KEY: dict[int, str] = {
@@ -457,11 +459,38 @@ def parse_brreg_regnskap_json(
 # --- File upload extraction and format detection ----------------------------
 
 
-def _reject_dtd(data: bytes) -> None:
-    if _DTD_RE.search(data[:8192]):
+def _read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    remaining_bytes: int,
+    archive_name: str,
+) -> bytes:
+    """Stream-read a ZIP member without trusting its header ``file_size``."""
+    if info.flag_bits & 0x1:
         raise InvalidAarsregnskapDataError(
-            "XML-filen inneholder DOCTYPE/ENTITY-deklarasjoner og kan ikke importeres."
+            f"ZIP-arkivet «{archive_name}» inneholder passordbeskyttede filer."
         )
+    if info.file_size > remaining_bytes:
+        raise InvalidAarsregnskapDataError(
+            "De opplastede filene er for store (maks 25 MB utpakket)."
+        )
+    chunks: list[bytes] = []
+    read_total = 0
+    try:
+        with zf.open(info) as stream:
+            while chunk := stream.read(_ZIP_CHUNK_BYTES):
+                read_total += len(chunk)
+                if read_total > remaining_bytes:
+                    raise InvalidAarsregnskapDataError(
+                        "De opplastede filene er for store (maks 25 MB utpakket)."
+                    )
+                chunks.append(chunk)
+    except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as err:
+        raise InvalidAarsregnskapDataError(
+            f"Kunne ikke pakke ut «{info.filename}» fra ZIP-arkivet «{archive_name}»."
+        ) from err
+    return b"".join(chunks)
 
 
 def _unpack_uploads(uploads: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
@@ -494,16 +523,14 @@ def _unpack_uploads(uploads: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]
                         raise InvalidAarsregnskapDataError(
                             f"ZIP-arkivet inneholder mer enn {_MAX_UPLOAD_FILES} filer."
                         )
-                    total_bytes += info.file_size
-                    if total_bytes > _MAX_UNPACKED_BYTES:
-                        raise InvalidAarsregnskapDataError(
-                            "De opplastede filene er for store (maks 25 MB utpakket)."
-                        )
-                    data = zf.read(info)
-                    if len(data) > _MAX_UNPACKED_BYTES:
-                        raise InvalidAarsregnskapDataError(
-                            "En fil i arkivet er for stor (maks 25 MB)."
-                        )
+                    remaining = _MAX_UNPACKED_BYTES - total_bytes
+                    data = _read_zip_member_bounded(
+                        zf,
+                        info,
+                        remaining_bytes=remaining,
+                        archive_name=filename or "arkiv.zip",
+                    )
+                    total_bytes += len(data)
                     out.append((base, data))
         else:
             if len(out) >= _MAX_UPLOAD_FILES:
@@ -523,10 +550,13 @@ def _unpack_uploads(uploads: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]
 
 
 def _parse_xml_root(data: bytes, filename: str) -> ET.Element:
-    _reject_dtd(data)
     try:
-        return ET.fromstring(data)  # noqa: S314
-    except ET.ParseError as err:
+        return xml_safe.parse_xml_bytes(data)
+    except xml_safe.DeclarationRefusedError as err:
+        raise InvalidAarsregnskapDataError(
+            "XML-filen inneholder DOCTYPE/ENTITY-deklarasjoner og kan ikke importeres."
+        ) from err
+    except (expat.ExpatError, ET.ParseError) as err:
         raise InvalidAarsregnskapDataError(
             f"Kunne ikke lese XML-filen «{filename}»: {err}"
         ) from err
@@ -538,6 +568,7 @@ def _extract_embedded_nsp_xmls(root: ET.Element) -> list[ET.Element]:
     if _local(root.tag) == "naeringsspesifikasjon":
         return [root]
 
+    decoded_total = 0
     for elem in root.iter():
         content_node = None
         doc_type = ""
@@ -551,16 +582,29 @@ def _extract_embedded_nsp_xmls(root: ET.Element) -> list[ET.Element]:
             continue
         if doc_type and "naeringsspesifikasjon" not in doc_type:
             continue
+        raw_b64 = content_node.text.strip()
+        if (len(raw_b64) * 3) // 4 > (_MAX_UNPACKED_BYTES - decoded_total) + 4:
+            raise InvalidAarsregnskapDataError(
+                "Vedlagte XML-dokumenter i konvolutten er for store (maks 25 MB totalt)."
+            )
         try:
-            decoded = base64.b64decode(content_node.text.strip(), validate=False)
+            decoded = base64.b64decode(raw_b64, validate=False)
         except ValueError:
             continue
+        decoded_total += len(decoded)
+        if decoded_total > _MAX_UNPACKED_BYTES:
+            raise InvalidAarsregnskapDataError(
+                "Vedlagte XML-dokumenter i konvolutten er for store (maks 25 MB totalt)."
+            )
         if b"<" not in decoded:
             continue
-        _reject_dtd(decoded)
         try:
-            inner_root = ET.fromstring(decoded)  # noqa: S314
-        except ET.ParseError:
+            inner_root = xml_safe.parse_xml_bytes(decoded)
+        except xml_safe.DeclarationRefusedError as err:
+            raise InvalidAarsregnskapDataError(
+                "XML-filen inneholder DOCTYPE/ENTITY-deklarasjoner og kan ikke importeres."
+            ) from err
+        except (expat.ExpatError, ET.ParseError):
             continue
         if _local(inner_root.tag) == "naeringsspesifikasjon":
             found.append(inner_root)

@@ -37,7 +37,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import logging
+import math
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -452,14 +454,19 @@ class OidcClient:
         # The nonce binds this token to the sign-in attempt that started the
         # flow. Without it, a token minted for another session of the same
         # client would be accepted here.
-        if claims.get("nonce") != nonce:
+        token_nonce = claims.get("nonce")
+        if not isinstance(token_nonce, str) or not hmac.compare_digest(token_nonce, nonce):
             raise OidcError("id_token nonce does not match the sign-in attempt")
         if max_age is not None:
             auth_time = claims.get("auth_time")
-            if not isinstance(auth_time, (int, float)) or isinstance(auth_time, bool):
+            if (
+                not isinstance(auth_time, (int, float))
+                or isinstance(auth_time, bool)
+                or not math.isfinite(auth_time)
+            ):
                 raise OidcError("id_token is missing auth_time for fresh re-authentication")
             age = utc_now().timestamp() - float(auth_time)
-            if age > max_age + 300:
+            if age > max_age + 300 or age < -300:
                 raise OidcError("id_token auth_time is too old for fresh re-authentication")
         return claims
 

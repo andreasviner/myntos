@@ -794,8 +794,8 @@ def test_sec41_sec42_sec44_parser_csv_filename_mail_and_storage_key_hardening() 
     assert KEY_PATTERN.match("2026/" + "a" * 32 + ".pdf\n") is None
 
     # SEC-44: Mail rejects CRLF header injection in `to` or `subject`.
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="invalid recipient email address"):
         build_message(
             Mail(to="victim@example.no\r\nBcc: evil@example.no", subject="Hei", text="Test"),
-            Settings(smtp_from="Myntos <noreply@myntos.no>"),
+            Settings(mail_from="noreply@myntos.no"),
         )

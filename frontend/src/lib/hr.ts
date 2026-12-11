@@ -10,7 +10,6 @@ import type {
   BenefitKind,
   DeductionKind,
   HrChecklistItem,
-  HrContractStatus,
   HrContractType,
   PayCodeCategory,
 } from './api_hr';
@@ -102,13 +101,6 @@ export const CONTRACT_TYPE_OPTIONS: ReadonlyArray<{ code: HrContractType; label:
   { code: 'ekstrahjelp', label: 'Ekstrahjelp / deltid' },
   { code: 'tilkalling', label: 'Tilkallingsvikar' },
   { code: 'styreverv', label: 'Styreverv' },
-];
-
-export const CONTRACT_STATUS_OPTIONS: ReadonlyArray<{ code: HrContractStatus; label: string }> = [
-  { code: 'utkast', label: 'Utkast' },
-  { code: 'sendt', label: 'Sendt til signering' },
-  { code: 'signert', label: 'Signert' },
-  { code: 'avsluttet', label: 'Avsluttet' },
 ];
 
 export type StatusTone = 'neutral' | 'positive' | 'warning' | 'danger';

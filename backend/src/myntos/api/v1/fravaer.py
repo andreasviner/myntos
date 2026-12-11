@@ -36,6 +36,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.fravaer import service
 from myntos.domain.fravaer.models import AbsenceRecord, InntektsmeldingDraft
@@ -945,10 +946,12 @@ async def download_inntektsmelding_xml(
         draft_id=draft_id,
         include_fnr=include_fnr,
     )
-    return Response(
-        content=xml_str.encode("utf-8"),
+    return file_response(
+        xml_str.encode("utf-8"),
         media_type="application/xml; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        filename=filename,
+        fallback="inntektsmelding.xml",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -974,8 +977,10 @@ async def download_inntektsmelding_pdf(
         company=context.company,
         draft_id=draft_id,
     )
-    return Response(
-        content=pdf_bytes,
+    return file_response(
+        pdf_bytes,
         media_type=PDF_CONTENT_TYPE,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        filename=filename,
+        fallback="inntektsmelding.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )

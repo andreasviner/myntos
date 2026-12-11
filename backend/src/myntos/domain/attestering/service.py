@@ -53,6 +53,7 @@ from myntos.domain.attestering.models import (
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership, OrganizationRole, User
 from myntos.domain.ledger import dimensions, parties
+from myntos.domain.ledger.lookups import user_names_by_id as _user_names
 from myntos.domain.ledger.models import (
     Company,
     DimensionType,
@@ -318,15 +319,6 @@ async def _validate_rule_references(
             raise InvalidApprovalError(
                 "valgt godkjenner har bare lesetilgang (leser eller revisor) og kan ikke attestere"
             )
-
-
-async def _user_names(db: AsyncSession, user_ids: Sequence[int | None]) -> dict[int, str]:
-    """Resolve ``{user_id: full_name}`` for IDs already read off this company's rows."""
-    ids = sorted({uid for uid in user_ids if uid is not None})
-    if not ids:
-        return {}
-    rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(ids)))
-    return {int(row[0]): str(row[1]) for row in rows}
 
 
 async def _party_names(
@@ -800,8 +792,7 @@ async def _hydrate_requests(
         user_ids.append(req.requested_by_user_id)
         if req.matched_rule is not None:
             user_ids.append(req.matched_rule.approver_user_id)
-        for step in req.steps:
-            user_ids.append(step.actor_user_id)
+        user_ids.extend(step.actor_user_id for step in req.steps)
 
     user_map = await _user_names(db, user_ids)
     active_write_members = await _active_write_member_ids(db, company)

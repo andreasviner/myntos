@@ -28,12 +28,14 @@ from __future__ import annotations
 
 import base64
 import io
-import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from xml.parsers import expat
 
+from myntos.core import xml_safe
 from myntos.skattemelding import codes
 from myntos.skattemelding.errors import InvalidSkattemeldingImportError
 
@@ -42,7 +44,7 @@ _CENT = Decimal("0.01")
 _HUNDRED = Decimal("100")
 _MAX_UPLOAD_FILES = 200
 _MAX_UNPACKED_BYTES = 25 * 1024 * 1024
-_DTD_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_ZIP_CHUNK_BYTES = 64 * 1024
 
 _VALID_SALDOGRUPPER = frozenset({"a", "b", "c", "c2", "d", "e", "f", "g", "h", "i", "j"})
 _NEGATIVE_SALDO_CARRY = frozenset({"a", "c", "c2", "d", "j"})
@@ -117,11 +119,54 @@ def _parse_decimal(raw: str | None) -> Decimal | None:
         return None
 
 
-def _reject_dtd(data: bytes) -> None:
-    if _DTD_RE.search(data[:8192]):
+def _parse_xml_safe(data: bytes, *, filename: str | None = None) -> ET.Element:
+    """Parse XML bytes through Expat with all DTD/entity declarations refused."""
+    try:
+        return xml_safe.parse_xml_bytes(data)
+    except xml_safe.DeclarationRefusedError as err:
         raise InvalidSkattemeldingImportError(
             "XML-filen inneholder DOCTYPE/ENTITY-deklarasjoner og kan ikke importeres."
+        ) from err
+    except (expat.ExpatError, ET.ParseError) as err:
+        if filename is not None:
+            raise InvalidSkattemeldingImportError(
+                f"Kunne ikke lese XML-filen «{filename}»: {err}"
+            ) from err
+        raise
+
+
+def _read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    remaining_bytes: int,
+    archive_name: str,
+) -> bytes:
+    """Stream-read a ZIP member without trusting its header ``file_size``."""
+    if info.flag_bits & 0x1:
+        raise InvalidSkattemeldingImportError(
+            f"ZIP-arkivet «{archive_name}» inneholder passordbeskyttede filer."
         )
+    if info.file_size > remaining_bytes:
+        raise InvalidSkattemeldingImportError(
+            "De opplastede filene er for store (maks 25 MB utpakket)."
+        )
+    chunks: list[bytes] = []
+    read_total = 0
+    try:
+        with zf.open(info) as stream:
+            while chunk := stream.read(_ZIP_CHUNK_BYTES):
+                read_total += len(chunk)
+                if read_total > remaining_bytes:
+                    raise InvalidSkattemeldingImportError(
+                        "De opplastede filene er for store (maks 25 MB utpakket)."
+                    )
+                chunks.append(chunk)
+    except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as err:
+        raise InvalidSkattemeldingImportError(
+            f"Kunne ikke pakke ut «{info.filename}» fra ZIP-arkivet «{archive_name}»."
+        ) from err
+    return b"".join(chunks)
 
 
 def _find_child(parent: ET.Element, name: str) -> ET.Element | None:
@@ -193,16 +238,14 @@ def _unpack_xml_uploads(uploads: list[tuple[str, bytes]]) -> list[tuple[str, byt
                         raise InvalidSkattemeldingImportError(
                             f"ZIP-arkivet inneholder mer enn {_MAX_UPLOAD_FILES} XML-filer."
                         )
-                    total_bytes += info.file_size
-                    if total_bytes > _MAX_UNPACKED_BYTES:
-                        raise InvalidSkattemeldingImportError(
-                            "De opplastede filene er for store (maks 25 MB utpakket)."
-                        )
-                    data = zf.read(info)
-                    if len(data) > _MAX_UNPACKED_BYTES:
-                        raise InvalidSkattemeldingImportError(
-                            "En fil i arkivet er for stor (maks 25 MB)."
-                        )
+                    remaining = _MAX_UNPACKED_BYTES - total_bytes
+                    data = _read_zip_member_bounded(
+                        zf,
+                        info,
+                        remaining_bytes=remaining,
+                        archive_name=filename or "arkiv.zip",
+                    )
+                    total_bytes += len(data)
                     out.append((base, data))
         else:
             if len(out) >= _MAX_UPLOAD_FILES:
@@ -228,20 +271,31 @@ def _unwrap_documents(root: ET.Element) -> list[ET.Element]:
         return [root]
 
     docs: list[ET.Element] = []
+    decoded_total = 0
     for elem in root.iter():
         content_node = _find_child(elem, "content")
         if content_node is None or not content_node.text:
             continue
+        raw_b64 = content_node.text.strip()
+        # Bound decoded payload size before allocating to prevent envelope amplification.
+        if (len(raw_b64) * 3) // 4 > (_MAX_UNPACKED_BYTES - decoded_total) + 4:
+            raise InvalidSkattemeldingImportError(
+                "Vedlagte XML-dokumenter i konvolutten er for store (maks 25 MB totalt)."
+            )
         try:
-            decoded = base64.b64decode(content_node.text.strip(), validate=False)
+            decoded = base64.b64decode(raw_b64, validate=False)
         except ValueError:
             continue
+        decoded_total += len(decoded)
+        if decoded_total > _MAX_UNPACKED_BYTES:
+            raise InvalidSkattemeldingImportError(
+                "Vedlagte XML-dokumenter i konvolutten er for store (maks 25 MB totalt)."
+            )
         if b"<" not in decoded:
             continue
-        _reject_dtd(decoded)
         try:
-            inner = ET.fromstring(decoded)  # noqa: S314
-        except ET.ParseError:
+            inner = _parse_xml_safe(decoded)
+        except (expat.ExpatError, ET.ParseError):
             continue
         docs.append(inner)
 
@@ -423,13 +477,7 @@ def parse_prior_year_documents(
 
     roots: list[ET.Element] = []
     for filename, data in files:
-        _reject_dtd(data)
-        try:
-            root = ET.fromstring(data)  # noqa: S314
-        except ET.ParseError as err:
-            raise InvalidSkattemeldingImportError(
-                f"Kunne ikke lese XML-filen «{filename}»: {err}"
-            ) from err
+        root = _parse_xml_safe(data, filename=filename)
         roots.extend(_unwrap_documents(root))
 
     doc_orgnr = _extract_orgnr(roots)

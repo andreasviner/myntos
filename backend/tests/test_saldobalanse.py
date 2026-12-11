@@ -31,7 +31,7 @@ def test_norwegian_amounts_are_read_exactly(raw: str, expected: str) -> None:
 
 @pytest.mark.parametrize("raw", ["", "abc", "1,2,3", "12a"])
 def test_an_amount_that_cannot_be_read_is_refused(raw: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"(?:tomt beløp|kan ikke lese)"):
         parse_amount(raw)
 
 

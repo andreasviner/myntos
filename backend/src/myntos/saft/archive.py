@@ -47,6 +47,7 @@ import zlib
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Any, BinaryIO
 
 from sqlalchemy import select
@@ -363,6 +364,39 @@ async def keep(
     return result
 
 
+def unique_arcname(used: set[str], candidate: str) -> str:
+    """Reserve a collision-free POSIX archive path inside ``used``."""
+    if candidate not in used:
+        used.add(candidate)
+        return candidate
+    pure = PurePosixPath(candidate)
+    stem = pure.stem
+    suffix = pure.suffix
+    parent = "" if str(pure.parent) == "." else f"{pure.parent}/"
+    counter = 2
+    while True:
+        attempt = f"{parent}{stem}-{counter}{suffix}"
+        if attempt not in used:
+            used.add(attempt)
+            return attempt
+        counter += 1
+
+
+def safe_relative_path(raw: str, *, fallback: str) -> str:
+    """Sanitise an imported export's relative path for safe placement inside a ZIP."""
+    cleaned_parts: list[str] = []
+    for part in raw.replace("\\", "/").split("/"):
+        piece = part.strip()
+        if not piece or piece in {".", ".."}:
+            continue
+        safe = sanitise_filename(piece)
+        if safe and safe not in {".", ".."}:
+            cleaned_parts.append(safe)
+    if not cleaned_parts:
+        return sanitise_filename(fallback)
+    return "/".join(cleaned_parts)
+
+
 __all__ = [
     "MAX_DOCUMENTS",
     "MAX_DOCUMENT_BYTES",
@@ -376,4 +410,6 @@ __all__ = [
     "path_of",
     "read_review",
     "review",
+    "safe_relative_path",
+    "unique_arcname",
 ]

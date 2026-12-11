@@ -11,21 +11,6 @@ import { normaliseAmount } from './amount';
 import type { EligibleBudgetAccount, VarianceFigure } from './api';
 import { kroner } from './format';
 
-export const MONTH_SHORT_NB = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'Mai',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Okt',
-  'Nov',
-  'Des',
-] as const;
-
 export const MONTH_LONG_NB = [
   'Januar',
   'Februar',

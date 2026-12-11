@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import date
 
 from myntos.aarsregnskap.compute import ComputedAarsregnskap, StatementLine
+from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import (
     MARGIN,
     PAGE_HEIGHT,
@@ -40,13 +41,6 @@ def _fmt_date(value: date | None) -> str:
     if value is None:
         return "___.___.______"
     return value.strftime("%d.%m.%Y")
-
-
-def _fmt_orgnr(orgnr: str) -> str:
-    digits = "".join(ch for ch in orgnr if ch.isdigit())
-    if len(digits) == 9:
-        return f"{digits[:3]} {digits[3:6]} {digits[6:]}"
-    return orgnr
 
 
 class _DocWriter:

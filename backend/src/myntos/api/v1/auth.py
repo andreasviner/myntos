@@ -42,6 +42,7 @@ from fastapi import (
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import CursorResult, select, update
+from sqlalchemy.exc import IntegrityError
 
 from myntos import ext
 from myntos.api.deps import (
@@ -57,7 +58,7 @@ from myntos.api.deps import (
     started_here,
 )
 from myntos.api.errors import error_code
-from myntos.auth import agent_keys
+from myntos.auth import agent_keys, idempotency
 from myntos.auth.oidc import (
     AppleIdentityVerifier,
     OidcClient,
@@ -134,6 +135,8 @@ OAUTH_ATTEMPT_LIFETIME = timedelta(minutes=15)
 _MOBILE_REDIRECT_PREFIX = "mobile:"
 _MOBILE_EXCHANGE_NONCE = "mobile_exchange_v1"
 _MOBILE_EXCHANGE_LIFETIME = timedelta(minutes=2)
+_APPLE_NATIVE_REPLAY_NONCE = "apple_native_replay_v1"
+_APPLE_NATIVE_REPLAY_LIFETIME = timedelta(minutes=30)
 _PKCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 _MOBILE_OAUTH_PROVIDERS = frozenset(
     {IdentityProvider.GOOGLE, IdentityProvider.MICROSOFT, IdentityProvider.APPLE}
@@ -716,6 +719,7 @@ async def change_password(
         kind=AgentKeyKind.AGENT,
     )
     await biometric_service.revoke_all_devices(db, user.id)
+    await idempotency.purge_for_user(db, user_id=user.id)
     if post.configured:
         background.add_task(
             _send_quietly,
@@ -866,6 +870,7 @@ async def reset_password(payload: ResetPasswordRequest, db: DbSession) -> None:
     # And every key, for the same reason: whoever had the password could have
     # made one, and a key outlives the session it was made in.
     await agent_keys.stop_keys(db, reason=AgentKeyStop.PASSWORD_RESET, user_id=user.id)
+    await idempotency.purge_for_user(db, user_id=user.id)
 
 
 @router.post("/switch-to-email/confirm", status_code=status.HTTP_204_NO_CONTENT)
@@ -895,6 +900,7 @@ async def confirm_switch_to_email(payload: ResetPasswordRequest, db: DbSession) 
         user_id=user.id,
         kind=AgentKeyKind.AGENT,
     )
+    await idempotency.purge_for_user(db, user_id=user.id)
 
 
 @router.post("/invitations/lookup")
@@ -1391,6 +1397,7 @@ async def _complete_provider_callback(
                 OAuthLoginAttempt.provider == identity_provider,
                 # Never match single-use mobile exchange rows as OAuth states.
                 OAuthLoginAttempt.nonce != _MOBILE_EXCHANGE_NONCE,
+                OAuthLoginAttempt.nonce != _APPLE_NATIVE_REPLAY_NONCE,
             )
         )
     page = _FAILURE_PAGE[attempt.intent] if attempt is not None else "/logg-inn/"
@@ -1537,6 +1544,7 @@ async def _complete_provider_callback(
                 await revoke_all_sessions(db, user.id)
                 await biometric_service.revoke_all_devices(db, user.id)
                 await agent_keys.stop_keys(db, reason=AgentKeyStop.RECLAIMED, user_id=user.id)
+                await idempotency.purge_for_user(db, user_id=user.id)
         else:
             linked = await service.sign_in_with_linked_identity(
                 db, identity_provider, profile.subject
@@ -1819,6 +1827,32 @@ async def login_apple_native(
             "vi fikk ikke bekreftet innloggingen med Apple. Prøv igjen."
         ) from None
 
+    # Enforce single-use replay protection for the verified Apple identity JWT so
+    # an intercepted token cannot mint additional sessions within Apple's exp window.
+    replay_now = utc_now()
+    replay_marker = hash_token(f"apple_native_v1:{payload.identity_token}")
+    try:
+        async with db.begin_nested():
+            db.add(
+                OAuthLoginAttempt(
+                    provider=IdentityProvider.APPLE,
+                    state=replay_marker,
+                    nonce=_APPLE_NATIVE_REPLAY_NONCE,
+                    code_verifier="consumed",
+                    redirect_to=None,
+                    created_at=replay_now,
+                    expires_at=replay_now + _APPLE_NATIVE_REPLAY_LIFETIME,
+                    consumed_at=replay_now,
+                    intent=OAuthIntent.LOGIN,
+                    user_id=None,
+                )
+            )
+            await db.flush()
+    except IntegrityError:
+        raise InvalidCredentialsError(
+            "innloggingen med Apple er allerede brukt. Prøv igjen."
+        ) from None
+
     try:
         signed = await service.sign_in_with_provider(db, IdentityProvider.APPLE, profile)
     except ValueError:
@@ -1831,6 +1865,7 @@ async def login_apple_native(
         await revoke_all_sessions(db, user.id)
         await biometric_service.revoke_all_devices(db, user.id)
         await agent_keys.stop_keys(db, reason=AgentKeyStop.RECLAIMED, user_id=user.id)
+        await idempotency.purge_for_user(db, user_id=user.id)
 
     if not signed.reclaimed and await totp_service.has_confirmed_totp(db, user.id):
         challenge = await totp_service.issue_login_challenge(

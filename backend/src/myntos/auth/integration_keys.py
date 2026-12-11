@@ -244,7 +244,7 @@ async def resolve_integration_key(db: AsyncSession, secret: str) -> KeyAccess:
     """
     row = (
         await db.execute(
-            select(AgentKey, User, Company.name, CompanyMembership.role)
+            select(AgentKey, User, Company.name, Company.closed_at, CompanyMembership.role)
             .join(User, User.id == AgentKey.user_id)
             .join(Company, Company.id == AgentKey.company_id)
             .outerjoin(
@@ -264,8 +264,8 @@ async def resolve_integration_key(db: AsyncSession, secret: str) -> KeyAccess:
         raise InvalidIntegrationKeyError(
             "ukjent integrasjonsnøkkel. Sjekk at hele nøkkelen ble kopiert, med myntos_ik_ foran."
         )
-    key, user, company_name, role = row
-    if key.revoked_at is not None:
+    key, user, company_name, closed_at, role = row
+    if key.revoked_at is not None or closed_at is not None:
         raise IntegrationKeyStoppedError(
             "integrasjonsnøkkelen er stoppet. En eier av selskapet må lage en ny i Myntos under "
             "Innstillinger for selskapet → Integrasjoner og legge den inn i serverens "

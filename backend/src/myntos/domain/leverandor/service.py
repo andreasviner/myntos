@@ -28,6 +28,7 @@ from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.faktura.errors import (
     InvalidExchangeRateError,
     PaymentExceedsOutstandingError,
@@ -180,10 +181,6 @@ class PayablesSummary:
 
 def today_in_norway() -> date:
     return datetime.now(_OSLO).date()
-
-
-def _kroner(value: Decimal) -> str:
-    return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
 
 
 def _format_money(currency: str, value: Decimal) -> str:

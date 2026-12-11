@@ -12,26 +12,16 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
+from myntos.core.clock import OSLO as _OSLO
+from myntos.core.clock import as_utc
+from myntos.core.formatting import format_kroner as _fmt_money
+from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, wrap
 from myntos.domain.ledger.models import Company, Transaction
 
-_OSLO = ZoneInfo("Europe/Oslo")
 _RIGHT_X = PAGE_WIDTH - MARGIN
 _ZERO = Decimal("0.00")
-
-
-def _fmt_orgnr(orgnr: str) -> str:
-    digits = "".join(ch for ch in orgnr if ch.isdigit())
-    if len(digits) == 9:
-        return f"{digits[:3]} {digits[3:6]} {digits[6:]}"
-    return orgnr
-
-
-def _fmt_money(amount: Decimal) -> str:
-    whole, _, cents = f"{amount:,.2f}".partition(".")
-    return f"{whole.replace(',', ' ')},{cents}"
 
 
 def render_saldobalanse_pdf(
@@ -109,11 +99,7 @@ def render_saldobalanse_pdf(
     if source_sha256:
         meta_rows.append(("Kilde SHA-256:", source_sha256))
     if archived_at is not None:
-        local = (
-            archived_at.replace(tzinfo=ZoneInfo("UTC"))
-            if archived_at.tzinfo is None
-            else archived_at
-        ).astimezone(_OSLO)
+        local = as_utc(archived_at).astimezone(_OSLO)
         meta_rows.append(("Arkivert:", local.strftime("%d.%m.%Y kl. %H:%M:%S")))
 
     for label, value in meta_rows:

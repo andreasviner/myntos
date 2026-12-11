@@ -52,7 +52,6 @@ _MONTHS_NB = (
 )
 
 _OSLO = ZoneInfo("Europe/Oslo")
-_REPLY_TO = "kontakt@myntos.no"
 _QUIET = "#5f6661"
 _FAINT = "#8a8f8b"
 _RULE = "#e8e8e3"

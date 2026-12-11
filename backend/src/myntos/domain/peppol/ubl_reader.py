@@ -25,6 +25,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from xml.parsers import expat
 
+from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_bytes
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, PDF_CONTENT_TYPE
 from myntos.domain.faktura.ehf import (
     CSV_CONTENT_TYPE,
@@ -85,42 +86,18 @@ class InvalidEhfXmlError(Exception):
     """The received XML is malformed, carries a DTD, or is not a UBL invoice/credit note."""
 
 
-class _DeclarationRefusedError(Exception):
-    """Raised by expat handlers when incoming XML contains a DTD or entity declaration."""
-
-
-def _refuse(*_: object) -> None:
-    raise _DeclarationRefusedError
-
-
-def _refuse_external(*_: object) -> int:
-    raise _DeclarationRefusedError
-
-
 def _parse_xml(content: bytes) -> ET.Element:
     """Parse ``content`` into an element tree, refusing any DTD or entity."""
     if len(content) > MAX_UBL_XML_BYTES:
         raise InvalidEhfXmlError("EHF-filen overskrider maks tillatt størrelse")
-    builder = ET.TreeBuilder()
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.StartDoctypeDeclHandler = _refuse
-    parser.EntityDeclHandler = _refuse
-    parser.UnparsedEntityDeclHandler = _refuse
-    parser.NotationDeclHandler = _refuse
-    parser.ExternalEntityRefHandler = _refuse_external
-    parser.StartElementHandler = builder.start
-    parser.EndElementHandler = builder.end
-    parser.CharacterDataHandler = builder.data
     try:
-        parser.Parse(content, True)
-    except _DeclarationRefusedError as error:
+        return parse_xml_bytes(content)
+    except DeclarationRefusedError as error:
         raise InvalidEhfXmlError(
             "EHF-filen inneholder en DTD-deklarasjon og kan ikke leses"
         ) from error
     except expat.ExpatError as error:
         raise InvalidEhfXmlError("EHF-filen er ikke gyldig XML") from error
-    return builder.close()
 
 
 def _local(tag: str) -> str:

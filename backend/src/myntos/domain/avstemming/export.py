@@ -26,9 +26,10 @@ import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
+from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import utc_now
+from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.domain.avstemming.service import CheckStatus, ReconciliationReport
 from myntos.domain.faktura.pdf import _kroner, truncate, wrap
 from myntos.domain.ledger.models import Company
@@ -41,8 +42,6 @@ from myntos.domain.ledger.report_csv import (
 from myntos.domain.ledger.report_csv import _fmt_date as _csv_date
 from myntos.domain.ledger.report_pdf import _fmt_date as _pdf_date
 from myntos.domain.ledger.report_pdf import _ReportWriter
-
-_OSLO = ZoneInfo("Europe/Oslo")
 
 STATUS_LABELS: dict[CheckStatus, str] = {
     "avstemt": "Avstemt",
@@ -68,12 +67,6 @@ def zip_filename(company: Company, report: ReconciliationReport) -> str:
 
 def _fmt_opt_amount(value: Decimal | None) -> str:
     return "-" if value is None else _kroner(value)
-
-
-def _zip_datetime(moment: datetime) -> tuple[int, int, int, int, int, int]:
-    local = moment.astimezone(_OSLO)
-    year = max(1980, local.year)
-    return (year, local.month, local.day, local.hour, local.minute, local.second)
 
 
 # --- 1. Pure-Python PDF summary --------------------------------------------------

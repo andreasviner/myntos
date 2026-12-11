@@ -413,6 +413,13 @@ async def _admit_key(request: Request, db: AsyncSession, post: Mailer, access: K
     company_id = request.path_params.get("company_id")
     if company_id is not None and str(company_id) != str(key.company_id):
         await refuse_key(db, post, access, CompanyNotFoundError("finner ikke selskapet"))
+    if request.headers.get("idempotency-key") is not None:
+        company, _ = await ledger_service.get_company_for_user(
+            db, company_id=key.company_id, user_id=access.user.id
+        )
+        from myntos.auth import passkeys as passkey_auth
+
+        await passkey_auth.assert_company_2fa_satisfied(db, company, access.user)
     await idempotency.claim_or_replay(
         request, actor_key=f"key:{key.id}", company_scope=key.company_id
     )
@@ -480,6 +487,13 @@ async def _admit_integration_key(
     company_id = request.path_params.get("company_id")
     if company_id is not None and str(company_id) != str(key.company_id):
         await refuse_key(db, post, access, CompanyNotFoundError("finner ikke selskapet"))
+    if request.headers.get("idempotency-key") is not None:
+        company, _ = await ledger_service.get_company_for_user(
+            db, company_id=key.company_id, user_id=access.user.id
+        )
+        from myntos.auth import passkeys as passkey_auth
+
+        await passkey_auth.assert_company_2fa_satisfied(db, company, access.user)
     await idempotency.claim_or_replay(
         request, actor_key=f"key:{key.id}", company_scope=key.company_id
     )

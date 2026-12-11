@@ -49,6 +49,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -178,13 +179,18 @@ def sniff_ehf_attachment_type(
                 names = set(archive.namelist())
                 if "mimetype" in names:
                     info = archive.getinfo("mimetype")
-                    if info.file_size <= 128:
-                        raw_mime = archive.read("mimetype").strip()
-                        if raw_mime == ODS_CONTENT_TYPE.encode("ascii"):
+                    if not (info.flag_bits & 0x1) and info.file_size <= 128:
+                        # Bounded read prevents a spoofed central-directory file_size
+                        # from inflating a gigabyte payload during MIME sniffing.
+                        with archive.open(info) as member:
+                            raw_mime = member.read(129)
+                        if len(raw_mime) <= 128 and raw_mime.strip() == ODS_CONTENT_TYPE.encode(
+                            "ascii"
+                        ):
                             return ODS_CONTENT_TYPE
                 if "[Content_Types].xml" in names and "xl/workbook.xml" in names:
                     return XLSX_CONTENT_TYPE
-        except zipfile.BadZipFile:
+        except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError):
             return None
         return None
     if filename.strip().lower().endswith(".csv"):

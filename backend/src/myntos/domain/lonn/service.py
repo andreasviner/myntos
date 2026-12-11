@@ -3106,7 +3106,8 @@ async def delete_payroll_run_draft(
     await db.flush()
 
 
-async def _ensure_payroll_journal(db: AsyncSession, company: Company) -> Journal:
+async def ensure_payroll_journal(db: AsyncSession, company: Company) -> Journal:
+    """Return (or create) the company's ``LONN`` payroll journal."""
     journal = await db.scalar(
         select(Journal).where(
             Journal.company_id == company.id, Journal.journal_id == PAYROLL_JOURNAL_ID
@@ -3123,6 +3124,9 @@ async def _ensure_payroll_journal(db: AsyncSession, company: Company) -> Journal
     db.add(journal)
     await db.flush()
     return journal
+
+
+_ensure_payroll_journal = ensure_payroll_journal
 
 
 async def _ensure_payroll_accounts(

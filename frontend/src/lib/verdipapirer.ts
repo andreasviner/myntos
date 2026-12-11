@@ -23,17 +23,6 @@ export const ASSET_KIND_LABELS: Record<FormueAssetKind, string> = {
   annet: 'Annen eiendel',
 };
 
-export const SECURITY_TYPES: SecurityType[] = [
-  'aksje_norsk',
-  'aksje_utenlandsk',
-  'aksjefond',
-  'rentefond',
-  'obligasjon',
-  'annet',
-];
-
-export const FORMUE_ASSET_KINDS: FormueAssetKind[] = ['eiendom', 'verdipapir', 'annet'];
-
 /**
  * Parse a decimal string ("12 345,67", "-500.5", "0") into integer øre,
  * or null if malformed. Supports arbitrary precision without floats.

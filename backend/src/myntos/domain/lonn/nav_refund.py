@@ -38,12 +38,9 @@ from myntos.domain.ledger.chart import (
     NAV_REFUND_PAYOUT_VOUCHER_TYPE,
     NAV_REFUND_RECEIVABLE_ACCOUNT,
     NAV_SICK_PAY_REFUND_ACCOUNT,
-    PAYROLL_JOURNAL_DESCRIPTION,
-    PAYROLL_JOURNAL_ID,
-    PAYROLL_JOURNAL_TYPE,
 )
 from myntos.domain.ledger.errors import InactiveAccountError
-from myntos.domain.ledger.models import Account, Company, Journal, Transaction, TransactionLine
+from myntos.domain.ledger.models import Account, Company, Transaction, TransactionLine
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import aga
 from myntos.domain.lonn.errors import (
@@ -59,6 +56,7 @@ from myntos.domain.lonn.models import (
     NavRefundStatus,
     PayrollSettings,
 )
+from myntos.domain.lonn.service import ensure_payroll_journal as _ensure_payroll_journal
 
 _VALID_KINDS = {k.value for k in NavRefundKind}
 MIN_REVERSAL_REASON = 5
@@ -72,25 +70,6 @@ class NavRefundSummary:
     outstanding_receivable: Decimal
     received_ytd: Decimal
     total_aga_reduction: Decimal
-
-
-async def _ensure_payroll_journal(db: AsyncSession, company: Company) -> Journal:
-    journal = await db.scalar(
-        select(Journal).where(
-            Journal.company_id == company.id, Journal.journal_id == PAYROLL_JOURNAL_ID
-        )
-    )
-    if journal is not None:
-        return journal
-    journal = Journal(
-        company_id=company.id,
-        journal_id=PAYROLL_JOURNAL_ID,
-        description=PAYROLL_JOURNAL_DESCRIPTION,
-        journal_type=PAYROLL_JOURNAL_TYPE,
-    )
-    db.add(journal)
-    await db.flush()
-    return journal
 
 
 async def _ensure_accounts(

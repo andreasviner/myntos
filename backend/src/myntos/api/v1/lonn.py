@@ -37,6 +37,7 @@ from myntos.api.deps import (
     key_send,
     key_write,
 )
+from myntos.api.files import file_response
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
@@ -1707,13 +1708,12 @@ async def download_payslip_pdf(
         payroll_run_id=payroll_run_id,
         payroll_line_id=payroll_line_id,
     )
-    return Response(
-        content=pdf_bytes,
+    return file_response(
+        pdf_bytes,
         media_type=PDF_CONTENT_TYPE,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "private, no-store",
-        },
+        filename=filename,
+        fallback="lonnsslipp.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 

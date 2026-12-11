@@ -20,7 +20,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -45,10 +45,10 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
+from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.ledger.statutory import today_in_norway
 
 ZERO = Decimal("0.00")
-ORE = Decimal("0.01")
 
 # 2026 Norwegian Gaveinnberetning limits (skatteloven § 6-50).
 GIFT_MIN_THRESHOLD_NOK = Decimal("500.00")
@@ -59,10 +59,6 @@ MOMSKOMP_MIN_COSTS_NOK = Decimal("100000.00")
 MOMSKOMP_TIER1_LIMIT_NOK = Decimal("7000000.00")
 MOMSKOMP_TIER1_RATE = Decimal("0.08")
 MOMSKOMP_TIER2_RATE = Decimal("0.06")
-
-
-def _q2(value: Decimal) -> Decimal:
-    return value.quantize(ORE, rounding=ROUND_HALF_UP)
 
 
 def mask_donor_identifier(raw: str | None) -> str | None:

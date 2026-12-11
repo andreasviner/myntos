@@ -26,7 +26,6 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
@@ -40,21 +39,13 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today as _today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import ACCRUAL_JOURNAL_ID
 from myntos.domain.periodisering import service
 from myntos.domain.periodisering.models import AccrualKind, AccrualStatus, InstallmentStatus
 
 router = APIRouter(tags=["periodisering"])
-
-# Business dates follow Norwegian calendar dates, not UTC.
-_OSLO = ZoneInfo("Europe/Oslo")
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
-
 
 # --- Request / response schemas --------------------------------------------------
 

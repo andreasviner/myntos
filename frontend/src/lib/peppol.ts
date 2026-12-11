@@ -23,10 +23,6 @@ export const SEND_AGAIN_LABEL = 'Send EHF på nytt';
 export const ISSUE_AND_SEND_LABEL = 'Utsted og send som EHF';
 /** Beside it, for an invoice the person wants issued but not sent yet. */
 export const ISSUE_ONLY_LABEL = 'Utsted uten å sende';
-/** The company page's button to register for sending EHF. */
-export const REGISTER_LABEL = 'Registrer for e-faktura';
-/** The invoice page's one-click button to activate EHF sending before the first invoice. */
-export const ACTIVATE_LABEL = 'Aktiver e-faktura (EHF)';
 /** One-click button that activates both sending and receiving of EHF. */
 export const ACTIVATE_BOTH_LABEL = 'Aktiver sending og mottak av e-faktura';
 /** Fallback button when the user opts out of receiving or another system holds the inbox. */
@@ -35,9 +31,8 @@ export const ACTIVATE_SEND_ONLY_LABEL = 'Aktiver kun sending av e-faktura';
 export const CONFIRM_AND_ACTIVATE_LABEL = 'Bekreft med ID-porten og aktiver e-faktura';
 /** Confirm ownership through ID-porten and turn on receiving right away. */
 export const CONFIRM_AND_ENABLE_RECEIVING_LABEL = 'Bekreft med ID-porten og slå på mottak';
-/** The company page's buttons to turn Peppol receiving (ELMA/SMP) on or off. */
+/** The company page's button to turn Peppol receiving (ELMA/SMP) on. */
 export const ENABLE_RECEIVING_LABEL = 'Slå på mottak av e-faktura';
-export const DISABLE_RECEIVING_LABEL = 'Slå av mottak av e-faktura';
 
 export type EhfSetupMode = 'send_and_receive' | 'send_only';
 export type ExternalReceivingState = 'unknown' | 'free' | 'taken';

@@ -28,6 +28,9 @@ import httpx
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten._common import clean_text as _clean_text
+from myntos.integrations.skatteetaten._common import parse_error_payload
+from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -179,31 +182,6 @@ def _parse_decimal(value: Any, *, default: Decimal = _ZERO) -> Decimal:
         except InvalidOperation:
             return default
     return default
-
-
-def _parse_date(value: Any) -> date | None:
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if not isinstance(value, str):
-        return None
-    raw = value.strip()
-    if len(raw) < 10:
-        return None
-    try:
-        return date.fromisoformat(raw[:10])
-    except ValueError:
-        return None
-
-
-def _clean_text(value: Any, *, max_len: int = 240) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = " ".join(value.split()).strip()
-    if not cleaned:
-        return None
-    return cleaned[:max_len]
 
 
 def _clean_digits(value: Any, *, max_len: int = 40) -> str | None:
@@ -392,24 +370,13 @@ def _parse_tilgode(raw: Any) -> TilgodeItem | None:
 
 
 def _parse_error(response: httpx.Response) -> SkatteetatenKravError:
-    code: str | None = None
-    correlation_id: str | None = None
-    try:
-        payload: Any = response.json()
-    except ValueError:
-        payload = None
-    if isinstance(payload, dict):
-        raw_code = payload.get("kode") or payload.get("code")
-        raw_corr = payload.get("korrelasjonsid") or payload.get("correlationId")
-        if isinstance(raw_code, str) and raw_code.strip():
-            code = raw_code.strip()
-        if isinstance(raw_corr, str) and raw_corr.strip():
-            correlation_id = raw_corr.strip()
+    default = f"Skatteetaten Krav og betalinger API svarte HTTP {response.status_code}."
+    parsed = parse_error_payload(response, default_message=default)
     return SkatteetatenKravError(
-        f"Skatteetaten Krav og betalinger API svarte HTTP {response.status_code}.",
+        default,
         status_code=response.status_code,
-        code=code,
-        correlation_id=correlation_id,
+        code=parsed.code,
+        correlation_id=parsed.correlation_id,
     )
 
 

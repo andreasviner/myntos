@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.formatting import format_kroner
+from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import (
     MARGIN,
     PAGE_HEIGHT,
@@ -20,7 +22,7 @@ from myntos.domain.faktura.pdf import (
     truncate,
     wrap,
 )
-from myntos.domain.ledger.posting import ZERO, quantize_money
+from myntos.domain.ledger.posting import quantize_money
 
 RIGHT_X = PAGE_WIDTH - MARGIN
 CONTENT_WIDTH = RIGHT_X - MARGIN
@@ -102,14 +104,7 @@ class PickListPdfData:
 
 
 def _fmt_kr(value: Decimal) -> str:
-    quantized = quantize_money(value)
-    sign = "-" if quantized < ZERO else ""
-    whole, frac = f"{abs(quantized):.2f}".split(".")
-    groups: list[str] = []
-    while whole:
-        groups.append(whole[-3:])
-        whole = whole[:-3]
-    return f"{sign}{' '.join(reversed(groups))},{frac}"
+    return format_kroner(quantize_money(value))
 
 
 def _fmt_qty(value: Decimal) -> str:
@@ -118,13 +113,6 @@ def _fmt_qty(value: Decimal) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text.replace(".", ",")
-
-
-def _fmt_orgnr(orgnr: str) -> str:
-    digits = "".join(ch for ch in orgnr if ch.isdigit())
-    if len(digits) == 9:
-        return f"{digits[:3]} {digits[3:6]} {digits[6:]}"
-    return orgnr
 
 
 def _fmt_date(value: date) -> str:

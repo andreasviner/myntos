@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from myntos.core.formatting import format_kroner as _fmt_kr
+from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
 from myntos.domain.ledger.posting import ZERO
 
@@ -58,24 +60,6 @@ class SammenstillingData:
     total_otp: Decimal
     employments: tuple[SammenstillingEmploymentRow, ...]
     months: tuple[SammenstillingMonthRow, ...]
-
-
-def _fmt_kr(value: Decimal) -> str:
-    sign = "-" if value < ZERO else ""
-    abs_val = abs(value).quantize(Decimal("0.01"))
-    whole, frac = f"{abs_val:.2f}".split(".")
-    groups: list[str] = []
-    while whole:
-        groups.append(whole[-3:])
-        whole = whole[:-3]
-    return f"{sign}{' '.join(reversed(groups))},{frac}"
-
-
-def _fmt_orgnr(orgnr: str) -> str:
-    digits = "".join(ch for ch in orgnr if ch.isdigit())
-    if len(digits) == 9:
-        return f"{digits[:3]} {digits[3:6]} {digits[6:]}"
-    return orgnr
 
 
 def _fmt_date(value: date) -> str:

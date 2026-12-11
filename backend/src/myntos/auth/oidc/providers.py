@@ -444,8 +444,8 @@ def configured_providers() -> list[tuple[IdentityProvider, str]]:
     for provider in IdentityProvider:
         try:
             config = _build(provider, settings)
-        except ProviderNotConfiguredError as error:
-            logger.exception("%s sign-in is configured but unusable: %s", provider.value, error)
+        except ProviderNotConfiguredError:
+            logger.exception("%s sign-in is configured but unusable", provider.value)
             continue
         if config is not None:
             found.append((provider, config.label))

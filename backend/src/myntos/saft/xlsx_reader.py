@@ -30,6 +30,13 @@ from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
+from myntos.core.xml_safe import (
+    DeclarationRefusedError,
+    parse_xml_bytes,
+)
+from myntos.core.xml_safe import (
+    local_name as _local,
+)
 from myntos.saft.errors import InvalidSaftFileError
 
 #: Safety ceiling on total uncompressed XML bytes read from a single workbook.
@@ -97,39 +104,11 @@ class XlsxSheet:
     rows: tuple[tuple[str, ...], ...]
 
 
-class _DtdRefusedError(Exception):
-    pass
-
-
-def _refuse_dtd(*_: object) -> None:
-    raise _DtdRefusedError
-
-
-def _refuse_external(*_: object) -> int:
-    raise _DtdRefusedError
-
-
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
 def _parse_xml(raw: bytes) -> ET.Element:
     """Parse XML bytes with Expat while refusing all DTDs and entity declarations."""
-    builder = ET.TreeBuilder()
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.StartDoctypeDeclHandler = _refuse_dtd
-    parser.EntityDeclHandler = _refuse_dtd
-    parser.UnparsedEntityDeclHandler = _refuse_dtd
-    parser.NotationDeclHandler = _refuse_dtd
-    parser.ExternalEntityRefHandler = _refuse_external
-    parser.StartElementHandler = builder.start
-    parser.EndElementHandler = builder.end
-    parser.CharacterDataHandler = builder.data
     try:
-        parser.Parse(raw, True)
-        return builder.close()
-    except _DtdRefusedError as error:
+        return parse_xml_bytes(raw)
+    except DeclarationRefusedError as error:
         raise InvalidSaftFileError(
             "Excel-filen inneholder en DTD-deklarasjon og blir ikke lest"
         ) from error

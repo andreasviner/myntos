@@ -35,8 +35,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from myntos.domain.bilag.models import VoucherExplanation
-from myntos.domain.identity.models import User
 from myntos.domain.laan import schedule as schedule_engine
 from myntos.domain.laan.errors import (
     DividendNotFoundError,
@@ -95,6 +93,18 @@ from myntos.domain.ledger.chart import (
     WITHHOLDING_TAX_ACCOUNT,
 )
 from myntos.domain.ledger.errors import AccountNotFoundError, InactiveAccountError
+from myntos.domain.ledger.lookups import (
+    MAX_EXPLANATION as MAX_EXPLANATION,
+)
+from myntos.domain.ledger.lookups import (
+    user_names_by_id as _user_names,
+)
+from myntos.domain.ledger.lookups import (
+    voucher_numbers_by_id as _voucher_numbers,
+)
+from myntos.domain.ledger.lookups import (
+    write_voucher_explanation as _write_explanation,
+)
 from myntos.domain.ledger.models import (
     Account,
     AccountType,
@@ -111,7 +121,6 @@ ORE = Decimal("0.01")
 MAX_NAME = 200
 MAX_NOTES = 1000
 MIN_EXPLANATION = 10
-MAX_EXPLANATION = 4000
 
 DEFAULT_LIABILITY_ACCOUNT: dict[LoanType, str] = {
     LoanType.BANKLAN: BANK_LOAN_ACCOUNT,
@@ -334,19 +343,6 @@ async def _laan_journal(db: AsyncSession, company: Company) -> Journal:
     return journal
 
 
-async def _write_explanation(
-    db: AsyncSession, company: Company, transaction: Transaction, text: str
-) -> None:
-    db.add(
-        VoucherExplanation(
-            company_id=company.id,
-            transaction_pk=transaction.id,
-            text=text[:MAX_EXPLANATION],
-        )
-    )
-    await db.flush()
-
-
 async def _ensure_known_active_account(
     db: AsyncSession, *, company: Company, number: str
 ) -> Account:
@@ -432,26 +428,6 @@ async def _resolve_payment_account(
             "konto merket som bankkonto i kontoplanen)"
         )
     return account
-
-
-async def _voucher_numbers(
-    db: AsyncSession, *, company: Company, tx_ids: set[int]
-) -> dict[int, str]:
-    if not tx_ids:
-        return {}
-    rows = await db.execute(
-        select(Transaction.id, Transaction.transaction_id)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .where(Journal.company_id == company.id, Transaction.id.in_(tx_ids))
-    )
-    return {int(pk): str(no) for pk, no in rows}
-
-
-async def _user_names(db: AsyncSession, user_ids: set[int]) -> dict[int, str]:
-    if not user_ids:
-        return {}
-    rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(user_ids)))
-    return {int(uid): str(name) for uid, name in rows}
 
 
 async def _party_names(
@@ -784,7 +760,7 @@ async def list_loans(db: AsyncSession, *, company: Company) -> list[LoanView]:
                 tx_ids.add(ev.reversal_transaction_pk)
             if ev.created_by_user_id is not None:
                 user_ids.add(ev.created_by_user_id)
-    voucher_nos = await _voucher_numbers(db, company=company, tx_ids=tx_ids)
+    voucher_nos = await _voucher_numbers(db, company, tx_ids)
     user_names = await _user_names(db, user_ids)
     party_names = await _party_names(db, company=company, party_ids=party_ids)
     return [
@@ -813,7 +789,7 @@ async def get_loan(db: AsyncSession, *, company: Company, loan_id: int) -> LoanV
             tx_ids.add(ev.reversal_transaction_pk)
         if ev.created_by_user_id is not None:
             user_ids.add(ev.created_by_user_id)
-    voucher_nos = await _voucher_numbers(db, company=company, tx_ids=tx_ids)
+    voucher_nos = await _voucher_numbers(db, company, tx_ids)
     user_names = await _user_names(db, user_ids)
     party_names = await _party_names(db, company=company, party_ids=party_ids)
     return _build_loan_view(
@@ -1253,7 +1229,7 @@ async def list_dividends(db: AsyncSession, *, company: Company) -> list[Dividend
                 tx_ids.add(p.reversal_transaction_pk)
             if p.created_by_user_id is not None:
                 user_ids.add(p.created_by_user_id)
-    voucher_nos = await _voucher_numbers(db, company=company, tx_ids=tx_ids)
+    voucher_nos = await _voucher_numbers(db, company, tx_ids)
     user_names = await _user_names(db, user_ids)
     return [
         _build_dividend_view(d, voucher_nos=voucher_nos, user_names=user_names) for d in decisions
@@ -1277,7 +1253,7 @@ async def get_dividend(db: AsyncSession, *, company: Company, dividend_id: int) 
             tx_ids.add(p.reversal_transaction_pk)
         if p.created_by_user_id is not None:
             user_ids.add(p.created_by_user_id)
-    voucher_nos = await _voucher_numbers(db, company=company, tx_ids=tx_ids)
+    voucher_nos = await _voucher_numbers(db, company, tx_ids)
     user_names = await _user_names(db, user_ids)
     return _build_dividend_view(decision, voucher_nos=voucher_nos, user_names=user_names)
 

@@ -50,7 +50,6 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
@@ -68,6 +67,7 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.api.v1.skatt import government_login_for
+from myntos.core.clock import oslo_today as _today
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.core.urls import safe_https_url
@@ -119,9 +119,6 @@ from myntos.skattemelding.models import (
 router = APIRouter(tags=["skattemelding"])
 logger = logging.getLogger(__name__)
 
-# The income year ends at midnight in Norway, as an MVA termin does.
-_OSLO = ZoneInfo("Europe/Oslo")
-
 _NO_LOGIN = "logg inn med ID-porten for å kontrollere og sende skattemeldingen"
 
 # Skatteetaten's viewer for an instance, where the revisor confirms and where
@@ -139,10 +136,6 @@ _PORTAL = {
 _APP_ID = "skd/formueinntekt-skattemelding-v2"
 
 _Year = Annotated[int | None, Query(ge=2000, le=2100)]
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
 
 
 # --- Responses --------------------------------------------------------------------

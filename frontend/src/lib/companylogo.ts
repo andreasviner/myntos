@@ -22,9 +22,6 @@ import { reportUnexpectedError } from './clienterrors';
 /** Maximum raw file size accepted by `PUT /api/v1/companies/{id}/faktura/logo`. */
 export const MAX_LOGO_UPLOAD_BYTES = 2 * 1024 * 1024;
 
-/** MIME types accepted by the logo file inputs. */
-export const LOGO_ACCEPT = 'image/png,image/jpeg,image/webp';
-
 const CACHE_PREFIX = 'myntos.logo.';
 const MAX_CACHED_LOGOS = 24;
 const BATCH_LIMIT = 50;

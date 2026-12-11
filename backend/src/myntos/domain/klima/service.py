@@ -30,16 +30,12 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
+from myntos.domain.ledger.posting import quantize_money as _q2
 
 ZERO = Decimal("0.00")
-ORE = Decimal("0.01")
 MILLION = Decimal("1000000.00")
 THOUSAND = Decimal("1000.00")
 HUNDRED = Decimal("100.00")
-
-
-def _q2(value: Decimal) -> Decimal:
-    return value.quantize(ORE, rounding=ROUND_HALF_UP)
 
 
 @dataclass(frozen=True)

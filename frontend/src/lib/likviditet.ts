@@ -22,16 +22,6 @@ export const HORIZON_OPTIONS = [30, 60, 90, 180] as const;
 export type HorizonOption = (typeof HORIZON_OPTIONS)[number];
 export type ForecastGranularity = 'uke' | 'maned';
 
-export const CATEGORY_LABELS: Record<CashForecastCategory, string> = {
-  kundefordring: 'Kundefordring',
-  leverandorgjeld: 'Leverandørgjeld',
-  fast_faktura: 'Fast faktura',
-  mva: 'MVA',
-  lonn: 'Lønn',
-  forskuddstrekk: 'Forskuddstrekk',
-  aga: 'Arbeidsgiveravgift',
-};
-
 export const CATEGORY_ROUTE_LABELS: Record<string, string> = {
   '/faktura/': 'Faktura',
   '/leverandorfaktura/': 'Leverandørfakturaer',

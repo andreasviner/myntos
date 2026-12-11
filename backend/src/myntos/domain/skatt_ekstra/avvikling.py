@@ -39,6 +39,7 @@ from myntos.aksjonaer.models import (
     Shareholder,
 )
 from myntos.core.clock import utc_now
+from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, wrap
 from myntos.domain.ledger.chart import IMPORT_JOURNAL_ID, OPENING_JOURNAL_ID
 from myntos.domain.ledger.models import (
@@ -454,13 +455,6 @@ async def upsert_liquidation_case(
 
 
 # --- Pure-Python A4 Protocol PDF Generators -------------------------------------
-
-
-def _fmt_orgnr(orgnr: str) -> str:
-    digits = "".join(ch for ch in orgnr if ch.isdigit())
-    if len(digits) == 9:
-        return f"{digits[:3]} {digits[3:6]} {digits[6:]}"
-    return orgnr
 
 
 def _fmt_date(value: date | None) -> str:

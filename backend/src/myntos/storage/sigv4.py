@@ -81,12 +81,15 @@ def canonical_request(
     signed_headers: list[str],
     content_hash: str,
 ) -> str:
-    lines = [method.upper(), canonical_path(path), query]
-    for name in signed_headers:
-        lines.append(f"{name}:{headers[name].strip()}")
-    lines.append("")
-    lines.append(";".join(signed_headers))
-    lines.append(content_hash)
+    lines = [
+        method.upper(),
+        canonical_path(path),
+        query,
+        *(f"{name}:{headers[name].strip()}" for name in signed_headers),
+        "",
+        ";".join(signed_headers),
+        content_hash,
+    ]
     return "\n".join(lines)
 
 

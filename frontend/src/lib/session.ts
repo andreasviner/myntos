@@ -483,32 +483,6 @@ export interface ChromeHint {
   companies: number;
 }
 
-function isHint(value: unknown): value is ChromeHint {
-  if (typeof value !== 'object' || value === null) return false;
-  const hint = value as Record<string, unknown>;
-  return typeof hint.user === 'string' && typeof hint.companies === 'number';
-}
-
-/**
- * The hint, or null when there is none and when there is nonsense.
- *
- * Validated rather than cast: the value is whatever an older version of this
- * site wrote, or whatever somebody typed into their own devtools, and a header
- * that throws is worse than a header that fills in late. A record left by the
- * version that kept the company here still validates, and its extra fields are
- * ignored rather than read.
- */
-export function readChrome(): ChromeHint | null {
-  const raw = storage()?.getItem(CHROME_KEY);
-  if (raw === null || raw === undefined) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return isHint(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Record what the header is about to show about the account.
  *

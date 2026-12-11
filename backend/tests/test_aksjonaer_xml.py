@@ -31,7 +31,6 @@ UNDER_XSD = etree.XMLSchema(
 # Official Skatteetaten Tenor synthetic fødselsnumre (mod-11 valid, non-real persons).
 TENOR_FNR_1 = "26829398612"
 TENOR_FNR_2 = "08866995401"
-TENOR_FNR_3 = "05849898878"
 VALID_ORGNR_COMPANY = "910000004"
 VALID_ORGNR_HOLDER = "910000012"
 

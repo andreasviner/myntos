@@ -447,14 +447,26 @@ async def send_document_email(
         )
     except (OSError, smtplib.SMTPException, httpx.HTTPError, RuntimeError) as exc:
         error_text = str(exc)[:500]
-        logger.error(
-            "EEA document email failed via %s: company_id=%s kind=%s ref=%s",
-            provider,
-            company_id,
-            kind.value,
-            document_ref_id,
-            exc_info=exc,
-        )
+        # Never pass exc_info for SMTPRecipientsRefused: its repr embeds the
+        # recipient email address verbatim into logs and /drift/.
+        if isinstance(exc, smtplib.SMTPRecipientsRefused):
+            logger.error(
+                "EEA document email failed via %s: company_id=%s kind=%s ref=%s (%s)",
+                provider,
+                company_id,
+                kind.value,
+                document_ref_id,
+                type(exc).__name__,
+            )
+        else:
+            logger.error(
+                "EEA document email failed via %s: company_id=%s kind=%s ref=%s",
+                provider,
+                company_id,
+                kind.value,
+                document_ref_id,
+                exc_info=exc,
+            )
 
     log_row = DocumentEmailLog(
         company_id=company_id,

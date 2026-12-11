@@ -6443,7 +6443,11 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
         privacy_acknowledged: true,
       })
         .then((res) => {
-          window.location.assign(res.authorize_url);
+          const safeAuthorizeUrl = safeExternalHttpsUrl(res.authorize_url);
+          if (safeAuthorizeUrl === null) {
+            throw new Error('Ugyldig videresendingslenke fra serveren.');
+          }
+          window.location.assign(safeAuthorizeUrl);
         })
         .catch((error: unknown) => {
           setStatus(

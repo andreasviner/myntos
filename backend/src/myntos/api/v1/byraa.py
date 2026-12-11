@@ -25,6 +25,7 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
+from myntos.api.files import file_response
 from myntos.core.clock import as_utc
 from myntos.domain.byraa import service as byraa_service
 from myntos.domain.byraa.models import (
@@ -637,10 +638,12 @@ async def byraa_download_engagement_letter_pdf(
         db, company=context.company, letter_id=letter_id
     )
     filename = f"oppdragsavtale-{context.company.orgnr}-{letter.id}.pdf"
-    return Response(
-        content=pdf_bytes,
+    return file_response(
+        pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        filename=filename,
+        fallback="oppdragsavtale.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 

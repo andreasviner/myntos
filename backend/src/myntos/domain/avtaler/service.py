@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,11 +40,11 @@ from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.bankkonto import validate_bank_account
 from myntos.domain.ledger.models import Company, Party, PartyType
+from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.ledger.statutory import today_in_norway
 from myntos.domain.timer.models import Project
 
 ZERO = Decimal("0.00")
-ORE = Decimal("0.01")
 HUNDRED = Decimal("100.00")
 
 _MONTH_NAMES_NB: dict[int, str] = {
@@ -72,10 +72,6 @@ HMS_STARTER_PROMPTS: tuple[str, ...] = (
     "Nødvendig HMS-opplæring, kurs og sertifikater for ansatte er gyldige.",
     "Arbeidsmiljø, inneklima, orden og renhold på arbeidsplassen er vurdert.",
 )
-
-
-def _q2(value: Decimal) -> Decimal:
-    return value.quantize(ORE, rounding=ROUND_HALF_UP)
 
 
 # --- Data transfer structures -----------------------------------------------------------

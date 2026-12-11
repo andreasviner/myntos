@@ -38,6 +38,7 @@ from myntos.aksjonaer.errors import InvalidAksjonaerDataError
 from myntos.aksjonaer.models import ShareClass, ShareEvent, ShareEventLine, Shareholder
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.posting import quantize_money as _q2
 
 ZERO = Decimal("0.00")
 ZERO_PAR = Decimal("0")
@@ -122,10 +123,6 @@ class ComputedYear:
         return any(f.severity is Severity.FEIL for f in self.findings) or any(
             c.blocked for c in self.classes
         )
-
-
-def _q2(val: Decimal) -> Decimal:
-    return val.quantize(TWO_DEC, rounding=ROUND_HALF_UP)
 
 
 def _q6(val: Decimal) -> Decimal:

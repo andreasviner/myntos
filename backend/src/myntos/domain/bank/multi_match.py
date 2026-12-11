@@ -36,6 +36,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.bank import service as bank_service
 from myntos.domain.bank.errors import BankLineAlreadyMatchedError, BankMatchMismatchError
 from myntos.domain.bank.models import BankStatementLine
@@ -84,11 +85,6 @@ class SupplierInvoiceAllocation:
 
     supplier_invoice_id: int
     amount: Decimal
-
-
-def _kroner(value: Decimal) -> str:
-    """``1250`` -> ``1 250,00``."""
-    return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
 
 
 async def settle_multiple_invoices_from_line(

@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from myntos.core.formatting import format_kroner
 from myntos.domain.faktura.compliance import describe_markings
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
@@ -450,17 +451,7 @@ def _build_pdf(pages: list[_Page], *, logo: LogoImage | None = None) -> bytes:
 
 def _kroner(amount: Decimal) -> str:
     """``12345.6`` -> ``12 345,60`` without repeating a currency symbol on every row."""
-    quantized = amount.quantize(Decimal("0.01"))
-    # An ASCII hyphen, not U+2212 MINUS SIGN: cp1252 has no code point for the
-    # latter, so it would be transliterated and a negative amount would break.
-    sign = "-" if quantized < 0 else ""
-    whole, _, fraction = f"{abs(quantized):.2f}".partition(".")
-    grouped = ""
-    for index, digit in enumerate(reversed(whole)):
-        if index and index % 3 == 0:
-            grouped = " " + grouped
-        grouped = digit + grouped
-    return f"{sign}{grouped},{fraction}"
+    return format_kroner(amount)
 
 
 def _quantity(value: Decimal) -> str:

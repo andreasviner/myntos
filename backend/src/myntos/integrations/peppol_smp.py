@@ -43,6 +43,7 @@ import dns.resolver
 import httpx
 
 from myntos.core.config import get_settings
+from myntos.core.xml_safe import DeclarationRefusedError, parse_xml_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -71,37 +72,13 @@ class SmpLookupError(Exception):
     """The public Peppol SML or SMP could not be reached or answered nonsense."""
 
 
-class _DeclarationRefusedError(Exception):
-    """Raised by expat handlers when an external SMP answer carries a DTD."""
-
-
-def _refuse(*_: object) -> None:
-    raise _DeclarationRefusedError
-
-
-def _refuse_external(*_: object) -> int:
-    raise _DeclarationRefusedError
-
-
 def _parse_xml(content: bytes) -> ET.Element:
     """Parse SMP XML without ever reading a DTD or external entity."""
-    builder = ET.TreeBuilder()
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.StartDoctypeDeclHandler = _refuse
-    parser.EntityDeclHandler = _refuse
-    parser.UnparsedEntityDeclHandler = _refuse
-    parser.NotationDeclHandler = _refuse
-    parser.ExternalEntityRefHandler = _refuse_external
-    parser.StartElementHandler = builder.start
-    parser.EndElementHandler = builder.end
-    parser.CharacterDataHandler = builder.data
     try:
-        parser.Parse(content, True)
-    except (_DeclarationRefusedError, expat.ExpatError) as error:
+        return parse_xml_bytes(content)
+    except (DeclarationRefusedError, expat.ExpatError) as error:
         logger.error("Peppol SMP returned unreadable XML: %s", type(error).__name__, exc_info=error)
         raise SmpLookupError("ugyldig XML fra SMP") from error
-    return builder.close()
 
 
 def bdxl_hostname(orgnr: str, *, sml_zone: str | None = None) -> str:

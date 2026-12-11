@@ -20,7 +20,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +41,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
     TransactionLineAnalysis,
 )
+from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.ledger.report_csv import (
     _company_header,
     _encode_csv,
@@ -64,7 +65,6 @@ from myntos.domain.timer.models import (
 )
 
 ZERO = Decimal("0.00")
-_TWO_DECIMALS = Decimal("0.01")
 _HUNDRED = Decimal("100")
 
 
@@ -142,10 +142,6 @@ class MilestoneBilledResult:
     gross_total: Decimal
     remaining_contract_value_nok: Decimal
     progress_percent: Decimal
-
-
-def _q2(value: Decimal) -> Decimal:
-    return value.quantize(_TWO_DECIMALS, rounding=ROUND_HALF_UP)
 
 
 def _doc_net_nok(doc: SalesDocument) -> Decimal:

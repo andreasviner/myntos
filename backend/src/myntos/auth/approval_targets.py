@@ -31,6 +31,7 @@ from myntos.aarsregnskap import service as aarsregnskap_service
 from myntos.aksjonaer import service as aksjonaer_service
 from myntos.amelding import service as amelding_service
 from myntos.api.errors import is_handled_error
+from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.anlegg import regnskapsmessig as anlegg_regnskapsmessig
 from myntos.domain.anlegg.register import get_asset
 from myntos.domain.attestering import service as attestering_service
@@ -74,11 +75,6 @@ Describe = Callable[[AsyncSession, Company, str, int], Awaitable[str]]
 
 def _dato(value: date) -> str:
     return value.strftime("%d.%m.%Y")
-
-
-def _kroner(value: Decimal) -> str:
-    """``1250`` → ``1 250,00``."""
-    return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
 
 
 async def _voucher(db: AsyncSession, company: Company, path: str, pk: int) -> str:

@@ -66,6 +66,13 @@ from typing import BinaryIO, Literal, Protocol
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
+from myntos.core.xml_safe import (
+    DeclarationRefusedError,
+    make_safe_parser,
+)
+from myntos.core.xml_safe import (
+    local_name as _local,
+)
 from myntos.saft.errors import InvalidSaftFileError, PrintoutNotSaftError
 
 ZERO = Decimal("0.00")
@@ -605,11 +612,7 @@ def document_element(stream: Readable) -> tuple[str, str] | None:
 
     None for what is not XML, or declares a DTD, which no file read here has.
     """
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.StartDoctypeDeclHandler = _refuse
-    parser.EntityDeclHandler = _refuse
-    parser.ExternalEntityRefHandler = _refuse_external
+    parser = make_safe_parser()
 
     def first(tag: str, _: dict[str, str]) -> None:
         raise _FirstElementError(tag)
@@ -621,7 +624,7 @@ def document_element(stream: Readable) -> tuple[str, str] | None:
         namespace, _, local = element.name.rpartition("}")
         return namespace, local
     except (
-        _DeclarationRefusedError,
+        DeclarationRefusedError,
         expat.ExpatError,
         zipfile.BadZipFile,
         EOFError,
@@ -639,24 +642,8 @@ class Readable(Protocol):
     def read(self, size: int = -1, /) -> bytes: ...
 
 
-class _DeclarationRefusedError(Exception):
-    pass
-
-
 class _HeadReadError(Exception):
     """Everything wanted has been read: the entries started, or ended."""
-
-
-def _refuse(*_: object) -> None:
-    raise _DeclarationRefusedError
-
-
-def _refuse_external(*_: object) -> int:
-    raise _DeclarationRefusedError
-
-
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
 
 
 #: The totals ``GeneralLedgerEntries`` states about itself, checked after reading.
@@ -754,13 +741,7 @@ class _Reader:
 
 def _parse(stream: Readable, reader: _Reader) -> ET.Element:
     """Run ``reader`` over ``stream`` and return the document's root."""
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.StartDoctypeDeclHandler = _refuse
-    parser.EntityDeclHandler = _refuse
-    parser.UnparsedEntityDeclHandler = _refuse
-    parser.NotationDeclHandler = _refuse
-    parser.ExternalEntityRefHandler = _refuse_external
+    parser = make_safe_parser()
     parser.StartElementHandler = reader.start
     parser.EndElementHandler = reader.end
     parser.CharacterDataHandler = reader.data
@@ -785,7 +766,7 @@ def _parse(stream: Readable, reader: _Reader) -> ET.Element:
                 break
     except _HeadReadError:
         pass
-    except _DeclarationRefusedError as error:
+    except DeclarationRefusedError as error:
         raise InvalidSaftFileError(
             "filen inneholder en DTD-deklarasjon. Det gjør aldri en SAF-T-fil, så den blir "
             "ikke lest"

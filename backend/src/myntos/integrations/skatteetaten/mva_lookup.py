@@ -26,6 +26,13 @@ import httpx
 
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.integrations.skatteetaten._common import (
+    clean_text,
+    parse_error_payload,
+)
+from myntos.integrations.skatteetaten._common import (
+    parse_iso_date as _parse_date,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -211,22 +218,6 @@ def status_base_url(settings: Settings | None = None) -> str:
     return f"{raw}{_STATUS_BASE_PATH}"
 
 
-def _parse_date(value: Any) -> date | None:
-    if isinstance(value, date) and not isinstance(value, datetime):
-        return value
-    if isinstance(value, datetime):
-        return value.date()
-    if not isinstance(value, str):
-        return None
-    raw = value.strip()
-    if len(raw) < 10:
-        return None
-    try:
-        return date.fromisoformat(raw[:10])
-    except ValueError:
-        return None
-
-
 def _parse_datetime(value: Any) -> datetime | None:
     if isinstance(value, datetime):
         return value
@@ -254,10 +245,7 @@ def _parse_int(value: Any) -> int | None:
 
 
 def _clean_text(value: Any, *, max_len: int = 128) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = " ".join(value.split()).strip()
-    return cleaned[:max_len] if cleaned else None
+    return clean_text(value, max_len=max_len)
 
 
 def _normalize_category(value: Any) -> str | None:
@@ -326,24 +314,13 @@ def _normalize_term_status(raw_status: Any, *, deadline: date | None, today: dat
 
 
 def _parse_error(response: httpx.Response, label: str) -> SkatteetatenMvaLookupError:
-    code: str | None = None
-    correlation_id: str | None = None
-    try:
-        payload: Any = response.json()
-    except ValueError:
-        payload = None
-    if isinstance(payload, dict):
-        raw_code = payload.get("kode") or payload.get("code")
-        raw_corr = payload.get("korrelasjonsid") or payload.get("correlationId")
-        if isinstance(raw_code, str) and raw_code.strip():
-            code = raw_code.strip()
-        if isinstance(raw_corr, str) and raw_corr.strip():
-            correlation_id = raw_corr.strip()
+    default = f"Skatteetaten {label} svarte HTTP {response.status_code}."
+    parsed = parse_error_payload(response, default_message=default)
     return SkatteetatenMvaLookupError(
-        f"Skatteetaten {label} svarte HTTP {response.status_code}.",
+        default,
         status_code=response.status_code,
-        code=code,
-        correlation_id=correlation_id,
+        code=parsed.code,
+        correlation_id=parsed.correlation_id,
     )
 
 

@@ -31,6 +31,7 @@ from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.bilag.models import VoucherExplanation
 from myntos.domain.faktura.errors import PaymentExceedsOutstandingError
 from myntos.domain.ledger import kontoplan, parties, posting
@@ -141,10 +142,6 @@ class PrepaymentSummary:
 
     open_total: Decimal
     open_count: int
-
-
-def _kroner(value: Decimal) -> str:
-    return f"{value.quantize(Decimal('0.01')):,.2f}".replace(",", " ").replace(".", ",")
 
 
 def _prepayment_query() -> Select[tuple[SupplierPrepayment]]:

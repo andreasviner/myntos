@@ -15,6 +15,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.aksjonaer.codes import mask_national_id
 from myntos.aksjonaer.compute import ComputedYear
+from myntos.core.formatting import format_kroner
+from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import (
     MARGIN,
     PAGE_HEIGHT,
@@ -50,19 +52,8 @@ _EVENT_LABELS: dict[str, str] = {
 }
 
 
-def _fmt_orgnr(orgnr: str) -> str:
-    digits = "".join(ch for ch in orgnr if ch.isdigit())
-    if len(digits) == 9:
-        return f"{digits[:3]} {digits[3:6]} {digits[6:]}"
-    return orgnr
-
-
 def _fmt_nok(amount: Decimal) -> str:
-    q = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    sign = "-" if q < 0 else ""
-    whole, frac = f"{abs(q):.2f}".split(".")
-    grouped = f"{int(whole):,}".replace(",", " ")
-    return f"{sign}{grouped},{frac}"
+    return format_kroner(amount, rounding=ROUND_HALF_UP)
 
 
 def _fmt_int(value: int) -> str:

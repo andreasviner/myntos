@@ -8,12 +8,27 @@ out of the database goes through :func:`as_utc` before it is compared with
 :func:`utc_now`.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
+
+# Norwegian business days, deadlines, and ZIP timestamps follow Europe/Oslo.
+OSLO = ZoneInfo("Europe/Oslo")
 
 
 def utc_now() -> datetime:
     """The current instant, timezone-aware, in UTC."""
     return datetime.now(UTC)
+
+
+def oslo_today() -> date:
+    """Today's calendar date in Norway (Europe/Oslo)."""
+    return utc_now().astimezone(OSLO).date()
+
+
+def zip_datetime(moment: datetime) -> tuple[int, int, int, int, int, int]:
+    """Convert ``moment`` to a ZIP-compatible local timestamp tuple (year >= 1980)."""
+    local = as_utc(moment).astimezone(OSLO)
+    return (max(1980, local.year), local.month, local.day, local.hour, local.minute, local.second)
 
 
 def as_utc(moment: datetime) -> datetime:

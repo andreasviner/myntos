@@ -146,7 +146,6 @@ _N = Decimal
 _S = Valuation.NORMALVERDI
 _A = Valuation.SNITT
 _K = Valuation.KOSTPRIS
-_V = Valuation.VERDSATT
 _B = Kind.BUSKAP
 _E = Kind.EGENPRODUSERT
 

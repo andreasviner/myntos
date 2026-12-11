@@ -22,13 +22,12 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
 from myntos.api.deps import KEY_READ, CurrentCompany, DbSession
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today as _today
 from myntos.domain.altinn import dialoger as dialoger_domain
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.skatt import krav as krav_domain
@@ -41,11 +40,6 @@ from myntos.integrations.altinn.dialogporten import (
 )
 
 router = APIRouter(tags=["meldinger"])
-_OSLO = ZoneInfo("Europe/Oslo")
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
 
 
 # --- Krav og betalinger response models -------------------------------------------

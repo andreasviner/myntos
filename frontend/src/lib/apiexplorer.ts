@@ -13,11 +13,6 @@ export type AccessFilter = 'all' | 'agent' | 'integration' | 'public' | 'browser
 
 export type SnippetLanguage = 'curl' | 'typescript' | 'python';
 
-export interface OpenApiTag {
-  name: string;
-  description?: string;
-}
-
 export interface OpenApiTagGroup {
   name: string;
   tags: string[];
@@ -110,18 +105,6 @@ export function resolveJsonRef(
   return current !== null && typeof current === 'object'
     ? (current as Record<string, unknown>)
     : null;
-}
-
-/** Resolve top-level `$ref` on a schema object if present. */
-export function derefSchema(
-  schema: Record<string, unknown> | null | undefined,
-  rootDoc: Record<string, unknown>,
-): Record<string, unknown> | null {
-  if (!schema) return null;
-  if (typeof schema.$ref === 'string') {
-    return resolveJsonRef(schema.$ref, rootDoc);
-  }
-  return schema;
 }
 
 function resolveParameter(

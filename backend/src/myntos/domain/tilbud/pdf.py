@@ -11,14 +11,44 @@ they are commercial offers rather than payment demands.
 
 from __future__ import annotations
 
-import unicodedata
-from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from myntos.domain.faktura.models import DEFAULT_LANGUAGE
+from myntos.domain.faktura.pdf import (
+    BOLD as BOLD,
+)
+from myntos.domain.faktura.pdf import (
+    MARGIN as MARGIN,
+)
+from myntos.domain.faktura.pdf import (
+    PAGE_HEIGHT as PAGE_HEIGHT,
+)
+from myntos.domain.faktura.pdf import (
+    PAGE_WIDTH as PAGE_WIDTH,
+)
+from myntos.domain.faktura.pdf import (
+    REGULAR as REGULAR,
+)
+from myntos.domain.faktura.pdf import (
+    _build_pdf,
+    _exemption_reasons,
+    _kroner,
+    _logo_box,
+    _Page,
+    _subtotal_label,
+)
+from myntos.domain.faktura.pdf import (
+    text_width as text_width,
+)
+from myntos.domain.faktura.pdf import (
+    truncate as truncate,
+)
+from myntos.domain.faktura.pdf import (
+    wrap as wrap,
+)
 from myntos.domain.faktura.totals import DocumentTotals
-from myntos.domain.faktura.vat import VatCategory, percent
+from myntos.domain.faktura.vat import percent
 from myntos.domain.ledger.country import country_name
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
@@ -27,35 +57,6 @@ from myntos.domain.tilbud.service import quote_totals
 
 if TYPE_CHECKING:
     from myntos.domain.faktura.logo import LogoImage
-
-# A4 in PostScript points.
-PAGE_WIDTH = 595
-PAGE_HEIGHT = 842
-MARGIN = 48
-
-REGULAR = "F1"
-BOLD = "F2"
-
-_LOGO_MAX_WIDTH = 132.0
-_LOGO_MAX_HEIGHT = 36.0
-
-# Helvetica advance widths (1/1000 em) for printable ASCII.
-# fmt: off
-_ASCII_WIDTHS = (
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-)
-_EXTRA_WIDTHS = {
-    "æ": 889, "ø": 611, "å": 556, "Æ": 1000, "Ø": 778, "Å": 667,
-    "é": 556, "è": 556, "ü": 556, "ä": 556, "ö": 556, "§": 556,
-    "\u2013": 556, "…": 1000,
-}
-# fmt: on
-_FALLBACK_WIDTH = 556
 
 _LABELS: dict[str, dict[str, str]] = {
     "nb": {
@@ -130,32 +131,6 @@ _LABELS: dict[str, dict[str, str]] = {
     },
 }
 
-_TRANSLITERATIONS = str.maketrans(
-    {
-        "ł": "l",
-        "Ł": "L",
-        "đ": "d",
-        "Đ": "D",
-        "ħ": "h",
-        "Ħ": "H",
-        "ŧ": "t",
-        "Ŧ": "T",
-        "ŋ": "n",
-        "Ŋ": "N",
-        "ı": "i",  # noqa: RUF001
-        "ſ": "s",  # noqa: RUF001
-        "ß": "ss",
-        "œ": "oe",
-        "Œ": "OE",
-        "ð": "d",
-        "Ð": "D",
-        "þ": "th",
-        "Þ": "Th",
-        "ĸ": "k",
-        "€": "EUR",
-    }
-)
-
 COLUMNS = {
     "description": MARGIN,
     "quantity": 330.0,
@@ -175,245 +150,10 @@ def _labels(quote: Quote) -> dict[str, str]:
     return _LABELS[_lang(quote)]
 
 
-def _char_width(character: str) -> int:
-    code = ord(character)
-    if 32 <= code <= 126:
-        return _ASCII_WIDTHS[code - 32]
-    return _EXTRA_WIDTHS.get(character, _FALLBACK_WIDTH)
-
-
-def text_width(text: str, size: float) -> float:
-    return sum(_char_width(character) for character in text) * size / 1000
-
-
-def truncate(text: str, size: float, limit: float) -> str:
-    if text_width(text, size) <= limit:
-        return text
-    ellipsis = "…"
-    while text and text_width(text + ellipsis, size) > limit:
-        text = text[:-1]
-    return text.rstrip() + ellipsis
-
-
-def _split_token(token: str, size: float, limit: float) -> list[str]:
-    chunks: list[str] = []
-    while token and text_width(token, size) > limit:
-        end = 1
-        while end < len(token) and text_width(token[: end + 1], size) <= limit:
-            end += 1
-        cut = end
-        for index in range(end - 1, 0, -1):
-            if token[index] in "-/":
-                cut = index + 1
-                break
-        chunks.append(token[:cut])
-        token = token[cut:]
-    if token:
-        chunks.append(token)
-    return chunks
-
-
-def wrap(text: str, size: float, limit: float) -> list[str]:
-    lines: list[str] = []
-    for paragraph in text.splitlines():
-        words = paragraph.split()
-        if not words:
-            continue
-        current = ""
-        for word in words:
-            candidate = f"{current} {word}" if current else word
-            if text_width(candidate, size) <= limit:
-                current = candidate
-                continue
-            if current:
-                lines.append(current)
-                current = ""
-            if text_width(word, size) <= limit:
-                current = word
-            else:
-                parts = _split_token(word, size, limit)
-                lines.extend(parts[:-1])
-                current = parts[-1]
-        if current:
-            lines.append(current)
-    return lines
-
-
-def _encode(text: str) -> bytes:
-    try:
-        return text.encode("cp1252")
-    except UnicodeEncodeError:
-        folded = unicodedata.normalize("NFKD", text)
-        stripped = "".join(c for c in folded if not unicodedata.combining(c))
-        return stripped.translate(_TRANSLITERATIONS).encode("cp1252", errors="replace")
-
-
-def _pdf_string(text: str) -> bytes:
-    raw = _encode(text)
-    for old, new in ((b"\\", b"\\\\"), (b"(", b"\\("), (b")", b"\\)")):
-        raw = raw.replace(old, new)
-    return b"(" + raw + b")"
-
-
-def _number(value: float) -> bytes:
-    text = f"{value:.2f}"
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return (text or "0").encode("ascii")
-
-
-def _logo_box(logo: LogoImage) -> tuple[float, float]:
-    scale = min(_LOGO_MAX_WIDTH / logo.width_px, _LOGO_MAX_HEIGHT / logo.height_px, 1.0)
-    return logo.width_px * scale, logo.height_px * scale
-
-
-@dataclass
-class _Page:
-    operators: list[bytes] = field(default_factory=list)
-
-    def text(self, x: float, y: float, value: str, *, size: float = 9, bold: bool = False) -> None:
-        if not value:
-            return
-        self.operators.append(
-            b"BT /%s %s Tf 1 0 0 1 %s %s Tm %s Tj ET"
-            % (
-                (BOLD if bold else REGULAR).encode("ascii"),
-                _number(size),
-                _number(x),
-                _number(y),
-                _pdf_string(value),
-            )
-        )
-
-    def right(self, x: float, y: float, value: str, *, size: float = 9, bold: bool = False) -> None:
-        self.text(x - text_width(value, size), y, value, size=size, bold=bold)
-
-    def line(
-        self, x1: float, y: float, x2: float, *, width: float = 0.5, grey: float = 0.75
-    ) -> None:
-        self.operators.append(
-            b"q %s G %s w %s %s m %s %s l S Q"
-            % (_number(grey), _number(width), _number(x1), _number(y), _number(x2), _number(y))
-        )
-
-    def image(self, x: float, y: float, width: float, height: float, *, name: str = "Im1") -> None:
-        self.operators.append(
-            b"q %s 0 0 %s %s %s cm /%s Do Q"
-            % (_number(width), _number(height), _number(x), _number(y), name.encode("ascii"))
-        )
-
-    def render(self) -> bytes:
-        return b"\n".join(self.operators)
-
-
-def _build_pdf(pages: list[_Page], *, logo: LogoImage | None = None) -> bytes:
-    objects: dict[int, bytes] = {}
-    first_page_id = 6 if logo is not None else 5
-    page_ids = [first_page_id + index * 2 for index in range(len(pages))]
-
-    objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
-    kids = b" ".join(b"%d 0 R" % page_id for page_id in page_ids)
-    objects[2] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, len(pages))
-    objects[3] = (
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-    )
-    objects[4] = (
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
-    )
-
-    xobject_clause = b""
-    if logo is not None:
-        objects[5] = (
-            b"<< /Type /XObject /Subtype /Image /Width %d /Height %d "
-            b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode "
-            b"/Length %d >>\nstream\n%s\nendstream"
-            % (logo.width_px, logo.height_px, len(logo.jpeg_bytes), logo.jpeg_bytes)
-        )
-        xobject_clause = b" /XObject << /Im1 5 0 R >>"
-
-    for index, page in enumerate(pages):
-        page_id = page_ids[index]
-        contents_id = page_id + 1
-        objects[page_id] = (
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] "
-            b"/Resources << /Font << /%s 3 0 R /%s 4 0 R >>%s >> /Contents %d 0 R >>"
-            % (
-                PAGE_WIDTH,
-                PAGE_HEIGHT,
-                REGULAR.encode("ascii"),
-                BOLD.encode("ascii"),
-                xobject_clause,
-                contents_id,
-            )
-        )
-        stream = page.render()
-        objects[contents_id] = b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream)
-
-    out = bytearray(b"%PDF-1.4\n")
-    out += b"%\xe2\xe3\xcf\xd3\n"
-    offsets: dict[int, int] = {}
-    for number in sorted(objects):
-        offsets[number] = len(out)
-        out += b"%d 0 obj\n%s\nendobj\n" % (number, objects[number])
-
-    xref_offset = len(out)
-    count = len(objects) + 1
-    out += b"xref\n0 %d\n" % count
-    out += b"0000000000 65535 f \n"
-    for number in sorted(objects):
-        out += b"%010d 00000 n \n" % offsets[number]
-    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (count, xref_offset)
-    return bytes(out)
-
-
-def _kroner(amount: Decimal) -> str:
-    quantized = amount.quantize(Decimal("0.01"))
-    sign = "-" if quantized < 0 else ""
-    whole, _, fraction = f"{abs(quantized):.2f}".partition(".")
-    grouped = ""
-    for index, digit in enumerate(reversed(whole)):
-        if index and index % 3 == 0:
-            grouped = " " + grouped
-        grouped = digit + grouped
-    return f"{sign}{grouped},{fraction}"
-
-
 def _quantity(value: Decimal) -> str:
     normalised = value.normalize()
     text = format(normalised, "f")
     return text.replace(".", ",")
-
-
-def _subtotal_label(category: VatCategory, rate_percent: Decimal, *, lang: str = "nb") -> str:
-    if lang == "en":
-        if category is VatCategory.STANDARD:
-            return f"Standard VAT, {rate_percent} %"
-        return {
-            VatCategory.ZERO_RATED: "Zero-rated (0 %)",
-            VatCategory.EXEMPT: "VAT exempt",
-            VatCategory.EXPORT: "Export (0 %)",
-            VatCategory.REVERSE_CHARGE: "Reverse charge",
-            VatCategory.OUT_OF_SCOPE: "Outside VAT scope",
-            VatCategory.EEA_SUPPLY: "Intra-EEA supply",
-        }[category]
-    if category is VatCategory.STANDARD:
-        return f"Avgiftspliktig omsetning, {rate_percent} %"
-    return {
-        VatCategory.ZERO_RATED: "Avgiftsfri omsetning (0 %)",
-        VatCategory.EXEMPT: "Omsetning unntatt merverdiavgift",
-        VatCategory.EXPORT: "Utførsel, avgiftsfritt",
-        VatCategory.REVERSE_CHARGE: "Omvendt avgiftsplikt",
-        VatCategory.OUT_OF_SCOPE: "Utenfor merverdiavgiftsloven",
-        VatCategory.EEA_SUPPLY: "Levering innen EØS",
-    }[category]
-
-
-def _exemption_reasons(computed: DocumentTotals) -> list[str]:
-    seen: list[str] = []
-    for subtotal in computed.subtotals:
-        if subtotal.reason and subtotal.reason not in seen:
-            seen.append(subtotal.reason)
-    return seen
 
 
 def _intro_lines(quote: Quote) -> list[str]:

@@ -41,8 +41,6 @@ from myntos.saft.reader import (
     SourceTransaction,
 )
 
-_SIE_START_RE = re.compile(r"^\s*#(?:FLAGGA|FORMAT|SIETYP|PROGRAM)\b", re.MULTILINE)
-
 
 def is_sie4(raw: bytes) -> bool:
     """Whether ``raw`` begins with standard SIE header records (``#FLAGGA``, ``#SIETYP``, ...)."""
@@ -131,10 +129,7 @@ def _parse_object_list(raw: str) -> list[tuple[str, str]]:
     if not inner:
         return []
     parts = _tokenize_sie_line(inner)
-    pairs: list[tuple[str, str]] = []
-    for idx in range(0, len(parts) - 1, 2):
-        pairs.append((parts[idx], parts[idx + 1]))
-    return pairs
+    return [(parts[idx], parts[idx + 1]) for idx in range(0, len(parts) - 1, 2)]
 
 
 def _dim_name(dim_id: str, custom_names: dict[str, str]) -> str:

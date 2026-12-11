@@ -195,7 +195,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               return;
             }
             const blobUrl = URL.createObjectURL(blob);
-            window.open(blobUrl, '_blank', 'noopener');
+            window.open(blobUrl, '_blank', 'noopener,noreferrer');
             window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
           });
         });

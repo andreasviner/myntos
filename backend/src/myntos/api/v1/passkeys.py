@@ -28,16 +28,14 @@ from myntos.api.deps import (
     OutgoingMail,
     set_session_cookie,
 )
+from myntos.api.v1.account import notify_security_event
 from myntos.auth import idempotency, passkeys
 from myntos.auth.sessions import issue_session
 from myntos.core.clock import as_utc
-from myntos.core.config import get_settings
-from myntos.core.i18n import normalize_language
-from myntos.core.mail import Mail, Mailer
+from myntos.core.mail import Mailer
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity import totp_service
 from myntos.domain.identity.access import Permission, has_permission, require_permission
-from myntos.domain.identity.account_mail import security_event_mail
 from myntos.domain.identity.errors import EmailVerificationRequiredError
 from myntos.domain.identity.models import User
 
@@ -77,13 +75,6 @@ def _check_passkey_login_rate_limit(request: Request) -> None:
     bucket.append(now)
 
 
-async def _send_quietly(post: Mailer, message: Mail) -> None:
-    try:
-        await post.send(message)
-    except Exception:
-        logger.exception("failed to send passkey security alert mail")
-
-
 def _notify_passkey_event(
     background: BackgroundTasks,
     post: Mailer,
@@ -92,20 +83,8 @@ def _notify_passkey_event(
     event_nb: str,
     event_en: str,
 ) -> None:
-    if not post.configured:
-        return
-    base = get_settings().frontend_base_url.rstrip("/")
-    background.add_task(
-        _send_quietly,
-        post,
-        security_event_mail(
-            to=user.email,
-            full_name=user.full_name,
-            event_nb=event_nb,
-            event_en=event_en,
-            url=f"{base}/konto/",
-            language=normalize_language(user.preferred_language),
-        ),
+    notify_security_event(
+        background, post, user, event_nb=event_nb, event_en=event_en, context="passkey"
     )
 
 
@@ -391,6 +370,7 @@ async def passkeys_revoke_own(
     user's passkey id. Browser sessions only; closed to API keys.
     """
     await passkeys.revoke_passkey(db, user_id=user.id, passkey_id=passkey_id)
+    await idempotency.purge_for_user(db, user_id=user.id)
     _notify_passkey_event(
         background,
         post,

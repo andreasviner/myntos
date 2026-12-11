@@ -23,11 +23,13 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
+from xml.parsers import expat
 
 from myntos.aksjonaer.codes import (
     OVERDRAGELSE_SUBTYPES,
@@ -39,6 +41,7 @@ from myntos.aksjonaer.codes import (
 )
 from myntos.aksjonaer.compute import ComputedShareClass, ShareholderYearState, event_details
 from myntos.aksjonaer.errors import InvalidAksjonaerDataError
+from myntos.core import xml_safe
 from myntos.domain.ledger.models import Company
 
 logger = logging.getLogger(__name__)
@@ -1720,35 +1723,67 @@ def _normalise_class_code(raw: str | None) -> str:
 
 _MAX_UPLOAD_XML_DOCS = 500
 _MAX_UPLOAD_UNPACKED_BYTES = 25 * 1024 * 1024
+_ZIP_CHUNK_BYTES = 64 * 1024
 _ORGNR_DIGITS_RE = re.compile(r"\D+")
-
-
-def _reject_dtd(xml_text: str) -> None:
-    upper = xml_text[:4096].upper()
-    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
-        raise InvalidAksjonaerDataError(
-            "Ugyldig XML-fil: DTD- og ENTITY-deklarasjoner er ikke tillatt."
-        )
 
 
 def _split_skjema_roots(xml_text: str) -> list[ET.Element]:
     """Parse one XML document or concatenated ``<Skjema>...</Skjema>`` fragments safely."""
-    _reject_dtd(xml_text)
     cleaned = xml_text.lstrip("\ufeff").strip()
     if not cleaned:
         return []
     try:
-        return [ET.fromstring(cleaned)]  # noqa: S314 - DTD/ENTITY rejected above
-    except ET.ParseError:
+        return [xml_safe.parse_xml_bytes(cleaned.encode("utf-8"))]
+    except xml_safe.DeclarationRefusedError as err:
+        raise InvalidAksjonaerDataError(
+            "Ugyldig XML-fil: DTD- og ENTITY-deklarasjoner er ikke tillatt."
+        ) from err
+    except (expat.ExpatError, ET.ParseError):
         # Some systems export concatenated RF-1086-U <Skjema> elements in one file.
         body = re.sub(r"<\?xml[^>]*\?>", "", cleaned, flags=re.IGNORECASE).strip()
         if not body:
             return []
         try:
-            wrapper = ET.fromstring(f"<Root>{body}</Root>")  # noqa: S314
-        except ET.ParseError as err:
+            wrapper = xml_safe.parse_xml_bytes(f"<Root>{body}</Root>".encode())
+        except xml_safe.DeclarationRefusedError as err:
+            raise InvalidAksjonaerDataError(
+                "Ugyldig XML-fil: DTD- og ENTITY-deklarasjoner er ikke tillatt."
+            ) from err
+        except (expat.ExpatError, ET.ParseError) as err:
             raise InvalidAksjonaerDataError("Kunne ikke lese RF-1086 XML-filen.") from err
         return list(wrapper)
+
+
+def _read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    remaining_bytes: int,
+    archive_name: str,
+) -> bytes:
+    """Stream-read a ZIP member without trusting its header ``file_size``."""
+    if info.flag_bits & 0x1:
+        raise InvalidAksjonaerDataError(
+            f"ZIP-arkivet «{archive_name}» inneholder passordbeskyttede filer."
+        )
+    if info.file_size > remaining_bytes:
+        raise InvalidAksjonaerDataError("De opplastede filene er for store (maks 25 MB utpakket).")
+    chunks: list[bytes] = []
+    read_total = 0
+    try:
+        with zf.open(info) as stream:
+            while chunk := stream.read(_ZIP_CHUNK_BYTES):
+                read_total += len(chunk)
+                if read_total > remaining_bytes:
+                    raise InvalidAksjonaerDataError(
+                        "De opplastede filene er for store (maks 25 MB utpakket)."
+                    )
+                chunks.append(chunk)
+    except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError) as err:
+        raise InvalidAksjonaerDataError(
+            f"Filen «{archive_name}» kunne ikke pakkes ut som et gyldig ZIP-arkiv."
+        ) from err
+    return b"".join(chunks)
 
 
 def extract_xml_documents_from_uploads(
@@ -1782,12 +1817,14 @@ def extract_xml_documents_from_uploads(
                                 "ZIP-arkivet inneholder flere enn "
                                 f"{_MAX_UPLOAD_XML_DOCS} XML-filer."
                             )
-                        total_bytes += info.file_size
-                        if total_bytes > _MAX_UPLOAD_UNPACKED_BYTES:
-                            raise InvalidAksjonaerDataError(
-                                "De opplastede filene er for store (maks 25 MB utpakket)."
-                            )
-                        member_bytes = zf.read(info)
+                        remaining = _MAX_UPLOAD_UNPACKED_BYTES - total_bytes
+                        member_bytes = _read_zip_member_bounded(
+                            zf,
+                            info,
+                            remaining_bytes=remaining,
+                            archive_name=filename or "arkiv.zip",
+                        )
+                        total_bytes += len(member_bytes)
                         docs.append((None, member_bytes.decode("utf-8", errors="replace")))
             except zipfile.BadZipFile as err:
                 raise InvalidAksjonaerDataError(

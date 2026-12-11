@@ -34,8 +34,7 @@ from sqlalchemy.orm import selectinload
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
 from myntos.domain.bilag import service as bilag_service
-from myntos.domain.bilag.models import Attachment, VoucherExplanation
-from myntos.domain.identity.models import User
+from myntos.domain.bilag.models import Attachment
 from myntos.domain.ledger import kontoplan, posting, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
@@ -62,6 +61,18 @@ from myntos.domain.ledger.errors import (
     InactiveAccountError,
     InvalidAmountError,
     TaxCodeNotAllowedError,
+)
+from myntos.domain.ledger.lookups import (
+    MAX_EXPLANATION as MAX_EXPLANATION,
+)
+from myntos.domain.ledger.lookups import (
+    user_names_by_id as _user_names,
+)
+from myntos.domain.ledger.lookups import (
+    voucher_numbers_by_id as _voucher_numbers,
+)
+from myntos.domain.ledger.lookups import (
+    write_voucher_explanation as _write_explanation,
 )
 from myntos.domain.ledger.models import (
     Account,
@@ -114,7 +125,6 @@ MAX_PLACE = 255
 MAX_DESCRIPTION = 255
 MAX_VEHICLE_REG = 32
 MIN_EXPLANATION = 10
-MAX_EXPLANATION = 4000
 
 # Deductible domestic purchase VAT codes allowed on receipt outlays (utlegg),
 # alongside "0" (no VAT / non-deductible food, tolls, foreign receipts).
@@ -772,28 +782,6 @@ async def get_claim_row(
     if claim is None:
         raise TravelClaimNotFoundError("finner ikke reiseregningen eller kjøreboken")
     return claim
-
-
-async def _voucher_numbers(
-    db: AsyncSession, company: Company, pks: Sequence[int | None]
-) -> dict[int, str]:
-    ids = sorted({pk for pk in pks if pk is not None})
-    if not ids:
-        return {}
-    rows = await db.execute(
-        select(Transaction.id, Transaction.transaction_id)
-        .join(Journal, Journal.id == Transaction.journal_id)
-        .where(Journal.company_id == company.id, Transaction.id.in_(ids))
-    )
-    return {int(row[0]): str(row[1]) for row in rows}
-
-
-async def _user_names(db: AsyncSession, user_ids: Sequence[int | None]) -> dict[int, str]:
-    ids = sorted({uid for uid in user_ids if uid is not None})
-    if not ids:
-        return {}
-    rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(ids)))
-    return {int(row[0]): str(row[1]) for row in rows}
 
 
 async def _hydrate(
@@ -1495,19 +1483,6 @@ async def _resolve_tax_code(db: AsyncSession, company: Company, code: str) -> Ta
     if tax is None:
         raise InvalidTravelClaimError(f"selskapet har ingen mva-kode {code}")
     return tax
-
-
-async def _write_explanation(
-    db: AsyncSession, company: Company, transaction: Transaction, text: str
-) -> None:
-    db.add(
-        VoucherExplanation(
-            company_id=company.id,
-            transaction_pk=transaction.id,
-            text=text[:MAX_EXPLANATION],
-        )
-    )
-    await db.flush()
 
 
 def _default_posting_date(claim: TravelClaim, today: date) -> date:

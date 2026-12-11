@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import logging
 import secrets
 import uuid
@@ -369,7 +370,8 @@ class IdPortenClient:
         except jwt.PyJWTError as error:
             raise IdPortenError(f"id_token failed verification: {error}") from error
 
-        if claims.get("nonce") != nonce:
+        token_nonce = claims.get("nonce")
+        if not isinstance(token_nonce, str) or not hmac.compare_digest(token_nonce, nonce):
             raise IdPortenError("id_token nonce does not match the login attempt")
         # The requested level of assurance is a requirement, not a preference.
         # Accepting a lower one would mean a MinID login signing a tax return.

@@ -1269,18 +1269,6 @@ export const lookupUnit = (orgnr: string): Promise<RegisteredUnit> =>
   request<RegisteredUnit>(`/api/v1/enhetsregisteret/${encodeURIComponent(orgnr)}`);
 
 /**
- * Who holds a registered role in the unit: styre, daglig leder, revisor…
- *
- * A second request to Brønnøysund, so it is asked for separately: the signup
- * form wants a name and an address, and this is for the page that shows who the
- * company is. A subunit's roles are read from its main unit by the backend.
- *
- * An empty list is a legitimate answer, not an error.
- */
-export const lookupRoles = (orgnr: string): Promise<RegisteredRole[]> =>
-  request<RegisteredRole[]>(`/api/v1/enhetsregisteret/${encodeURIComponent(orgnr)}/roller`);
-
-/**
  * Everything Enhetsregisteret says about a company, and when it said it.
  *
  * The same shape whether it was just fetched or read back out of storage, so a
@@ -2427,8 +2415,6 @@ export interface DocumentRead {
   /** Zero means nothing was read from this one — a blurred photo, a blank page. */
   chars: number;
 }
-
-export const getCatalogue = (): Promise<Catalogue> => request<Catalogue>('/api/v1/cashflow/types');
 
 export const getCompanyCatalogue = (
   companyId: number,
@@ -8607,12 +8593,6 @@ export interface KiPlan {
   ehf_monthly_limit?: number | null;
 }
 
-export interface KiPlans {
-  plans: KiPlan[];
-  currency: string;
-  levels: KiLevel[];
-}
-
 /** A one-off Mollie month bought, or a checkout started. */
 export interface KiPeriod {
   reference: string;
@@ -8796,8 +8776,6 @@ export interface KiCustomBackendTestResponse {
   ok: boolean;
   results: KiBackendLevelTestResult[];
 }
-
-export const getKiPlans = (): Promise<KiPlans> => request<KiPlans>('/api/v1/ki/planer');
 
 export const getKiStatus = (companyId: number): Promise<KiStatus> =>
   request<KiStatus>(`/api/v1/companies/${companyId}/ki`);
@@ -9474,30 +9452,6 @@ export const fetchKiChatDocumentPdf = async (
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     return null;
   }
-};
-
-export const sendKiChatMessage = (
-  companyId: number,
-  threadId: number,
-  content: string,
-  level: KiLevel = 'free',
-  options: KiChatContextOptions = {},
-): Promise<KiChatTurn> => {
-  const payload: Record<string, unknown> = { content, level };
-  if (options.currentPage !== undefined && options.currentPage.trim() !== '') {
-    payload.current_page = options.currentPage;
-  }
-  if (options.surface !== undefined) {
-    payload.surface = options.surface;
-  }
-  if (options.attachments !== undefined && options.attachments.length > 0) {
-    payload.attachments = options.attachments;
-  }
-  return json<KiChatTurn>(
-    `/api/v1/companies/${companyId}/ki/samtaler/${threadId}/meldinger`,
-    'POST',
-    payload,
-  );
 };
 
 /**
@@ -11531,25 +11485,6 @@ export interface BudgetGroupMeta {
   side: 'inntekt' | 'kostnad';
 }
 
-export interface BudgetSummary {
-  year: number;
-  name: string;
-  notes: string | null;
-  inntekter: string;
-  kostnader: string;
-  resultat: string;
-  account_count: number;
-  updated_at: string;
-}
-
-export interface BudgetListResponse {
-  company_id: number;
-  current_year: number;
-  budgets: BudgetSummary[];
-  groups: BudgetGroupMeta[];
-  accounts: EligibleBudgetAccount[];
-}
-
 export interface BudgetRow {
   account_number: string;
   description: string;
@@ -11558,42 +11493,6 @@ export interface BudgetRow {
   group_label: string;
   maneder: string[];
   arsbelop: string;
-}
-
-export interface BudgetResponse {
-  company_id: number;
-  year: number;
-  name: string;
-  notes: string | null;
-  created_at: string;
-  updated_at: string;
-  rows: BudgetRow[];
-  monthly_inntekter: string[];
-  monthly_kostnader: string[];
-  monthly_resultat: string[];
-  total_inntekter: string;
-  total_kostnader: string;
-  total_resultat: string;
-  accounts: EligibleBudgetAccount[];
-}
-
-export interface BudgetLinePayload {
-  account_number?: string | null;
-  gruppe?: string | null;
-  maneder?: Record<number, string> | null;
-  arsbelop?: string | null;
-}
-
-export interface UpsertBudgetPayload {
-  name?: string | null;
-  notes?: string | null;
-  lines: BudgetLinePayload[];
-}
-
-export interface CopyPriorYearPayload {
-  justering_prosent?: string;
-  name?: string | null;
-  notes?: string | null;
 }
 
 export interface VarianceFigure {
@@ -11650,50 +11549,6 @@ export interface BudgetComparisonResponse {
   grupper: GroupVariance[];
   diagrammer: Chart[];
 }
-
-export const listBudgets = (companyId: number): Promise<BudgetListResponse> =>
-  request<BudgetListResponse>(`/api/v1/companies/${companyId}/budsjett`);
-
-export const getBudget = (companyId: number, year: number): Promise<BudgetResponse> =>
-  request<BudgetResponse>(`/api/v1/companies/${companyId}/budsjett/${year}`);
-
-export const upsertBudget = (
-  companyId: number,
-  year: number,
-  payload: UpsertBudgetPayload,
-): Promise<BudgetResponse> =>
-  json<BudgetResponse>(`/api/v1/companies/${companyId}/budsjett/${year}`, 'PUT', payload);
-
-export const copyBudgetFromPriorYear = (
-  companyId: number,
-  year: number,
-  payload: CopyPriorYearPayload = {},
-): Promise<BudgetResponse> =>
-  json<BudgetResponse>(
-    `/api/v1/companies/${companyId}/budsjett/${year}/kopier-fra-i-fjor`,
-    'POST',
-    payload,
-  );
-
-export const getBudgetComparison = (
-  companyId: number,
-  year: number,
-  throughMonth?: number,
-): Promise<BudgetComparisonResponse> => {
-  const query = throughMonth !== undefined ? `?tom_maned=${throughMonth}` : '';
-  return request<BudgetComparisonResponse>(
-    `/api/v1/companies/${companyId}/budsjett/${year}/avvik${query}`,
-  );
-};
-
-export const deleteBudget = (companyId: number, year: number): Promise<void> =>
-  request<void>(`/api/v1/companies/${companyId}/budsjett/${year}`, { method: 'DELETE' });
-
-export const budgetCsvUrl = (companyId: number, year: number, throughMonth?: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/budsjett/${year}/csv${throughMonth !== undefined ? `?tom_maned=${throughMonth}` : ''}`;
-
-export const budgetPdfUrl = (companyId: number, year: number, throughMonth?: number): string =>
-  `${API_BASE_URL}/api/v1/companies/${companyId}/budsjett/${year}/pdf${throughMonth !== undefined ? `?tom_maned=${throughMonth}` : ''}`;
 
 // --- Quotes and order confirmations (tilbud og ordrebekreftelse) ------------
 
@@ -14172,8 +14027,6 @@ export interface ZReportPreview {
   will_create_accounts: string[];
 }
 
-export type PaymentProvider = 'vipps' | 'stripe' | 'klarna';
-export type ProviderChoice = 'auto' | PaymentProvider;
 export type SettlementRowKind = 'sale' | 'refund' | 'fee' | 'payout' | 'adjustment';
 
 export interface SettlementRow {
@@ -14187,78 +14040,6 @@ export interface SettlementRow {
   fee_amount: string;
   net_amount: string;
   currency: string;
-}
-
-export interface ParsedSettlement {
-  provider: PaymentProvider;
-  provider_label: string;
-  settlement_reference: string;
-  settlement_date: string;
-  currency: string;
-  gross_sales: string;
-  refunds: string;
-  fees: string;
-  net_payout: string;
-  reported_net_payout: string | null;
-  discrepancy: string;
-  transaction_count: number;
-  rows: SettlementRow[];
-  warnings: string[];
-}
-
-export interface SettlementPreview {
-  provider: PaymentProvider;
-  settlement_reference: string;
-  settlement_date: string;
-  description: string;
-  currency: string;
-  gross_sales: string;
-  refunds: string;
-  net_sales_gross: string;
-  net_sales_ex_vat: string;
-  vat_amount: string;
-  fees: string;
-  net_payout: string;
-  tax_code: string;
-  income_account: string;
-  payout_account: string;
-  fee_account: string;
-  total_debit: string;
-  total_credit: string;
-  lines: OppgjorVoucherLine[];
-  warnings: string[];
-  will_create_accounts: string[];
-}
-
-export interface SettlementParsePreview {
-  company_id: number;
-  parsed: ParsedSettlement;
-  preview: SettlementPreview;
-}
-
-export interface ParseSettlementOptions {
-  provider?: ProviderChoice;
-  tax_code?: string | null;
-  income_account?: string | null;
-  payout_account?: string;
-  fee_account?: string;
-  use_clearing_account?: boolean;
-  description?: string | null;
-}
-
-export interface BookSettlementRequest {
-  provider: PaymentProvider;
-  settlement_reference?: string;
-  settlement_date: string;
-  gross_sales: string;
-  refunds?: string;
-  fees?: string;
-  tax_code?: string | null;
-  income_account?: string | null;
-  payout_account?: string;
-  fee_account?: string;
-  use_clearing_account?: boolean;
-  description?: string | null;
 }
 
 export const previewZReport = (
@@ -14276,56 +14057,6 @@ export const bookZReport = (
   payload: ZReportRequest,
 ): Promise<BookedOppgjorVoucher> =>
   json<BookedOppgjorVoucher>(`/api/v1/companies/${companyId}/oppgjor/dagsoppgjor`, 'POST', payload);
-
-export const parsePaymentSettlement = (
-  companyId: number,
-  file: File,
-  options: ParseSettlementOptions = {},
-): Promise<SettlementParsePreview> => {
-  const form = new FormData();
-  form.append('file', file);
-  form.append('provider', options.provider ?? 'auto');
-  if (options.tax_code !== undefined && options.tax_code !== null && options.tax_code !== '') {
-    form.append('tax_code', options.tax_code);
-  }
-  if (
-    options.income_account !== undefined &&
-    options.income_account !== null &&
-    options.income_account !== ''
-  ) {
-    form.append('income_account', options.income_account);
-  }
-  if (options.payout_account !== undefined && options.payout_account !== '') {
-    form.append('payout_account', options.payout_account);
-  }
-  if (options.fee_account !== undefined && options.fee_account !== '') {
-    form.append('fee_account', options.fee_account);
-  }
-  if (options.use_clearing_account !== undefined) {
-    form.append('use_clearing_account', options.use_clearing_account ? 'true' : 'false');
-  }
-  if (
-    options.description !== undefined &&
-    options.description !== null &&
-    options.description.trim() !== ''
-  ) {
-    form.append('description', options.description.trim());
-  }
-  return request<SettlementParsePreview>(`/api/v1/companies/${companyId}/oppgjor/betaling/les`, {
-    method: 'POST',
-    body: form,
-  });
-};
-
-export const bookPaymentSettlement = (
-  companyId: number,
-  payload: BookSettlementRequest,
-): Promise<BookedOppgjorVoucher> =>
-  json<BookedOppgjorVoucher>(
-    `/api/v1/companies/${companyId}/oppgjor/betaling/bokfor`,
-    'POST',
-    payload,
-  );
 
 // --- Counterparty register and VAT warnings (Tier 3 #39) -------------------------
 

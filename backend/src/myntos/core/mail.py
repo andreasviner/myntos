@@ -158,6 +158,25 @@ def _header_safe(value: str) -> str:
     return value.replace("\r", " ").replace("\n", " ").strip()
 
 
+_FORBIDDEN_RECIPIENT_CHARS = frozenset(",;<>\"'\\()[] \t\r\n")
+
+
+def _validate_recipient(raw: str) -> str:
+    recipient = raw.strip()
+    if (
+        not recipient
+        or len(recipient) > 255
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in recipient)
+        or any(ch in _FORBIDDEN_RECIPIENT_CHARS for ch in recipient)
+        or recipient.count("@") != 1
+    ):
+        raise ValueError("invalid recipient email address")
+    local, _, domain = recipient.partition("@")
+    if not local or not domain or "." not in domain:
+        raise ValueError("invalid recipient email address")
+    return recipient
+
+
 def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     """Turn a :class:`Mail` into the message that goes on the wire.
 
@@ -172,10 +191,8 @@ def build_message(mail: Mail, settings: Settings) -> EmailMessage:
     message = EmailMessage()
     local, _, domain = sender.partition("@")
     message["From"] = Address(_header_safe(settings.mail_from_name), local, domain)
-    recipient = mail.to.strip()
-    if not recipient or any(ch in recipient for ch in ("\r", "\n", "\x00")) or "@" not in recipient:
-        raise ValueError("invalid recipient email address")
-    message["To"] = recipient
+    recipient = _validate_recipient(mail.to)
+    message["To"] = Address(addr_spec=recipient)
     message["Subject"] = _header_safe(mail.subject)
     # Both required of a message by RFC 5322, and both absent from everything
     # Myntos sent until 2026-10-23. A message without them is one of the oldest

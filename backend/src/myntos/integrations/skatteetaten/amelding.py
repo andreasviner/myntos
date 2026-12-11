@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -36,6 +36,8 @@ import httpx
 from myntos.core.config import Settings, get_settings
 from myntos.domain.ledger.posting import ZERO
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten._common import parse_error_payload
+from myntos.integrations.skatteetaten._common import parse_iso_date as _parse_date
 
 SCOPE = "skatteetaten:innrapporteringamelding"
 RESOURCE = systemregister.AMELDING_RESOURCE
@@ -204,41 +206,18 @@ def _dec(value: Any) -> Decimal:
         return ZERO
 
 
-def _parse_date(value: Any) -> date | None:
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if not isinstance(value, str):
-        return None
-    raw = value.strip()
-    if len(raw) < 10:
-        return None
-    try:
-        return date.fromisoformat(raw[:10])
-    except ValueError:
-        return None
-
-
 def _parse_json_decimal(response: httpx.Response) -> Any:
     return json.loads(response.text, parse_float=Decimal)
 
 
 def _parse_error(response: httpx.Response) -> SkatteetatenAmeldingError:
-    code: str | None = None
-    message = f"Skatteetaten A-melding API svarte HTTP {response.status_code}."
-    try:
-        payload: Any = response.json()
-    except ValueError:
-        payload = None
-    if isinstance(payload, dict):
-        raw_code = payload.get("kode") or payload.get("code")
-        raw_msg = payload.get("melding") or payload.get("message")
-        if isinstance(raw_code, str) and raw_code.strip():
-            code = raw_code.strip()
-        if isinstance(raw_msg, str) and raw_msg.strip():
-            message = raw_msg.strip()
-    return SkatteetatenAmeldingError(message, status_code=response.status_code, code=code)
+    parsed = parse_error_payload(
+        response,
+        default_message=f"Skatteetaten A-melding API svarte HTTP {response.status_code}.",
+    )
+    return SkatteetatenAmeldingError(
+        parsed.message, status_code=response.status_code, code=parsed.code
+    )
 
 
 async def submit_amelding(

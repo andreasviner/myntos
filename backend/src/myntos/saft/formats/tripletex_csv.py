@@ -137,9 +137,12 @@ def is_tripletex_dump_zip(archive: zipfile.ZipFile) -> bool:
             continue
         if info.flag_bits & 0x1:
             continue
-        with archive.open(info) as member:
-            if is_tripletex_ledger_csv(member.read(8192)):
-                return True
+        try:
+            with archive.open(info) as member:
+                if is_tripletex_ledger_csv(member.read(8192)):
+                    return True
+        except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError, NotImplementedError):
+            continue
     return False
 
 
@@ -462,7 +465,7 @@ def parse_tripletex_dump(
                 curr_amt_raw = parse_amount(r.get("belop_valuta", "")) if foreign else None
                 curr_amt = abs(curr_amt_raw.quantize(ORE)) if curr_amt_raw is not None else None
                 exch_rate: Decimal | None = None
-                if foreign and curr_amt and curr_amt != ZERO and amt != ZERO:
+                if foreign and curr_amt is not None and ZERO not in (curr_amt, amt):
                     exch_rate = (abs(amt) / curr_amt).quantize(Decimal("0.000001"))
 
                 # Dimensions

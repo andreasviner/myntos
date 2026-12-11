@@ -32,7 +32,6 @@ import dataclasses
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Response, status
 from fastapi.responses import JSONResponse
@@ -47,7 +46,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today as _today
 from myntos.domain.anlegg import avskrivning, register, regnskapsmessig, rules, saldo
 from myntos.domain.anlegg.errors import DepreciationNotPostableError
 from myntos.domain.anlegg.models import FixedAsset, FixedAssetOpening
@@ -57,14 +56,7 @@ from myntos.domain.ledger.models import Transaction
 
 router = APIRouter(tags=["anlegg"])
 
-# A year ends at midnight in Norway, not in UTC.
-_OSLO = ZoneInfo("Europe/Oslo")
 _ZERO = Decimal("0.00")
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
-
 
 _Year = Annotated[int, Query(ge=2000, le=2100)]
 _Month = Annotated[int, Query(ge=1, le=12)]

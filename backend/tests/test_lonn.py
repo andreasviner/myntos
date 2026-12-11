@@ -40,10 +40,9 @@ from myntos.integrations.skatteetaten import skattekort as ske_skattekort
 from tests.conftest import agent_header, insert_system_user, register, write
 from tests.test_cashflow_api import THIS_YEAR, create_company
 
-# Valid Norwegian 11-digit synthetic (Tenor) and real-format test numbers.
+# Valid Norwegian 11-digit synthetic (Tenor) test numbers.
 TENOR_FNR_1 = "26829398612"  # Born 1993-02-26 (month +80 = 82)
 TENOR_FNR_2 = "08866995401"  # Born 1969-06-08 (month +80 = 86)
-VALID_REAL_FNR = "15058512377"  # Check below or build dynamically in unit test
 
 
 def _make_valid_fnr(dd: int, mm: int, yy: int, ind: int) -> str:

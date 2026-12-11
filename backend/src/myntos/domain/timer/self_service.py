@@ -20,17 +20,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.clock import OSLO as _OSLO_TZ
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.holidays import norwegian_public_holidays
 from myntos.domain.identity.access import Permission, has_permission
 from myntos.domain.identity.models import CompanyMembership, OrganizationRole, User
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.posting import quantize_money as _q2
 from myntos.domain.lonn.models import Employee
 from myntos.domain.timer import service as timer_service
 from myntos.domain.timer import timelister as timelister_service
@@ -52,7 +53,6 @@ from myntos.domain.timer.models import (
     TimesheetStatus,
 )
 
-_OSLO_TZ = ZoneInfo("Europe/Oslo")
 ZERO = Decimal("0.00")
 _TWO_DECIMALS = Decimal("0.01")
 _DEFAULT_WEEKLY_HOURS = Decimal("37.50")
@@ -60,10 +60,6 @@ _WORKDAYS_PER_WEEK = Decimal("5")
 _AML_DAILY_LIMIT = Decimal("9.00")
 _AML_WEEKLY_LIMIT = Decimal("40.00")
 _MAX_PERIOD_DAYS = 62
-
-
-def _q2(value: Decimal) -> Decimal:
-    return value.quantize(_TWO_DECIMALS, rounding=ROUND_HALF_UP)
 
 
 async def resolve_own_employee(

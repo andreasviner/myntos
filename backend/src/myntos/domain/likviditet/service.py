@@ -38,6 +38,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.formatting import format_kroner
 from myntos.domain.faktura import payments as faktura_payments
 from myntos.domain.faktura import recurring as recurring_service
 from myntos.domain.faktura import totals as faktura_totals
@@ -238,7 +239,7 @@ def _to_decimal(value: object) -> Decimal:
 
 def _kroner(value: Decimal) -> str:
     """Format Decimal as Norwegian kroner text without currency suffix (e.g. ``12 345,67``)."""
-    return f"{quantize_money(value):,.2f}".replace(",", " ").replace(".", ",")
+    return format_kroner(quantize_money(value))
 
 
 def _aga_term_label(year: int, month: int) -> str:

@@ -40,7 +40,6 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Response, status
 from pydantic import BaseModel, Field
@@ -53,7 +52,7 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today as _today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.laan import schedule as schedule_engine
 from myntos.domain.laan import service
@@ -68,13 +67,6 @@ from myntos.domain.laan.models import (
 from myntos.domain.ledger.chart import BANK_ACCOUNT, LAAN_JOURNAL_ID
 
 router = APIRouter(tags=["laan"])
-
-_OSLO = ZoneInfo("Europe/Oslo")
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
-
 
 # --- Schemas ---------------------------------------------------------------------
 

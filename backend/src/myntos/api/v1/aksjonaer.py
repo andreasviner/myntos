@@ -22,7 +22,6 @@ from dataclasses import asdict
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
@@ -79,7 +78,8 @@ from myntos.api.files import file_response
 from myntos.api.v1.enhetsregisteret import RegisteredUnitResponse, RoleResponse
 from myntos.api.v1.systembruker import is_systemuser_available
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
-from myntos.core.clock import as_utc, utc_now
+from myntos.core.clock import as_utc
+from myntos.core.clock import oslo_today as _today
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
@@ -93,12 +93,7 @@ from myntos.integrations.skatteetaten import aksjonaer as ske_aksjonaer
 router = APIRouter(tags=["aksjonaer"])
 logger = logging.getLogger(__name__)
 
-_OSLO = ZoneInfo("Europe/Oslo")
 _YearQuery = Annotated[int | None, Query(ge=2000, le=2100)]
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
 
 
 def _default_year(today: date) -> int:

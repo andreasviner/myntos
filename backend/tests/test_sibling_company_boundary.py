@@ -4116,9 +4116,11 @@ def _sub_resource_routes() -> list[tuple[str, str, str]]:
             if name != "company_id" and name not in NAMES_NOT_RECORDS
         ]
         for parameter in extra:
-            for method in sorted(operations):
-                if method in {"get", "post", "patch", "put", "delete"}:
-                    found.append((method.upper(), path, parameter))
+            found.extend(
+                (method.upper(), path, parameter)
+                for method in sorted(operations)
+                if method in {"get", "post", "patch", "put", "delete"}
+            )
     return found
 
 

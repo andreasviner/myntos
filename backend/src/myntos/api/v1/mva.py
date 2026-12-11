@@ -47,7 +47,6 @@ from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
@@ -67,6 +66,7 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.api.v1.skatt import government_login_for
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
+from myntos.core.clock import oslo_today as _today
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.altinn import service as systemuser_service
@@ -104,16 +104,7 @@ from myntos.integrations.skatteetaten import mva_lookup
 router = APIRouter(tags=["mva"])
 logger = logging.getLogger(__name__)
 
-# Periods end at midnight in Norway, not in UTC. A melding for January may be
-# checked on the first of February from 00:00 Oslo time, which is still
-# 31 January for a UTC clock.
-_OSLO = ZoneInfo("Europe/Oslo")
-
 _NO_LOGIN = "logg inn med ID-porten for å kontrollere og sende mva-meldingen"
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
 
 
 # --- Responses --------------------------------------------------------------------

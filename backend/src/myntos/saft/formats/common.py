@@ -848,7 +848,7 @@ def infer_vat_code_from_rate(
     *, account_number: str, amount: Decimal, vat_amount: Decimal
 ) -> tuple[str, Decimal] | None:
     """Infer standard Norwegian VAT code and rate when only net amount and VAT amount exist."""
-    if amount == ZERO or vat_amount == ZERO:
+    if ZERO in (amount, vat_amount):
         return None
     ratio = (abs(vat_amount) / abs(amount) * Decimal("100")).quantize(Decimal("0.1"))
     is_sale = account_number.startswith("3") or (

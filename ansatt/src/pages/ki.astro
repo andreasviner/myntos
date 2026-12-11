@@ -181,7 +181,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       <div class="action-footer">
         ${
           action.executed
-            ? `<span class="badge badge-ok">Registrert</span> <a href="${escapeHtml(withLangParam(`${TIMELISTER_BASE_URL}${resultPath}`))}" target="_blank" rel="noopener">${escapeHtml(action.result_label ?? 'Åpne i Timelister ↗')}</a>`
+            ? `<span class="badge badge-ok">Registrert</span> <a href="${escapeHtml(withLangParam(`${TIMELISTER_BASE_URL}${resultPath}`))}" target="_blank" rel="noopener noreferrer">${escapeHtml(action.result_label ?? 'Åpne i Timelister ↗')}</a>`
             : `<button class="btn btn-primary btn-sm" type="button">Bekreft og registrer timer</button>`
         }
       </div>
@@ -197,7 +197,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
           const res = await api.executeEmployeeProposal(company.id, threadId, aid);
           const safePath = safeNext(res.result_url, '/');
           card.querySelector('.action-footer')!.innerHTML =
-            `<span class="badge badge-ok">Registrert</span> <a href="${escapeHtml(withLangParam(`${TIMELISTER_BASE_URL}${safePath}`))}" target="_blank" rel="noopener">${escapeHtml(res.result_label)} ↗</a>`;
+            `<span class="badge badge-ok">Registrert</span> <a href="${escapeHtml(withLangParam(`${TIMELISTER_BASE_URL}${safePath}`))}" target="_blank" rel="noopener noreferrer">${escapeHtml(res.result_label)} ↗</a>`;
         } catch (err) {
           btn.disabled = false;
           btn.textContent = 'Bekreft og registrer timer';

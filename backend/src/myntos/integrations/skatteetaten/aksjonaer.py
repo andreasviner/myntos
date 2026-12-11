@@ -26,6 +26,7 @@ from typing import Any
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.integrations.skatteetaten._common import parse_error_payload
 
 logger = logging.getLogger(__name__)
 
@@ -132,27 +133,12 @@ def base_url(settings: Settings | None = None) -> str:
 
 def _parse_error(response: httpx.Response) -> SkatteetatenAksjonaerError:
     """Parse Skatteetaten's ``Feil`` JSON body into a structured error."""
-    code: str | None = None
-    message = f"Skatteetaten svarte HTTP {response.status_code}."
-    correlation_id: str | None = None
+    parsed = parse_error_payload(
+        response, default_message=f"Skatteetaten svarte HTTP {response.status_code}."
+    )
     details: list[FeilSpesifisering] = []
-
-    try:
-        payload: Any = response.json()
-    except ValueError:
-        payload = None
-
-    if isinstance(payload, dict):
-        raw_code = payload.get("kode")
-        raw_msg = payload.get("melding")
-        raw_corr = payload.get("korrelasjonsid")
-        if isinstance(raw_code, str) and raw_code.strip():
-            code = raw_code.strip()
-        if isinstance(raw_msg, str) and raw_msg.strip():
-            message = raw_msg.strip()
-        if isinstance(raw_corr, str) and raw_corr.strip():
-            correlation_id = raw_corr.strip()
-        raw_specs = payload.get("spesifisering")
+    if parsed.payload is not None:
+        raw_specs = parsed.payload.get("spesifisering")
         if isinstance(raw_specs, list):
             for spec in raw_specs:
                 if not isinstance(spec, dict):
@@ -171,10 +157,10 @@ def _parse_error(response: httpx.Response) -> SkatteetatenAksjonaerError:
                 )
 
     return SkatteetatenAksjonaerError(
-        message,
+        parsed.message,
         status_code=response.status_code,
-        code=code,
-        correlation_id=correlation_id,
+        code=parsed.code,
+        correlation_id=parsed.correlation_id,
         details=tuple(details),
     )
 

@@ -477,9 +477,7 @@ def _instance_from(payload: dict[str, Any], *, fallback: InstanceRef | None = No
     raw_data = payload.get("data")
     elements: list[DataElement] = []
     if isinstance(raw_data, list):
-        for entry in raw_data:
-            if isinstance(entry, dict):
-                elements.append(_element_from(entry))
+        elements.extend(_element_from(entry) for entry in raw_data if isinstance(entry, dict))
 
     process = payload.get("process")
     process = process if isinstance(process, dict) else {}

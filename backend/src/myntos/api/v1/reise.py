@@ -35,7 +35,6 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -49,7 +48,8 @@ from myntos.api.deps import (
     key_post,
     key_write,
 )
-from myntos.core.clock import utc_now
+from myntos.api.files import file_response
+from myntos.core.clock import oslo_today as _today
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import REISE_JOURNAL_ID
 from myntos.domain.ledger.service import PaymentMethod
@@ -60,13 +60,6 @@ from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind
 from myntos.domain.reise.rates import DiettType, RateScheme
 
 router = APIRouter(tags=["reise"])
-
-_OSLO = ZoneInfo("Europe/Oslo")
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
-
 
 # --- Request / response schemas --------------------------------------------------
 
@@ -945,10 +938,12 @@ async def download_travel_claim_pdf(
     view = await service.get_claim(db, company=context.company, claim_id=claim_id)
     content = reise_pdf.render(context.company, view)
     name = reise_pdf.filename_for(view)
-    return Response(
-        content=content,
+    return file_response(
+        content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        filename=name,
+        fallback="reiseregning.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 

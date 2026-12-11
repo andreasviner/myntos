@@ -47,6 +47,12 @@ from myntos.domain.ledger.errors import (
     ClosedFinancialYearError,
     PeriodLockedError,
 )
+from myntos.domain.ledger.lookups import (
+    MAX_EXPLANATION as MAX_EXPLANATION,
+)
+from myntos.domain.ledger.lookups import (
+    write_voucher_explanation as _write_explanation,
+)
 from myntos.domain.ledger.models import (
     Account,
     Company,
@@ -72,7 +78,6 @@ _CENT = Decimal("0.01")
 #: person's to write and the auditor's to read. The same floor as a reopened
 #: year's reason (myntos.domain.arsoppgjor.closing).
 MIN_EXPLANATION = 10
-MAX_EXPLANATION = 4000
 
 #: How many lines one voucher may have. A year-end adjustment is a handful; a
 #: hundred-line voucher is more likely a saldobalanse, which the opening balance
@@ -868,18 +873,6 @@ async def _journal(db: AsyncSession, company: Company) -> Journal:
         db.add(journal)
         await db.flush()
     return journal
-
-
-async def _write_explanation(
-    db: AsyncSession, company: Company, transaction: Transaction, text: str
-) -> None:
-    """File the reason beside the voucher. Once: there is no path that changes it."""
-    db.add(
-        VoucherExplanation(
-            company_id=company.id, transaction_pk=transaction.id, text=text[:MAX_EXPLANATION]
-        )
-    )
-    await db.flush()
 
 
 async def _reverse(

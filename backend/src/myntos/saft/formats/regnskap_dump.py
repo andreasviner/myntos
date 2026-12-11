@@ -79,11 +79,6 @@ _SOURCE_NAMES: dict[str, str] = {
     "myntos": "Myntos",
 }
 
-_SOURCE_SLUGS: dict[str, str] = {
-    "kronel": "kronel",
-    "myntos": "myntos-dump",
-}
-
 _BUNDLE_MEMBERS = frozenset(
     {
         "manifest.json",
@@ -316,7 +311,7 @@ def _party_kind(raw: str | None) -> PartyKind | None:
     return None
 
 
-def _party_id_for_kind(p_raw: dict[str, Any], kind: PartyKind) -> str:
+def _party_id(p_raw: dict[str, Any]) -> str:
     num = str(p_raw.get("party_number") or p_raw.get("party_key") or "").strip()
     if not num:
         num = hashlib.sha256(str(p_raw.get("name") or "").encode("utf-8")).hexdigest()[:8]
@@ -406,7 +401,7 @@ def parse_regnskap_dump_zip(
                 postal = str(p_raw.get("postal_code") or "").strip() or None
                 city = str(p_raw.get("city") or "").strip() or None
                 for kind in kinds:
-                    pid = _party_id_for_kind(p_raw, kind)
+                    pid = _party_id(p_raw)
                     if (kind, pid) not in seen_party_ids:
                         seen_party_ids.add((kind, pid))
                         party_records.append(

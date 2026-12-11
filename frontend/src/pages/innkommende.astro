@@ -3044,9 +3044,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // --- Email invoice actions ---
     el<HTMLButtonElement>('#mail-open-file-btn').addEventListener('click', () => {
       if (currentPreviewUrl !== null) {
-        window.open(currentPreviewUrl, '_blank', 'noopener');
+        window.open(currentPreviewUrl, '_blank', 'noopener,noreferrer');
       } else if (selectedMail !== null) {
-        window.open(incomingMailFileUrl(activeCompany().id, selectedMail.id), '_blank', 'noopener');
+        window.open(
+          incomingMailFileUrl(activeCompany().id, selectedMail.id),
+          '_blank',
+          'noopener,noreferrer',
+        );
       }
     });
 

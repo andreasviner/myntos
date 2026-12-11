@@ -39,6 +39,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from myntos.core.formatting import format_kroner as _kroner
 from myntos.domain.anlegg import avskrivning, register, saldo
 from myntos.domain.anlegg.errors import (
     AccountingEventNotFoundError,
@@ -83,10 +84,6 @@ EVENT_WRITEDOWN = "nedskrivning"
 _CENT = Decimal("0.01")
 _MAX_REASON_LENGTH = 1000
 _DESCRIPTION_LENGTH = 255
-
-
-def _kroner(value: Decimal) -> str:
-    return f"{value.quantize(_CENT):,.2f}".replace(",", " ").replace(".", ",")
 
 
 def _validate_ym(year: int, month: int) -> None:

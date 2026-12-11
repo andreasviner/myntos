@@ -10,7 +10,6 @@ import type {
   CrmActivity,
   CrmDeal,
   DealStage,
-  MovementKind,
   PurchaseOrderStatus,
   ShiftSwapStatus,
   StockLevelRow,
@@ -23,15 +22,6 @@ import type {
 export const VALUATION_METHOD_LABELS: Record<ValuationMethod, string> = {
   vektet_snitt: 'Vektet gjennomsnitt',
   fifo: 'FIFO (først inn, først ut)',
-};
-
-export const MOVEMENT_KIND_LABELS: Record<MovementKind, string> = {
-  mottak: 'Varemottak',
-  uttak: 'Uttak',
-  salg: 'Salg',
-  justering: 'Justering',
-  telling: 'Varetelling',
-  overforing: 'Overføring',
 };
 
 export const PO_STATUS_LABELS: Record<PurchaseOrderStatus, string> = {

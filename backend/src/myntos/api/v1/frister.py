@@ -24,27 +24,17 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today as _today
 from myntos.core.config import get_settings
 from myntos.domain.frister import calendar_feed, service
 from myntos.domain.identity.access import Permission, require_permission
 
 router = APIRouter(tags=["frister"])
-
-# A deadline is a Norwegian calendar day: between midnight in Oslo and
-# midnight UTC the day after a deadline is still the deadline for a UTC clock.
-_OSLO = ZoneInfo("Europe/Oslo")
-_PUBLIC_API_URL = "https://api.myntos.no"
-
-
-def _today() -> date:
-    return utc_now().astimezone(_OSLO).date()
 
 
 def _feed_url(request: Request, raw_token: str) -> str:

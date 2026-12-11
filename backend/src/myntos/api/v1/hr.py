@@ -24,6 +24,7 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
+from myntos.api.files import file_response
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.hr import service
 from myntos.domain.hr.models import (
@@ -586,13 +587,12 @@ async def download_hr_contract_pdf(
     pdf_bytes, filename = await service.render_contract_pdf(
         db, company=context.company, contract_id=contract_id
     )
-    return Response(
-        content=pdf_bytes,
+    return file_response(
+        pdf_bytes,
         media_type=PDF_CONTENT_TYPE,
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "private, no-store",
-        },
+        filename=filename,
+        fallback="arbeidsavtale.pdf",
+        extra_headers={"Cache-Control": "private, no-store"},
     )
 
 

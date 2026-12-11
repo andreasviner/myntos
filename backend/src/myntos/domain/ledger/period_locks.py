@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.domain.arsoppgjor.errors import FinancialYearNotFoundError
-from myntos.domain.identity.models import User
 from myntos.domain.ledger.errors import (
     ClosedFinancialYearError,
     InvalidPeriodMonthError,
@@ -35,6 +34,7 @@ from myntos.domain.ledger.errors import (
     PeriodLockedError,
     UnlockReasonRequiredError,
 )
+from myntos.domain.ledger.lookups import user_names_by_id as _user_names
 from myntos.domain.ledger.models import (
     Company,
     FinancialYear,
@@ -310,14 +310,6 @@ async def unlock_month(
     )
     await db.flush()
     return row
-
-
-async def _user_names(db: AsyncSession, user_ids: set[int]) -> dict[int, str]:
-    """Resolve user names (including GDPR tombstones) for ids off this company's own records."""
-    if not user_ids:
-        return {}
-    rows = await db.execute(select(User.id, User.full_name).where(User.id.in_(user_ids)))
-    return {int(uid): str(name) for uid, name in rows}
 
 
 async def overview(

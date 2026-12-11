@@ -27,10 +27,11 @@ import zipfile
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
+from myntos.core.clock import OSLO as _OSLO
+from myntos.core.clock import as_utc
+from myntos.core.clock import zip_datetime as _zip_datetime
 from myntos.saft.export import ZERO, AuditFile, PartyKind
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -45,7 +46,6 @@ SHEET_NAMES: tuple[str, ...] = (
     "Leverandoerer",
 )
 
-_OSLO = ZoneInfo("Europe/Oslo")
 _CENT = Decimal("0.01")
 
 _NS_CONTENT_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
@@ -365,13 +365,6 @@ def _header_row(titles: Sequence[str]) -> list[_Cell]:
     return [_Cell(title, _STYLE_HEADER) for title in titles]
 
 
-def _zip_datetime(moment: datetime) -> tuple[int, int, int, int, int, int]:
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=ZoneInfo("UTC"))
-    local = moment.astimezone(_OSLO)
-    return (max(1980, local.year), local.month, local.day, local.hour, local.minute, local.second)
-
-
 def workbook_filename(orgnr: str, year: int) -> str:
     """Download filename for the single-year Excel workbook."""
     digits = "".join(ch for ch in orgnr if ch.isdigit()) or orgnr
@@ -680,11 +673,7 @@ def build_workbook(audit: AuditFile) -> bytes:
     # --- Sheet 1: Oversikt ----------------------------------------------------------
     customer_count = sum(1 for p in audit.parties if p.kind is PartyKind.CUSTOMER)
     supplier_count = sum(1 for p in audit.parties if p.kind is PartyKind.SUPPLIER)
-    created_local = (
-        audit.created_at.replace(tzinfo=ZoneInfo("UTC"))
-        if audit.created_at.tzinfo is None
-        else audit.created_at
-    ).astimezone(_OSLO)
+    created_local = as_utc(audit.created_at).astimezone(_OSLO)
 
     oversikt_rows: list[list[_Cell]] = [
         _header_row(("Felt", "Verdi")),

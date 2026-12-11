@@ -26,6 +26,7 @@ import httpx
 from myntos.core.config import Settings, get_settings
 from myntos.domain.lonn.skattetrekk import SkattekortType
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten._common import parse_error_payload
 
 logger = logging.getLogger(__name__)
 
@@ -110,20 +111,13 @@ def _parse_decimal(value: Any) -> Decimal | None:
 
 
 def _parse_error(response: httpx.Response) -> SkatteetatenSkattekortError:
-    code: str | None = None
-    message = f"Skatteetaten Skattekort API svarte HTTP {response.status_code}."
-    try:
-        payload: Any = response.json()
-    except ValueError:
-        payload = None
-    if isinstance(payload, dict):
-        raw_code = payload.get("kode") or payload.get("code")
-        raw_msg = payload.get("melding") or payload.get("message")
-        if isinstance(raw_code, str) and raw_code.strip():
-            code = raw_code.strip()
-        if isinstance(raw_msg, str) and raw_msg.strip():
-            message = raw_msg.strip()
-    return SkatteetatenSkattekortError(message, status_code=response.status_code, code=code)
+    parsed = parse_error_payload(
+        response,
+        default_message=f"Skatteetaten Skattekort API svarte HTTP {response.status_code}.",
+    )
+    return SkatteetatenSkattekortError(
+        parsed.message, status_code=response.status_code, code=parsed.code
+    )
 
 
 def _parse_cards(payload: Any, *, default_year: int | None = None) -> tuple[FetchedTaxCard, ...]:
