@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { fileSize, formatIban, isoDate, kontonummer, kroner, orgnummer } from './format';
+import {
+  companyFileSlug,
+  companyOrgnrLabel,
+  fileSize,
+  formatIban,
+  isoDate,
+  kontonummer,
+  kroner,
+  orgnummer,
+} from './format';
 import { LANG_STORAGE_KEY } from './i18n';
 
 describe('format helpers', () => {
@@ -48,6 +57,12 @@ describe('format helpers', () => {
       expect(formatIban('not-iban')).toBe('not-iban');
       expect(orgnummer('938193045')).toBe('938 193 045');
       expect(orgnummer('123')).toBe('123');
+      expect(orgnummer(null)).toBe('');
+      expect(orgnummer(undefined)).toBe('');
+      expect(companyOrgnrLabel('938193045')).toBe('Org.nr. 938 193 045');
+      expect(companyOrgnrLabel(null)).toBe('Privatperson (uten org.nr.)');
+      expect(companyFileSlug({ id: 42, orgnr: '938193045' })).toBe('938193045');
+      expect(companyFileSlug({ id: 42, orgnr: null })).toBe('privat-42');
       expect(fileSize(512)).toBe('512 B');
       expect(fileSize(2048)).toBe('2 kB');
       expect(fileSize(1.5 * 1024 * 1024)).toBe('1.5 MB');

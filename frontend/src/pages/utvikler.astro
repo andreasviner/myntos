@@ -1256,6 +1256,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { el, setStatus, show } from '../lib/dom';
   import { isKiAvailable } from '../lib/features';
   import { isoDate, orgnummer } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { setActiveCompany } from '../lib/session';
   import {
     LOYND_PRESET,
@@ -1763,7 +1764,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   deleteBtn.addEventListener('click', async () => {
     if (activeCompany === null) return;
     const confirmed = window.confirm(
-      `Vil du fjerne egen KI-backend og alle lagrede nøkler for ${activeCompany.name}? Selskapet går tilbake til innebygd Løynd.`,
+      t(
+        `Vil du fjerne egen KI-backend og alle lagrede nøkler for ${activeCompany.name}? Selskapet går tilbake til innebygd Løynd.`,
+        `Remove the custom AI backend and all saved keys for ${activeCompany.name}? The company will revert to built-in Løynd.`,
+      ),
     );
     if (!confirmed) return;
     setStatus(formStatus, '');
@@ -1854,7 +1858,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         delBtn.addEventListener('click', () => {
           if (
             !window.confirm(
-              `Tilbakekalle OAuth-klienten «${client.name}»? Nye godkjenninger og ventende autorisasjonskoder slutter å virke umiddelbart. Eventuelle allerede utstedte tilgangsnøkler må trekkes tilbake under Tilgang på /organisasjon/#tilgang.`,
+              t(
+                `Tilbakekalle OAuth-klienten «${client.name}»? Nye godkjenninger og ventende autorisasjonskoder slutter å virke umiddelbart. Eventuelle allerede utstedte tilgangsnøkler må trekkes tilbake under Tilgang på /organisasjon/#tilgang.`,
+                `Revoke the OAuth client "${client.name}"? New authorisations and pending authorisation codes will stop working immediately. Any already issued access tokens must be revoked under Access at /organisasjon/#tilgang.`,
+              ),
             )
           ) {
             return;
@@ -1921,7 +1928,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         resetBtn.addEventListener('click', () => {
           if (
             !window.confirm(
-              `Nullstille sandkassen «${sb.name}» tilbake til standard demodata? Eventuelle endringer du har gjort i sandkassen blir slettet.`,
+              t(
+                `Nullstille sandkassen «${sb.name}» tilbake til standard demodata? Eventuelle endringer du har gjort i sandkassen blir slettet.`,
+                `Reset sandbox "${sb.name}" back to default demo data? Any changes you have made in the sandbox will be deleted.`,
+              ),
             )
           ) {
             return;
@@ -1952,7 +1962,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         delBtn.addEventListener('click', () => {
           if (
             !window.confirm(
-              `Vil du slette sandkasseselskapet «${sb.name}» og alle demodata permanent? Dette kan ikke angres.`,
+              t(
+                `Vil du slette sandkasseselskapet «${sb.name}» og alle demodata permanent? Dette kan ikke angres.`,
+                `Permanently delete sandbox company "${sb.name}" and all demo data? This cannot be undone.`,
+              ),
             )
           ) {
             return;

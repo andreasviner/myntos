@@ -1,7 +1,7 @@
 """Pure checks on the cash-flow catalogue, the orgnr rule and the gross split.
 
 No database. These are the parts that have to be right before any endpoint can
-be, and they are cheap enough to assert exhaustively — every catalogue entry,
+be, and they are cheap enough to assert exhaustively: every catalogue entry,
 every rate, a decade of amounts.
 """
 
@@ -40,7 +40,7 @@ RATES = [Decimal("0.00"), Decimal("0.12"), Decimal("0.15"), Decimal("0.25")]
 
 
 def decimal_places(value: Decimal) -> int:
-    """How many digits after the point — ``Decimal.as_tuple`` also types NaN."""
+    """How many digits after the point; ``Decimal.as_tuple`` also types NaN."""
     exponent = value.as_tuple().exponent
     return -exponent if isinstance(exponent, int) else 0
 
@@ -95,8 +95,8 @@ def test_the_income_statement_is_only_ever_touched_from_its_own_side() -> None:
 
     ``books_as`` is the distinction, so the rule is stated against that and
     holds for all four combinations. The balance sheet is left out on purpose:
-    an asset or a debt account legitimately moves either way — a driftsmiddel is
-    bought and sold, a loan is drawn and repaid — and the sign is the posting's
+    an asset or a debt account legitimately moves either way (a driftsmiddel is
+    bought and sold, a loan is drawn and repaid), and the sign is the posting's
     job, not the catalogue's.
     """
     for entry in types_for(segments=EVERY_SEGMENT):
@@ -143,8 +143,8 @@ def test_a_kreditnota_lands_exactly_where_its_sale_did() -> None:
     """The mirror of the refund invariant, for money paid back to a customer.
 
     A kreditnota debits the account the sale credited, so turnover goes down
-    instead of a cost going up. Booked anywhere else — and before these existed
-    the only money-out categories were costs — the sale stays in the turnover
+    instead of a cost going up. Booked anywhere else (and before these existed
+    the only money-out categories were costs), the sale stays in the turnover
     the næringsspesifikasjon reports and the output VAT stays owed on it.
     """
     notes = [entry for entry in CASH_FLOW_TYPES.values() if entry.code.startswith("kreditnota_")]
@@ -194,7 +194,7 @@ def test_a_currency_difference_is_a_finance_line_and_not_a_purchase() -> None:
 
     "Annen driftskostnad" was the nearest thing before, and it puts an exchange
     rate movement among the driftskostnader the næringsspesifikasjon adds up as
-    running expenses — and at 25 % input VAT, with a deduction nobody was
+    running expenses, and at 25 % input VAT, with a deduction nobody was
     charged.
     """
     loss, gain = get_type("valutatap"), get_type("valutagevinst")
@@ -263,7 +263,7 @@ def test_excluded_tax_codes_are_marked_non_reportable() -> None:
 
 
 def test_zero_rated_sales_codes_are_still_reportable() -> None:
-    """0 % is not the same as "outside the system" — the melding wants the basis."""
+    """0 % is not the same as "outside the system"; the melding wants the basis."""
     for code in ("5", "6", "52"):
         seed = TAX_CODES_BY_CODE[code]
         assert seed.rate == Decimal("0.000000")

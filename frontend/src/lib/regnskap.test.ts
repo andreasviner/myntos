@@ -152,6 +152,7 @@ describe('booksBehind', () => {
       vat_position: '-303471.00',
       vat_settled: '-303471.00',
       cash_position: '0.00',
+      credit_card_balance: '0.00',
       books_through: through,
       positions_as_of: asOf,
       by_type: [],

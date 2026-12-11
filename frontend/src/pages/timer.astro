@@ -965,6 +965,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     budgetProgress,
@@ -1884,7 +1885,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function handleDeleteProject(proj: ExtendedTimeProject): Promise<void> {
-    if (!window.confirm(`Slette prosjektet «${proj.name}» (${proj.code})?`)) return;
+    if (
+      !window.confirm(
+        t(
+          `Slette prosjektet «${proj.name}» (${proj.code})?`,
+          `Delete project "${proj.name}" (${proj.code})?`,
+        ),
+      )
+    )
+      return;
     setStatus(pageStatus, '');
     try {
       await deleteTimeProject(company.id, proj.id);
@@ -1899,7 +1908,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function handleDeleteEntry(entry: TimeEntry): Promise<void> {
-    if (!window.confirm(`Slette ${formatHours(entry.hours)} på ${entry.project_code}?`)) return;
+    if (
+      !window.confirm(
+        t(
+          `Slette ${formatHours(entry.hours)} på ${entry.project_code}?`,
+          `Delete ${formatHours(entry.hours).replace(',', '.').replace(/\u00a0/g, ',').replace(/ t$/, ' h')} on ${entry.project_code}?`,
+        ),
+      )
+    )
+      return;
     setStatus(pageStatus, '');
     try {
       await deleteTimeEntry(company.id, entry.id);
@@ -1913,7 +1930,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function handleDeleteExpense(exp: RebillExpense): Promise<void> {
-    if (!window.confirm(`Slette utlegget «${exp.description}»?`)) return;
+    if (
+      !window.confirm(
+        t(`Slette utlegget «${exp.description}»?`, `Delete expense "${exp.description}"?`),
+      )
+    )
+      return;
     setStatus(pageStatus, '');
     try {
       await deleteRebillExpense(company.id, exp.id);

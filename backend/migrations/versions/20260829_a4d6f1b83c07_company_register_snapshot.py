@@ -1,6 +1,6 @@
 """Keep Enhetsregisteret's whole answer, not only the fields we read by name.
 
-``company`` already caches the handful the system uses — the næringskode a
+``company`` already caches the handful the system uses: the næringskode a
 næringsspesifikasjon asks for, the address and registration flags an invoice
 repeats. Everything else the register holds was fetched, shown once and thrown
 away: styre and revisor, aksjekapital, vedtektsfestet formål, stiftelsesdato,
@@ -9,8 +9,8 @@ for something we had already been told.
 
 JSON rather than a column per field, deliberately. Nothing in here is queried by
 field, the register adds fields without asking anybody, and a column apiece
-would turn each of those additions into a migration. What *is* queried — which
-company, which orgnr, and how old the answer is — gets a column. JSONB on
+would turn each of those additions into a migration. What *is* queried (which
+company, which orgnr, and how old the answer is) gets a column. JSONB on
 PostgreSQL, because a ``json`` column there reparses the document on every read
 for no benefit; plain JSON on SQLite, which has no such distinction.
 
@@ -19,7 +19,7 @@ and none of those listings wants a document-sized blob dragged along.
 
 ``orgnr`` is stored beside ``company_id`` because an unconfirmed company's
 number can still be corrected. A snapshot taken under the previous number is not
-a stale answer about this company — it is an accurate answer about a different
+a stale answer about this company; it is an accurate answer about a different
 one, and the read path discards it rather than showing somebody else's board.
 
 Nothing is backfilled. A backfill is one HTTP request per company inside a

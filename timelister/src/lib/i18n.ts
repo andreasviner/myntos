@@ -230,6 +230,8 @@ export const EN_EXACT: Record<string, string> = {
     'There are no active projects you can log hours on yet. Ask your manager to create a project or grant you access.',
   'Tips: Skriv timer direkte i en celle (f.eks.': 'Tip: Type hours directly into a cell (e.g.',
   ') og trykk Enter eller Tab for å lagre. Sett': ') and press Enter or Tab to save. Enter',
+  'for å fjerne registreringen. Markerte dager (★) er norske helligdager.':
+    'to remove the entry. Marked days (★) are Norwegian public holidays.',
   'for å fjerne registreringen. Røde dager er norske helligdager.':
     'to remove the entry. Highlighted days are Norwegian public holidays.',
   'Detaljregistrering (desimal eller fra–til)': 'Detailed entry (decimal or from–to)',
@@ -392,6 +394,26 @@ export const EN_EXACT: Record<string, string> = {
   'Prosjekttilgang oppdatert.': 'Project access updated.',
   'Kunne ikke lagre tilgang.': 'Could not save access.',
   'Kunne ikke lagre aktivitet.': 'Could not save activity.',
+  'F.eks. Mangler prosjekt på tirsdag, vennligst rett og send inn på nytt.':
+    'E.g. Missing project on Tuesday, please correct and resubmit.',
+  'Kunne ikke godkjenne timelisten.': 'Could not approve timesheet.',
+  'Kunne ikke generere ny lenke.': 'Could not generate new link.',
+  Bekreft: 'Confirm',
+  'Kunne ikke trekke tilbake invitasjonen.': 'Could not revoke invitation.',
+  'Kunne ikke hente prosjekttilgang.': 'Could not load project access.',
+  'Kunne ikke slette aktiviteten.': 'Could not delete activity.',
+  'Kunne ikke avvise timelisten.': 'Could not reject timesheet.',
+  'Kunne ikke laste uken.': 'Could not load week.',
+  'Kunne ikke kopiere automatisk. Merk lenken og kopier den manuelt.':
+    'Could not copy automatically. Select the link and copy it manually.',
+  'Kunne ikke laste godkjenningssiden.': 'Could not load approval workspace.',
+  'Bekreft sletting': 'Confirm delete',
+  'Sletter …': 'Deleting …',
+  'Lagrer …': 'Saving …',
+  'Sender inn …': 'Submitting …',
+  'Kunne ikke slette samtalen.': 'Could not delete conversation.',
+  'Kunne ikke åpne samtalen.': 'Could not open conversation.',
+  'Kunne ikke laste KI-assistenten.': 'Could not load AI assistant.',
 
   // --- konto.astro (Konto & tilgang) ---
   'Aktivt selskap': 'Active company',
@@ -419,6 +441,9 @@ export const EN_EXACT: Record<string, string> = {
   Opprettet: 'Created',
   'Agentnøkkelen ble trukket tilbake.': 'The agent key was revoked.',
   'Kunne ikke opprette nøkkel.': 'Could not create key.',
+  'Kunne ikke trekke tilbake nøkkelen.': 'Could not revoke the key.',
+  'Kunne ikke hente agentnøkler.': 'Could not load agent keys.',
+  'Kunne ikke laste kontosiden.': 'Could not load account page.',
 
   // --- logg-inn.astro ---
   'Logg inn på Timelister': 'Sign in to Timesheets',
@@ -440,7 +465,33 @@ export const EN_EXACT: Record<string, string> = {
   Engangskode: 'One-time code',
   'Bekreft kode': 'Verify code',
   'Innlogging feilet.': 'Sign-in failed.',
+  'Innloggingen feilet. Prøv en gang til.': 'Sign-in failed. Please try again.',
   'Ugyldig kode.': 'Invalid code.',
+  'Bekrefter …': 'Verifying …',
+  'Logger inn …': 'Signing in …',
+  'Fyll ut både e-postadresse og passord.': 'Enter both email address and password.',
+  'Skriv inn engangskoden.': 'Enter the one-time code.',
+  'Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.':
+    'Could not load external sign-in methods. Password sign-in still works.',
+  'Innloggingen ble avbrutt.': 'Sign-in was cancelled.',
+  'Innloggingen kunne ikke starte. Prøv igjen senere.':
+    'Sign-in could not be started. Please try again later.',
+  'Innloggingen tok for lang tid. Prøv en gang til.': 'Sign-in took too long. Please try again.',
+  'Innloggingen ble startet i en annen nettleser. Prøv igjen herfra.':
+    'Sign-in was started in another browser. Please try again from here.',
+  'Vi fikk ikke bekreftet kontoen din hos leverandøren. Prøv en gang til.':
+    'We could not verify your account with the provider. Please try again.',
+  'Leverandøren har ikke bekreftet e-postadressen din. Logg inn med e-post og passord i stedet.':
+    'The provider has not verified your email address. Sign in with email and password instead.',
+  'Kontoen er deaktivert.': 'This account is disabled.',
+  'Ingen Myntos-konto er koblet til denne BankID-en ennå. Logg inn på vanlig måte eller åpne invitasjonslenken på nytt.':
+    'No Myntos account is linked to this BankID yet. Sign in normally or reopen the invitation link.',
+  'Kontoen logger inn med BankID, og bare med BankID.':
+    'This account signs in with BankID, and only with BankID.',
+  'Kontoen logger inn med BankID. Velg BankID i stedet.':
+    'This account signs in with BankID. Choose BankID instead.',
+  'Innloggingen hos leverandøren ble avbrutt eller feilet. Prøv igjen.':
+    'Sign-in with the provider was cancelled or failed. Please try again.',
 
   // --- invitasjon.astro ---
   'Sjekker invitasjonen …': 'Checking invitation …',
@@ -474,6 +525,30 @@ export const EN_EXACT: Record<string, string> = {
     'We stopped a request for a different company than the one you are viewing. Reload the page.',
   'Fikk ikke kontakt med serveren.': 'Could not reach the server.',
   'KI svarte ikke akkurat nå.': 'AI did not respond right now.',
+
+  // --- Shared layout, accessibility, timer controls & dialogs ---
+  'Bytt til mørkt tema': 'Switch to dark theme',
+  'Bytt til lyst tema': 'Switch to light theme',
+  'Åpne meny': 'Open menu',
+  'Laster timelister': 'Loading timesheets',
+  'Laster godkjenning': 'Loading approvals',
+  Lederområder: 'Manager sections',
+  Invitasjonslenke: 'Invitation link',
+  'Navn på aktivitetsmal': 'Activity preset name',
+  'Prosjekt for aktivitetsmal': 'Project for activity preset',
+  'Begrunnelse til den ansatte (minst 3 tegn)': 'Reason for the employee (at least 3 characters)',
+  Avbryt: 'Cancel',
+  'Aktivitet for stempling': 'Activity for timer',
+  '▶ Start': '▶ Start',
+  '⏸ Pause': '⏸ Pause',
+  'Prosjekt for ny rad': 'Project for new row',
+  'Aktivitet for ny rad': 'Activity for new row',
+  'Timetype for ny rad': 'Hour type for new row',
+  'Åpne for klokkeslett, pause og beskrivelse': 'Open for start/end times, break, and description',
+  'Send inn til godkjenning': 'Submit for approval',
+  'Logg ut og bytt konto': 'Sign out and switch account',
+  'Navn på nøkkel': 'Key name',
+  Person: 'Person',
 };
 
 function lookupExact(dict: Readonly<Record<string, string>>, key: string): string | undefined {

@@ -818,7 +818,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import {
     accountTypeLabel,
     defaultDateRange,
@@ -1878,7 +1878,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const company = currentCompany(companies);
       if (company === undefined) return;
       activeCompany = company;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
 
       if (!mayRead()) {
         setStatus(pageStatus, 'Du har ikke tilgang til å lese regnskapet for dette selskapet.');

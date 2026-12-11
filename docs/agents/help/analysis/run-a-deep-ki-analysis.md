@@ -8,7 +8,9 @@ skill: myntos-analyse
 # Run a deep KI analysis of a period
 
 Under the standard figures and charts on «Analyse» (`https://myntos.no/analyse/`),
-the **«Gå dypere»** card lets a person ask Myntos's own KI (Løynd) to look
+the **«Gå dypere»** card lets a person ask Myntos's built-in KI (Løynd in
+Norway/France, or Google Cloud Vertex AI in the EU for «Ultra» on KI
+Pro/Ekspert; or an opt-in custom backend under `/utvikler/`) to look
 closer at the chosen period: patterns, recurring costs, major changes and
 suggestions worth following up. Every chart inside the report is drawn live
 from the books, and every number the model writes in the text is checked
@@ -84,13 +86,13 @@ changed in the books.
 
 ## Good to know
 
-- Only the analysis step itself counts against a KI plan at «Medium» or
-  «Smart». Reading unread vouchers first always runs at «Lite» on Løynd's
-  own machines in Norway and counts against no quota.
+- Only the analysis step itself counts against a KI plan at «Medium»,
+  «Smart», or «Ultra». Reading unread vouchers first always runs at «Lite» on
+  Løynd's own machines in Norway and counts against no quota.
 - Pressing «Dyp KI-analyse» again for the same unchanged period and level (or a
   lower level) returns the stored report without using any quota. Choosing a
   higher level for the same period runs at that higher level.
-- What is sent to Løynd is a compiled summary of the period's figures, splits,
+- What is sent to the chosen KI model is a compiled summary of the period's figures, splits,
   top counterparties, recurring costs and summaries of the largest vouchers
   (never the PDF or image files). See «Slik bruker Myntos KI»
   (`https://myntos.no/ki/about/#analyse`).

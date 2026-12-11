@@ -6,22 +6,35 @@ authority on whether it is still valid, which is the whole reason for not using
 a self-contained JWT here: revocation has to be immediate.
 
 Expiry is evaluated in Python rather than in the ``WHERE`` clause on purpose.
-The lookup is by token hash — a unique index — so the row is fetched either way,
-and doing the four checks in code lets each one be named and tested instead of
+The lookup is by token hash (a unique index), so the row is fetched either way,
+and doing the checks in code lets each one be named and tested instead of
 collapsing into one unreadable predicate.
+
+Sessions are deliberately *not* hard-bound to client IP address, exact
+``User-Agent``, or ``Accept-Language``: mobile networks, VPNs, roaming laptops,
+browser auto-updates, iOS desktop-mode toggles, and UI language changes mutate
+those fields during normal use. Instead, :func:`resolve_session` enforces a
+coarse client-class invariant (:func:`~myntos.auth.devices.client_class`): a
+browser session replayed by a CLI/script or native app (or vice versa) is
+immediately revoked and rejected without risking false logouts on normal use.
 """
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.auth.devices import client_class
 from myntos.auth.tokens import generate_token, hash_token
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.domain.identity.errors import SessionNotFoundError
 from myntos.domain.identity.models import User, UserSession
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -63,7 +76,12 @@ async def issue_session(
     return IssuedSession(token=token, session=session)
 
 
-async def resolve_session(db: AsyncSession, token: str) -> UserSession | None:
+async def resolve_session(
+    db: AsyncSession,
+    token: str,
+    *,
+    user_agent: str | None = None,
+) -> UserSession | None:
     """Return the live session ``token`` identifies, or ``None``.
 
     Sliding the idle window is a write on a read path, so it only happens when
@@ -71,9 +89,20 @@ async def resolve_session(db: AsyncSession, token: str) -> UserSession | None:
     client would issue an ``UPDATE`` per request and every session row would
     become a write hotspot.
     """
-    session = await db.scalar(
-        select(UserSession).where(UserSession.token_hash == hash_token(token))
-    )
+    query = select(UserSession).where(UserSession.token_hash == hash_token(token))
+    was_in_transaction = db.in_transaction()
+    try:
+        session = await db.scalar(query)
+    except DBAPIError as exc:
+        if was_in_transaction or not exc.connection_invalidated:
+            raise
+        # The engine skips pool_pre_ping to avoid an extra round trip per
+        # request (see myntos.db.session.get_engine). When a pooled connection
+        # was closed from the far side before this request's first read,
+        # SQLAlchemy has already invalidated it; clear the empty transaction
+        # and retry the lookup once on a fresh connection.
+        await db.rollback()
+        session = await db.scalar(query)
     if session is None:
         return None
     if session.revoked_at is not None:
@@ -90,6 +119,22 @@ async def resolve_session(db: AsyncSession, token: str) -> UserSession | None:
     if idle_deadline <= now:
         # Retire it explicitly and commit immediately so the caller's 401
         # response rollback does not undo retirement of the idle session.
+        session.revoked_at = now
+        await db.commit()
+        return None
+
+    stored_class = client_class(session.user_agent)
+    current_class = client_class(user_agent)
+    if stored_class is not None and current_class is not None and stored_class != current_class:
+        # Cross-class replay (e.g. a browser cookie pasted into curl/Python, or
+        # a native mobile token replayed from a browser). Revoke immediately and
+        # commit so a 401 rollback cannot leave the compromised token alive.
+        logger.warning(
+            "Session %s revoked due to client-class mismatch (%s -> %s)",
+            session.id,
+            stored_class,
+            current_class,
+        )
         session.revoked_at = now
         await db.commit()
         return None

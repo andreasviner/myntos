@@ -57,8 +57,9 @@ sub-ledger balance back to zero.
 
 A posted refund voucher cannot be edited or deleted; reverse it instead.
 
-1. Press «Registrer utbetaling / refusjon» or «Utbetalinger» on the credit
-   note's row.
+1. Click the credit note row to open its detail card and press «Utbetalinger»
+   (or press «Registrer utbetaling / refusjon» on a partially refunded credit
+   note).
 2. Under «Registrerte utbetalinger», press «Reverser» beside the wrong entry
    and confirm.
 3. Myntos posts a reversing voucher that restores the credit note's refundable
@@ -68,7 +69,7 @@ A posted refund voucher cannot be edited or deleted; reverse it instead.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Registrer utbetaling / refusjon» on the row | The document is a draft or a sales invoice (not an issued credit note), is already refunded in full, or their role is «Leser» | Credit the invoice first, or open «Utbetalinger» to view or reverse an existing refund |
+| No «Registrer utbetaling / refusjon» on the row | The document is a draft or a sales invoice (not an issued credit note), is already refunded in full, or their role is «Leser» | Credit the invoice first, or click the credit note row and open «Utbetalinger» in the detail card to view or reverse an existing refund |
 | «det står … igjen å utbetale på kreditnota …» | Cumulative refunds cannot exceed the credit note total | Enter an amount within «Gjenstår å utbetale» |
 | «datoen … er fram i tid» | The date is after today | Use the date the money left the bank |
 | «regnskapsåret … er avsluttet» | The refund date falls in a closed year | Reopen the year under «Årsavslutning» or use the actual date in the open year |

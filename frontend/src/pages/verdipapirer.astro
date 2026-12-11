@@ -402,7 +402,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, kroner, orgnummer } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     ASSET_KIND_LABELS,
@@ -549,7 +550,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           delBtn.className = 'btn-link';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
-            if (!window.confirm(`Slette verdipapiret «${sec.name}»?`)) return;
+            if (
+              !window.confirm(
+                t(`Slette verdipapiret «${sec.name}»?`, `Delete security "${sec.name}"?`),
+              )
+            )
+              return;
             void deleteSecurity(company.id, sec.id)
               .then(async () => {
                 setStatus(secStatus, 'Verdipapiret er slettet.', 'ok');
@@ -642,7 +648,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           delBtn.className = 'btn-link';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
-            if (!window.confirm(`Slette formuesverdien «${val.label}»?`)) return;
+            if (
+              !window.confirm(
+                t(`Slette formuesverdien «${val.label}»?`, `Delete wealth valuation "${val.label}"?`),
+              )
+            )
+              return;
             void deleteFormueValuation(company.id, val.id)
               .then(async () => {
                 setStatus(valStatus, 'Formuesverdien er slettet.', 'ok');
@@ -847,7 +858,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       syncAssetKindFields();
       await refresh();
       el('#loading').hidden = true;

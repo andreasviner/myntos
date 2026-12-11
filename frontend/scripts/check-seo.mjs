@@ -181,7 +181,31 @@ for (const page of pages) {
   for (const match of page.html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
     try {
       const data = JSON.parse(match[1]);
-      if (!Array.isArray(data['@graph']) || data['@graph'].length === 0) fail(where, 'JSON-LD without @graph');
+      if (!Array.isArray(data['@graph']) || data['@graph'].length === 0) {
+        fail(where, 'JSON-LD without @graph');
+        continue;
+      }
+      for (const node of data['@graph']) {
+        const types = Array.isArray(node?.['@type']) ? node['@type'] : [node?.['@type']];
+        if (!types.includes('Dataset')) continue;
+        // Google Search Console flags Dataset nodes missing `license` (and
+        // requires `name` + a 50–5000 char `description`).
+        if (typeof node.name !== 'string' || node.name.trim() === '') {
+          fail(where, 'Dataset JSON-LD missing name');
+        }
+        if (typeof node.description !== 'string' || node.description.trim().length < 50) {
+          fail(where, 'Dataset JSON-LD description must be at least 50 characters');
+        }
+        const hasLicense =
+          (typeof node.license === 'string' && /^https?:\/\//.test(node.license)) ||
+          (typeof node.license === 'object' &&
+            node.license !== null &&
+            typeof node.license.url === 'string' &&
+            /^https?:\/\//.test(node.license.url));
+        if (!hasLicense) {
+          fail(where, 'Dataset JSON-LD missing license URL');
+        }
+      }
     } catch (error) {
       fail(where, `JSON-LD does not parse: ${error.message}`);
     }

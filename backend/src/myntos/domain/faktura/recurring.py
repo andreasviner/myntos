@@ -42,6 +42,7 @@ from myntos.domain.faktura.models import (
     SalesDocument,
 )
 from myntos.domain.ledger import parties as party_service
+from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.models import Account, AccountType, Company, PartyType
 from myntos.domain.ledger.posting import ZERO
 
@@ -73,7 +74,7 @@ def advance_date(current: date, interval: RecurringInterval) -> date:
 def _clean_text(value: str | None) -> str | None:
     if value is None:
         return None
-    stripped = value.strip()
+    stripped = value.replace("\r\n", "\n").replace("\r", "\n").strip()
     return stripped or None
 
 
@@ -116,6 +117,11 @@ async def _validate_and_serialize_lines(
         if item.tax_code not in SALES_TAX_OPTIONS_BY_CODE:
             raise InvalidLineError(
                 f"mva-koden {item.tax_code!r} kan ikke brukes på en salgsfaktura"
+            )
+        if company.is_private and TAX_CODES_BY_CODE[item.tax_code].rate > ZERO:
+            raise InvalidLineError(
+                "privatperson uten organisasjonsnummer kan ikke opprette fast faktura med "
+                "merverdiavgift. Bruk mva-kode 0 (Ikke mva-registrert)"
             )
         if item.unit_code not in UNIT_CODES:
             raise InvalidLineError(f"ukjent enhet: {item.unit_code!r}")

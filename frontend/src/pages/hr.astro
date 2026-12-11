@@ -781,7 +781,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_hr';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import {
     CONTRACT_TYPE_OPTIONS,
     certificateExpiryMeta,
@@ -789,6 +789,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     contractStatusMeta,
     contractTypeLabel,
   } from '../lib/hr';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -1292,7 +1293,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             retBtn.className = 'btn btn-primary btn-small';
             retBtn.textContent = 'Registrer innlevert';
             retBtn.addEventListener('click', () => {
-              const dateRaw = window.prompt('Innleveringsdato (ÅÅÅÅ-MM-DD):', todayIso());
+              const dateRaw = window.prompt(
+                t('Innleveringsdato (ÅÅÅÅ-MM-DD):', 'Return date (YYYY-MM-DD):'),
+                todayIso(),
+              );
               if (!dateRaw) return;
               retBtn.disabled = true;
               void updateHrEquipment(company.id, eq.id, { returned_on: dateRaw.trim() })
@@ -1675,7 +1679,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const chosen = currentCompany(companies);
       if (chosen === undefined) return;
       company = chosen;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await refreshAll();
       show(el('#hr-content'), true);
     } catch (err: unknown) {

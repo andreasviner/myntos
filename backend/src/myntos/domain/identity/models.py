@@ -1,6 +1,6 @@
 """Application accounts, organizations and login sessions.
 
-This is the *application* identity plane — who is logged into Myntos — and it
+This is the *application* identity plane (who is logged into Myntos), and it
 is deliberately separate from :mod:`myntos.auth.idporten` and
 :mod:`myntos.auth.maskinporten`, which answer a different question: who we are
 to Skatteetaten. A user signs into Myntos with an email/password, a Google or
@@ -26,7 +26,7 @@ expensive to reverse:
 2. **Password and federated credentials coexist on one user.** The password
    hash lives on :class:`User`; each federated login is a row in
    :class:`UserIdentity`. Someone who signed up with a password can add Google
-   later — or drop it again — and keep the same user id, the same memberships
+   later (or drop it again) and keep the same user id, the same memberships
    and the same audit trail. Modelling "login with Google" as a second user
    account would fork the memberships instead. **BankID is the exception**: an
    account with a ``bankid`` row has no password and no other provider, because
@@ -53,7 +53,7 @@ expensive to reverse:
    provider has already gone), and changing a native enum means an ``ALTER
    TYPE`` in a migration. The ledger's
    ``account_type``/``party_type`` stay native because those sets are closed by
-   accounting rules — these are not.
+   accounting rules; these are not.
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ from myntos.db.base import Base
 # in PostgreSQL.
 EMAIL_LENGTH = 320
 
-# SHA-256 hex digest — the stored form of every bearer token in this module.
+# SHA-256 hex digest: the stored form of every bearer token in this module.
 TOKEN_HASH_LENGTH = 64
 
 
@@ -93,7 +93,7 @@ class OrganizationRole(enum.StrEnum):
     """What a member may do inside one organization.
 
     Ordered from most to least privileged. The permissions each role carries
-    are defined once, in :mod:`myntos.domain.identity.access` — never inferred
+    are defined once, in :mod:`myntos.domain.identity.access`, never inferred
     from this ordering at a call site.
     """
 
@@ -104,7 +104,7 @@ class OrganizationRole(enum.StrEnum):
     REVISOR = "revisor"
     # Zero-books employee / time-logger role for timelister.myntos.no and
     # ansatt.myntos.no. Holds strictly self-scoped time, employee portal, and
-    # isolated KI/agent permissions — never ledger:read or member:read.
+    # isolated KI/agent permissions, never ledger:read or member:read.
     EMPLOYEE = "ansatt"
 
 
@@ -123,8 +123,8 @@ class IdentityProvider(enum.StrEnum):
     it, and the broker's ``sub`` is the only thing stored.
 
     Adding a member here needs no migration, which is exactly why the column is
-    a plain VARCHAR rather than a PostgreSQL enum type — see the module
-    docstring. Removing one does need care: a row still holding the old value
+    a plain VARCHAR rather than a PostgreSQL enum type (see the module
+    docstring). Removing one does need care: a row still holding the old value
     can no longer be read, which is why ``7a3e5c1d9b24`` refuses to run while a
     ``vipps`` row exists rather than deleting it.
     """
@@ -240,8 +240,8 @@ class Organization(Base):
     slug: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(255))
     # True while ``name`` is one Myntos invented at signup ("Ola Nordmann
-    # (privat)") rather than one a person chose. It cannot be recomputed later —
-    # the user may since have changed their own name — so it is stored. Anything
+    # (privat)") rather than one a person chose. It cannot be recomputed later
+    # (the user may since have changed their own name), so it is stored. Anything
     # that learns a better name may take a placeholder over; a name someone
     # actually typed is never overwritten. Nothing takes one over any more: see
     # the note in myntos.domain.identity.service where
@@ -301,7 +301,7 @@ class User(Base):
     # 'en' English). Defaults to 'nb' for all existing accounts.
     preferred_language: Mapped[str] = mapped_column(String(8), default="nb", server_default="nb")
     # NULL for accounts that only ever sign in through a provider. A NULL hash
-    # must never authenticate — see myntos.auth.passwords.verify_password.
+    # must never authenticate (see myntos.auth.passwords.verify_password).
     password_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
@@ -381,7 +381,7 @@ class UserIdentity(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("app_user.id", ondelete="CASCADE"))
     provider: Mapped[IdentityProvider] = mapped_column(_provider_type())
-    # The provider's stable subject identifier (Google's ``sub``) — never the
+    # The provider's stable subject identifier (Google's ``sub``), never the
     # email address, which a Workspace administrator can reassign to a
     # different person while ``sub`` stays put. For BankID it is the broker's
     # pseudonym, which Idura documents as stable *per tenant*: moving to another
@@ -1205,7 +1205,7 @@ class OAuthLoginAttempt(Base):
 
     The ``state``, ``nonce`` and PKCE verifier have to survive the redirect to
     the provider and come back matched, and a restart or a deploy can land
-    between the two (``./update.sh`` restarts the unit) — so the flow's
+    between the two (``./update.sh`` restarts the unit), so the flow's
     short-lived state lives in PostgreSQL like everything else, not in process
     memory. Rows are single-use: ``consumed_at`` is stamped before the code is
     exchanged, which is what makes a replayed callback URL useless.

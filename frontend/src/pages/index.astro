@@ -26,7 +26,7 @@ const DEADLINE_SKELETON_ROWS = 3;
 
 /* Widths that read as amounts and dates rather than as identical grey bars. */
 const RECENT_WIDTHS = ['6.5rem', '11rem', '7rem', '5.5rem'];
-const TYPE_WIDTHS = ['9rem', '3rem', '6rem'];
+const TYPE_WIDTHS = ['7.5rem', '2.5rem', '5.5rem'];
 
 /*
   Fanen sier hva Myntos er og hva det koster.
@@ -823,7 +823,7 @@ const questions = [
             <h2 class="card-title" id="by-type-heading">Største poster i år</h2>
           </div>
           <div class="table-scroll">
-            <table class="data overview-table recent-table">
+            <table class="data overview-table by-type-table">
               <thead>
                 <tr>
                   <th>Type</th>
@@ -864,7 +864,7 @@ const questions = [
       `data-books` is what the head script read out of the hint: this browser was
       signed in last time and the account had books, so the overview is what is
       coming and it may as well be on screen, at full size, with the figures
-      pending. Everything here is a guess about *layout* only — the numbers are
+      pending. Everything here is a guess about *layout* only; the numbers are
       still whatever the API says, and if the guess is wrong (books removed, a
       different account) the script below hides the overview again, which is the
       same correction the page has always made.
@@ -914,7 +914,8 @@ const questions = [
           node.textContent = company.name;
         }
         for (const node of document.querySelectorAll('[data-session-unverified]')) {
-          node.hidden = company.verified === true || company.name === '';
+          node.hidden =
+            company.verified === true || company.isPrivate === true || company.name === '';
         }
       }
 
@@ -2003,10 +2004,10 @@ const questions = [
     grid-template-columns: 1fr;
   }
   .overview-pair--activity {
-    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
     align-items: start;
   }
-  @media (max-width: 62rem) {
+  @media (max-width: 66rem) {
     .overview-pair--forward,
     .overview-pair--activity {
       grid-template-columns: 1fr;
@@ -2063,11 +2064,82 @@ const questions = [
   .recent-table :global(td:first-child) {
     white-space: nowrap;
   }
+  /* Største poster i år: første kolonne bryter pent mellom ord slik at
+     Antall og Sum alltid får plass uten horisontal avklipping. */
+  .by-type-table {
+    width: 100%;
+    table-layout: auto;
+  }
+  .by-type-table th,
+  .by-type-table :global(td) {
+    padding: 0.68rem 0.45rem;
+  }
+  .by-type-table th:first-child,
+  .by-type-table :global(td:first-child) {
+    padding-left: 0;
+    padding-right: 0.55rem;
+    white-space: normal;
+  }
+  .by-type-table th:not(:first-child),
+  .by-type-table :global(td:not(:first-child)) {
+    width: 1%;
+    white-space: nowrap;
+  }
+  .by-type-table th:last-child,
+  .by-type-table :global(td:last-child) {
+    padding-left: 0.6rem;
+    padding-right: 0;
+  }
+  .by-type-table :global(.by-type-cell) {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.42rem;
+    min-width: 0;
+  }
+  .by-type-table :global(.by-type-cell .badge) {
+    flex-shrink: 0;
+    padding: 0.08rem 0.48rem;
+    font-size: 0.72rem;
+    margin-top: 0.1rem;
+  }
+  .by-type-table :global(.by-type-name) {
+    min-width: 0;
+    overflow-wrap: break-word;
+    word-break: normal;
+    line-height: 1.38;
+  }
   @media (max-width: 34rem) {
     .overview-table th,
     .overview-table :global(td) {
       padding: 0.65rem 0.45rem;
       font-size: 0.86rem;
+    }
+    .by-type-table th,
+    .by-type-table :global(td) {
+      padding: 0.56rem 0.25rem;
+    }
+    .by-type-table th {
+      font-size: 0.72rem;
+    }
+    .by-type-table :global(td) {
+      font-size: 0.84rem;
+    }
+    .by-type-table th:first-child,
+    .by-type-table :global(td:first-child) {
+      padding-left: 0;
+      padding-right: 0.4rem;
+    }
+    .by-type-table th:last-child,
+    .by-type-table :global(td:last-child) {
+      padding-left: 0.4rem;
+      padding-right: 0;
+    }
+    .by-type-table :global(.by-type-cell) {
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .by-type-table :global(.by-type-cell .badge) {
+      margin-top: 0;
     }
     .overview-table th:first-child,
     .overview-table :global(td:first-child) {
@@ -2333,7 +2405,7 @@ const questions = [
   import { openCompanyMenu } from '../lib/chrome';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { foldCorrections, foldNote } from '../lib/corrections';
-  import { el, setStatus, show } from '../lib/dom';
+  import { el, maybe, setStatus, show } from '../lib/dom';
   import {
     activateCompanyEhf,
     checkCompanyExternalReceiving,
@@ -2374,7 +2446,14 @@ const questions = [
   import { callbackErrorMessage } from '../lib/providers';
   import { booksBehind, type BooksBehind } from '../lib/regnskap';
   import { currentImport, isWorking } from '../lib/saftimport';
-  import { can, canInCompany, isSandboxOrgnr, loadSession, setActiveCompany } from '../lib/session';
+  import {
+    can,
+    canInCompany,
+    isSandboxOrgnr,
+    isSessionUnreachable,
+    loadSession,
+    setActiveCompany,
+  } from '../lib/session';
 
   const RECENT_LIMIT = 6;
   const DEADLINE_LIMIT = 3;
@@ -2388,7 +2467,7 @@ const questions = [
 
     That switch now happens in the header and reloads the page, so the moment
     it guarded against no longer exists. If in-place switching ever comes back,
-    these come back with it — see `skeletonInto` and `skeletonRows`.
+    these come back with it (see `skeletonInto` and `skeletonRows`).
   */
 
   /*
@@ -3019,11 +3098,17 @@ const questions = [
     for (const item of summary.by_type.slice(0, 8)) {
       const row = document.createElement('tr');
       const label = document.createElement('td');
+      const wrap = document.createElement('span');
+      wrap.className = 'by-type-cell';
       const badge = document.createElement('span');
       badge.className = 'badge';
       badge.dataset.direction = item.direction;
       badge.append(text(item.direction === 'inn' ? 'Inn' : 'Ut'));
-      label.append(badge, text(' '), text(item.type_label ?? item.type_code ?? 'Ukjent'));
+      const name = document.createElement('span');
+      name.className = 'by-type-name';
+      name.append(text(item.type_label ?? item.type_code ?? 'Ukjent'));
+      wrap.append(badge, name);
+      label.append(wrap);
       row.append(label, cell(String(item.count), 'num'), cell(kroner(item.total), 'num'));
       body.append(row);
     }
@@ -3215,7 +3300,7 @@ const questions = [
     // more often than they share a number, and because a name alone is not
     // something you can check against a letter from Skatteetaten.
     const orgnr = el('#company-orgnr');
-    orgnr.textContent = orgnummer(company.orgnr);
+    orgnr.textContent = company.orgnr ? orgnummer(company.orgnr) : 'Privatperson (uten org.nr.)';
     orgnr.hidden = false;
     const isSandbox = isSandboxOrgnr(company.orgnr);
     show(el('#sandbox-banner'), isSandbox);
@@ -3233,7 +3318,7 @@ const questions = [
       cleanUrl.searchParams.delete('error');
       window.history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
     }
-    if (!isSandbox && canInCompany(company, 'organization:manage')) {
+    if (company.orgnr !== null && !isSandbox && canInCompany(company, 'organization:manage')) {
       const targetCompanyId = company.id;
       const pendingEhf =
         callbackErrorMarker === null ? takePendingEhfSetup('/', targetCompanyId) : null;
@@ -3398,7 +3483,26 @@ const questions = [
   }
 
   void loadSession().then(async (session) => {
-    if (session === null) return;
+    if (session === null) {
+      if (isSessionUnreachable()) {
+        // Skriptet i siden satte inn oversikten fra hintet før /auth/me svarte.
+        // Rydd bort skjelettet og lasteindikatoren så siden ikke ser ut til å
+        // stå fast under tilkoblingsvarselet i toppen.
+        const loadingNode = maybe<HTMLElement>('#loading');
+        if (loadingNode !== null) loadingNode.hidden = true;
+        const overviewNode = maybe<HTMLElement>('#overview');
+        if (overviewNode !== null) {
+          for (const value of overviewNode.querySelectorAll<HTMLElement>('.stat-value')) {
+            if (value.querySelector('.skeleton') !== null) value.textContent = '–';
+          }
+          for (const note of overviewNode.querySelectorAll<HTMLElement>('.stat-note')) {
+            if (note.querySelector('.skeleton') !== null) note.textContent = '';
+          }
+          for (const row of overviewNode.querySelectorAll('[data-skeleton-row]')) row.remove();
+        }
+      }
+      return;
+    }
     mountDashboard(session);
     try {
       companies = await loadCompanies();

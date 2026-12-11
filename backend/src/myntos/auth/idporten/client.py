@@ -16,7 +16,7 @@ accepted only for retrieval and information APIs. The submission path is:
 federated login in :mod:`myntos.auth.oidc` answers "who is this user of our
 application"; this answers "which person is standing behind this submission to
 the state, right now". Sharing an implementation would invite exactly the
-conflation the two planes exist to prevent — a Myntos session must never count
+conflation the two planes exist to prevent: a Myntos session must never count
 as evidence towards Skatteetaten, and an ID-porten login must never create or
 attach an account. So the profile handling, the account linking and the
 provider registry of that module are all absent here, and what comes back is a
@@ -28,7 +28,7 @@ from the sign-in client are worth stating:
 - **Client authentication is ``private_key_jwt``.** Digdir's default for
   ID-porten integrations, and the only option for a client registered without a
   secret. A ``client_secret`` client is supported too, because some
-  registrations have one — but the key is the path this is built around.
+  registrations have one, but the key is the path this is built around.
 - **``acr_values`` is sent, and the returned ``acr`` is checked.** Asking for
   ``idporten-loa-high`` and not verifying what came back would leave the level
   of assurance up to the provider's defaults, and a signature legally attached
@@ -122,7 +122,7 @@ def new_pkce_pair() -> PkcePair:
 class GovernmentLogin:
     """What an ID-porten login yields: a token, a person, and a deadline.
 
-    Not an account and not a session — the caller uses this to make the calls
+    Not an account and not a session. The caller uses this to make the calls
     the person just authorized, for as long as ``expires_at`` allows, and then
     it is gone. ``refresh_token`` is carried because ID-porten issues one (90
     days) and a submission flow can outlive a single access token, but nothing
@@ -196,7 +196,7 @@ class IdPortenClient:
 
         Exposed because whether this client points at a test environment is a
         question worth being able to ask of the *provider* rather than of our own
-        configuration — see :mod:`myntos.auth.idporten.testid`.
+        configuration (see :mod:`myntos.auth.idporten.testid`).
         """
         metadata = await self._get_metadata()
         return str(metadata["issuer"])
@@ -232,7 +232,7 @@ class IdPortenClient:
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
             # The level of assurance this login must reach. Checked again on the
-            # way back — asking is not the same as getting.
+            # way back: asking is not the same as getting.
             "acr_values": self._acr_values,
             # Norwegian by default; switches to "en" when the user explicitly chose
             # English in Myntos so a stray browser Accept-Language never overrides
@@ -314,7 +314,7 @@ class IdPortenClient:
     def _client_authentication(self, *, issuer: str) -> dict[str, str]:
         """The client's own credentials on the token request.
 
-        ``private_key_jwt`` when a key is configured — ``aud`` is the issuer,
+        ``private_key_jwt`` when a key is configured: ``aud`` is the issuer,
         which is what Digdir expects, and ``iss``/``sub`` are both the client id
         as RFC 7523 §2.2 requires for client authentication.
         """
@@ -497,7 +497,7 @@ def _pid_from(claims: dict[str, Any]) -> str:
     """
     pid = claims.get("pid")
     if not isinstance(pid, str) or not pid.strip():
-        raise IdPortenError("id_token carries no 'pid' — the login identifies no person")
+        raise IdPortenError("id_token carries no 'pid', so the login identifies no person")
     return pid.strip()
 
 
@@ -580,7 +580,7 @@ def build_client(settings: Settings) -> IdPortenClient:
         raise IdPortenNotConfiguredError(
             "ID-porten is not configured. Set IDPORTEN_CLIENT_ID and "
             "IDPORTEN_REDIRECT_URI (registered identically in "
-            "Samarbeidsportalen) — see docs/integrations/mva.md."
+            "Samarbeidsportalen). See docs/integrations/mva.md."
         )
 
     signing_key: SigningKey | None = None

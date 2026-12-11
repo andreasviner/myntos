@@ -90,9 +90,23 @@ class AmeldingInntektsmottaker:
     inntekter: tuple[AmeldingInntekt, ...]
     # Negative value per Skatteetaten A-melding spec (e.g. Decimal("-15000.00")).
     forskuddstrekk: Decimal
+    # Positive magnitude of voluntary extra withholding included in abs(forskuddstrekk).
+    extra_forskuddstrekk: Decimal
     gross_total: Decimal
     holiday_pay_payout: Decimal
     otp_amount: Decimal
+
+
+@dataclass(frozen=True)
+class AmeldingPaydayWithholding:
+    """Total withheld forskuddstrekk (positive magnitude) per salary payout date.
+
+    Required in ``<betalingsinformasjon><sumForskuddstrekkPerLoennsutbetalingsdato>``
+    from period ``2026-01`` (Skatteetaten rules F173-2 / F527 / F532).
+    """
+
+    payday: date
+    amount: Decimal
 
 
 @dataclass(frozen=True)
@@ -102,6 +116,11 @@ class AmeldingAgaLine:
     sats: Decimal
     avgiftsgrunnlag: Decimal
     beregnet_avgift: Decimal
+    # Gross bases before deducting NAV refunds so A02 XML emits
+    # <loennOgGodtgjoerelse> + <tilskuddOgPremieTilPensjon> alongside negative
+    # <fradragIGrunnlagetForSone> without double-subtracting refunds.
+    wage_aga_basis: Decimal = ZERO
+    otp_aga_basis: Decimal = ZERO
 
 
 @dataclass(frozen=True)
@@ -110,6 +129,7 @@ class AmeldingNavRefundAgaLine:
     sats: Decimal
     avgiftsgrunnlag: Decimal
     refundert_avgift: Decimal
+    beregningsregel: str = "generelleNaeringer"
 
 
 @dataclass(frozen=True)
@@ -126,7 +146,7 @@ class AmeldingPayload:
     year: int
     month: int
     period: str
-    opplysningspliktig_orgnr: str
+    opplysningspliktig_orgnr: str | None
     virksomhet_orgnr: str | None
     run_ids: tuple[int, ...]
     inntektsmottakere: tuple[AmeldingInntektsmottaker, ...]
@@ -145,6 +165,7 @@ class AmeldingPayload:
     expected_aga_due_date: date
     payment_account: str
     findings: tuple[AmeldingFinding, ...]
+    forskuddstrekk_by_payday: tuple[AmeldingPaydayWithholding, ...] = ()
 
     @property
     def submittable(self) -> bool:
@@ -233,6 +254,14 @@ async def build_amelding(
     )
 
     findings: list[AmeldingFinding] = []
+    if not company.has_orgnr:
+        findings.append(
+            AmeldingFinding(
+                code="mangler_opplysningspliktig_orgnr",
+                blocking=True,
+                message="A-melding krever et 9-sifret organisasjonsnummer.",
+            )
+        )
     virksomhet_orgnr = payroll_settings.underenhet_orgnr
     if not virksomhet_orgnr:
         findings.append(
@@ -291,6 +320,7 @@ async def build_amelding(
         sum_vac_ded = sum((ln.vacation_deduction for ln in emp_lines), ZERO)
         sum_holiday = sum((ln.holiday_pay_payout for ln in emp_lines), ZERO)
         sum_tax = sum((ln.forskuddstrekk for ln in emp_lines), ZERO)
+        sum_extra_tax = sum((ln.extra_forskuddstrekk for ln in emp_lines), ZERO)
         sum_gross = sum((ln.gross_salary for ln in emp_lines), ZERO)
         sum_otp = sum((ln.otp_amount for ln in emp_lines), ZERO)
 
@@ -485,6 +515,7 @@ async def build_amelding(
                 inntekter=tuple(inntekter),
                 # Negative value per Skatteetaten A-melding specification!
                 forskuddstrekk=-sum_tax if sum_tax > ZERO else ZERO,
+                extra_forskuddstrekk=min(sum_extra_tax, sum_tax) if sum_tax > ZERO else ZERO,
                 gross_total=sum_gross,
                 holiday_pay_payout=sum_holiday,
                 otp_amount=sum_otp,
@@ -516,23 +547,31 @@ async def build_amelding(
         )
 
     # Aggregate AGA per (zone, beregningsregel, rate) across posted runs in the period,
-    # then deduct NAV refund AGA reductions booked in the same month so A-melding
-    # matches ledger account 2770 (Dr 2770 / Cr 5400 from NavRefundClaim).
+    # keeping gross wage/OTP bases separate for A02 XML (<loennOgGodtgjoerelse> +
+    # <tilskuddOgPremieTilPensjon>) while deducting NAV refund AGA reductions from
+    # net totals so A-melding matches ledger account 2770 (Dr 2770 / Cr 5400).
+    # Bucket tuple: [net_basis, net_amount, gross_wage_basis, gross_otp_basis].
     aga_buckets: dict[tuple[str, str, Decimal], list[Decimal]] = {}
     for run in runs:
         aga_key = (run.aga_zone, run.aga_beregningsregel, run.aga_rate)
-        bucket = aga_buckets.setdefault(aga_key, [ZERO, ZERO])
+        bucket = aga_buckets.setdefault(aga_key, [ZERO, ZERO, ZERO, ZERO])
         for ln in run.lines:
             bucket[0] += ln.aga_basis
             bucket[1] += ln.aga_amount
+            bucket[2] += ln.aga_basis - ln.otp_amount
+            bucket[3] += ln.otp_amount
 
-    nav_aga_buckets: dict[tuple[str, Decimal], list[Decimal]] = {}
+    nav_aga_buckets: dict[tuple[str, str, Decimal], list[Decimal]] = {}
     for nav_claim in nav_claims:
         nav_basis = nav_claim.refund_amount + nav_claim.feriepenger_refund_amount
         nav_amt = nav_claim.aga_refund_amount
         if nav_basis == ZERO and nav_amt == ZERO:
             continue
-        nav_key = (payroll_settings.aga_zone, nav_claim.aga_rate)
+        nav_key = (
+            payroll_settings.aga_zone,
+            payroll_settings.aga_beregningsregel,
+            nav_claim.aga_rate,
+        )
         nb = nav_aga_buckets.setdefault(nav_key, [ZERO, ZERO])
         nb[0] += nav_basis
         nb[1] += nav_amt
@@ -542,13 +581,15 @@ async def build_amelding(
             payroll_settings.aga_beregningsregel,
             nav_claim.aga_rate,
         )
-        ab = aga_buckets.setdefault(aga_key, [ZERO, ZERO])
+        ab = aga_buckets.setdefault(aga_key, [ZERO, ZERO, ZERO, ZERO])
         ab[0] -= nav_basis
         ab[1] -= nav_amt
 
     aga_lines: list[AmeldingAgaLine] = []
     if aga_buckets:
-        for (zone, rule, rate), (basis, amount) in sorted(aga_buckets.items()):
+        for (zone, rule, rate), (basis, amount, wage_basis, otp_basis) in sorted(
+            aga_buckets.items()
+        ):
             aga_lines.append(
                 AmeldingAgaLine(
                     sone=zone,
@@ -556,6 +597,8 @@ async def build_amelding(
                     sats=rate,
                     avgiftsgrunnlag=basis,
                     beregnet_avgift=amount,
+                    wage_aga_basis=wage_basis,
+                    otp_aga_basis=otp_basis,
                 )
             )
     else:
@@ -571,6 +614,8 @@ async def build_amelding(
                 sats=default_rate,
                 avgiftsgrunnlag=ZERO,
                 beregnet_avgift=ZERO,
+                wage_aga_basis=ZERO,
+                otp_aga_basis=ZERO,
             )
         )
 
@@ -580,11 +625,22 @@ async def build_amelding(
             sats=rate,
             avgiftsgrunnlag=basis,
             refundert_avgift=amount,
+            beregningsregel=rule,
         )
-        for (zone, rate), (basis, amount) in sorted(nav_aga_buckets.items())
+        for (zone, rule, rate), (basis, amount) in sorted(nav_aga_buckets.items())
     )
     nav_refund_aga_basis = sum((n.avgiftsgrunnlag for n in nav_refund_aga_lines), ZERO)
     nav_refund_aga_amount = sum((n.refundert_avgift for n in nav_refund_aga_lines), ZERO)
+
+    payday_tax_buckets: dict[date, Decimal] = {}
+    for run in runs:
+        run_tax = sum((ln.forskuddstrekk for ln in run.lines), ZERO)
+        if run_tax > ZERO:
+            payday_tax_buckets[run.payday] = payday_tax_buckets.get(run.payday, ZERO) + run_tax
+    forskuddstrekk_by_payday = tuple(
+        AmeldingPaydayWithholding(payday=pd, amount=amt)
+        for pd, amt in sorted(payday_tax_buckets.items())
+    )
 
     total_gross = sum((r.gross_total for r in recipients), ZERO)
     total_tax = sum((-r.forskuddstrekk for r in recipients), ZERO)
@@ -619,4 +675,5 @@ async def build_amelding(
         expected_aga_due_date=expected_aga_due,
         payment_account=aga.SKATTEETATEN_PAYMENT_ACCOUNT,
         findings=tuple(findings),
+        forskuddstrekk_by_payday=forskuddstrekk_by_payday,
     )

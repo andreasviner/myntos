@@ -1,7 +1,7 @@
 # Contributing to Myntos
 
-Myntos is developed in the open — the source is public so anyone can read and
-audit it, and self-host it — but it is **source-available, not open source**:
+Myntos is developed in the open (the source is public so anyone can read and
+audit it, and self-host it), but it is **source-available, not open source**:
 the license is the Elastic License 2.0 (see [LICENSE](LICENSE) and
 [docs/ROADMAP.md](docs/ROADMAP.md)). That is deliberate, for two reasons:
 
@@ -57,15 +57,16 @@ CI must be green. Run the same checks locally:
 | Frontend types | `pnpm check` (in `frontend/`) |
 | Frontend build | `pnpm build` |
 | What search engines see | `pnpm check:seo`, after `pnpm build` |
+| English i18n coverage (100%) | `pnpm check:i18n --strict` (in `frontend/`), `pnpm check:i18n` (in `ansatt/` & `timelister/`), after `pnpm build` |
 
 ## Guidelines
 
 - **Small, focused PRs** with a clear description beat big ones.
-- **Tests accompany behavior.** Accounting logic especially — ledger, MVA and
+- **Tests accompany behavior.** Accounting logic especially: ledger, MVA and
   SAF-T code needs tests before it merges.
 - **No secrets, ever.** Not in code, not in tests, not in fixtures.
 - **Domain language:** we use the Norwegian domain terms (bilag, hovedbok,
-  mva, skattemelding) in the domain layer — they are precise legal concepts —
+  mva, skattemelding) in the domain layer (they are precise legal concepts)
   and English for everything else (infrastructure, comments, docs).
 - **Commit messages:** imperative mood, explain the *why* in the body when it
   isn't obvious. [Conventional Commits](https://www.conventionalcommits.org)
@@ -80,7 +81,7 @@ CI must be green. Run the same checks locally:
   on the hosted service attaches through the extension hooks in
   [`backend/src/myntos/ext.py`](backend/src/myntos/ext.py) and routes through
   Løynd in Norway/EU (plus Vertex AI in the EU when a company explicitly opts
-  into «Ultra») — never an ad-hoc third-party LLM endpoint "just for this
+  into «Ultra»), never an ad-hoc third-party LLM endpoint "just for this
   feature". A model's answer is never posted to the ledger without a person
   confirming it, and a new use must be described on [/ki/about](https://myntos.no/ki/about/)
   and in the personvernerklæring in the same PR. See
@@ -109,7 +110,9 @@ CI must be green. Run the same checks locally:
 
 ## Reporting bugs and proposing features
 
-Open a GitHub issue. For security problems, **do not** open an issue — follow
+Open a GitHub issue or email [kontakt@myntos.no](mailto:kontakt@myntos.no) if
+you spot a bug or anything strange. For security problems, **do not** open an
+issue. Email [kontakt@myntos.no](mailto:kontakt@myntos.no) or follow
 [SECURITY.md](SECURITY.md).
 
 ## Conduct

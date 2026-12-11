@@ -660,6 +660,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { populateCountrySelect } from '../lib/countries';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { consumeKiHandoff } from '../lib/kirouter';
   import { PRODUCT_UNITS } from '../lib/produkter';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -1212,7 +1213,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function runDelete(quote: QuoteResponse): Promise<void> {
     if (
       !window.confirm(
-        `Slette utkastet ${quote.quote_number} til ${quote.buyer_name}? Dette kan ikke angres.`,
+        t(
+          `Slette utkastet ${quote.quote_number} til ${quote.buyer_name}? Dette kan ikke angres.`,
+          `Delete draft ${quote.quote_number} for ${quote.buyer_name}? This cannot be undone.`,
+        ),
       )
     ) {
       return;

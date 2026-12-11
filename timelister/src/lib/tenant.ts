@@ -69,7 +69,7 @@ export function setActiveCompany(company: Company): ActiveCompany {
   try {
     storage()?.setItem(ACTIVE_KEY, JSON.stringify(active));
   } catch {
-    // Storage denied in private mode — harmless, re-fetched on next load.
+    // Storage denied in private mode: harmless, re-fetched on next load.
   }
   return active;
 }

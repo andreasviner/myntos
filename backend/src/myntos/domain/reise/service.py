@@ -59,6 +59,7 @@ from myntos.domain.ledger.chart import (
 from myntos.domain.ledger.errors import (
     AccountNotFoundError,
     InactiveAccountError,
+    InvalidAccountNumberError,
     InvalidAmountError,
     TaxCodeNotAllowedError,
 )
@@ -1722,6 +1723,11 @@ async def payout_claim(
     await attestering_service.assert_travel_claim_approved_for_booking_or_payout(db, company, claim)
 
     pay_date = paid_on or today
+    if payment_method is PaymentMethod.KREDITTKORT:
+        raise InvalidAccountNumberError(
+            "utbetaling av reiseregning eller utlegg må føres mot bankkonto eller kontant, "
+            "ikke kredittkort"
+        )
     financial_year = await ledger_service.ensure_financial_year(
         db, company, pay_date.year, on=pay_date
     )

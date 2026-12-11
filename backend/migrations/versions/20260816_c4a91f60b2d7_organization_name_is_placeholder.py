@@ -1,7 +1,7 @@
 """Mark organization names that Myntos invented rather than a person chose.
 
-Signup does not ask for an organization name — most people signing up do not yet
-think of themselves as having one — so it makes up "Ola Nordmann (privat)". That
+Signup does not ask for an organization name (most people signing up do not yet
+think of themselves as having one), so it makes up "Ola Nordmann (privat)". That
 placeholder then sat in the header next to a company name fetched from
 Enhetsregisteret, which reads as though the lookup had failed.
 
@@ -9,8 +9,8 @@ Whether a name was invented cannot be recomputed after the fact: the user may
 have changed their own name since, and comparing against the generated string
 would guess wrong for exactly the people who did. So it is stored.
 
-Existing rows get ``false``. That is the conservative answer — it means nothing
-already in the database is ever renamed automatically — and it is correct for
+Existing rows get ``false``. That is the conservative answer (it means nothing
+already in the database is ever renamed automatically), and it is correct for
 every organization whose owner did type a name. The few placeholder rows created
 before this revision keep their name until someone renames them by hand, which
 is the same outcome they had before.

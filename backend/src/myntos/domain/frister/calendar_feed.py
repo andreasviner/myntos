@@ -197,8 +197,9 @@ def render_ics(
     """Render statutory deadlines for ``company`` as an RFC 5545 VCALENDAR string."""
     stamp = (generated_at or utc_now()).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
     cal_name = f"Frister - {company.name}"
+    orgnr_part = f" (org.nr. {company.orgnr})" if company.orgnr else ""
     cal_desc = (
-        f"Lovpålagte frister for {company.name} (org.nr. {company.orgnr}). "
+        f"Lovpålagte frister for {company.name}{orgnr_part}. "
         "Ingen regnskapstall eller beløp deles i kalenderen."
     )
 
@@ -221,7 +222,7 @@ def render_ics(
         status_text = _event_status_text(frist, found.today)
         summary = f"{frist.label} ({company.name})"
         description_lines = [
-            f"Selskap: {company.name} (org.nr. {company.orgnr})",
+            f"Selskap: {company.name}{orgnr_part}",
             f"Frist: {frist.label}",
             f"Mottaker: {recipient}",
             f"Status: {status_text}",

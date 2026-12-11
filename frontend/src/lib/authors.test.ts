@@ -4,8 +4,8 @@
  *
  * The rule is a judgement about a page rather than a calculation, which is
  * exactly why it is asserted here: it is easy to change by accident while
- * editing the table that reads it, and the failure — a mark on every row of a
- * sole trader's register, or no mark at all on books two people share — is one
+ * editing the table that reads it, and the failure (a mark on every row of a
+ * sole trader's register, or no mark at all on books two people share) is one
  * nobody notices in a diff.
  */
 

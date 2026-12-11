@@ -27,6 +27,7 @@ from myntos.domain.faktura import totals as faktura_totals
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
+    MAX_INVOICE_NOTE_LENGTH,
     SUPPORTED_LANGUAGES,
     SalesDocument,
     SalesDocumentLine,
@@ -708,7 +709,7 @@ async def convert_to_invoice(
     effective_delivery = delivery_date if delivery_date is not None else quote.delivery_date
     effective_note = _clean_text(note)
     if effective_note is None and quote.terms_text:
-        effective_note = quote.terms_text[:1000]
+        effective_note = quote.terms_text[:MAX_INVOICE_NOTE_LENGTH]
 
     draft = await faktura_service.create_draft(
         db,

@@ -41,7 +41,7 @@ export interface PostedReceipt {
  *
  * Repeating the direction («ut» / «inn»), amount, category and file count lets
  * the user verify at a glance that the entry landed on the right side of the
- * books with its bilag attached — instead of staring at a freshly cleared form
+ * books with its bilag attached, instead of staring at a freshly cleared form
  * and wondering whether the press went through.
  */
 export function postedReceipt(

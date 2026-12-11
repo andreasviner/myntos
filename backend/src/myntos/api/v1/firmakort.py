@@ -391,7 +391,7 @@ async def create_corporate_card(
     Defaults to liability account ``2385 Kredittkortgjeld``, automatically
     creating ``2385`` in the company's chart of accounts with Skatteetaten's
     official ``kortsiktigGjeld/2380`` SAF-T grouping if not already present.
-    Never store full PAN or CVV numbers — only ``last_four`` (4 digits).
+    Never store full PAN or CVV numbers, only ``last_four`` (4 digits).
 
     Refusals: 404 ``account_not_found`` / ``employee_not_found``, 409
     ``inactive_account``, 422 ``invalid_corporate_card``. Requires role Medlem
@@ -652,7 +652,7 @@ async def match_corporate_card_transaction(
 ) -> CardTransactionResponse:
     """Match an unreconciled corporate card transaction to an existing posted voucher.
 
-    Does not post a new voucher — links ``matched_transaction_pk`` to an already
+    Does not post a new voucher; it links ``matched_transaction_pk`` to an already
     booked voucher belonging to this company (returning 404 if the voucher
     belongs to another company) and marks status ``matchet``.
 

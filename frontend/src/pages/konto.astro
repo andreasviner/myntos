@@ -2061,8 +2061,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     name.textContent = closed.name;
     const when = document.createElement('span');
     when.className = 'tider';
+    const closedIdPart = closed.orgnr
+      ? `Org.nr. ${orgnummer(closed.orgnr)}`
+      : 'Privatperson (uten org.nr.)';
     when.textContent =
-      `Org.nr. ${orgnummer(closed.orgnr)}. Slettet ${DATE.format(new Date(closed.closed_at))}, ` +
+      `${closedIdPart}. Slettet ${DATE.format(new Date(closed.closed_at))}, ` +
       `oppbevares til ${dayInWords(closed.retain_until)}.`;
     text.append(name, when);
     const reopen = document.createElement('button');

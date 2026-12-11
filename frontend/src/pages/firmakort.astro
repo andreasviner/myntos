@@ -584,7 +584,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     txStatusLabel,
     txStatusTone,
   } from '../lib/firmakort';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -820,7 +821,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             delBtn.className = 'btn btn-ghost btn-small';
             delBtn.textContent = 'Slett';
             delBtn.addEventListener('click', () => {
-              if (!window.confirm(`Slette firmakortet «${card.card_name}»?`)) return;
+              if (
+                !window.confirm(
+                  t(`Slette firmakortet «${card.card_name}»?`, `Delete corporate card "${card.card_name}"?`),
+                )
+              )
+                return;
               delBtn.disabled = true;
               void deleteCorporateCard(company.id, card.id)
                 .then(() => refreshAll())
@@ -1438,7 +1444,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       return;
     }
     company = active;
-    el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+    el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
     el<HTMLInputElement>('#settle-date').value = todayIso();
 
     try {

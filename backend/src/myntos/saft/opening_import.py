@@ -442,9 +442,23 @@ async def chart_of(
 
 def check_company(company: Company, orgnr: str, name: str) -> None:
     """Refuse another company's file before anything in it is shown (CLAUDE.md rule 1)."""
-    if orgnr != company.orgnr:
+    expected = company.orgnr or ""
+    actual = orgnr or ""
+    if actual != expected:
+        if not expected:
+            raise SaftWrongCompanyError(
+                f"filen er regnskapet til org.nr. {actual} ({name}), ikke til "
+                f"{company.name} (privatperson uten org.nr.). Velg riktig selskap, "
+                "eller last ned filen for denne profilen"
+            )
+        if not actual:
+            raise SaftWrongCompanyError(
+                f"filen gjelder en privatperson uten org.nr. ({name}), ikke til "
+                f"{company.name} (org.nr. {expected}). Velg riktig profil, eller "
+                "last ned filen for dette selskapet"
+            )
         raise SaftWrongCompanyError(
-            f"filen er regnskapet til org.nr. {orgnr} ({name}), ikke til "
+            f"filen er regnskapet til org.nr. {actual} ({name}), ikke til "
             f"{company.name}. Velg riktig selskap, eller last ned filen for dette selskapet"
         )
 

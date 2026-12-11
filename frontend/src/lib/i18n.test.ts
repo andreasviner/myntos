@@ -10,7 +10,9 @@ import {
   normalizeTextKey,
   setActiveBundleForTest,
   t,
+  translateSubtree,
   translateText,
+  type TranslationBundle,
 } from './i18n';
 import { EN_COMMON } from './i18n/en/common';
 import { loadRouteBundle } from './i18n/en/routes';
@@ -177,5 +179,147 @@ describe('frontend i18n runtime', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('translates textarea placeholders without mutating textarea text content', async () => {
+    const bookkeeping = await loadRouteBundle('/kontantstrom/');
+    expect(bookkeeping).not.toBeNull();
+    const merged: TranslationBundle = {
+      exact: { ...EN_COMMON.exact, ...bookkeeping!.exact },
+      patterns: [...(EN_COMMON.patterns ?? []), ...(bookkeeping!.patterns ?? [])],
+    };
+
+    const attrs = new Map<string, string>([['placeholder', 'Hva gjaldt betalingen?']]);
+    const textarea = {
+      nodeType: 1,
+      tagName: 'TEXTAREA',
+      parentElement: null,
+      hasAttribute: (k: string) => attrs.has(k),
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      setAttribute: (k: string, v: string) => {
+        attrs.set(k, v);
+      },
+    };
+    const innerText = {
+      nodeType: 3,
+      nodeValue: 'Hva gjaldt betalingen?',
+      parentElement: textarea,
+    };
+
+    const g = globalThis as unknown as {
+      Node?: { ELEMENT_NODE: number; TEXT_NODE: number };
+      HTMLInputElement?: unknown;
+      document?: { createTreeWalker: () => { nextNode: () => unknown } };
+    };
+    g.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+    g.HTMLInputElement = class {};
+    g.document = { createTreeWalker: () => ({ nextNode: () => null }) };
+    try {
+      translateSubtree(textarea as unknown as Node, merged);
+      translateSubtree(innerText as unknown as Node, merged);
+    } finally {
+      delete g.Node;
+      delete g.HTMLInputElement;
+      delete g.document;
+    }
+
+    expect(attrs.get('placeholder')).toBe('What was the payment for?');
+    expect(innerText.nodeValue).toBe('Hva gjaldt betalingen?');
+    expect(translateText('Medium, Smart og Ultra krever en KI-plan.', merged)).toBe(
+      'Medium, Smart, and Ultra require an AI plan.',
+    );
+    expect(translateText('Se KI-planene', merged)).toBe('See AI plans');
+    expect(translateText('Last ned importmal (.xlsx)', merged)).toBe(
+      'Download Import Template (.xlsx)',
+    );
+  });
+
+  it('translates all /faktura/ tabs and dynamic invoice copy', async () => {
+    const routeBundle = await loadRouteBundle('/faktura/');
+    expect(routeBundle).not.toBeNull();
+    const merged: TranslationBundle = {
+      exact: { ...EN_COMMON.exact, ...routeBundle!.exact },
+      patterns: [...(routeBundle!.patterns ?? []), ...(EN_COMMON.patterns ?? [])],
+    };
+
+    expect(translateText('Fakturaer', merged)).toBe('Invoices');
+    expect(translateText('Faste fakturaer', merged)).toBe('Recurring invoices');
+    expect(translateText('Innstillinger', merged)).toBe('Settings');
+    expect(translateText('Prosentrabatt (%)', merged)).toBe('Percentage discount (%)');
+    expect(translateText('Utsted delkreditnota', merged)).toBe('Issue partial credit note');
+    expect(translateText('Utsted full kreditnota', merged)).toBe('Issue full credit note');
+    expect(translateText('Pauset', merged)).toBe('Paused');
+    expect(translateText('Ikke forfalt', merged)).toBe('Not due');
+  });
+
+  it('translates backend ledger labels, reversals, tax codes, accounts, deadlines, and forecast warnings', async () => {
+    const publicBundle = await loadRouteBundle('/');
+    expect(publicBundle).not.toBeNull();
+    const merged: TranslationBundle = {
+      exact: { ...EN_COMMON.exact, ...publicBundle!.exact },
+      patterns: [...(publicBundle!.patterns ?? []), ...(EN_COMMON.patterns ?? [])],
+    };
+
+    expect(translateText('Antall', merged)).toBe('Count');
+    expect(translateText('Innbetaling på faktura', merged)).toBe('Invoice payment');
+    expect(translateText('Betaling av leverandørfaktura', merged)).toBe('Supplier invoice payment');
+    expect(translateText('Sammensatt bilag', merged)).toBe('Composite voucher');
+    expect(translateText('Salg med 25 % mva', merged)).toBe('Sales with 25% VAT');
+    expect(translateText('Refusjon: varekjøp', merged)).toBe('Refund: purchases of goods');
+    expect(translateText('Kreditnota: salg med 25 % mva', merged)).toBe(
+      'Credit note: sales with 25% VAT',
+    );
+    expect(translateText('1: 25 % – Inngående mva, høy sats', merged)).toBe(
+      '1: 25% – Input VAT, standard rate',
+    );
+    expect(translateText('0: Ingen merverdiavgiftsbehandling', merged)).toBe(
+      '0: No VAT treatment',
+    );
+    expect(translateText('3000 Salgsinntekt, avgiftspliktig høy sats', merged)).toBe(
+      '3000 Sales revenue, standard VAT rate',
+    );
+    expect(translateText('A-melding for november 2026', merged)).toBe('A-melding for November 2026');
+    expect(translateText('Mva-melding for 5. termin 2026 (september-oktober)', merged)).toBe(
+      'VAT return for Term 5 2026 (September–October)',
+    );
+    expect(translateText('Skattemeldingen for 2026', merged)).toBe('Tax return for 2026');
+    expect(translateText('Forskuddsskatt for 2026, 1. termin', merged)).toBe(
+      'Advance tax for 2026, instalment 1',
+    );
+    expect(translateText('Norge', merged)).toBe('Norway');
+    expect(translateText('EØS', merged)).toBe('EEA');
+  });
+
+  it('translates optgroup label attributes', () => {
+    const attrs = new Map<string, string>([['label', 'Import og omvendt avgiftsplikt']]);
+    const optgroup = {
+      nodeType: 1,
+      tagName: 'OPTGROUP',
+      parentElement: null,
+      hasAttribute: (k: string) => attrs.has(k),
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      setAttribute: (k: string, v: string) => {
+        attrs.set(k, v);
+      },
+    };
+    const g = globalThis as unknown as {
+      Node?: { ELEMENT_NODE: number; TEXT_NODE: number };
+      NodeFilter?: { SHOW_ELEMENT: number; SHOW_TEXT: number };
+      HTMLInputElement?: unknown;
+      document?: { createTreeWalker: () => { nextNode: () => unknown } };
+    };
+    g.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+    g.NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4 };
+    g.HTMLInputElement = class {};
+    g.document = { createTreeWalker: () => ({ nextNode: () => null }) };
+    try {
+      translateSubtree(optgroup as unknown as Node, EN_COMMON);
+    } finally {
+      delete g.Node;
+      delete g.NodeFilter;
+      delete g.HTMLInputElement;
+      delete g.document;
+    }
+    expect(attrs.get('label')).toBe('Import and reverse charge');
   });
 });

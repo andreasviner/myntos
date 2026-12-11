@@ -202,9 +202,10 @@ def _header(
             page.text(MARGIN, y, value, size=8.5)
             y -= 11
 
-    suffix = " MVA" if company.vat_registered else ""
-    page.text(MARGIN, y, f"Org.nr. {company.orgnr}{suffix}", size=8.5)
-    y -= 11
+    if company.orgnr:
+        suffix = " MVA" if company.vat_registered else ""
+        page.text(MARGIN, y, f"Org.nr. {company.orgnr}{suffix}", size=8.5)
+        y -= 11
     if company.in_foretaksregisteret:
         page.text(MARGIN, y, "Foretaksregisteret", size=8.5, bold=True)
         y -= 11

@@ -1,6 +1,6 @@
 """The role → permission table and the invariants that protect an organization.
 
-Pure logic, so these are the cheap tests — which is exactly why the rules that
+Pure logic, so these are the cheap tests, which is exactly why the rules that
 would be expensive to get wrong (privilege escalation, orphaning an
 organization) are pinned here rather than only through the API.
 """

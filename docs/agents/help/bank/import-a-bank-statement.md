@@ -70,6 +70,12 @@ books' documentation, like a receipt.
 - Only booked movements on accounts registered on the company are imported
   (both NOK and supported foreign currencies, converted to NOK using Norges
   Bank's rate or a manual rate).
+- If your company has connected its bank via PSD2 (ZTL Payment) under
+  «Betalinger» → «Bankkobling (PSD2)», a «Hent direkte fra bank (PSD2)» card
+  appears above «Importer kontoutskrift». Press «Synkroniser fra bank (PSD2)» to
+  fetch booked transactions directly without uploading a `camt.053` file;
+  entries use the same deduplication keys so manual and PSD2 imports never
+  duplicate each other.
 - If an AI with a key imports for the person, the import may wait for their
   approval under «Godkjenning» first:
   [Approve what an AI asks](https://myntos.no/llms/help/ai/approve-what-an-ai-asks.md).

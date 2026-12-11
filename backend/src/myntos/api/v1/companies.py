@@ -1,4 +1,4 @@
-"""Companies — the bookkeeping-obligated entities inside an organization.
+"""Companies: the bookkeeping-obligated entities inside an organization.
 
 An organization is the account and the tenant; a company is a set of books with
 an orgnr. A sole trader has one of each, an accounting firm has one
@@ -7,8 +7,8 @@ in the owning organization, and a company belonging to someone else's
 organization answers 404 rather than 403.
 
 Creating a company also seeds its kontoplan, VAT codes and first financial year
-— see :func:`myntos.domain.ledger.service.create_company` for why that happens
-here rather than lazily.
+(see :func:`myntos.domain.ledger.service.create_company` for why that happens
+here rather than lazily).
 
 Creating one says nothing about *whose* company it is. ``POST
 /companies/{id}/bekreft`` is the step that settles that: the caller's ID-porten
@@ -55,6 +55,7 @@ from myntos.domain.identity.models import CompanyMembership
 from myntos.domain.identity.register_match import RegisterAccess
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.mottak import service as mottak_service
 from myntos.integrations import brreg
 from myntos.integrations.altinn.authorized_parties import flatten
@@ -66,7 +67,7 @@ router = APIRouter(tags=["companies"])
 class BankAccountResponse(BaseModel):
     """One kontonummer, as stored.
 
-    ``account`` is eleven digits with no separators — the form the EHF file and
+    ``account`` is eleven digits with no separators, the form the EHF file and
     the PDF use. The interface groups it for reading (``1506.20.33158``); the
     wire does not, because a grouped number is a display of a value rather than
     the value.
@@ -85,14 +86,15 @@ class BankAccountResponse(BaseModel):
 class CompanyResponse(BaseModel):
     id: int
     organization_id: int
-    orgnr: str
+    orgnr: str | None
+    is_private: bool = False
     name: str
     address_line: str | None
     postal_code: str | None
     city: str | None
     currency_code: str
-    # What a salgsdokument has to be able to state about the seller — see
-    # bokføringsforskriften § 5-1-2 and myntos.domain.faktura.
+    # What a salgsdokument has to be able to state about the seller (see
+    # bokføringsforskriften § 5-1-2 and myntos.domain.faktura).
     vat_registered: bool
     # The day the registration took effect, when later than the start of the
     # books. Decides the VAT defaults of new entries dated before it; null is
@@ -109,7 +111,7 @@ class CompanyResponse(BaseModel):
     # field: a business with a driftskonto and a skattetrekkskonto has two, and
     # which one an invoice names is a per-invoice choice with this default.
     # Empty is the ordinary state of new books, and it is what stops a
-    # salgsdokument being issued — see myntos.domain.faktura.compliance.
+    # salgsdokument being issued (see myntos.domain.faktura.compliance).
     bank_accounts: list[BankAccountResponse]
     # Whether this company's bilag may be shown to a model. See
     # myntos.domain.ledger.models.Company.
@@ -126,7 +128,7 @@ class CompanyResponse(BaseModel):
     # --- Copied from Enhetsregisteret ---
     # Refreshed by POST /companies/{id}/hent and by a confirmation. The register
     # is the authority for all of them, so these are a cache with a timestamp
-    # rather than a second opinion — register_synced_at is null until it has
+    # rather than a second opinion; register_synced_at is null until it has
     # been read for this company at least once.
     industry_code: str | None
     industry_description: str | None
@@ -169,9 +171,11 @@ class CompanyResponse(BaseModel):
 
 class CreateCompanyRequest(BaseModel):
     organization_id: int
-    # Nine digits; the mod-11 check digit is verified in the domain, so the
-    # bound here is only the shape.
-    orgnr: str = Field(min_length=9, max_length=11)
+    # Nine digits for a registered business; omit or pass null together with
+    # address_line (and optionally is_private=true or organisation_form="PRIVAT")
+    # to set up books for a private individual without an orgnr.
+    orgnr: str | None = Field(default=None, max_length=11)
+    is_private: bool = False
     name: str = Field(min_length=1, max_length=255)
     address_line: str | None = Field(default=None, max_length=255)
     postal_code: str | None = Field(default=None, max_length=16)
@@ -214,8 +218,8 @@ class UpdateCompanyRequest(BaseModel):
 
     The orgnr is here, unlike the other keys in this system, because it is nine
     digits somebody typed and a typo in it is worth being able to correct. It
-    stops being editable the moment ownership is confirmed — see
-    :func:`myntos.domain.ledger.service.update_company_profile`.
+    stops being editable the moment ownership is confirmed (see
+    :func:`myntos.domain.ledger.service.update_company_profile`).
     """
 
     orgnr: str | None = Field(default=None, min_length=9, max_length=11)
@@ -232,7 +236,7 @@ class UpdateCompanyRequest(BaseModel):
     organisation_form: str | None = Field(default=None, max_length=16)
     ki_enabled: bool | None = None
     # Earliest financial year in Myntos. Changing it is subject to bookkeeping
-    # safeguards — see :func:`myntos.domain.ledger.service.change_first_financial_year`.
+    # safeguards (see :func:`myntos.domain.ledger.service.change_first_financial_year`).
     first_financial_year: int | None = Field(default=None, ge=2000, le=2100)
 
 
@@ -248,6 +252,7 @@ def _company_response(
         id=company.id,
         organization_id=company.organization_id,
         orgnr=company.orgnr,
+        is_private=company.is_private,
         name=company.name,
         address_line=company.address_line,
         postal_code=company.postal_code,
@@ -456,12 +461,16 @@ async def create_company(
     storage: Storage,
     mailer: OutgoingMail,
 ) -> CompanyResponse:
-    """Set up a new company's books (selskap) under one of the caller's organizations.
+    """Set up a new company's or private individual's books under one of the caller's organizations.
 
     Seeds the NS 4102 chart of accounts, VAT codes, first financial year, and
     optional primary bank account, then best-effort enriches register fields
-    from Brønnøysundregistrene. Requires ``organization:manage``. Refusals: 409
-    ``duplicate_company``, 422 ``invalid_orgnr`` or ``invalid_bank_account``.
+    from Brønnøysundregistrene when a 9-digit ``orgnr`` is provided. Omit
+    ``orgnr`` (or pass ``is_private=true`` / ``organisation_form="PRIVAT"``)
+    with ``name`` and ``address_line`` to create a private-person profile
+    without VAT or orgnr. Requires ``organization:manage``. Refusals: 409
+    ``duplicate_company`` or ``company_orgnr_required``, 422 ``invalid_orgnr``,
+    ``private_address_required``, or ``invalid_bank_account``.
     """
     membership = await identity_service.get_membership(
         db, organization_id=payload.organization_id, user_id=user.id
@@ -484,6 +493,7 @@ async def create_company(
         # who can open them. Everyone else is invited to this company by name.
         created_by_user_id=user.id,
         orgnr=payload.orgnr,
+        is_private=payload.is_private,
         name=payload.name,
         first_financial_year=payload.first_financial_year or utc_now().year,
         address_line=payload.address_line,
@@ -508,8 +518,8 @@ async def create_company(
     # companies' names cannot be told apart, on screen, from one company's data
     # having appeared under another company's name. See the note where
     # ``adopt_name_if_placeholder`` used to be, in domain/identity/service.py.
-    # Fill in everything else the register knows — næringskode, contact details,
-    # the main unit a subunit belongs to — without the client having had to ask
+    # Fill in everything else the register knows (næringskode, contact details,
+    # the main unit a subunit belongs to) without the client having had to ask
     # for them. The signup form only ever looked up a name and an address, and
     # every field left empty here is one somebody types later, or does not.
     #
@@ -519,8 +529,9 @@ async def create_company(
     created_for = await identity_service.get_company_membership(
         db, company_id=company.id, user_id=user.id
     )
-    with contextlib.suppress(BrregError):
-        await _refresh(db, company, created_for)
+    if company.has_orgnr:
+        with contextlib.suppress(BrregError):
+            await _refresh(db, company, created_for)
     return await _company_response_with_counts(db, company, created_for)
 
 
@@ -670,12 +681,13 @@ async def _refresh(
     """Read the register and copy what it says onto ``company``.
 
     Every failure here is :mod:`myntos.integrations.brreg`'s own error, which
-    the error handler renders — 404 for a number the register does not know,
+    the error handler renders: 404 for a number the register does not know,
     410 for a deleted unit, 502 for a register that would not answer. None of
     them is dressed up as success: a refresh that quietly did nothing would
     leave the interface claiming the company was up to date.
     """
-    unit = await brreg.lookup_unit(company.orgnr)
+    orgnr = require_company_orgnr(company, feature="Oppslag mot Enhetsregisteret")
+    unit = await brreg.lookup_unit(orgnr)
     changed = await ledger_service.refresh_company_from_register(db, company=company, unit=unit)
     # The roles ride along on the unit's success rather than gating it: they are
     # a second request, and letting it throw the first one's result away would
@@ -685,7 +697,7 @@ async def _refresh(
     # should replace what is already stored.
     roles: list[brreg.Role] | None = None
     with contextlib.suppress(BrregError):
-        roles = await brreg.fetch_roles(company.orgnr, parent_orgnr=unit.parent_orgnr)
+        roles = await brreg.fetch_roles(orgnr, parent_orgnr=unit.parent_orgnr)
 
     unit_response = RegisteredUnitResponse(**asdict(unit))
     role_responses = None if roles is None else [_role_response(role) for role in roles]
@@ -749,7 +761,7 @@ async def read_register(context: CurrentCompany, db: DbSession) -> RegisterRespo
         stored = [RoleResponse(**role) for role in snapshot.roles]
     except ValidationError:
         # A snapshot stored before a field was added or renamed. Answering
-        # "nothing stored" sends the caller to the refresh, which replaces it —
+        # "nothing stored" sends the caller to the refresh, which replaces it,
         # a better outcome than a 500 on a cache.
         return None
     return RegisterResponse(
@@ -774,8 +786,8 @@ async def refresh_company(context: CurrentCompany, db: DbSession) -> RefreshResp
     """Re-read everything Enhetsregisteret says about this company.
 
     The register is the authority for the address, the organisasjonsform, the
-    næringskode, the contact details and — the two that decide what an invoice
-    may claim — the VAT and Foretaksregisteret markings. Businesses move, cross
+    næringskode, the contact details and (the two that decide what an invoice
+    may claim) the VAT and Foretaksregisteret markings. Businesses move, cross
     the VAT threshold and change their næring, and none of those events tells
     Myntos anything. This is how the copy catches up.
 
@@ -783,8 +795,8 @@ async def refresh_company(context: CurrentCompany, db: DbSession) -> RefreshResp
     salgsdokument claims about the seller, which is the same reason editing
     those fields by hand needs it.
 
-    The name is deliberately not touched — see
-    :func:`myntos.domain.ledger.service.refresh_company_from_register`.
+    The name is deliberately not touched (see
+    :func:`myntos.domain.ledger.service.refresh_company_from_register`).
 
     With a key, ``roles`` comes back empty. Signed in, each board member
     carries whether they have access to these books, and who has access is
@@ -793,6 +805,7 @@ async def refresh_company(context: CurrentCompany, db: DbSession) -> RefreshResp
     from ``GET /api/v1/enhetsregisteret/{orgnr}/roller``.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_company_orgnr(context.company, feature="Oppslag mot Enhetsregisteret")
     refreshed = await _refresh(db, context.company, context.membership)
     if context.agent_key is not None:
         refreshed.roles = []
@@ -810,16 +823,16 @@ async def verify_company(
 
     Creating a company proves nothing: anyone can type nine digits. This is the
     step that turns it into a claim, and the evidence is the same one a
-    submission will later rest on — Altinn's own list of parties the person may
+    submission will later rest on: Altinn's own list of parties the person may
     act for, read from their ID-porten login.
 
     Three refusals, and each is a different thing for the interface to say:
 
-    - **409 without a code** — no usable government login. The way out is the
+    - **409 without a code**: no usable government login. The way out is the
       ID-porten button, not an error message.
-    - **403 ``not_authorized_for_party``** — the login worked and Altinn does not
+    - **403 ``not_authorized_for_party``**: the login worked and Altinn does not
       list this orgnr. Rights are granted in Altinn, by the company, not here.
-    - **409 ``company_already_claimed``** — another account confirmed this
+    - **409 ``company_already_claimed``**: another account confirmed this
       orgnr first. A warning, not a wall: the frontend asks the person whether
       to go on, and «Ja» sends the request again with ``even_if_claimed``,
       which confirms these books too. Both sets can then file for the company,
@@ -831,6 +844,7 @@ async def verify_company(
     ID-porten login it rests on belongs to the person making it.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_company_orgnr(context.company, feature="Eierskapsbekreftelse i Altinn")
     parties = await authorized_parties_for(db, user)
     # Subunits included, and flattened the same way the picker shows them: a
     # regnskapsfører engaged for one department holds rights on the subunit's
@@ -849,7 +863,7 @@ async def verify_company(
     )
     # And bring the register's picture along with it. Confirming is the moment
     # somebody has just told us this company is theirs, which is exactly when a
-    # stale address or a missing næringskode is worth fixing — and doing it here
+    # stale address or a missing næringskode is worth fixing, and doing it here
     # means the ordinary path never leaves a company half-filled waiting for
     # somebody to press a second button.
     #
@@ -952,7 +966,7 @@ async def update_company(
             company=company,
             new_year=payload.first_financial_year,
         )
-    if company.orgnr != was:
+    if company.has_orgnr and company.orgnr != was:
         # The stored address, næringskode and contact details describe the orgnr
         # that was there a moment ago. Leaving them would be worse than never
         # having had them: they would read as this company's details while

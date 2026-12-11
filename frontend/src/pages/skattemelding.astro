@@ -914,7 +914,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, orgnummer } from '../lib/format';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { ASSET_KIND_LABELS, formatByteSize } from '../lib/verdipapirer';
@@ -1467,20 +1467,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     show(el('#review-revisor'), shown.has_auditor);
     show(el('#review-send'), true);
+    const orgSuffix = company.orgnr ? ` (${orgnummer(company.orgnr)})` : '';
     if (current.er_enk === true) {
       const modeText =
         shown.innsendingstype === 'komplett'
           ? 'som komplett personlig skattemelding'
           : 'som næringsdel (fullføres på skatteetaten.no)';
       el('#confirm-text').textContent =
-        `Jeg har gått gjennom næringsspesifikasjonen for ${company.name} ` +
-        `(${orgnummer(company.orgnr)}), inntektsåret ${shown.year}, og vil sende den til min ` +
+        `Jeg har gått gjennom næringsspesifikasjonen for ${company.name}${orgSuffix}, ` +
+        `inntektsåret ${shown.year}, og vil sende den til min ` +
         `personlige skattemelding ${modeText}: skattemessig resultat ` +
         `${kroner(shown.skattemessig_resultat)}.`;
     } else {
       el('#confirm-text').textContent =
-        `Jeg har gått gjennom skattemeldingen og vil sende den inn for ${company.name} ` +
-        `(${orgnummer(company.orgnr)}), inntektsåret ${shown.year}` +
+        `Jeg har gått gjennom skattemeldingen og vil sende den inn for ${company.name}${orgSuffix}, ` +
+        `inntektsåret ${shown.year}` +
         (shown.forhaandsfastsetting ? ' som forhåndsfastsetting' : '') +
         `: skattemessig resultat ${kroner(shown.skattemessig_resultat)}` +
         (shown.likvidasjonsvederlag != null
@@ -2294,7 +2295,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       year = yearFromHash(window.location.hash);
       el('#year').textContent = String(year ?? defaultDisplayYear());
       // Stille ved feil: statusen bestemmer bare hvilke knapper som tilbys.

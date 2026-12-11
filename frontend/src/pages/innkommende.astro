@@ -1678,7 +1678,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     completeConfirmAndActivateEhf,
     startConfirmAndActivateEhf,
   } from '../lib/ehf-setup';
-  import { isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
   import { mountKiInputs } from '../lib/kiinput';
   import {
     authResultBadge,
@@ -1710,6 +1710,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type ExternalReceivingState,
   } from '../lib/peppol';
   import { callbackErrorMessage } from '../lib/providers';
+  import { unitLabelForCode } from '../lib/produkter';
   import {
     canInCompany,
     isSandboxOrgnr,
@@ -2390,7 +2391,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       d.textContent = line.description;
       const q = document.createElement('td');
       q.className = 'num';
-      q.textContent = `${line.quantity} ${line.unit_code}`;
+      const unitText = unitLabelForCode(line.unit_code);
+      q.textContent = unitText ? `${line.quantity} ${unitText}` : String(line.quantity);
       const v = document.createElement('td');
       v.className = 'num';
       v.textContent = line.vat_percent !== null ? `${line.vat_percent} %` : '–';
@@ -3358,7 +3360,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       selskap = company;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       void ki.refresh();
 
       const [standing, settings, cat, parties] = await Promise.all([

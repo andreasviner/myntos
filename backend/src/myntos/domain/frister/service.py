@@ -11,10 +11,10 @@ known to be missed, for at most a year: an MVA term inside the company's VAT
 registration window and books that has reportable VAT activity (or an unsubmitted
 validation attempt) with nothing filed for it and no later MVA term for the same
 melding already delivered, or an årsregnskap Brønnøysund had not received when
-it was asked after the deadline. A deadline that passed with the answer unknown
-— including an empty 0 kr MVA term with nothing booked or attempted, a term
+it was asked after the deadline. A deadline that passed with the answer unknown,
+including an empty 0 kr MVA term with nothing booked or attempted, a term
 before the company was VAT-registered, or an old unfiled MVA term preceding a
-later delivered return (most likely filed elsewhere or skipped) — is left out
+later delivered return (most likely filed elsewhere or skipped), is left out
 rather than shown as missed; «Over fristen» on something filed from another
 program or before registration is how a list like this stops being read.
 
@@ -439,7 +439,13 @@ async def for_company(
     skatteetaten_melding: str | None = None
 
     if hent_fra_skatteetaten:
-        if not frister_configured:
+        if not company.has_orgnr or company.orgnr is None:
+            skatteetaten_status = "ikke_konfigurert"
+            skatteetaten_melding = (
+                "Privatperson uten organisasjonsnummer har ikke frister fra Skatteetatens "
+                "virksomhets-API."
+            )
+        elif not frister_configured:
             skatteetaten_status = "ikke_konfigurert"
             skatteetaten_melding = (
                 "Skatteetatens Frister API er ikke satt opp i denne installasjonen. "

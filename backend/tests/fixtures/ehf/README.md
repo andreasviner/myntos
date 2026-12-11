@@ -7,7 +7,7 @@ generator's output through them offline. Fetched 2026-10-09.
 Unmodified is the point. A schema or Schematron edited to make our output pass
 would turn the test into a statement about ourselves; the files here are only
 worth anything as long as their bytes are the publisher's. The checksums below
-are what was downloaded — `sha256sum -c` against them before trusting a change.
+are what was downloaded; `sha256sum -c` against them before trusting a change.
 `.gitattributes` marks the directory `-text` and `.pre-commit-config.yaml`
 excludes it from the whitespace fixers, so neither git nor a hook rewrites a
 line ending or a trailing space on the way in.

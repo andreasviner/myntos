@@ -19,7 +19,7 @@ from myntos.api.deps import KEY_READ, CurrentCompany, DbSession, Storage, key_wr
 from myntos.api.files import file_response
 from myntos.core.clock import as_utc
 from myntos.domain.faktura import logo as logo_service
-from myntos.domain.faktura.models import DEFAULT_LANGUAGE
+from myntos.domain.faktura.models import DEFAULT_LANGUAGE, MAX_INVOICE_NOTE_LENGTH
 from myntos.domain.faktura.totals import totals as faktura_totals
 from myntos.domain.faktura.vat import percent
 from myntos.domain.identity.access import Permission, require_permission
@@ -173,7 +173,7 @@ class QuoteStatusRequest(BaseModel):
 class ConvertQuoteRequest(BaseModel):
     due_date: date | None = None
     delivery_date: date | None = None
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
 
 
 class ConvertQuoteResponse(BaseModel):

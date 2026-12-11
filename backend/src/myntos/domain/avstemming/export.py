@@ -30,6 +30,7 @@ from decimal import Decimal
 from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.avstemming.service import CheckStatus, ReconciliationReport
 from myntos.domain.faktura.pdf import _kroner, truncate, wrap
 from myntos.domain.ledger.models import Company
@@ -62,7 +63,10 @@ class ReconciliationZipPackage:
 
 def zip_filename(company: Company, report: ReconciliationReport) -> str:
     """``avstemming-<orgnr>-<year>-<yyyymmdd>.zip``."""
-    return f"avstemming-{company.orgnr}-{report.year}-{report.as_of.strftime('%Y%m%d')}.zip"
+    return (
+        f"avstemming-{filename_orgnr(company.orgnr, company_id=company.id)}"
+        f"-{report.year}-{report.as_of.strftime('%Y%m%d')}.zip"
+    )
 
 
 def _fmt_opt_amount(value: Decimal | None) -> str:

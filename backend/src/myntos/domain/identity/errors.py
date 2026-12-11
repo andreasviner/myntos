@@ -52,8 +52,8 @@ class UnverifiedProviderEmailError(IdentityError):
     """A federated login tried to reach an existing account on an unverified email.
 
     Refusing here is what stops an identity provider that lets users type any
-    address from becoming an account-takeover path — see
-    :func:`myntos.domain.identity.service.sign_in_with_provider`. It is only
+    address from becoming an account-takeover path (see
+    :func:`myntos.domain.identity.service.sign_in_with_provider`). It is only
     raised when the address already belongs to someone; a brand-new account has
     nobody to take over.
     """
@@ -269,6 +269,18 @@ class AccountMailRateLimitedError(EmailTokenError):
     password-reset request swallows the limit instead, because answering it
     differently would tell a stranger that the address has an account.
     """
+
+
+class AuthRateLimitedError(IdentityError):
+    """Too many public registration or password-reset requests from one client."""
+
+
+class InvitationRateLimitedError(InvitationError):
+    """Too many company invitations sent by one account or company in the last hour."""
+
+
+class TurnstileVerificationError(IdentityError):
+    """Cloudflare Turnstile bot-protection verification was missing or rejected."""
 
 
 class EmailDeliveryUnavailableError(EmailTokenError):

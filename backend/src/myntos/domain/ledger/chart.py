@@ -7,7 +7,7 @@ Two things are deliberately modest:
 
 **The chart is a starting point, not a complete kontoplan.** It holds the
 accounts the cash-flow register actually posts to (:mod:`.cashflow`) plus the
-handful the double entry needs on the other side — bank, cash, the two VAT
+handful the double entry needs on the other side: bank, cash, the two VAT
 accounts, equity. A business with payroll, inventory or fixed assets will add
 accounts; the point of seeding is that a brand-new company can record its first
 payment without first being asked to build a kontoplan.
@@ -50,6 +50,7 @@ from myntos.domain.ledger.models import (
 # Accounts the posting logic refers to by name rather than by user choice.
 BANK_ACCOUNT = "1920"
 CASH_ACCOUNT = "1900"
+CREDIT_CARD_ACCOUNT = "2385"
 OUTPUT_VAT_ACCOUNT = "2700"
 INPUT_VAT_ACCOUNT = "2710"
 IMPORT_INPUT_VAT_ACCOUNT = "2711"
@@ -241,6 +242,13 @@ BAD_DEBT_VOUCHER_LABEL = "Tap på fordring"
 CREDIT_NOTE_REFUND_VOUCHER_TYPE = "refusjon_kreditnota"
 CREDIT_NOTE_REFUND_VOUCHER_LABEL = "Utbetaling av kreditnota"
 
+# Balanced 1500 Kundefordringer reallocation posted when an issued invoice's
+# date is changed in one step (background credit note + replacement invoice):
+# relieves standing customer payments off the credited invoice and applies them
+# to the replacement invoice without touching 1920/1900 or bank reconciliation.
+PAYMENT_REALLOCATION_VOUCHER_TYPE = "omforing_innbetaling"
+PAYMENT_REALLOCATION_VOUCHER_LABEL = "Omføring av innbetaling"
+
 # Unpaid supplier invoices and supplier credit notes (myntos.domain.leverandor):
 # booked onto 2400 Leverandørgjeld when received, in their own journal so the
 # purchase bilagsnummer series stays separate from cash payments and sales
@@ -374,7 +382,7 @@ TAX_PAYABLE_ACCOUNT = "2500"
 ADVANCE_TAX_ACCOUNT = "2540"
 TAX_EXPENSE_ACCOUNT = "8300"
 
-# VAT code meaning "no VAT treatment" — the default for wages, interest,
+# VAT code meaning "no VAT treatment", the default for wages, interest,
 # insurance and everything else outside the VAT system. Excluded from the
 # MVA-melding by NON_REPORTABLE_STANDARD_TAX_CODES.
 NO_VAT_CODE = "0"
@@ -407,8 +415,8 @@ class SeedTaxCode:
     # The arithmetic is genuinely different, which is why this is a flag and not
     # a rate. An ordinary 25 % purchase of 27 108,49 kroner is 21 686,79 of cost
     # and 5 421,70 of VAT carved out of the total the supplier charged. An
-    # import of the same value is 27 108,49 of cost — the foreign seller charged
-    # no Norwegian VAT — plus 6 777,12 the buyer both owes and (when deductible)
+    # import of the same value is 27 108,49 of cost (the foreign seller charged
+    # no Norwegian VAT) plus 6 777,12 the buyer both owes and (when deductible)
     # reclaims, posted to 2700 and 2710 so they cancel. Treating the second as
     # the first understates the cost by a fifth and invents a deduction nobody
     # was charged.
@@ -473,6 +481,16 @@ STANDARD_ACCOUNTS: tuple[SeedAccount, ...] = (
     SeedAccount("2080", "Udekket tap", AccountType.EGENKAPITAL, "egenkapital", "2080"),
     SeedAccount(
         "2220", "Gjeld til kredittinstitusjoner", AccountType.GJELD, "langsiktigGjeld", "2220"
+    ),
+    # Short-term credit card liability shared by In and out (PaymentMethod.KREDITTKORT
+    # and kredittkort_oppgjor) and Firmakort (/firmakort/). Maps to kortsiktigGjeld/2380
+    # in Skatteetaten's SAF-T grouping list.
+    SeedAccount(
+        CREDIT_CARD_ACCOUNT,
+        "Kredittkortgjeld",
+        AccountType.GJELD,
+        "kortsiktigGjeld",
+        "2380",
     ),
     SeedAccount("2400", "Leverandørgjeld", AccountType.GJELD, "kortsiktigGjeld", "2400"),
     # Withheld tax is not the employer's money and never was. It sits here from

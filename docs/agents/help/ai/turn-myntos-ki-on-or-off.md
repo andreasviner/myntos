@@ -25,8 +25,8 @@ pages: /organisasjon/
 
 ## What changes when it is off
 
-- No documents, chat prompts, or accounting data are sent to Løynd, at any
-  level.
+- No documents, chat prompts, or accounting data are sent to Løynd, Google
+  Cloud Vertex AI, or any custom KI backend, at any level.
 - **KI** chat (`/ki/`) shows that KI is switched off and cannot send messages.
 - PDFs uploaded as receipts are still read by Myntos's own local text reader,
   so forms still fill in where the PDF contains text.

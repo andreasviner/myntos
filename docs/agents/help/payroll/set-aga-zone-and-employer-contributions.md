@@ -24,8 +24,8 @@ Norwegian employers pay **arbeidsgiveravgift (AGA)** based on the municipality z
 ## Steps
 
 1. Open «Mer» → «Lønn» (`https://myntos.no/lonn/`).
-2. At the top card «Lønnsinnstillinger», choose the company's «AGA-sone» (for example `1 – 14,1 %`, `2 – 10,6 %`, `3 – 6,4 %`, `4 – 5,1 %`, `4a – 7,9 %`, or `5 – 0 %`).
-3. Confirm the mandatory occupational pension (OTP) rate if the company has an OTP scheme (minimum **2 %** of eligible salary when OTP applies).
+2. Open the «Lønnsinnstillinger» tab and choose the company's «AGA-sone» (for example `1 – 14,1 %`, `2 – 10,6 %`, `3 – 6,4 %`, `4 – 5,1 %`, `4a – 7,9 %`, or `5 – 0 %`).
+3. Tick or untick «Selskapet er omfattet av OTP (obligatorisk tjenestepensjon)». One-person AS companies (owner as sole employee) are normally exempt and can untick it; otherwise enter «OTP-sats (%, f.eks. 2,0 for 2 %)» (minimum **2 %** when OTP applies).
 4. Click «Lagre lønnsinnstillinger».
 5. Preview your next payroll run with «Forhåndsvis lønnskjøring» to verify the AGA amount on account `5400` / `2770`.
 

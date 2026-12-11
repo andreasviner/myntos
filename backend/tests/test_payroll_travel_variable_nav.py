@@ -8,21 +8,25 @@
 - NAV sykepenger / foreldrepenger refund tracking (1579 / 5800 / 5820 + 2770 / 5400),
   payout (1920 / 1579), period locks, and atomic reversal.
 - Full A-melding A02 XML generation (travel allowances with fordel/antall, variable
-  lines, and refusjonArbeidsgiveravgift) and 0.00 kr A07/ledger reconciliation across
-  LONN accounts 5000, 2600, and 2770.
+  lines, and fradragIGrunnlagetForSone) validated against a-meldingen_v2_3.xsd, plus
+  0.00 kr A07/ledger reconciliation across LONN accounts 5000, 2600, and 2770.
 """
 
 from __future__ import annotations
 
 import io
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from lxml import etree as lxml_etree
 from pypdf import PdfReader
 
 from myntos.amelding import builder as amelding_builder
@@ -664,7 +668,7 @@ def test_nav_refund_accrual_payout_period_lock_and_atomic_reversal(
 
 
 def test_amelding_a02_xml_and_reconciliation_with_variable_travel_and_nav_refund(
-    client: TestClient, payroll_pii_key: str
+    client: TestClient, payroll_pii_key: str, tmp_path: Path
 ) -> None:
     del payroll_pii_key
     cid, emp_id = _setup_employer(client, email="amelding4b@example.no", monthly_salary="50000.00")
@@ -805,12 +809,27 @@ def test_amelding_a02_xml_and_reconciliation_with_variable_travel_and_nav_refund
     assert preview["nav_refund_aga_basis"] == "10000.00"
     assert preview["nav_refund_aga_amount"] == "1410.00"
 
-    # Download & parse canonical A02 XML.
+    # Download & parse canonical A02 XML and validate against Skatteetaten's v2.3 XSD.
     xml_res = client.get(
         f"/api/v1/companies/{cid}/amelding/xml",
         params={"year": THIS_YEAR, "month": 3},
     )
     assert xml_res.status_code == 200, xml_res.text
+    xsd_path = Path(__file__).parent / "fixtures" / "amelding" / "a-meldingen_v2_3.xsd"
+    lxml_etree.XMLSchema(lxml_etree.parse(str(xsd_path))).assertValid(
+        lxml_etree.fromstring(xml_res.content)
+    )
+    if shutil.which("xmllint") is not None:
+        xml_file = tmp_path / "a02_nav.xml"
+        xml_file.write_bytes(xml_res.content)
+        lint = subprocess.run(  # noqa: S603
+            ["xmllint", "--noout", "--schema", str(xsd_path), str(xml_file)],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert lint.returncode == 0, lint.stderr
+
     root = ET.fromstring(xml_res.content)  # noqa: S314
     ns = {"a": AMELDING_NAMESPACE}
 
@@ -818,7 +837,7 @@ def test_amelding_a02_xml_and_reconciliation_with_variable_travel_and_nav_refund
     parsed_inc: list[tuple[str, str, str, str, str, str | None]] = []
     for inc in inntekter:
         besk = inc.findtext("a:loennsinntekt/a:beskrivelse", default="", namespaces=ns)
-        fordel = inc.findtext("a:loennsinntekt/a:fordel", default="", namespaces=ns)
+        fordel = inc.findtext("a:fordel", default="", namespaces=ns)
         beloep = inc.findtext("a:beloep", default="", namespaces=ns)
         aga_flag = inc.findtext("a:utloeserArbeidsgiveravgift", default="", namespaces=ns)
         trekk_flag = inc.findtext("a:inngaarIGrunnlagForTrekk", default="", namespaces=ns)
@@ -898,12 +917,17 @@ def test_amelding_a02_xml_and_reconciliation_with_variable_travel_and_nav_refund
         None,
     ) in parsed_inc
 
-    # NAV refund AGA reduction emitted under <arbeidsgiveravgift><refusjonArbeidsgiveravgift>.
-    nav_el = root.find(".//a:arbeidsgiveravgift/a:refusjonArbeidsgiveravgift", ns)
+    # NAV refund AGA reduction emitted under
+    # <virksomhet><arbeidsgiveravgift><fradragIGrunnlagetForSone> with negative
+    # avgiftsfradragBeloep per Skatteetaten formater-v2.3 row 242 / F183B.
+    nav_el = root.find(".//a:virksomhet/a:arbeidsgiveravgift/a:fradragIGrunnlagetForSone", ns)
     assert nav_el is not None
+    assert nav_el.findtext("a:beregningskodeForArbeidsgiveravgift", namespaces=ns) == (
+        "generelleNaeringer"
+    )
     assert nav_el.findtext("a:sone", namespaces=ns) == "1"
-    assert nav_el.findtext("a:avgiftsgrunnlag", namespaces=ns) == "10000.00"
-    assert nav_el.findtext("a:refundertAvgift", namespaces=ns) == "1410.00"
+    assert nav_el.findtext("a:avgiftsfradragBeloep", namespaces=ns) == "-10000.00"
+    assert nav_el.findtext("a:prosentsatsForAvgiftsberegning", namespaces=ns) == "14.1"
 
     # Reconcile preview figures directly against LONN ledger accounts 5000, 2600, and 2770:
     # MUST balance to exact 0.00 kr across all three accounts!

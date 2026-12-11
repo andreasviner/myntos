@@ -5,15 +5,19 @@ description: Find out which Norwegian company a Myntos key works in and what is 
 
 # Selskapet: which company, and what it is
 
-In Myntos a company (*selskap*) is one set of books for one Norwegian
-business, identified by its *organisasjonsnummer* (orgnr): nine digits that
-Brønnøysundregistrene gives every business, written `923 609 016` for people
-and `923609016` on the wire. Your key works in exactly one company, and
-everything else you do happens inside it. Most of what is stored about the
-company is a copy of Enhetsregisteret, the national business register, and
-two of those facts decide what every invoice may say: whether the company is
+In Myntos a company (*selskap*) is one set of books for either a Norwegian
+business identified by its nine-digit *organisasjonsnummer* (orgnr, written
+`923 609 016` for people and `923609016` on the wire) or a private individual
+without an orgnr (*privatperson uten org.nr.*: `orgnr: null`, `is_private: true`,
+`organisation_form: "PRIVAT"`). Your key works in exactly one set of books, and
+everything else you do happens inside it. For a business, most of what is stored
+about the company is a copy of Enhetsregisteret, the national business register,
+and two of those facts decide what every invoice may say: whether the company is
 registered for VAT (*mva-registrert*) and whether it is in
-*Foretaksregisteret*. The one thing to get right here: **you can read the
+*Foretaksregisteret*. For a private individual, VAT, Foretaksregisteret, Peppol/EHF,
+and government filings (Altinn, Brønnøysund, MVA, skattemelding, RF-1086,
+årsregnskap, A-melding, SAF-T XML) are turned off until the person later adds a
+nine-digit orgnr. The one thing to get right here: **you can read the
 company, but almost everything that changes it is the person's to do**. No
 key can change a bank account number, the company's details, who has access,
 or confirm the company with ID-porten.
@@ -53,9 +57,9 @@ person.
 
    | Field | Means | On the page |
    | --- | --- | --- |
-   | `name`, `orgnr` | Name and organisasjonsnummer | «Navn», «Organisasjonsnummer» |
-   | `address_line`, `postal_code`, `city` | The business address, printed on invoices | «Adresse» |
-   | `organisation_form` | `AS`, `ENK` (sole trader), `NUF`, … | «Organisasjonsform» |
+   | `name`, `orgnr`, `is_private` | Name, organisasjonsnummer (`null` for a private individual), and whether these books belong to a private individual without an orgnr | «Navn», «Organisasjonsnummer» («Privatperson (uten org.nr.)» when `null`) |
+   | `address_line`, `postal_code`, `city` | The seller's address, printed on invoices (required for private individuals) | «Adresse» |
+   | `organisation_form` | `AS`, `ENK` (sole trader), `NUF`, `PRIVAT` (private individual without orgnr), … | «Organisasjonsform» |
    | `vat_registered` | In Merverdiavgiftsregisteret. If false, invoices after any `vat_registered_until` date may not charge VAT | «Merverdiavgift»: «Registrert» / «Ikke registrert» |
    | `vat_registered_from` | The day VAT registration took effect; `null` means since the books began. Purchases before it give no VAT deduction (*fradrag*) | «Registrert fra» |
    | `vat_registered_until` | The last day VAT registration applied when the company deregistered (or is deregistering); `null` means no end date. Entries, invoices and corrections dated on or before this day (and on or after `vat_registered_from` if set) retain VAT codes even after `vat_registered` is false; entries dated after it are refused VAT codes | «Registrert til» |
@@ -144,6 +148,7 @@ person.
 | Status and code | Means | Do |
 | --- | --- | --- |
 | 404 `company_not_found` | Not this key's company | Use the `company_id` from `GET /api/v1/agent/me` |
+| 409 `company_orgnr_required` | These books belong to a private individual (`orgnr: null`), so Enhetsregisteret refresh and Altinn confirmation do not apply | Explain that the action requires a 9-digit orgnr; the person can add one under «Innstillinger for selskapet» if they later register a business |
 | 422 `invalid_orgnr` | Not nine digits, or the check digit is wrong | Ask the person to check the number; a typo is the usual cause |
 | 404 `unit_not_found` | No business is registered under that number | Check the number. On a refresh it means the company's own orgnr is wrong; the person corrects it in Myntos while the company is unconfirmed |
 | 410 `unit_deleted` | The business was deleted from Enhetsregisteret | Tell the person; nothing was changed |

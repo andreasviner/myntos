@@ -42,6 +42,7 @@ from myntos.amelding.models import AmeldingSubmission
 from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
+from myntos.core.formatting import filename_orgnr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.anlegg.models import FixedAsset
 from myntos.domain.bank.models import BankRule, BankStatement, BankStatementFile
@@ -50,8 +51,10 @@ from myntos.domain.bilag.models import Attachment, VoucherExplanation
 from myntos.domain.bilag.service import sanitise_filename
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura.models import (
+    DEFAULT_DOCUMENT_NUMBER_FORMAT,
     DocumentSeries,
     DocumentType,
+    DocumentYearSeries,
     InvoiceReminder,
     InvoiceStatus,
     SalesDocument,
@@ -121,12 +124,19 @@ class RegnskapDump:
     file_count: int
 
 
-def dump_filename(orgnr: str, exported_at: datetime, *, year: int | None = None) -> str:
+def dump_filename(
+    orgnr: str | None,
+    exported_at: datetime,
+    *,
+    year: int | None = None,
+    company_id: int | None = None,
+) -> str:
     """``myntos-dump-<orgnr>-<yyyymmdd>.zip`` (or with ``-<year>``) in Oslo time."""
     stamp = exported_at.astimezone(_OSLO).strftime("%Y%m%d")
+    slug = filename_orgnr(orgnr, company_id=company_id)
     if year is not None:
-        return f"myntos-dump-{orgnr}-{year}-{stamp}.zip"
-    return f"myntos-dump-{orgnr}-{stamp}.zip"
+        return f"myntos-dump-{slug}-{year}-{stamp}.zip"
+    return f"myntos-dump-{slug}-{stamp}.zip"
 
 
 def _fmt_nok_csv(value: Decimal) -> str:
@@ -1586,6 +1596,13 @@ async def build_regnskap_dump(
             series = await db.scalar(
                 select(DocumentSeries).where(DocumentSeries.company_id == company.id)
             )
+            year_series_rows = list(
+                await db.scalars(
+                    select(DocumentYearSeries)
+                    .where(DocumentYearSeries.company_id == company.id)
+                    .order_by(DocumentYearSeries.year)
+                )
+            )
             vat_period_map = {
                 "toMaaneder": "alminnelig",
                 "maaned": "maanedlig",
@@ -1594,7 +1611,9 @@ async def build_regnskap_dump(
             company_json = {
                 "name": company.name,
                 "orgnr": company.orgnr,
-                "org_form": company.organisation_form or "AS",
+                "org_form": (
+                    company.organisation_form or ("PRIVAT" if company.is_private else "AS")
+                ),
                 "address": company.address_line or "",
                 "postal_code": company.postal_code or "",
                 "city": company.city or "",
@@ -1621,6 +1640,14 @@ async def build_regnskap_dump(
                 "industry_code": company.industry_code or "",
                 "landbruk": bool(company.landbruk),
                 "next_invoice_number": series.next_number if series is not None else 1,
+                "invoice_number_format": (
+                    series.number_format.value
+                    if series is not None
+                    else DEFAULT_DOCUMENT_NUMBER_FORMAT.value
+                ),
+                "invoice_year_series": [
+                    {"year": row.year, "next_number": row.next_number} for row in year_series_rows
+                ],
                 "first_financial_year": min(fiscal_years) if fiscal_years else None,
                 "logo_path": logo_arc,
                 "bank_accounts": bank_accounts_json,
@@ -1672,8 +1699,12 @@ async def build_regnskap_dump(
                 "REGNSKAPSDUMP FRA MYNTOS",
                 "========================",
                 "",
-                f"Selskap: {company.name}",
-                f"Organisasjonsnummer: {_fmt_orgnr(company.orgnr)}",
+                f"Selskap: {company.name}" if company.orgnr else f"Navn: {company.name}",
+                (
+                    f"Organisasjonsnummer: {_fmt_orgnr(company.orgnr)}"
+                    if company.orgnr
+                    else "Type: Privatperson uten organisasjonsnummer"
+                ),
                 f"Eksportert fra: Myntos {__version__}",
                 f"Eksportert: {local_stamp} (norsk tid)",
                 f"Regnskapsår: {years_label}",
@@ -1729,7 +1760,9 @@ async def build_regnskap_dump(
                 "company": {
                     "name": company.name,
                     "orgnr": company.orgnr,
-                    "org_form": company.organisation_form or "AS",
+                    "org_form": (
+                        company.organisation_form or ("PRIVAT" if company.is_private else "AS")
+                    ),
                     "currency_code": company.currency_code or "NOK",
                 },
                 "fiscal_years": fiscal_years,
@@ -1745,7 +1778,7 @@ async def build_regnskap_dump(
 
         spool.seek(0)
         return RegnskapDump(
-            filename=dump_filename(company.orgnr, moment, year=year),
+            filename=dump_filename(company.orgnr, moment, year=year, company_id=company.id),
             spool=spool,
             file_count=len(files_meta) + 1,
         )

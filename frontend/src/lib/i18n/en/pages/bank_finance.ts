@@ -41,6 +41,84 @@ const NB_BUDGET_KIND_TO_EN: Record<string, string> = {
   Likviditet: 'Cash flow',
 };
 
+const NB_MONTHS_SHORT: Record<string, string> = {
+  'jan.': 'Jan',
+  'feb.': 'Feb',
+  'mar.': 'Mar',
+  'apr.': 'Apr',
+  mai: 'May',
+  'jun.': 'Jun',
+  'jul.': 'Jul',
+  'aug.': 'Aug',
+  'sep.': 'Sep',
+  'okt.': 'Oct',
+  'nov.': 'Nov',
+  'des.': 'Dec',
+};
+
+function translateDateSegment(text: string): string {
+  return text.replace(
+    /\b(\d{1,2})\.\s+(jan\.|feb\.|mar\.|apr\.|mai|jun\.|jul\.|aug\.|sep\.|okt\.|nov\.|des\.)\s+(\d{4})\b/gi,
+    (_m, d, mon, y) => `${d} ${NB_MONTHS_SHORT[mon.toLowerCase()] ?? mon} ${y}`,
+  );
+}
+
+const ITEM_KIND_EN: Record<string, string> = {
+  Leverandørfaktura: 'Supplier invoice',
+  Nettolønn: 'Net salary',
+  'Forskuddstrekk (Skatteetaten)': 'Withholding tax (Skatteetaten)',
+  Merverdiavgift: 'VAT',
+  Skatt: 'Tax',
+  'Manuell betaling': 'Manual payment',
+};
+
+const PSD2_KIND_EN: Record<string, string> = {
+  'Utland / valuta': 'International / FX',
+  Lønnsutbetaling: 'Payroll payment',
+  Innenlandsbetaling: 'Domestic payment',
+};
+
+const PSD2_STATUS_EN: Record<string, string> = {
+  'Klar for godkjenning': 'Ready for approval',
+  'Venter på 2. godkjenner': 'Awaiting 2nd approver',
+  'Godkjent (BankID)': 'Approved (BankID)',
+  'Planlagt i bank': 'Scheduled in bank',
+  'Under behandling i bank': 'Processing in bank',
+  Betalt: 'Paid',
+  Avvist: 'Rejected',
+  Kansellert: 'Cancelled',
+  'Krever handling': 'Action required',
+  'Feilet ved opprettelse': 'Failed on creation',
+};
+
+const BUDGET_SIDE_EN: Record<string, string> = {
+  inntekt: 'income',
+  kostnad: 'expense',
+  eiendel: 'asset',
+  'EK/gjeld': 'equity/liability',
+};
+
+const RULE_DIR_EN: Record<string, string> = {
+  'Inn på konto': 'Into account',
+  'Ut fra konto': 'Out of account',
+  'Inn og ut': 'In and out',
+};
+
+function translateScaPrefix(prefix: string): string {
+  switch (prefix.trim()) {
+    case 'Banksamtykke opprettet.':
+      return 'Bank consent created.';
+    case 'QR-kode oppdatert.':
+      return 'QR code updated.';
+    case 'Godkjenning startet.':
+      return 'Approval started.';
+    case 'Banken krever BankID for å bekrefte kanselleringen.':
+      return 'The bank requires BankID to confirm the cancellation.';
+    default:
+      return prefix;
+  }
+}
+
 const EXACT: Record<string, string> = {
   // --- Context-specific overrides for bank & finance pages ---
   Inngående: 'Opening',
@@ -403,6 +481,163 @@ const EXACT: Record<string, string> = {
   'Du har bare lesetilgang i dette selskapet.': 'You only have read-only access in this company.',
   'To-personers godkjenning krever at en annen kollega godkjenner bunten.':
     'Two-person approval requires another colleague to approve the batch.',
+
+  // --- /bank/ & /betalinger/ PSD2 ZTL Payment V2 ---
+  'Betalinger og PSD2': 'Payments & PSD2',
+  'Hent direkte fra bank (PSD2)': 'Fetch directly from bank (PSD2)',
+  'Synkroniser bokførte bevegelser fra tilkoblede kontoer uten å laste opp camt.053 manuelt. Samme bevegelse blir aldri importert to ganger.':
+    'Sync booked transactions from connected accounts without manually uploading camt.053. The same transaction is never imported twice.',
+  'Administrer bankkobling': 'Manage bank connection',
+  'Oppdater saldo': 'Refresh balance',
+  'Synkroniser fra bank (PSD2)': 'Sync from bank (PSD2)',
+  'Vi fikk ikke hentet saldo fra banken.': 'Could not fetch balance from the bank.',
+  'Vi fikk ikke synkronisert transaksjoner fra banken.':
+    'Could not sync transactions from the bank.',
+  Produksjon: 'Production',
+  'Sandbox-testmiljø': 'Sandbox test environment',
+  'Bedriftsverifisering (onboarding)': 'Company verification (onboarding)',
+  'Før første bankkobling må selskapet godkjennes hos ZTL Payment med BankID (KYC/AML). Signatarer kan også gjenoppta uferdig verifisering herfra.':
+    'Before your first bank connection, the company must be verified with ZTL Payment using BankID (KYC/AML). Signers can also resume unfinished verification here.',
+  'Oppdater status': 'Refresh status',
+  'Start bedriftsverifisering': 'Start company verification',
+  'Gjenoppta verifisering': 'Resume verification',
+  'Aktiver utenlandsbetalinger (FX)': 'Enable international payments (FX)',
+  'Avbryt verifisering': 'Cancel verification',
+  'Test-org.nr. (kun sandbox, valgfritt)': 'Test org. no. (sandbox only, optional)',
+  'Bruk selskapets org.nr. eller 111111111 / 222222222 / 333333333':
+    'Use company org. no. or 111111111 / 222222222 / 333333333',
+  'Banksamtykke (BankID)': 'Bank consent (BankID)',
+  'Gi Myntos samtykke i banken med BankID for å hente kontoer, sanntidssaldo, transaksjoner og sende betalinger. Samtykket gjelder i 90 eller 180 dager.':
+    'Grant Myntos consent in your bank with BankID to fetch accounts, real-time balances, transactions, and initiate payments. Consent lasts 90 or 180 days.',
+  Bankgren: 'Bank branch',
+  'Bruker-ID i banken': 'Bank user ID',
+  Kontotype: 'Account type',
+  'Bedriftskonto (BUSINESS)': 'Business account (BUSINESS)',
+  'Privatkonto for ENK (PRIVATE)': 'Personal account for sole prop (PRIVATE)',
+  'Knytt til registrert bankkonto (valgfritt)': 'Link to registered bank account (optional)',
+  'Skann QR-koden med bankappen for å fullføre godkjenning:':
+    'Scan the QR code with your banking app to complete authentication:',
+  'Tilkoblede bankkontoer og transaksjonssynk': 'Connected bank accounts & transaction sync',
+  'Hent kontoer fra bank': 'Fetch accounts from bank',
+  'Synkroniser fra dato (valgfritt)': 'Sync from date (optional)',
+  'Synkroniser til dato (valgfritt)': 'Sync to date (optional)',
+  'Synkroniser transaksjoner': 'Sync transactions',
+  'Direkte PSD2-betalinger': 'Direct PSD2 payments',
+  'Innland og kurv': 'Domestic & basket',
+  'Utland og valuta': 'International & FX',
+  'Fra betalingsbunt': 'From payment batch',
+  'Betal fra tilkoblet konto': 'Pay from connected account',
+  'Legg i betalingskurv': 'Add to payment basket',
+  'Opprett betaling i banken': 'Create payment in bank',
+  'Opprett utenlandsbetaling': 'Create international payment',
+  'Opprett lønnsutbetaling': 'Create payroll payment',
+  'Send bunt til banken': 'Send batch to bank',
+  'Godkjenn valgte med BankID': 'Approve selected with BankID',
+  'Godkjenn med BankID': 'Approve with BankID',
+  '2. godkjenning (BankID)': '2nd approval (BankID)',
+  'Hent ny kurs': 'Refresh FX quote',
+  'Kanseller betaling': 'Cancel payment',
+  'Tilbakekall samtykke': 'Revoke consent',
+  'Ingen direkte PSD2-betalinger opprettet ennå.': 'No direct PSD2 payments created yet.',
+  'Ikke startet': 'Not started',
+  'Manuell gjennomgang': 'Manual review',
+  'Til manuell gjennomgang': 'Pending manual review',
+  'Avvist / avbrutt': 'Rejected / cancelled',
+  'Klar for godkjenning': 'Ready for approval',
+  'Klar for BankID-godkjenning': 'Ready for BankID approval',
+  'Venter på 2. godkjenner': 'Awaiting 2nd approver',
+  'Godkjent (BankID)': 'Approved (BankID)',
+  'Planlagt i bank': 'Scheduled in bank',
+  'Under behandling i bank': 'Processing in bank',
+  'Under behandling': 'Processing',
+  'Krever handling': 'Action required',
+  'Feilet ved opprettelse': 'Failed on creation',
+  Utført: 'Completed',
+  Kansellert: 'Cancelled',
+  Feilet: 'Failed',
+  Innenlandsbetaling: 'Domestic payment',
+  Innlandsbetaling: 'Domestic payment',
+  'Utland / valuta': 'International / FX',
+  'Utenlandsbetaling (FX)': 'International payment (FX)',
+  Lønnsutbetaling: 'Payroll payment',
+  'Manglende dekning på konto': 'Insufficient funds on account',
+  'Kansellert av bruker eller i nettbank': 'Cancelled by user or in online banking',
+  'Valutakurs utløpt før godkjenning': 'FX quote expired before approval',
+  'Avvist av banken': 'Rejected by the bank',
+  'Valutakursavtale bekreftet': 'FX rate agreement confirmed',
+  'Koble selskapets bankkontoer direkte via ZTL Payment for sanntidssaldo, automatisk transaksjonssynkronisering til bankavstemming og direkte betalinger med BankID.':
+    'Connect the company bank accounts directly via ZTL Payment for real-time balances, automatic transaction sync into bank reconciliation, and direct payments with BankID.',
+  'Selskapsgodkjenning hos ZTL': 'Company onboarding with ZTL',
+  'Før første bankkobling må selskapet godkjennes og signere kundeavtale hos ZTL. Gjenopptar du en påbegynt godkjenning, hentes en ny lenke fra der du stoppet.':
+    'Before your first bank connection, the company must be verified and sign a customer agreement with ZTL. Resuming an unfinished onboarding fetches a fresh link from where you left off.',
+  'Sandbox-testvalg (kun i testmiljø)': 'Sandbox test options (test environment only)',
+  'Bruk reserverte testnumre for forutsigbart utfall (111111111 = Accepted, 222222222 = ManualHandling, 333333333 = Rejected) eller et gyldig Tenor-organisasjonsnummer.':
+    'Use reserved test numbers for a deterministic outcome (111111111 = Accepted, 222222222 = ManualHandling, 333333333 = Rejected) or a valid Tenor organization number.',
+  'Test-land': 'Test country',
+  'Danmark (DK)': 'Denmark (DK)',
+  'Sverige (SE)': 'Sweden (SE)',
+  'Overstyr organisasjonsnummer i sandbox (valgfritt)':
+    'Override organization number in sandbox (optional)',
+  'F.eks. 111111111 eller Tenor-orgnr': 'E.g. 111111111 or Tenor org. no.',
+  'Start selskapsgodkjenning': 'Start company onboarding',
+  'Åpne ZTL-signering': 'Open ZTL signing',
+  'Avbryt onboarding': 'Cancel onboarding',
+  'Aktiver utenlandsbetalinger': 'Enable international payments',
+  'Samtykket er personlig, gjelder per bank og organisasjonsnummer, og varer normalt i 180 dager. Når samtykket er gyldig, hentes autoriserte kontoer automatisk.':
+    'Consent is personal, applies per bank and organization number, and normally lasts 180 days. Once valid, authorized accounts are fetched automatically.',
+  Bankland: 'Bank country',
+  'Henter støttede banker …': 'Loading supported banks …',
+  'F.eks. TX99999 (DNB sandbox) eller fødselsnummer':
+    'E.g. TX99999 (DNB sandbox) or national ID number',
+  'Hent sanntidssaldo (bokført og disponibel) og synkroniser bokførte bevegelser rett inn i':
+    'Fetch real-time balances (booked and available) and sync booked transactions straight into',
+  'uten duplikater.': 'without duplicates.',
+  'Ingen tilkoblede kontoer funnet ennå. Fullfør banksamtykke over og trykk «Oppdater status» på samtykket for å hente kontoene.':
+    'No connected accounts found yet. Complete bank consent above and click "Refresh status" on the consent to fetch accounts.',
+  'Direkte bankbetaling (PSD2)': 'Direct bank payment (PSD2)',
+  'Opprett innenlandsbetalinger, betalingskurver, utenlandsbetalinger med valutakurs eller lønnsutbetalinger direkte mot banken. Opprettelse og BankID-godkjenning er to separate steg, slik at avbrutt signering eller to-personers godkjenning alltid kan gjenopptas her.':
+    'Create domestic payments, payment baskets, cross-border FX payments, or payroll directly with your bank. Creation and BankID approval are separate steps so interrupted signing or four-eyes approval can always be resumed here.',
+  'Betal fra tilkoblet bankkonto': 'Pay from connected bank account',
+  'Ingen aktiv konto ennå': 'No active account yet',
+  'Betalingstype for PSD2': 'PSD2 payment type',
+  'Innenlands / kurv': 'Domestic / basket',
+  'Send godkjent bunt': 'Send approved batch',
+  'F.eks. Leverandør AS': 'E.g. Supplier Ltd',
+  'Kontonummer (11 sifre eller IBAN)': 'Account number (11 digits or IBAN)',
+  'Faktura 1042': 'Invoice 1042',
+  'Legg til i kurv': 'Add to basket',
+  'Opprett betaling i bank': 'Create payment in bank',
+  'Internasjonal betalingstjeneste er stengt fredag kl. 23:00 til mandag kl. 08:00. SPOT-betalinger etter fredag kl. 16:00 utføres mandag. Ved valutaveksling inngås bindende valutakursavtale med tidsbegrenset kurs og kanselleringsgebyr ved avbrudd.':
+    'International payments are closed from Friday 23:00 to Monday 08:00. SPOT payments after Friday 16:00 execute on Monday. Currency conversion enters a binding FX contract with a time-limited quote and cancellation fee on break.',
+  'F.eks. Example GmbH': 'E.g. Example GmbH',
+  'Mottakerland (ISO-2)': 'Recipient country (ISO-2)',
+  'Tyskland (DE)': 'Germany (DE)',
+  'Storbritannia (GB)': 'United Kingdom (GB)',
+  'USA (US)': 'United States (US)',
+  'IBAN eller kontonummer': 'IBAN or account number',
+  DE89370400440532013000: 'DE89370400440532013000',
+  'BIC/SWIFT': 'BIC/SWIFT',
+  COBADEFFXXX: 'COBADEFFXXX',
+  'Beløp i mottakervaluta': 'Amount in recipient currency',
+  'Forfallsdato (SPOT eller termin FWD)': 'Due date (SPOT or forward FWD)',
+  'Melding til mottaker': 'Message to recipient',
+  'Invoice 2026-88': 'Invoice 2026-88',
+  'Mottakers gateadresse': 'Recipient street address',
+  Hauptstrasse: 'Hauptstrasse',
+  'Postnummer og by': 'Postal code and city',
+  '10115 Berlin': '10115 Berlin',
+  'Hent kurs og opprett utenlandsbetaling': 'Get FX quote & create international payment',
+  'Lønn med utbetaling i dag må opprettes før kl. 11:00 (krediteres ca. kl. 15:30). Lønn opprettet før kl. 23:59 med forfall i morgen krediteres normalt kl. 09:30–10:00. Norske og utenlandske lønnsutbetalinger splittes automatisk i to separate BankID-signeringer.':
+    'Same-day payroll must be created before 11:00 (credited around 15:30). Payroll created before 23:59 for tomorrow is normally credited between 09:30 and 10:00. Norwegian and international salaries are split automatically into two separate BankID approvals.',
+  'Ansatt navn': 'Employee name',
+  'Kontonummer / IBAN': 'Account number / IBAN',
+  'Velg godkjent betalingsbunt': 'Select approved payment batch',
+  'Ingen godkjente betalingsbunter': 'No approved payment batches',
+  'Send betalingsbunt til bank (PSD2)': 'Send payment batch to bank (PSD2)',
+  'Opprettede PSD2-betalinger': 'Created PSD2 payments',
+  'Jeg bekrefter at jeg inngår en bindende valutakursavtale og er kjent med at kansellering kan medføre kanselleringsgebyr.':
+    'I confirm that I am entering a binding FX rate agreement and understand that cancellation may incur a cancellation fee.',
+  'Godkjenn valgte i bank (BankID)': 'Approve selected in bank (BankID)',
 
   // --- /budsjett/ (static markup & attributes) ---
   Budsjettår: 'Budget year',
@@ -1071,6 +1306,66 @@ const EXACT: Record<string, string> = {
   'Kommunenummer må være 4 sifre (for eksempel 0301).':
     'Municipality code must be 4 digits (e.g. 0301).',
   'Organisasjonsnummer må være 9 sifre.': 'Organisation number must be 9 digits.',
+
+  // --- Dynamic UI strings across bank, payments, corporate cards & cash flow ---
+  'Avstemt mot bilag': 'Reconciled against voucher',
+  'Inn og ut': 'In and out',
+  'BankID QR-kode for godkjenning': 'BankID QR code for approval',
+  'Banksamtykke opprettet.': 'Bank consent created.',
+  'Godkjenning startet.': 'Approval started.',
+  'QR-kode oppdatert.': 'QR code updated.',
+  'Venter på signering': 'Awaiting signature',
+  'Signer avtale': 'Sign agreement',
+  'Godkjent hos ZTL': 'Approved with ZTL',
+  'Ingen banker lastet ennå': 'No banks loaded yet',
+  'Kurv ikke støttet': 'Basket not supported',
+  'Ingen aktive tilkoblede kontoer ennå': 'No active connected accounts yet',
+  'Ikke registrert under Selskapet ennå': 'Not registered under Company yet',
+  'Synkroniser til bankavstemming': 'Sync to bank reconciliation',
+  'Ingen godkjente betalingsbunter klare': 'No approved payment batches ready',
+  'Valutakurs utløpt – oppdater valutakurs før godkjenning':
+    'Exchange rate expired – refresh exchange rate before approving',
+  'Termin (FWD)': 'Forward (FWD)',
+  'Advarsel: beløpet overstiger disponibel saldo på konto.':
+    'Warning: the amount exceeds the available account balance.',
+  'Oppdater valutakurs': 'Refresh exchange rate',
+  'Godkjenn i bank (BankID)': 'Approve in bank (BankID)',
+  '2. godkjenning i bank (BankID)': '2nd approval in bank (BankID)',
+  'Avbryt betaling': 'Cancel payment',
+  'Fullfør BankID i banken': 'Complete BankID in bank',
+  'Fikk ikke oppdatert samtykkestatus.': 'Could not refresh consent status.',
+  'Banksamtykket er tilbakekalt.': 'The bank consent has been revoked.',
+  'Fikk ikke tilbakekalt samtykket.': 'Could not revoke the consent.',
+  'Fikk ikke hentet kontosaldo.': 'Could not fetch account balance.',
+  'Fikk ikke synkronisert transaksjoner fra banken.':
+    'Could not sync transactions from the bank.',
+  'Legg inn minst en betaling.': 'Add at least one payment.',
+  'Fikk ikke opprettet betalingen i banken.': 'Could not create the payment in the bank.',
+  'Kryss av for at du inngår en bindende valutakursavtale (med kanselleringsgebyr ved avbrudd) før godkjenning.':
+    'Confirm that you are entering a binding exchange rate agreement (with a cancellation fee on cancellation) before approving.',
+  'Fikk ikke startet BankID-godkjenning.': 'Could not start BankID approval.',
+  'Fikk ikke hentet betalingsstatus fra banken.':
+    'Could not fetch payment status from the bank.',
+  'Ny valutakurs hentet fra ZTL. Godkjenn før nedtellingen utløper.':
+    'New exchange rate fetched from ZTL. Approve before the countdown expires.',
+  'Fikk ikke hentet ny valutakurs.': 'Could not fetch a new exchange rate.',
+  'Banken krever BankID for å bekrefte kanselleringen.':
+    'The bank requires BankID to confirm the cancellation.',
+  'Fikk ikke kansellert betalingen.': 'Could not cancel the payment.',
+  'BankID-steget ble avbrutt eller avvist. Eventuelle ugodkjente betalinger eller påbegynte steg ligger fortsatt klare her i Myntos.':
+    'The BankID step was cancelled or declined. Any unapproved payments or started steps remain ready here in Myntos.',
+  'Tilbake fra banken – status er oppdatert fra ZTL.':
+    'Back from the bank – status has been updated from ZTL.',
+  'Delvis signert: venter på BankID-signering fra en 2. godkjenner (to-personers kontroll).':
+    'Partially signed: awaiting BankID signing from a 2nd approver (dual control).',
+  'Banken krever bekreftelse på SMS før betalingen fullføres.':
+    'The bank requires SMS confirmation before the payment is completed.',
+  'Ikke tilstrekkelig dekning på konto. Banken prøver igjen før eventuell avvisning.':
+    'Insufficient funds in account. The bank will retry before declining.',
+  'Kansellert av bruker eller i nettbank.': 'Cancelled by user or in online banking.',
+  'Valutakurs utløpt før godkjenning.': 'Exchange rate expired before approval.',
+  Startet: 'Started',
+  Behandles: 'Processing',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -1157,7 +1452,71 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Foreslår: (.+)$/,
-    replace: 'Suggests: $1',
+    replace: (_m, rest) => {
+      const tr = rest
+        .replace(/ · mva-kode (\S+)/g, ' · VAT code $1')
+        .replace(/ · mal «(.+?)»/g, ' · template "$1"');
+      return `Suggests: ${tr}`;
+    },
+  },
+  {
+    pattern: /^«(.+?)» · mva-kode (\S+)( · .+)?$/,
+    replace: (_m, desc, code, rest) => `"${desc}" · VAT code ${code}${rest ?? ''}`,
+  },
+  {
+    pattern: /^(Inn på konto|Ut fra konto|Inn og ut) · (.+)$/,
+    replace: (_m, dir, rest) => {
+      const enDir = RULE_DIR_EN[dir] ?? dir;
+      const enRest = rest
+        .split(' · ')
+        .map((part) => {
+          const t = /^tekst inneholder «(.+?)»$/.exec(part);
+          if (t) return `text contains "${t[1]}"`;
+          const c = /^motpart inneholder «(.+?)»$/.exec(part);
+          if (c) return `counterparty contains "${c[1]}"`;
+          const b = /^beløp (.+?) til (.+)$/.exec(part);
+          if (b) return `amount ${b[1]} to ${b[2]}`;
+          const mn = /^minst (.+)$/.exec(part);
+          if (mn) return `at least ${mn[1]}`;
+          const mx = /^høyst (.+)$/.exec(part);
+          if (mx) return `at most ${mx[1]}`;
+          return part;
+        })
+        .join(' · ');
+      return `${enDir} · ${enRest}`;
+    },
+  },
+  {
+    pattern: /^(.+?) · konto (\S+)( · .+)?$/,
+    replace: (_m, dt, acc, rest) => `${translateDateSegment(dt)} · account ${acc}${rest ?? ''}`,
+  },
+  {
+    pattern: /^(.+?) · ([A-Z]{3}) · (Bokført .+|Disponibel .+|Sist synkronisert .+)$/,
+    replace: (_m, acct, ccy, rest) => {
+      const enRest = rest
+        .split(' · ')
+        .map((part) => {
+          if (part.startsWith('Bokført ')) return `Booked ${part.slice(8)}`;
+          if (part.startsWith('Disponibel ')) return `Available ${part.slice(11)}`;
+          if (part.startsWith('Sist synkronisert ')) {
+            return `Last synced ${translateDateSegment(part.slice(18))}`;
+          }
+          return part;
+        })
+        .join(' · ');
+      return `${acct} · ${ccy} · ${enRest}`;
+    },
+  },
+  {
+    pattern: /^(.+) \(valgfritt\)$/,
+    replace: (_m, label) => {
+      const map: Record<string, string> = {
+        Avdeling: 'Department',
+        Prosjekt: 'Project',
+        Ansatt: 'Employee',
+      };
+      return `${map[label] ?? label} (optional)`;
+    },
   },
   {
     pattern: /^Banklinjen ble koblet til (\d+) bilag\.$/,
@@ -1280,12 +1639,160 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Environment variables: $1',
   },
   {
-    pattern: /^Gyldighet (\d+) dager · (\d+) dager igjen$/,
-    replace: 'Valid for $1 days · $2 days left',
+    pattern: /^Gyldighet (\d+) dager(?: · (\d+) dager igjen)?(?: · ZTL: (.+))?$/,
+    replace: (_m, days, left, ztl) =>
+      `Valid for ${days} days${left ? ` · ${left} days left` : ''}${ztl ? ` · ZTL: ${ztl}` : ''}`,
   },
   {
-    pattern: /^Gyldighet (\d+) dager$/,
-    replace: 'Valid for $1 days',
+    pattern: /^(.+?) · Faktura (.+?) · Forfall (.+?) · Konto (.+)$/,
+    replace: (_m, sup, invNo, due, acct) =>
+      `${sup} · Invoice ${invNo} · Due ${translateDateSegment(due)} · Account ${acct === 'mangler kontonummer' ? 'missing account number' : acct}`,
+  },
+  {
+    pattern: /^Standard: (.+)$/,
+    replace: 'Default: $1',
+  },
+  {
+    pattern: /^(\d{4}-\d{2}): Nettolønn (.+?) \+ skattetrekk (.+)$/,
+    replace: '$1: Net salary $2 + withholding tax $3',
+  },
+  {
+    pattern:
+      /^(Leverandørfaktura|Nettolønn|Forskuddstrekk \(Skatteetaten\)|Merverdiavgift|Skatt|Manuell betaling) til (.+?) \((.+?)\) · (.+?) · (.+)$/,
+    replace: (_m, kind, name, acct, amt, ref) =>
+      `${ITEM_KIND_EN[kind] ?? kind} to ${name} (${acct}) · ${amt} · ${ref === 'uten melding' ? 'no message' : ref}`,
+  },
+  {
+    pattern: /^Faktura (.+?) · (.+?)(?: \(gjenstår (.+?)\))?$/,
+    replace: (_m, num, buyer, rem) =>
+      `Invoice ${num} · ${buyer}${rem ? ` (remaining ${rem})` : ''}`,
+  },
+  {
+    pattern: /^(.+?) Skann QR-koden under med bankappen\.$/,
+    replace: (_m, prefix) => `${translateScaPrefix(prefix)} Scan the QR code below with your bank app.`,
+  },
+  {
+    pattern: /^(.+?) Åpner bankens godkjenningsside …$/,
+    replace: (_m, prefix) => `${translateScaPrefix(prefix)} Opening the bank approval page …`,
+  },
+  {
+    pattern: /^(.+?) · (Signert|Venter på signering)$/,
+    replace: (_m, name, st) => `${name} · ${st === 'Signert' ? 'Signed' : 'Awaiting signature'}`,
+  },
+  {
+    pattern: /^Produkter: (.+?)( · .+)?$/,
+    replace: (_m, prods, rest) => {
+      if (!rest) return `Products: ${prods}`;
+      const trRest = rest
+        .split(' · ')
+        .map((part) => {
+          if (part === 'Kurv ikke støttet') return 'Basket not supported';
+          const maxB = /^Maks kurv: (\d+)$/.exec(part);
+          if (maxB) return `Max basket: ${maxB[1]}`;
+          const hist = /^Historikk: (\d+) mnd$/.exec(part);
+          if (hist) return `History: ${hist[1]} mos`;
+          return part;
+        })
+        .join(' · ');
+      return `Products: ${prods}${trRest}`;
+    },
+  },
+  {
+    pattern: /^(?:(?:Bokført: |Disponibel: ).+? · )*(?:Koblet til bankkonto .+|Ikke registrert under Selskapet ennå)(?: · Sist synkronisert .+)?$/,
+    replace: (full) =>
+      full
+        .split(' · ')
+        .map((part) => {
+          if (part.startsWith('Bokført: ')) return `Booked: ${part.slice(9)}`;
+          if (part.startsWith('Disponibel: ')) return `Available: ${part.slice(12)}`;
+          if (part.startsWith('Koblet til bankkonto ')) {
+            return `Linked to bank account ${part.slice(21)}`;
+          }
+          if (part === 'Ikke registrert under Selskapet ennå') {
+            return 'Not registered under Company yet';
+          }
+          if (part.startsWith('Sist synkronisert ')) {
+            return `Last synced ${translateDateSegment(part.slice(18))}`;
+          }
+          return part;
+        })
+        .join(' · '),
+  },
+  {
+    pattern: /^(.+?) · (\d+) linjer · (.+?) \((.+?)\)$/,
+    replace: (_m, ref, count, amt, dt) =>
+      `${ref} · ${count} ${count === '1' ? 'line' : 'lines'} · ${amt} (${translateDateSegment(dt)})`,
+  },
+  {
+    pattern: /^(.+?) \(([^)]+)\) · (.+?) · Forfall (.+?)( · .+)?$/,
+    replace: (_m, name, acct, amt, due, rest) =>
+      `${name} (${acct}) · ${amt} · Due ${translateDateSegment(due)}${rest ?? ''}`,
+  },
+  {
+    pattern: /^Bindende kurs utløper om (.+)$/,
+    replace: 'Binding rate expires in $1',
+  },
+  {
+    pattern: /^Velg betaling til (.+) for godkjenning$/,
+    replace: 'Select payment to $1 for approval',
+  },
+  {
+    pattern: /^(Utland \/ valuta|Lønnsutbetaling|Innenlandsbetaling) · (.+?) · (.+)$/,
+    replace: (_m, kind, name, amt) => `${PSD2_KIND_EN[kind] ?? kind} · ${name} · ${amt}`,
+  },
+  {
+    pattern: /^Til (.+?) · Forfall (.+?)( · .+)?$/,
+    replace: (_m, dest, due, rest) => {
+      const trRest = rest ? rest.replace(/ · Kurv (\S+)/g, ' · Basket $1') : '';
+      return `To ${dest} · Due ${translateDateSegment(due)}${trRest}`;
+    },
+  },
+  {
+    pattern: /^(Termin \(FWD\)|SPOT) · (.+)$/,
+    replace: (_m, kind, rest) => {
+      const enKind = kind === 'Termin (FWD)' ? 'Forward (FWD)' : 'SPOT';
+      const enRest = rest
+        .replace(/\bKurs: /g, 'Rate: ')
+        .replace(/\bBelastning: /g, 'Debit: ');
+      return `${enKind} · ${enRest}`;
+    },
+  },
+  {
+    pattern: /^Samtykkestatus: (.+?)\.(?: Fant (\d+) konto\(er\)\.)?$/,
+    replace: (_m, st, count) =>
+      `Consent status: ${st}.${count ? ` Found ${count} account(s).` : ''}`,
+  },
+  {
+    pattern: /^Sanntidssaldo oppdatert: bokført (.+?), disponibel (.+)\.$/,
+    replace: 'Real-time balance updated: booked $1, available $2.',
+  },
+  {
+    pattern:
+      /^Synkronisert \((.+?)–(.+?)\): (\d+) nye bevegelser lagt til i Bankavstemming, (\d+) fantes fra før(?:, (\d+) ikke bokført ennå)?\.$/,
+    replace: (_m, fromD, toD, added, known, skipped) =>
+      `Synced (${fromD}–${toD}): ${added} new transactions added to Bank reconciliation, ${known} already existed${skipped ? `, ${skipped} not yet booked` : ''}.`,
+  },
+  {
+    pattern:
+      /^(\d+) betaling\(er\) opprettet og klare for BankID-godkjenning; (\d+) feilet \(se detaljer under\)\.$/,
+    replace: '$1 payment(s) created and ready for BankID approval; $2 failed (see details below).',
+  },
+  {
+    pattern: /^(\d+) betaling\(er\) opprettet i banken og klare for BankID-godkjenning under\.$/,
+    replace: '$1 payment(s) created in the bank and ready for BankID approval below.',
+  },
+  {
+    pattern: /^(.+?) Opprett banksamtykke i seksjonen «Banksamtykke \(BankID\)» over\.$/,
+    replace: '$1 Create a bank consent in the "Bank consent (BankID)" section above.',
+  },
+  {
+    pattern: /^Status fra banken: (.+)\.$/,
+    replace: (_m, st) => `Status from bank: ${PSD2_STATUS_EN[st] ?? st}.`,
+  },
+  {
+    pattern: /^Kansellering behandlet \((.+?)\)\. Status: (.+)\.$/,
+    replace: (_m, reqSt, st) =>
+      `Cancellation processed (${reqSt}). Status: ${PSD2_STATUS_EN[st] ?? st}.`,
   },
   {
     pattern: /^Samtykke opprettet\. Fortsett i nettbanken via (.+)\.$/,
@@ -1297,6 +1804,19 @@ const PATTERNS: readonly PatternRule[] = [
   },
 
   // --- /budsjett/ dynamic patterns ---
+  {
+    pattern: /^(.+) \((inntekt|kostnad|eiendel|EK\/gjeld)\)$/,
+    replace: (_m, label, side) => `${label} (${BUDGET_SIDE_EN[side] ?? side})`,
+  },
+  {
+    pattern: /^(.+) \(inaktiv\)$/,
+    replace: '$1 (inactive)',
+  },
+  {
+    pattern:
+      /^(Januar|Februar|Mars|April|Mai|Juni|Juli|August|September|Oktober|November|Desember) for konto (.+)$/,
+    replace: (_m, mon, acc) => `${NB_MONTH_LOWER_TO_EN[mon.toLowerCase()] ?? mon} for account ${acc}`,
+  },
   {
     pattern: /^(\d{4}) \(lagret\)$/,
     replace: '$1 (saved)',
@@ -1374,6 +1894,14 @@ const PATTERNS: readonly PatternRule[] = [
   },
 
   // --- /firmakort/ dynamic patterns ---
+  {
+    pattern: /^(.+?) · Originalbeløp: (.+)$/,
+    replace: '$1 · Original amount: $2',
+  },
+  {
+    pattern: /^Originalbeløp: (.+)$/,
+    replace: 'Original amount: $1',
+  },
   {
     pattern: /^(\d+) av (\d+) kort aktive$/,
     replace: '$1 of $2 cards active',
@@ -1568,6 +2096,16 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Closing balance from $1 to $2, starting from $3.',
   },
   {
+    pattern: /^Laveste saldo (.+?) \((.+?)\)\. Du har også forfalte poster å følge opp\.$/,
+    replace: (_m, bal, dt) =>
+      `Lowest balance ${bal} (${translateDateSegment(dt)}). You also have overdue items to follow up.`,
+  },
+  {
+    pattern: /^Laveste saldo i perioden: (.+?) \((.+?)\)\.$/,
+    replace: (_m, bal, dt) =>
+      `Lowest balance in the period: ${bal} (${translateDateSegment(dt)}).`,
+  },
+  {
     pattern: /^Laveste saldo: (.+) \((.+)\)$/,
     replace: 'Lowest balance: $1 ($2)',
   },
@@ -1595,7 +2133,8 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Oppgjørsdato (.+) \| Referanse (.+) \| (\d+) transaksjonsrader \((.+)\)$/,
-    replace: 'Settlement date $1 | Reference $2 | $3 transaction rows ($4)',
+    replace: (_m, dt, ref, count, ccy) =>
+      `Settlement date ${translateDateSegment(dt)} | Reference ${ref === 'uten referanse' ? 'no reference' : ref} | ${count} transaction rows (${ccy})`,
   },
   {
     pattern:

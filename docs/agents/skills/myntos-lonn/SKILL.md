@@ -1,6 +1,6 @@
 ---
 name: myntos-lonn
-description: Configure payroll settings, manage employees, employments (arbeidsforhold), tax cards (skattekort), Ansattportal user links, naturalytelser (2026 EKOM, firmabil, insurance), garnishments/deductions (utleggstrekk, bidragstrekk, fagforening), custom pay codes (lønnsarter including styrehonorar, frilanser, kår), preview/create/post/reverse monthly payroll runs, track NAV sykepenger/foreldrepenger refunds (1579/5800/5820), and download payslip PDFs (lønnsslipp) in Myntos. Use when the person asks about employees, salaries, hourly pay, overtime, naturalytelser, EKOM, firmabil, utleggstrekk, bidragstrekk, fagforeningstrekk, styrehonorar, frilanser, kår, lønnsarter, skattekort, arbeidsgiveravgift (AGA), feriepenger, OTP, travel claims on payroll, NAV refunds, running payroll, June holiday pay settlement, half-tax in November/December, or payslips.
+description: Configure payroll settings, manage employees, employments (arbeidsforhold), tax cards (skattekort), voluntary extra tax withholding (frivillig ekstra skattetrekk), Ansattportal user links, naturalytelser (2026 EKOM, firmabil, insurance), garnishments/deductions (utleggstrekk, bidragstrekk, fagforening), custom pay codes (lønnsarter including styrehonorar, frilanser, kår), preview/create/post/reverse monthly payroll runs, track NAV sykepenger/foreldrepenger refunds (1579/5800/5820), and download payslip PDFs (lønnsslipp) in Myntos. Use when the person asks about employees, salaries, hourly pay, overtime, naturalytelser, EKOM, firmabil, utleggstrekk, bidragstrekk, fagforeningstrekk, styrehonorar, frilanser, kår, lønnsarter, skattekort, frivillig ekstra skattetrekk, arbeidsgiveravgift (AGA), feriepenger, OTP, travel claims on payroll, NAV refunds, running payroll, June holiday pay settlement, half-tax in November/December, or payslips.
 ---
 
 # Lønn: fixed-salary payroll for Norwegian companies
@@ -37,6 +37,7 @@ Myntos runs monthly fixed-salary payroll for Norwegian companies (AS MVP) with
 - «Registrer utleggstrekk, bidragstrekk eller fagforeningstrekk med restgjeld»
 - «Opprett lønnsart for styrehonorar, frilanser eller kår»
 - «Hent skattekort fra Skatteetaten» / «Registrer skattekort manuelt (tabell 8000 / frikort / kildeskatt)»
+- «Trekk 1 000 kr ekstra i skatt for Ola hver måned» / «Trekk minst 40 % skatt på bonusen denne måneden»
 - «Forhåndsvis månedens lønnskjøring» / «Kjør lønn for denne måneden»
 - «Kjør juni-lønn med feriepengeoppgjør» / «Kjør desemberlønn med halv skatt»
 - «Bokfør lønnskjøringen» / «Reverser lønnskjøringen»
@@ -60,10 +61,24 @@ Send a one-sentence `Myntos-Note` header on every write.
 
 1. `GET /api/v1/companies/{company_id}/lonn/innstillinger`: check current
    `underenhet_orgnr` (required before A-melding submission), `aga_zone`,
-   `aga_beregningsregel`, `default_feriepenger_rate`, `otp_rate`,
-   `default_payday_day`, `pii_configured`, and `systembruker_skattekort_klar`.
-2. `PUT /api/v1/companies/{company_id}/lonn/innstillinger`: save settings. May
-   answer 202 `approval_pending`.
+   `aga_beregningsregel`, `default_feriepenger_rate` (`"0.1020"`, `"0.1200"`,
+   `"0.1250"`, `"0.1430"`, or `"0.0000"` for no holiday pay), `otp_rate`
+   (`"0.0000"` when exempt, e.g. one-person AS), `default_payday_day`,
+   `show_manual_tax_withholding` (opt-in UI toggle showing a direct per-run
+   total withholding column), `pii_configured`, and
+   `systembruker_skattekort_klar`.
+2. `PUT /api/v1/companies/{company_id}/lonn/innstillinger`: save settings
+   (including optional `show_manual_tax_withholding`). May answer 202
+   `approval_pending`. Set a feriepenger rate of `"0.0000"` only when the
+   person says so: it is for someone ferieloven does not cover (an owner who is
+   the only employee and works under no one, ferieloven § 2 (1)), everyone
+   else is owed at least 10.2 %, and who the Act covers is the company's call,
+   not the agent's. Prefer the owner's own `feriepenger_rate` (step 2) to a
+   0 % `default_feriepenger_rate`, which anyone hired later would inherit.
+   A new rate applies to runs from then on; posted runs keep
+   what they accrued (see the help article
+   [Understand feriepenger](https://myntos.no/llms/help/payroll/understand-feriepenger-and-holiday-pay.md)
+   for taking an accrual back out).
 
 ### 2. Employees, employments, and tax cards
 
@@ -71,20 +86,32 @@ Send a one-sentence `Myntos-Note` header on every write.
    (pass `?include_inactive=true` for deactivated employees).
 2. `POST /api/v1/companies/{company_id}/lonn/ansatte`: register an employee
    (`full_name`, `fnr`, optional `employee_number`, `email`, `birth_date`,
-   address, `feriepenger_rate`). **Never pass `bank_account` with an API key**
-   (rule 5 refuses with 403 `not_for_agent_keys`; ask the person to enter the
-   employee's bank account in Myntos under «Lønn»).
+   address, `feriepenger_rate`, and optional standing voluntary extra tax
+   withholding `extra_tax_amount` in NOK `>= 0` and/or `extra_tax_min_percent`
+   in `(0, 100]` under skattebetalingsloven § 5-5 andre ledd). **Never pass
+   `bank_account` with an API key** (rule 5 refuses with 403
+   `not_for_agent_keys`; ask the person to enter the employee's bank account in
+   Myntos under «Lønn»).
 3. `GET /api/v1/companies/{company_id}/lonn/ansatte/{employee_id}`: inspect one
-   employee, masked `fnr_masked`, tax card, and employments.
+   employee, masked `fnr_masked`, tax card, standing extra tax settings, and
+   employments.
 4. `PATCH /api/v1/companies/{company_id}/lonn/ansatte/{employee_id}`: update
-   name, email, address, `feriepenger_rate`, or `is_active` (omit
-   `bank_account`).
+   name, email, address, `feriepenger_rate` (same values as the settings,
+   `"0.0000"` included; `clear_feriepenger_rate` returns the employee to the
+   company default), standing `extra_tax_amount` /
+   `extra_tax_min_percent` (pass `null` or `clear_extra_tax_amount` /
+   `clear_extra_tax_min_percent` to clear), or `is_active` (omit
+   `bank_account`). Voluntary extra withholding is strictly one-way (can only
+   withhold more than the official skattekort, never less) and is stored
+   separately from the tax card so Skatteetaten refreshes never overwrite it.
 5. `POST /api/v1/companies/{company_id}/lonn/ansatte/{employee_id}/arbeidsforhold`:
    create an employment contract (`start_date`, `monthly_salary`,
    `occupation_code` 7-digit STYRK-08 default `"1120105"`, `fte_percent`,
    `hours_per_week`, `salary_type`).
 6. `PATCH /api/v1/companies/{company_id}/lonn/arbeidsforhold/{employment_id}`:
-   adjust salary, FTE %, occupation code, or set `end_date` / `end_reason`.
+   adjust `start_date`, salary, FTE %, occupation code, or set `end_date` /
+   `end_reason`. Backdating `start_date` allows registering payroll runs for
+   earlier months in the year.
 7. Tax cards:
    - Electronic fetch (when `systembruker_skattekort_klar` is true):
      `POST /api/v1/companies/{company_id}/lonn/skattekort/hent` with
@@ -111,12 +138,15 @@ Send a one-sentence `Myntos-Note` header on every write.
    - `POST /api/v1/companies/{company_id}/lonn/naturalytelser`: create a
      benefit (`employee_id`, `benefit_kind`: `ekom`, `firmabil`, `forsikring`,
      `fri_bolig`, `annet`, `description`, `start_date`, optional `end_date`).
-     Omit `monthly_taxable_value` for `ekom` to apply the 2026 statutory
+     Omit `monthly_taxable_value` for `ekom` to apply the statutory
      `366.00 kr/mo` (`4 392 kr/yr`) cap, or for `firmabil` with `car_list_price`
-     (and optional `car_first_reg_year`) to apply the 2026 30 % up to
-     `362 300 kr` + 20 % above rule (75 % basis when older than 3 years on Jan 1).
+     (and optional `car_first_reg_year`) to apply the 30 % up to
+     `370 300 kr` (2026; `362 300 kr` in 2025) + 20 % above rule (75 % basis
+     when older than 3 years on Jan 1, automatically recalculated per payroll
+     run year).
    - `PATCH /api/v1/companies/{company_id}/lonn/naturalytelser/{benefit_id}`:
-     update value, car details (`recalculate_value: true`), active flag, or dates.
+     update value, car details (`recalculate_value: true`, optional `year`),
+     active flag, or dates.
    - `DELETE /api/v1/companies/{company_id}/lonn/naturalytelser/{benefit_id}`:
      delete a benefit.
 2. Garnishments and recurring deductions (`utleggstrekk`, `bidragstrekk`,
@@ -162,13 +192,24 @@ Send a one-sentence `Myntos-Note` header on every write.
    immediately for keys with `write` scope). Supports `year`, `month`, optional
    `payday`, `is_june_settlement` (June only), `halv_skatt` (Nov/Dec only),
    per-employee `overrides` (`base_salary`, `bonus`, `other_taxable`,
-   `vacation_deduction`, `holiday_pay_payout`), `variable_lines` (`timelonn`,
+   `vacation_deduction`, `holiday_pay_payout`, plus optional per-run voluntary
+   extra tax `extra_tax_amount` and `extra_tax_min_percent`, where `"0"` or
+   `null` explicitly disables standing extra tax for that run only, or
+   `target_forskuddstrekk` to set a direct total withholding amount in NOK
+   which must be at least the employee's statutory skattekort under
+   skattebetalingsloven § 5-5 and supersedes standing extra tax for that run),
+   `variable_lines` (`timelonn`,
    `overtid`, `bonus`, `provisjon`, `tillegg`, `styrehonorar`, `frilanser`,
    `kaar`, `trekk` with exact `hours * rate` or `amount`, optional `pay_code_id`,
    `feriepenger_eligible`, and `is_net_deduction`), and `travel_claim_ids`
    (already-booked claims clear `Dr 2910`; approved unbooked claims book
    `Dr 7100/7140/7150/7160` + `2710` if VAT-registered; taxable excess enters
-   `forskuddstrekk`, `AGA`, and A-melding automatically). Active
+   `forskuddstrekk`, `AGA`, and A-melding automatically). Standing voluntary
+   extra withholding is automatically skipped when taxable basis is `0` (such as
+   tax-free June holiday pay only) or on `halv_skatt` runs unless explicitly
+   overridden per run. Each line returns combined `forskuddstrekk` (posted to
+   `2600` and reported in A-melding) and `extra_forskuddstrekk` (the voluntary
+   portion above the statutory skattekort). Active
    `naturalytelser` and `trekk` on the payday are applied automatically. **Show
    the figures, voucher lines, and next-business-day forskuddstrekk due date to
    the person and wait for a yes.**
@@ -179,22 +220,32 @@ Send a one-sentence `Myntos-Note` header on every write.
    (optional `?year=2026`).
 5. `GET /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`: read
    one run, its lines, variable lines, and linked `travel_claims`.
-6. `DELETE /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`:
+6. `PATCH /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`:
+   update an unposted `utkast` run (`payday`, `is_june_settlement`,
+   `halv_skatt`, per-employee `overrides` including `extra_tax_amount` /
+   `extra_tax_min_percent` / `clear_extra_tax_amount_override` /
+   `clear_extra_tax_min_percent_override` / `target_forskuddstrekk` /
+   `clear_target_forskuddstrekk_override`, `variable_lines`,
+   `travel_claim_ids`) and recalculate withholding tax, net pay, holiday pay,
+   AGA, and OTP automatically. Omitted fields preserve existing draft values.
+   Refused with 409 `payroll_run_state` once posted or reversed. May answer
+   202 `approval_pending`.
+7. `DELETE /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}`:
    delete an unposted `utkast` run and unlink any attached travel claims
    (refused once posted).
-7. `POST /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/bokfor`:
+8. `POST /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/bokfor`:
    post the immutable `LONN` voucher (`5000`, `5020`, `5400`, `5401`, `5940`,
    `2600`, `2770`, `2780`, `2930`, `2940`, `2950`, plus `2910` or travel
    expense accounts when travel claims are included), mark linked travel claims
    `utbetalt`, and archive payslip PDFs. Irreversible; needs `post` scope. May
    answer 202 `approval_pending`.
-8. `POST /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/reverser`:
+9. `POST /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/reverser`:
    reverse a posted run with `{"reason": "..."}` (min 5 chars) and unlink any
    included travel claims so they can be re-included in a corrected run. Needs
    `post` scope. May answer 202 `approval_pending`.
-9. `GET /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/lonnsslipp/{payroll_line_id}/pdf`:
-   download an employee's payslip PDF (itemizes variable lines and travel
-   reimbursements; contains zero `fnr`, no password).
+10. `GET /api/v1/companies/{company_id}/lonn/kjoringer/{payroll_run_id}/lonnsslipp/{payroll_line_id}/pdf`:
+    download an employee's payslip PDF (itemizes variable lines and travel
+    reimbursements; contains zero `fnr`, no password).
 
 ### 4. NAV refunds (sykepenger, foreldrepenger, pleiepenger)
 
@@ -227,7 +278,7 @@ Send a one-sentence `Myntos-Note` header on every write.
 | 409 `nav_refund_state` | Tried to pay or reverse a NAV refund claim in the wrong state | Check current `status` on the claim |
 | 409 `payroll_run_conflict` | Travel claim is already paid out, already linked to another run, unapproved, or reversed | List `GET /api/v1/companies/{company_id}/lonn/reiseregninger-klare` for eligible claims |
 | 409 `duplicate_employee` | Employee with that `fnr` already exists on this company | Read `GET /api/v1/companies/{company_id}/lonn/ansatte?include_inactive=true` and update instead |
-| 409 `payroll_run_state` | Tried to delete a posted run, post a non-draft, or reverse an unposted/already reversed run | Use `POST …/reverser` for posted runs |
+| 409 `payroll_run_state` | Tried to edit or delete a posted run, post a non-draft, or reverse an unposted/already reversed run | Use `POST …/reverser` for posted runs |
 | 409 `period_locked` / `closed_financial_year` | The month or year of `payday` is locked or closed | Ask an admin to unlock the month under «Periodelås og hendelseslogg» before posting or reversing |
 | 422 `invalid_payroll_data` | Invalid fnr/orgnr/STYRk-08 code, negative amount, `halv_skatt` outside Nov/Dec, or `is_june_settlement` outside June | Fix the field named in `detail` |
 | 502 `skattekort_remote` | Skatteetaten or Maskinporten rejected the tax-card fetch | Read `detail`; retry later or register tax cards manually |

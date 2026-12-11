@@ -70,8 +70,12 @@ directly inside the chat window or downloaded via «Last ned PDF».
 
 ## Good to know
 
-- Nothing in KI chat posts or changes anything in the ledger: it only reads the
-  books and answers questions.
+- Nothing in KI chat changes, posts, or sends anything on its own: when you ask
+  KI to create a draft, post or reverse a voucher, change an issued invoice
+  date, or run any other supported Myntos action, it shows an interactive
+  approval card directly in the chat with a live preview of what will happen,
+  and only executes after you click **Godkjenn og utfør** (or the matching
+  confirm button) in that card.
 - Charts shown in KI chat use the same deterministic dataset backend and «Vis
   tallene» data table as «Analyse» (`https://myntos.no/analyse/`): the AI only
   chooses which dataset, view and period to show, while Myntos computes every
@@ -84,9 +88,13 @@ directly inside the chat window or downloaded via «Last ned PDF».
 - Saved threads belong strictly to one company, stay in Myntos's database in
   the EEA, and are deleted if you delete the thread or when the company is
   deleted.
-- Løynd runs inside the EEA, keeps nothing, and trains no models on the books.
-  PDFs and receipt images are not sent in KI chat, only structured figures and
-  voucher text.
+- Built-in KI runs strictly inside Norway and the EU/EEA (Løynd in Norway and
+  OVHcloud in France for «Lite», «Medium» and «Smart»; Google Cloud Vertex AI
+  in the EU with ephemeral RAM-only caching and no disk retention for «Ultra»
+  on KI Pro/Ekspert), with zero model training, unless an owner/admin
+  explicitly configures a custom AI backend under `/utvikler/`. PDFs and
+  receipt images are not sent in KI chat, only structured figures and voucher
+  text.
 
 ## Related
 

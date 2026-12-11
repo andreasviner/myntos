@@ -12,7 +12,7 @@
  * receive (`delivery`).
  */
 
-import type { EhfSending, IncomingEhfStatus, PeppolStanding } from './api';
+import type { EhfSending, IncomingEhfStatus, PaymentState, PeppolStanding } from './api';
 import { isoDate } from './format';
 
 /** The button on an issued invoice. */
@@ -238,14 +238,30 @@ export function incomingStatusLabel(status: IncomingEhfStatus): string {
  * Whether to offer the send button on a document.
  *
  * A failed send is offered again; a pending or delivered one never is, because
- * an invoice that arrives twice can be paid twice.
+ * an invoice that arrives twice can be paid twice. Settled, credited, and
+ * written-off invoices are also closed for EHF sending so an already-paid or
+ * reversed bill is never pushed into a customer's AP ledger as a fresh payable.
+ * Credit notes carry `payment_state: null` and remain sendable.
  */
 export function sendable(
-  item: { status: string; has_ehf: boolean; buyer_orgnr: string | null; ehf_sending: EhfSending | null },
+  item: {
+    status: string;
+    has_ehf: boolean;
+    buyer_orgnr: string | null;
+    ehf_sending: EhfSending | null;
+    payment_state?: PaymentState | null;
+  },
   standing: PeppolStanding | null,
 ): boolean {
   if (standing === null || !standing.can_send) return false;
   if (item.status !== 'utstedt' || !item.has_ehf || !item.buyer_orgnr) return false;
+  if (
+    item.payment_state === 'betalt' ||
+    item.payment_state === 'kreditert' ||
+    item.payment_state === 'tapsfort'
+  ) {
+    return false;
+  }
   return item.ehf_sending === null || item.ehf_sending.status === 'failed';
 }
 

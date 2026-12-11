@@ -168,11 +168,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span>Leveringsdato <span class="muted">(valgfritt)</span></span>
               <input type="date" name="delivery_date" id="mass-delivery-date" />
             </label>
-            <label class="field">
-              <span>Merknad på faktura <span class="muted">(valgfritt)</span></span>
-              <input type="text" name="note" maxlength="1000" placeholder="Vises nederst på fakturaen" />
-            </label>
           </div>
+          <label class="field">
+            <span>Merknad på faktura <span class="muted">(valgfritt)</span></span>
+            <textarea
+              name="note"
+              rows="3"
+              maxlength="20000"
+              placeholder="Vises på fakturaen (støtter flere linjer; fortsetter på side 2 ved behov)"
+            ></textarea>
+          </label>
 
           <fieldset class="lines-fieldset">
             <legend>Fakturalinjer som legges på hvert utkast</legend>
@@ -896,6 +901,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { isoDate, kroner } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { safePortalLinkUrl } from '../lib/links';
   import {
     formatTimestampNb,
@@ -990,10 +996,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     const taxSelect = document.createElement('select');
     taxSelect.dataset.field = 'tax_code';
-    const options = catalogue?.tax_options ?? [
+    const rawOptions = catalogue?.tax_options ?? [
       { tax_code: '3', label: '25 % (alminnelig sats)', income_account: '3000', note: '', rate_percent: '25' },
       { tax_code: '0', label: 'Ikke mva-registrert', income_account: '3100', note: '', rate_percent: '0' },
     ];
+    const options =
+      activeCompany && activeCompany.orgnr === null
+        ? rawOptions.filter((opt) => Number(opt.rate_percent) === 0 || opt.tax_code === '0')
+        : rawOptions;
     for (const opt of options) {
       const optionEl = document.createElement('option');
       optionEl.value = opt.tax_code;
@@ -1064,7 +1074,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         delBtn.textContent = 'Slett gruppe';
         delBtn.addEventListener('click', () => {
           if (!activeCompany) return;
-          if (!window.confirm(`Slette kundegruppen «${group.name}»? Kundene blir ikke slettet.`)) {
+          if (
+            !window.confirm(
+              t(
+                `Slette kundegruppen «${group.name}»? Kundene blir ikke slettet.`,
+                `Delete customer group "${group.name}"? The customers will not be deleted.`,
+              ),
+            )
+          ) {
             return;
           }
           delBtn.disabled = true;

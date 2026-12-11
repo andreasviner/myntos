@@ -62,7 +62,7 @@ from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import nav_refund, pii
 from myntos.domain.lonn.errors import EmployeeNotFoundError
-from myntos.domain.lonn.feriepenger import six_g_cap, turns_60_in_or_before
+from myntos.domain.lonn.feriepenger import six_g_cap_on, turns_60_in_or_before
 from myntos.domain.lonn.models import (
     Employee,
     Employment,
@@ -417,6 +417,45 @@ async def _recompute_employee_sick_periods(
         prev_end = row.end_date
 
     await db.flush()
+
+
+async def _sick_spell_first_day(
+    db: AsyncSession,
+    company: Company,
+    record: AbsenceRecord,
+) -> date:
+    """Return the skjæringstidspunkt (first absence day) for ``record``'s sick-leave spell.
+
+    Under folketrygdloven § 8-10 and § 8-19 (3), contiguous sick absences separated
+    by fewer than 16 calendar days belong to the same spell and share the G rate
+    in effect on the first day of that spell.
+    """
+    if record.kind not in _SICK_KINDS:
+        return record.start_date
+    rows = list(
+        await db.scalars(
+            select(AbsenceRecord)
+            .where(
+                AbsenceRecord.company_id == company.id,
+                AbsenceRecord.employee_id == record.employee_id,
+                AbsenceRecord.kind.in_(tuple(_SICK_KINDS)),
+                AbsenceRecord.start_date <= record.start_date,
+                AbsenceRecord.status.notin_(tuple(_INACTIVE_ABSENCE_STATUSES)),
+            )
+            .order_by(AbsenceRecord.start_date.asc(), AbsenceRecord.id.asc())
+        )
+    )
+    spell_start = record.start_date
+    prev_end: date | None = None
+    for row in rows:
+        if prev_end is None or (row.start_date - prev_end).days - 1 >= EMPLOYER_SICK_PERIOD_DAYS:
+            spell_start = row.start_date
+            prev_end = row.end_date
+        else:
+            prev_end = max(prev_end, row.end_date)
+        if row.id == record.id:
+            return spell_start
+    return record.start_date
 
 
 def _vacation_workdays_in_year(record: AbsenceRecord, year: int) -> Decimal:
@@ -1174,7 +1213,11 @@ async def create_inntektsmelding_draft(
     resolved_first_day = (
         first_absence_day
         if first_absence_day is not None
-        else (linked_absence.start_date if linked_absence is not None else None)
+        else (
+            await _sick_spell_first_day(db, company, linked_absence)
+            if linked_absence is not None
+            else None
+        )
     )
     if resolved_first_day is None:
         raise InvalidAbsenceDataError(
@@ -1438,8 +1481,9 @@ async def create_nav_refund_from_absence(
     if refund_amount is not None:
         resolved_refund = quantize_money(refund_amount)
     else:
-        income_res = await compute_three_month_income(db, company, emp, record.start_date)
-        monthly_cap = quantize_money(six_g_cap(period_from.year) / Decimal("12"))
+        first_absence_day = await _sick_spell_first_day(db, company, record)
+        income_res = await compute_three_month_income(db, company, emp, first_absence_day)
+        monthly_cap = quantize_money(six_g_cap_on(first_absence_day) / Decimal("12"))
         capped_monthly = min(income_res.monthly_income, monthly_cap)
         nav_workdays = count_norwegian_workdays(
             period_from, period_to, degree_percent=record.degree_percent

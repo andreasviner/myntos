@@ -64,7 +64,7 @@ class ContractPdfData:
 
     contract_id: int
     company_name: str
-    company_orgnr: str
+    company_orgnr: str | None
     company_address: str | None
     employee_name: str
     employee_address: str | None
@@ -192,10 +192,12 @@ def render_contract_pdf(data: ContractPdfData) -> bytes:
     p.text(MARGIN, writer.y, truncate(data.company_name, 9.5, 240), size=9.5, bold=True)
     p.text(col_right, writer.y, truncate(data.employee_name, 9.5, 240), size=9.5, bold=True)
     writer.y -= 12.5
-    p.text(MARGIN, writer.y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.8)
+    if data.company_orgnr:
+        p.text(MARGIN, writer.y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.8)
     if data.employee_email:
         p.text(col_right, writer.y, truncate(f"E-post: {data.employee_email}", 8.8, 240), size=8.8)
-    writer.y -= 12.5
+    if data.company_orgnr or data.employee_email:
+        writer.y -= 12.5
     if data.company_address or data.employee_address:
         if data.company_address:
             p.text(MARGIN, writer.y, truncate(data.company_address, 8.8, 240), size=8.8)
@@ -290,19 +292,35 @@ def render_contract_pdf(data: ContractPdfData) -> bytes:
     )
 
     # 7. Ferie og feriepenger
-    fp_pct = _fmt_pct(data.feriepenger_rate)
-    weeks_txt = (
-        "5 uker (30 virkedager)"
-        if data.feriepenger_rate >= Decimal("0.1200")
-        else "4 uker og 1 dag (25 virkedager)"
-    )
-    writer.clause(
-        "7. FERIE, FERIEPENGER OG BETALT FRAVÆR (aml. § 14-6 første ledd g)",
-        [
+    if data.feriepenger_rate == Decimal("0"):
+        # 0 % is chosen for someone the company considers outside ferieloven (an
+        # owner who is the only employee, typically). Printing "rett til ferie og
+        # feriepenger i henhold til ferieloven ... feriepengesats 0,0 %" would
+        # contradict itself. The clause says what was chosen and on what premise,
+        # and does not waive anything: ferieloven § 3 voids such a waiver anyway.
+        holiday_txt = (
+            "Det beregnes ikke feriepenger etter denne avtalen (feriepengesats 0 %). "
+            "Dette forutsetter at arbeidstaker ikke er omfattet av ferieloven, jf. "
+            "ferieloven § 2 første ledd. Er arbeidstaker likevel omfattet, gjelder "
+            "lovens regler om ferie og feriepenger."
+        )
+    else:
+        fp_pct = _fmt_pct(data.feriepenger_rate)
+        weeks_txt = (
+            "5 uker (30 virkedager)"
+            if data.feriepenger_rate >= Decimal("0.1200")
+            else "4 uker og 1 dag (25 virkedager)"
+        )
+        holiday_txt = (
             f"Arbeidstaker har rett til ferie og feriepenger i henhold til ferieloven og "
             f"selskapets gjeldende ferieordning ({weeks_txt}, feriepengesats {fp_pct} av "
             "feriepengegrunnlaget; arbeidstakere over 60 år har rett til ekstra ferieuke og "
-            "forhøyet sats opp til 6G).",
+            "forhøyet sats opp til 6G)."
+        )
+    writer.clause(
+        "7. FERIE, FERIEPENGER OG BETALT FRAVÆR (aml. § 14-6 første ledd g)",
+        [
+            holiday_txt,
             "Fastsatt ferietidspunkt drøftes med arbeidstaker i god tid før ferien avvikles "
             "(ferieloven § 6). Rett til annet betalt fravær (sykepenger, foreldrepenger, "
             "omsorgsdager) følger folketrygdloven, arbeidsmiljøloven og personalreglementet.",
@@ -334,22 +352,33 @@ def render_contract_pdf(data: ContractPdfData) -> bytes:
     )
 
     # 10. Pensjon (OTP) og sosiale ytelser (ny 1. juli 2024)
-    otp_pct = _fmt_pct(data.otp_rate)
-    if data.otp_provider_name:
-        org_part = (
-            f" (org.nr. {_fmt_orgnr(data.otp_provider_orgnr)})" if data.otp_provider_orgnr else ""
+    if data.otp_rate <= Decimal("0"):
+        otp_clause = (
+            "Virksomheten er ikke omfattet av lov om obligatorisk tjenestepensjon (OTP) "
+            "på avtaletidspunktet (0,0 % sparesats)."
         )
-        otp_provider_txt = f"Ordningen forvaltes av {data.otp_provider_name}{org_part}."
     else:
-        otp_provider_txt = (
-            "Navn på virksomhetens pensjonsleverandør opplyses ved innmelding og i portalen."
+        otp_pct = _fmt_pct(data.otp_rate)
+        if data.otp_provider_name:
+            org_part = (
+                f" (org.nr. {_fmt_orgnr(data.otp_provider_orgnr)})"
+                if data.otp_provider_orgnr
+                else ""
+            )
+            otp_provider_txt = f"Ordningen forvaltes av {data.otp_provider_name}{org_part}."
+        else:
+            otp_provider_txt = (
+                "Navn på virksomhetens pensjonsleverandør opplyses ved innmelding og i portalen."
+            )
+        otp_clause = (
+            f"Arbeidstaker meldes inn i virksomhetens obligatoriske tjenestepensjonsordning (OTP) "
+            f"med arbeidsgivers sparesats {otp_pct} av pensjonsgivende inntekt i tråd med "
+            f"lov om obligatorisk tjenestepensjon. {otp_provider_txt}"
         )
     writer.clause(
         "10. PENSJON (OTP) OG SOSIALE YTELSER (aml. § 14-6 første ledd n)",
         [
-            f"Arbeidstaker meldes inn i virksomhetens obligatoriske tjenestepensjonsordning (OTP) "
-            f"med arbeidsgivers sparesats {otp_pct} av pensjonsgivende inntekt i tråd med "
-            f"lov om obligatorisk tjenestepensjon. {otp_provider_txt}",
+            otp_clause,
             "Arbeidsgiver dekker lovpålagt yrkesskadeforsikring samt arbeidsgiveravgift og "
             "folketrygdytelser etter gjeldende norsk lovgivning.",
         ],

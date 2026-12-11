@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_post
 from myntos.api.files import file_response
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.audit import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -442,7 +443,7 @@ async def download_audit_log_csv(
         til=page.til,
         category=page.category,
     )
-    suffix_parts = [context.company.orgnr]
+    suffix_parts = [filename_orgnr(context.company.orgnr, company_id=context.company.id)]
     if type is not None:
         suffix_parts.append(type.value)
     if fra is not None:

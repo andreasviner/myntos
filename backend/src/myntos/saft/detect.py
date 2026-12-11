@@ -8,7 +8,7 @@ PDF cover pages) and returns:
 - what kind of export the file is (``export_type``),
 - which accounting program wrote it (``program_slug``, ``program_name``),
 - which financial years and organisasjonsnummer it declares (with a warning if
-  the file belongs to a different company — without exposing its ledger lines),
+  the file belongs to a different company, without exposing its ledger lines),
 - which Myntos import route handles it (``target_route`` and optional
   ``ledger_format``), and
 - a concise Norwegian summary for the UI.
@@ -68,9 +68,15 @@ ExportType = Literal[
     "parties_xlsx",
     "products_csv",
     "products_xlsx",
+    "invoices_csv",
+    "invoices_xlsx",
+    "expenses_csv",
+    "expenses_xlsx",
     "bilag_zip",
     "bank_camt",
     "ehf_invoice",
+    "mva_melding_xml",
+    "a07_avstemming",
     "unsupported",
 ]
 
@@ -81,8 +87,12 @@ TargetRoute = Literal[
     "saldobalanse",
     "parties",
     "products",
+    "invoices_csv",
+    "expenses_csv",
     "bank",
     "ehf",
+    "mva",
+    "amelding",
     "unsupported",
 ]
 
@@ -106,9 +116,15 @@ _EXPORT_LABELS: dict[ExportType, str] = {
     "parties_xlsx": "Kunder / leverandører (Excel)",
     "products_csv": "Produkter / varer (CSV)",
     "products_xlsx": "Produkter / varer (Excel)",
+    "invoices_csv": "Salgsfakturaer (CSV)",
+    "invoices_xlsx": "Salgsfakturaer (Excel)",
+    "expenses_csv": "Utgifter / leverandørfakturaer (CSV)",
+    "expenses_xlsx": "Utgifter / leverandørfakturaer (Excel)",
     "bilag_zip": "Bilagsarkiv (ZIP med PDF/bilder)",
     "bank_camt": "Kontoutskrift fra bank (camt.053)",
     "ehf_invoice": "EHF-faktura / kreditnota (XML)",
+    "mva_melding_xml": "Mva-melding fra Altinn (XML)",
+    "a07_avstemming": "A-melding avstemmingsrapport (A07)",
     "unsupported": "Ikke gjenkjent format",
 }
 
@@ -237,6 +253,117 @@ _PRODUCT_PRICE_OR_UNIT_HEADERS = frozenset(
     }
 )
 
+_GL_ACCOUNT_HEADERS = frozenset(
+    {
+        "konto",
+        "kontonr",
+        "kontonummer",
+        "account",
+        "account_code",
+        "account_no",
+        "account_number",
+        "hovedbokskonto",
+        "gl_account",
+    }
+)
+_GL_DEBIT_CREDIT_HEADERS = frozenset(
+    {"debet", "debit", "debet_nok", "debit_nok", "kredit", "credit", "kredit_nok", "credit_nok"}
+)
+_SHEET_DATE_HEADERS = frozenset(
+    {
+        "dato",
+        "fakturadato",
+        "bilagsdato",
+        "utgiftsdato",
+        "kjopsdato",
+        "utstedelsesdato",
+        "date",
+        "invoice_date",
+        "expense_date",
+        "bill_date",
+        "transaksjonsdato",
+    }
+)
+_SHEET_AMOUNT_HEADERS = frozenset(
+    {
+        "belop",
+        "belop_inkl_mva",
+        "belop_eks_mva",
+        "inkl_mva",
+        "eks_mva",
+        "enhetspris",
+        "pris",
+        "pris_eks_mva",
+        "unit_price",
+        "netto",
+        "nettobelop",
+        "net_amount",
+        "net",
+        "brutto",
+        "bruttobelop",
+        "gross",
+        "gross_amount",
+        "total",
+        "totalbelop",
+        "sum",
+        "amount",
+    }
+)
+_INVOICE_CUSTOMER_HEADERS = frozenset(
+    {
+        "kunde",
+        "kundenavn",
+        "customer",
+        "customer_name",
+        "kjoper",
+        "kjopernavn",
+        "buyer",
+        "buyer_name",
+    }
+)
+_INVOICE_META_HEADERS = frozenset(
+    {
+        "fakturanr",
+        "fakturanummer",
+        "faktura_nr",
+        "invoice_no",
+        "invoice_number",
+        "invoice",
+        "fakturadato",
+        "invoice_date",
+        "forfallsdato",
+        "due_date",
+        "leveringsdato",
+        "delivery_date",
+    }
+)
+_EXPENSE_SUPPLIER_HEADERS = frozenset(
+    {
+        "leverandor",
+        "leverandornavn",
+        "supplier",
+        "supplier_name",
+        "vendor",
+        "vendor_name",
+        "butikk",
+        "merchant",
+    }
+)
+_EXPENSE_META_HEADERS = frozenset(
+    {
+        "kategori",
+        "utgiftstype",
+        "kostnadstype",
+        "category",
+        "expense_type",
+        "utgiftsdato",
+        "expense_date",
+        "bill_date",
+        "bill_no",
+        "kvitteringsnr",
+    }
+)
+
 
 @dataclass(frozen=True)
 class DetectedFile:
@@ -357,9 +484,15 @@ def _years_label(years: list[int]) -> str:
     return f" for {years[0]}-{years[-1]} ({len(years)} år)"
 
 
-def _orgnr_warning(orgnr: str | None, company_orgnr: str) -> tuple[bool | None, str]:
+def _orgnr_warning(orgnr: str | None, company_orgnr: str | None) -> tuple[bool | None, str]:
     if not orgnr:
         return None, ""
+    if not company_orgnr:
+        return (
+            False,
+            f" Advarsel: filen gjelder org.nr. {orgnr}, "
+            "men valgt profil er en privatperson uten org.nr..",
+        )
     matches = orgnr == company_orgnr
     if matches:
         return True, ""
@@ -415,6 +548,50 @@ def _looks_like_saldobalanse(rows: list[list[str]]) -> bool:
                 if re.match(r"^[1-8]\d{3}(?:\.\d+)?$", token):
                     return True
     return False
+
+
+def _detect_invoices_or_expenses(
+    rows: list[list[str]],
+) -> tuple[Literal["invoices", "expenses"] | None, list[int], dict[str, Any]]:
+    """Detect plain-language sales invoice or expense spreadsheets without GL debit/credit."""
+    for idx, row in enumerate(rows[:10]):
+        norm_cells = [normalize_header(c) for c in row]
+        headers = {h for h in norm_cells if h}
+        if len(headers) < 3 or idx + 1 >= len(rows):
+            continue
+        # Never hijack double-entry general ledger / journal sheets.
+        if (headers & _GL_ACCOUNT_HEADERS) and (headers & _GL_DEBIT_CREDIT_HEADERS):
+            continue
+        if not (headers & _SHEET_AMOUNT_HEADERS):
+            continue
+        date_cols = [col_i for col_i, h in enumerate(norm_cells) if h in _SHEET_DATE_HEADERS]
+        if not date_cols:
+            continue
+        years_set: set[int] = set()
+        for data_row in rows[idx + 1 : idx + 200]:
+            for col_i in date_cols:
+                if col_i < len(data_row) and data_row[col_i].strip():
+                    parsed = parse_date(data_row[col_i])
+                    if parsed is not None and 2000 <= parsed.year <= 2100:
+                        years_set.add(parsed.year)
+        if not years_set:
+            continue
+
+        has_customer = bool(headers & _INVOICE_CUSTOMER_HEADERS)
+        has_invoice_meta = bool(headers & _INVOICE_META_HEADERS)
+        has_supplier = bool(headers & _EXPENSE_SUPPLIER_HEADERS)
+        has_expense_meta = bool(headers & _EXPENSE_META_HEADERS)
+
+        invoice_score = (3 if has_customer else 0) + (2 if has_invoice_meta else 0)
+        expense_score = (3 if has_supplier else 0) + (2 if has_expense_meta else 0)
+        sample_rows = len(rows) - idx - 1
+        years_sorted = sorted(years_set)
+
+        if expense_score >= 2 and expense_score > invoice_score:
+            return "expenses", years_sorted, {"row_count_sample": sample_rows}
+        if invoice_score >= 2 and not has_supplier and invoice_score >= expense_score:
+            return "invoices", years_sorted, {"row_count_sample": sample_rows}
+    return None, [], {}
 
 
 def _detect_parties_or_products(
@@ -473,7 +650,9 @@ def _detect_parties_or_products(
     return None, {}
 
 
-def _detect_pdf(filename: str, stream: BinaryIO, size: int, company_orgnr: str) -> DetectedFile:
+def _detect_pdf(
+    filename: str, stream: BinaryIO, size: int, company_orgnr: str | None
+) -> DetectedFile:
     if size > _MAX_PDF_SNIFF_BYTES:
         return DetectedFile(
             filename=filename,
@@ -648,7 +827,49 @@ def _detect_xlsx(filename: str, stream: BinaryIO, size: int) -> DetectedFile:
                 details={"sheet": sheet.name, "sheets": sheet_names},
             )
 
-    # 3. Customers / Suppliers or Products workbook
+    # 3. Plain-language sales invoices or expenses workbook
+    for sheet in sheets:
+        non_empty = [list(r) for r in sheet.rows if any(c.strip() for c in r)]
+        sheet_kind, sheet_years, sheet_meta = _detect_invoices_or_expenses(non_empty)
+        if sheet_kind == "invoices":
+            prog_slug, prog_name = _infer_program_from_banner(non_empty, filename)
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type="invoices_xlsx",
+                export_type_label=_EXPORT_LABELS["invoices_xlsx"],
+                target_route="invoices_csv",
+                confidence="high",
+                program_slug=prog_slug,
+                program_name=prog_name,
+                years=sheet_years,
+                summary=(
+                    f"Salgsfakturaer i Excel (ark «{sheet.name}»){_years_label(sheet_years)}. "
+                    "Kan forhåndsvises og importeres som fakturautkast eller utstedte fakturaer."
+                ),
+                details={"sheet": sheet.name, **sheet_meta},
+            )
+        if sheet_kind == "expenses":
+            prog_slug, prog_name = _infer_program_from_banner(non_empty, filename)
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type="expenses_xlsx",
+                export_type_label=_EXPORT_LABELS["expenses_xlsx"],
+                target_route="expenses_csv",
+                confidence="high",
+                program_slug=prog_slug,
+                program_name=prog_name,
+                years=sheet_years,
+                summary=(
+                    f"Utgifter eller leverandørfakturaer i Excel (ark «{sheet.name}»)"
+                    f"{_years_label(sheet_years)}. "
+                    "Kan forhåndsvises og importeres som betalte utgifter eller ubetalte fakturaer."
+                ),
+                details={"sheet": sheet.name, **sheet_meta},
+            )
+
+    # 4. Customers / Suppliers or Products workbook
     for sheet in sheets:
         non_empty = [list(r) for r in sheet.rows if any(c.strip() for c in r)]
         kind, meta = _detect_parties_or_products(non_empty)
@@ -695,14 +916,16 @@ def _detect_xlsx(filename: str, stream: BinaryIO, size: int) -> DetectedFile:
         target_route="unsupported",
         confidence="medium",
         summary=(
-            "Regnearket inneholder verken hovedbok, saldobalanse, kunder/leverandører eller "
-            "produkter som Myntos gjenkjenner."
+            "Regnearket inneholder verken hovedbok, saldobalanse, fakturaer, utgifter, "
+            "kunder/leverandører eller produkter som Myntos gjenkjenner."
         ),
         details={"sheets": sheet_names},
     )
 
 
-def _detect_zip(filename: str, stream: BinaryIO, size: int, company_orgnr: str) -> DetectedFile:
+def _detect_zip(
+    filename: str, stream: BinaryIO, size: int, company_orgnr: str | None
+) -> DetectedFile:
     stream.seek(0)
     try:
         archive = zipfile.ZipFile(stream)
@@ -992,7 +1215,7 @@ def detect_file(
     filename: str,
     stream: BinaryIO,
     *,
-    company_orgnr: str,
+    company_orgnr: str | None,
     size: int | None = None,
 ) -> DetectedFile:
     """Auto-detect export type, accounting program, and target route from ``stream``."""
@@ -1080,6 +1303,30 @@ def detect_file(
                 confidence="high",
                 summary="EHF-faktura eller kreditnota. Importeres under Innkommende fakturaer.",
             )
+        if local == "mvaMeldingDto" or ("skattemeldingformerverdiavgift" in namespace.lower()):
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type="mva_melding_xml",
+                export_type_label=_EXPORT_LABELS["mva_melding_xml"],
+                target_route="mva",
+                confidence="high",
+                summary=(
+                    "Mva-melding (XML) fra Altinn / Skatteetaten. Importeres under Mva-melding."
+                ),
+            )
+        if local in {"A07AOrdningenAvstemmingsinformasjon", "avstemmingsinformasjon"} or (
+            local == "melding" and "a-ordningen" in namespace.lower()
+        ):
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type="a07_avstemming",
+                export_type_label=_EXPORT_LABELS["a07_avstemming"],
+                target_route="amelding",
+                confidence="high",
+                summary="Avstemmingsrapport for a-melding (A07). Importeres under A-melding.",
+            )
         return DetectedFile(
             filename=filename,
             size=size,
@@ -1087,7 +1334,10 @@ def detect_file(
             export_type_label=_EXPORT_LABELS["unsupported"],
             target_route="unsupported",
             confidence="medium",
-            summary=f"XML-fil med rotelement «{local}» (ikke SAF-T, camt.053 eller EHF).",
+            summary=(
+                f"XML-fil med rotelement «{local}» "
+                "(ikke SAF-T, camt.053, EHF, mva-melding eller A07)."
+            ),
         )
 
     # 4. SIE4 (.se / .si)
@@ -1222,6 +1472,44 @@ def detect_file(
                 summary=f"Saldobalanse (CSV){who}. Kan brukes til å opprette inngående balanse.",
             )
 
+        sheet_kind_csv, sheet_years_csv, sheet_meta_csv = _detect_invoices_or_expenses(rows)
+        if sheet_kind_csv == "invoices":
+            prog_slug, prog_name = _infer_program_from_banner(rows, filename)
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type="invoices_csv",
+                export_type_label=_EXPORT_LABELS["invoices_csv"],
+                target_route="invoices_csv",
+                confidence="high",
+                program_slug=prog_slug,
+                program_name=prog_name,
+                years=sheet_years_csv,
+                summary=(
+                    f"Salgsfakturaer (CSV){_years_label(sheet_years_csv)}. "
+                    "Kan forhåndsvises og importeres som fakturautkast eller utstedte fakturaer."
+                ),
+                details=sheet_meta_csv,
+            )
+        if sheet_kind_csv == "expenses":
+            prog_slug, prog_name = _infer_program_from_banner(rows, filename)
+            return DetectedFile(
+                filename=filename,
+                size=size,
+                export_type="expenses_csv",
+                export_type_label=_EXPORT_LABELS["expenses_csv"],
+                target_route="expenses_csv",
+                confidence="high",
+                program_slug=prog_slug,
+                program_name=prog_name,
+                years=sheet_years_csv,
+                summary=(
+                    f"Utgifter eller leverandørfakturaer (CSV){_years_label(sheet_years_csv)}. "
+                    "Kan forhåndsvises og importeres som betalte utgifter eller ubetalte fakturaer."
+                ),
+                details=sheet_meta_csv,
+            )
+
         kind, meta_pp = _detect_parties_or_products(rows)
         if kind == "parties":
             prog_slug, prog_name = _infer_program_from_banner(rows, filename)
@@ -1266,7 +1554,7 @@ def detect_file(
         confidence="low",
         summary=(
             "Filen ble ikke gjenkjent som SAF-T, Tripletex CSV, SIE4, GBAT10, hovedbok, "
-            "saldobalanse, kontakt-/produktliste eller bilagsarkiv."
+            "saldobalanse, faktura-/utgiftsliste, kontakt-/produktliste eller bilagsarkiv."
         ),
     )
 
@@ -1417,6 +1705,27 @@ def supported_programs_catalogue() -> dict[str, Any]:
                 "target_route": "products",
                 "description": (
                     "Produkt- og varekartotek med pris, kostpris, salgskonto og mva-kode."
+                ),
+            },
+            {
+                "code": "invoices_csv",
+                "label": "Salgsfakturaer (CSV eller Excel .xlsx)",
+                "extensions": [".csv", ".xlsx"],
+                "target_route": "invoices_csv",
+                "description": (
+                    "Enkelt regneark med utgående salgsfakturaer (kunde, dato, beskrivelse, "
+                    "beløp og mva) som importeres som utkast eller utstedte fakturaer uten "
+                    "debet/kredit."
+                ),
+            },
+            {
+                "code": "expenses_csv",
+                "label": "Utgifter og leverandørfakturaer (CSV eller Excel .xlsx)",
+                "extensions": [".csv", ".xlsx"],
+                "target_route": "expenses_csv",
+                "description": (
+                    "Enkelt regneark med utgifter og innkommende fakturaer (dato, leverandør, "
+                    "kategori, beløp, mva og betalt/ubetalt) uten debet/kredit."
                 ),
             },
         ],

@@ -1,6 +1,6 @@
 """Posting engine invariants.
 
-Everything here runs on plain ORM objects with no database — the rules being
+Everything here runs on plain ORM objects with no database: the rules being
 tested are accounting rules, not storage behaviour.
 """
 

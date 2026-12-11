@@ -63,7 +63,7 @@ They come back to the page they were on their way to, or the front page.
 - **Google with a known address.** Signing in with Google (or Microsoft) whose
   verified address matches an existing Myntos account links that provider to
   the account and signs them in.
-- **How long it lasts.** A sign-in lasts up to 14 days and ends after 24
+- **How long it lasts.** A sign-in lasts up to 7 days and ends after 24
   hours without use.
 - **Signing out.** «Logg ut» at the top right signs out this device. Other
   devices are signed out from «Din konto»:

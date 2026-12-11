@@ -19,8 +19,9 @@ Security and GDPR boundaries:
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
@@ -38,11 +39,13 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.core.clock import utc_now
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.lonn import aga, feriepenger, nav_refund, pii, service
+from myntos.domain.lonn.errors import InvalidPayrollDataError
 from myntos.domain.lonn.models import (
     CustomPayCode,
     Employee,
@@ -73,6 +76,7 @@ class PayrollSettingsResponse(BaseModel):
     otp_provider_name: str | None
     otp_provider_orgnr: str | None
     default_payday_day: int
+    show_manual_tax_withholding: bool
     skatteetaten_payment_account: str
     pii_configured: bool
     skattekort_available: bool
@@ -80,15 +84,20 @@ class PayrollSettingsResponse(BaseModel):
     updated_at: datetime
 
 
+_BOUNDED_INPUT_STR = Annotated[str, Field(max_length=64)]
+_OTP_RATE_ERROR = "OTP-sats må være mellom 0 % og 25 % (0.00 til 0.25)"
+
+
 class UpdatePayrollSettingsRequest(BaseModel):
     underenhet_orgnr: str | None = Field(default=None, max_length=16)
     aga_zone: str = Field(default="1", max_length=8)
     aga_beregningsregel: str = Field(default="generelleNaeringer", max_length=32)
     default_feriepenger_rate: Decimal = Field(default=feriepenger.RATE_FIVE_WEEKS)
-    otp_rate: Decimal = Field(default=Decimal("0.0200"))
+    otp_rate: Decimal | _BOUNDED_INPUT_STR = Field(default=Decimal("0.0200"))
     otp_provider_name: str | None = Field(default=None, max_length=128)
     otp_provider_orgnr: str | None = Field(default=None, max_length=16)
     default_payday_day: int = Field(default=25, ge=1, le=31)
+    show_manual_tax_withholding: bool | None = None
 
 
 class EmploymentResponse(BaseModel):
@@ -131,6 +140,8 @@ class EmployeeResponse(BaseModel):
     skattekort_frikort_brukt: Decimal
     skattekort_source: str | None
     skattekort_fetched_at: datetime | None
+    extra_tax_amount: Decimal | None
+    extra_tax_min_percent: Decimal | None
     is_active: bool
     employments: list[EmploymentResponse]
 
@@ -147,6 +158,8 @@ class CreateEmployeeRequest(BaseModel):
     city: str | None = Field(default=None, max_length=128)
     country_code: str = Field(default="NO", max_length=4)
     feriepenger_rate: Decimal | None = None
+    extra_tax_amount: Decimal | _BOUNDED_INPUT_STR | None = None
+    extra_tax_min_percent: Decimal | _BOUNDED_INPUT_STR | None = None
 
 
 class UpdateEmployeeRequest(BaseModel):
@@ -161,6 +174,10 @@ class UpdateEmployeeRequest(BaseModel):
     country_code: str | None = Field(default=None, max_length=4)
     feriepenger_rate: Decimal | None = None
     clear_feriepenger_rate: bool = False
+    extra_tax_amount: Decimal | _BOUNDED_INPUT_STR | None = None
+    clear_extra_tax_amount: bool = False
+    extra_tax_min_percent: Decimal | _BOUNDED_INPUT_STR | None = None
+    clear_extra_tax_min_percent: bool = False
     is_active: bool | None = None
 
 
@@ -184,16 +201,101 @@ class FetchSkattekortResponse(BaseModel):
     employees: list[EmployeeResponse]
 
 
+_DECIMAL_SPACES_RE = re.compile(r"[\s\u00a0\u2009\u202f]+")
+_STRICT_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_DOT_THOUSANDS_RE = re.compile(r"^[+-]?\d{1,3}(?:\.\d{3})+$")
+_COMMA_THOUSANDS_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_MAX_EMPLOYMENT_DECIMAL_ABS = Decimal("999999999999.99")
+
+_MONTHLY_SALARY_ERROR = "oppgi en gyldig fast månedslønn (skriv 0 ved ren timelønn)"
+_FTE_PERCENT_ERROR = "oppgi en gyldig stillingsprosent mellom 0 og 100"
+_HOURS_PER_WEEK_ERROR = "oppgi et gyldig antall timer per uke for 100 % stilling"
+_START_DATE_ERROR = "oppgi en gyldig startdato (ÅÅÅÅ-MM-DD)"
+_END_DATE_ERROR = "oppgi en gyldig sluttdato (ÅÅÅÅ-MM-DD)"
+_PAYDAY_DATE_ERROR = "oppgi en gyldig utbetalingsdato (ÅÅÅÅ-MM-DD)"
+_AMOUNT_ERROR = "oppgi et gyldig beløp i kroner"
+_EXTRA_TAX_AMOUNT_ERROR = "oppgi et gyldig ekstra skattetrekk i kroner (0 eller høyere)"
+_EXTRA_TAX_PERCENT_ERROR = "oppgi en gyldig minimum skatteprosent mellom 0 og 100"
+_TARGET_TAX_ERROR = "oppgi et gyldig skattetrekk i kroner (0 eller høyere)"
+
+
+def _parse_employment_decimal(raw: Decimal | str, *, error_message: str) -> Decimal:
+    """Parse a user-typed or canonical decimal into a finite ``Decimal``.
+
+    Accepts standard decimals as well as Norwegian spacing and comma formats
+    (e.g. ``"55 000"``, ``"55 000,50"``, ``"55.000,50"``). Blank or malformed
+    strings raise ``InvalidPayrollDataError`` so form mistakes return localized
+    422 refusals (WARNING) instead of raw Pydantic 422s logged at ERROR.
+    """
+    if isinstance(raw, Decimal):
+        if not raw.is_finite() or abs(raw) > _MAX_EMPLOYMENT_DECIMAL_ABS:
+            raise InvalidPayrollDataError(error_message)
+        return raw
+
+    text = _DECIMAL_SPACES_RE.sub("", raw).replace("\u2212", "-")
+    if not text:
+        raise InvalidPayrollDataError(error_message)
+    if "," in text and "." in text:
+        if text.rfind(",") > text.rfind("."):
+            if text.count(",") != 1:
+                raise InvalidPayrollDataError(error_message)
+            int_part, frac_part = text.split(",", 1)
+            if not _DOT_THOUSANDS_RE.match(int_part) or not frac_part.isdigit():
+                raise InvalidPayrollDataError(error_message)
+            text = f"{int_part.replace('.', '')}.{frac_part}"
+        else:
+            if text.count(".") != 1:
+                raise InvalidPayrollDataError(error_message)
+            int_part, frac_part = text.split(".", 1)
+            if not _COMMA_THOUSANDS_RE.match(int_part) or not frac_part.isdigit():
+                raise InvalidPayrollDataError(error_message)
+            text = f"{int_part.replace(',', '')}.{frac_part}"
+    elif "," in text:
+        if text.count(",") != 1:
+            raise InvalidPayrollDataError(error_message)
+        text = text.replace(",", ".")
+
+    if not _STRICT_DECIMAL_RE.match(text):
+        raise InvalidPayrollDataError(error_message)
+    try:
+        parsed = Decimal(text)
+    except InvalidOperation as err:
+        raise InvalidPayrollDataError(error_message) from err
+    if not parsed.is_finite() or abs(parsed) > _MAX_EMPLOYMENT_DECIMAL_ABS:
+        raise InvalidPayrollDataError(error_message)
+    return parsed
+
+
+def _parse_employment_date(raw: date | str, *, error_message: str) -> date:
+    """Parse an ISO calendar date (``YYYY-MM-DD``) or raise ``InvalidPayrollDataError``."""
+    if isinstance(raw, date):
+        return raw
+    cleaned = raw.strip()
+    if not _ISO_DATE_RE.match(cleaned):
+        raise InvalidPayrollDataError(error_message)
+    try:
+        return date.fromisoformat(cleaned)
+    except ValueError as err:
+        raise InvalidPayrollDataError(error_message) from err
+
+
 class CreateEmploymentRequest(BaseModel):
-    start_date: date
-    monthly_salary: Decimal
+    # User-typed numeric/date strings from the novalidate employment form are
+    # parsed into Decimal/date in the route handler so blank inputs, Norwegian
+    # thousand spaces or commas ("55 000,00"), and typos return localized 422
+    # domain refusals (WARNING) instead of English Pydantic 422s logged at
+    # ERROR on /drift/. Missing required keys and non-scalar JSON types still
+    # raise RequestValidationError.
+    start_date: date | _BOUNDED_INPUT_STR
+    monthly_salary: Decimal | _BOUNDED_INPUT_STR
     arbeidsforhold_id: str | None = Field(default=None, max_length=64)
     employment_type: str = Field(default="ordinaertArbeidsforhold", max_length=64)
-    end_date: date | None = None
+    end_date: date | _BOUNDED_INPUT_STR | None = None
     end_reason: str | None = Field(default=None, max_length=64)
     occupation_code: str = Field(default="1120105", max_length=16)
-    fte_percent: Decimal = Field(default=Decimal("100.00"))
-    hours_per_week: Decimal = Field(default=Decimal("37.50"))
+    fte_percent: Decimal | _BOUNDED_INPUT_STR = Field(default=Decimal("100.00"))
+    hours_per_week: Decimal | _BOUNDED_INPUT_STR = Field(default=Decimal("37.50"))
     salary_type: str = Field(default="fastloenn", max_length=32)
     remuneration_type: str = Field(default="fastloenn", max_length=32)
     working_time_scheme: str = Field(default="ikkeSkift", max_length=32)
@@ -201,11 +303,12 @@ class CreateEmploymentRequest(BaseModel):
 
 
 class UpdateEmploymentRequest(BaseModel):
-    monthly_salary: Decimal | None = None
-    fte_percent: Decimal | None = None
-    hours_per_week: Decimal | None = None
+    start_date: date | _BOUNDED_INPUT_STR | None = None
+    monthly_salary: Decimal | _BOUNDED_INPUT_STR | None = None
+    fte_percent: Decimal | _BOUNDED_INPUT_STR | None = None
+    hours_per_week: Decimal | _BOUNDED_INPUT_STR | None = None
     occupation_code: str | None = Field(default=None, max_length=16)
-    end_date: date | None = None
+    end_date: date | _BOUNDED_INPUT_STR | None = None
     clear_end_date: bool = False
     end_reason: str | None = Field(default=None, max_length=64)
     is_primary: bool | None = None
@@ -213,11 +316,42 @@ class UpdateEmploymentRequest(BaseModel):
 
 class PayrollLineOverrideRequest(BaseModel):
     employee_id: int
-    base_salary: Decimal | None = None
-    bonus: Decimal = Decimal("0.00")
-    other_taxable: Decimal = Decimal("0.00")
-    vacation_deduction: Decimal = Decimal("0.00")
-    holiday_pay_payout: Decimal | None = None
+    base_salary: Decimal | _BOUNDED_INPUT_STR | None = None
+    bonus: Decimal | _BOUNDED_INPUT_STR = Decimal("0.00")
+    other_taxable: Decimal | _BOUNDED_INPUT_STR = Decimal("0.00")
+    vacation_deduction: Decimal | _BOUNDED_INPUT_STR = Decimal("0.00")
+    holiday_pay_payout: Decimal | _BOUNDED_INPUT_STR | None = None
+    extra_tax_amount: Decimal | _BOUNDED_INPUT_STR | None = None
+    extra_tax_min_percent: Decimal | _BOUNDED_INPUT_STR | None = None
+    target_forskuddstrekk: Decimal | _BOUNDED_INPUT_STR | None = None
+
+
+class PayrollDraftLineOverrideRequest(BaseModel):
+    """Partial per-employee override when editing an unposted draft payroll run."""
+
+    employee_id: int
+    base_salary: Decimal | _BOUNDED_INPUT_STR | None = None
+    bonus: Decimal | _BOUNDED_INPUT_STR | None = None
+    other_taxable: Decimal | _BOUNDED_INPUT_STR | None = None
+    vacation_deduction: Decimal | _BOUNDED_INPUT_STR | None = None
+    holiday_pay_payout: Decimal | _BOUNDED_INPUT_STR | None = None
+    extra_tax_amount: Decimal | _BOUNDED_INPUT_STR | None = None
+    extra_tax_min_percent: Decimal | _BOUNDED_INPUT_STR | None = None
+    clear_extra_tax_amount_override: bool = False
+    clear_extra_tax_min_percent_override: bool = False
+    target_forskuddstrekk: Decimal | _BOUNDED_INPUT_STR | None = None
+    clear_target_forskuddstrekk_override: bool = False
+
+
+class UpdatePayrollRunDraftRequest(BaseModel):
+    """Partial update payload for an unposted ``utkast`` payroll run."""
+
+    payday: date | _BOUNDED_INPUT_STR | None = None
+    is_june_settlement: bool | None = None
+    halv_skatt: bool | None = None
+    overrides: list[PayrollDraftLineOverrideRequest] | None = None
+    variable_lines: list[PayrollVariableLineRequest] | None = None
+    travel_claim_ids: list[int] | None = None
 
 
 class PayrollVariableLineRequest(BaseModel):
@@ -307,7 +441,7 @@ class LinkedTravelClaimResponse(BaseModel):
 class PayrollRunInputRequest(BaseModel):
     year: int = Field(ge=2020, le=2100)
     month: int = Field(ge=1, le=12)
-    payday: date | None = None
+    payday: date | _BOUNDED_INPUT_STR | None = None
     is_june_settlement: bool = False
     halv_skatt: bool = False
     overrides: list[PayrollLineOverrideRequest] = Field(default_factory=list)
@@ -342,6 +476,10 @@ class PayrollPreviewLineResponse(BaseModel):
     garnishment_deduction: Decimal
     gross_salary: Decimal
     forskuddstrekk: Decimal
+    extra_forskuddstrekk: Decimal
+    extra_tax_override_amount: Decimal | None = None
+    extra_tax_override_min_percent: Decimal | None = None
+    target_forskuddstrekk_override: Decimal | None = None
     net_pay: Decimal
     feriepenger_basis: Decimal
     feriepenger_rate: Decimal
@@ -411,6 +549,10 @@ class PayrollRunLineResponse(BaseModel):
     garnishment_deduction: Decimal
     gross_salary: Decimal
     forskuddstrekk: Decimal
+    extra_forskuddstrekk: Decimal
+    extra_tax_override_amount: Decimal | None = None
+    extra_tax_override_min_percent: Decimal | None = None
+    target_forskuddstrekk_override: Decimal | None = None
     net_pay: Decimal
     feriepenger_basis: Decimal
     feriepenger_rate: Decimal
@@ -565,6 +707,7 @@ class UpdateEmployeeBenefitRequest(BaseModel):
     car_list_price: Decimal | None = None
     car_first_reg_year: int | None = Field(default=None, ge=1950, le=2100)
     recalculate_value: bool = False
+    year: int | None = Field(default=None, ge=2020, le=2100)
     active: bool | None = None
     start_date: date | None = None
     end_date: date | None = None
@@ -707,6 +850,8 @@ def _employee_response(emp: Employee) -> EmployeeResponse:
         skattekort_frikort_brukt=emp.skattekort_frikort_brukt,
         skattekort_source=emp.skattekort_source,
         skattekort_fetched_at=emp.skattekort_fetched_at,
+        extra_tax_amount=emp.extra_tax_amount,
+        extra_tax_min_percent=emp.extra_tax_min_percent,
         is_active=emp.is_active,
         employments=[_employment_response(e) for e in emp.employments],
     )
@@ -755,7 +900,7 @@ def _nav_refund_response(row: NavRefundClaim) -> NavRefundClaimResponse:
     )
 
 
-def _benefit_response(row: EmployeeBenefit) -> EmployeeBenefitResponse:
+def _benefit_response(row: EmployeeBenefit, *, year: int | None = None) -> EmployeeBenefitResponse:
     return EmployeeBenefitResponse(
         id=row.id,
         company_id=row.company_id,
@@ -764,7 +909,7 @@ def _benefit_response(row: EmployeeBenefit) -> EmployeeBenefitResponse:
         fnr_masked=row.employee.fnr_masked if row.employee else "****** *****",
         benefit_kind=row.benefit_kind,
         description=row.description,
-        monthly_taxable_value=row.monthly_taxable_value,
+        monthly_taxable_value=service.effective_benefit_monthly_value(row, year=year),
         car_list_price=row.car_list_price,
         car_first_reg_year=row.car_first_reg_year,
         active=row.active,
@@ -844,6 +989,10 @@ def _run_line_response(line: PayrollRunLine) -> PayrollRunLineResponse:
         garnishment_deduction=line.garnishment_deduction,
         gross_salary=line.gross_salary,
         forskuddstrekk=line.forskuddstrekk,
+        extra_forskuddstrekk=line.extra_forskuddstrekk,
+        extra_tax_override_amount=line.extra_tax_override_amount,
+        extra_tax_override_min_percent=line.extra_tax_override_min_percent,
+        target_forskuddstrekk_override=line.target_forskuddstrekk_override,
         net_pay=line.net_pay,
         feriepenger_basis=line.feriepenger_basis,
         feriepenger_rate=line.feriepenger_rate,
@@ -960,12 +1109,15 @@ async def _settings_response(
         underenhet_orgnr=row.underenhet_orgnr,
         aga_zone=row.aga_zone,
         aga_beregningsregel=row.aga_beregningsregel,
-        aga_rate=aga.aga_rate(row.aga_zone, beregningsregel=row.aga_beregningsregel),
+        aga_rate=aga.aga_rate(
+            row.aga_zone, year=utc_now().year, beregningsregel=row.aga_beregningsregel
+        ),
         default_feriepenger_rate=row.default_feriepenger_rate,
         otp_rate=row.otp_rate,
         otp_provider_name=row.otp_provider_name,
         otp_provider_orgnr=row.otp_provider_orgnr,
         default_payday_day=row.default_payday_day,
+        show_manual_tax_withholding=row.show_manual_tax_withholding,
         skatteetaten_payment_account=aga.SKATTEETATEN_PAYMENT_ACCOUNT,
         pii_configured=pii.is_pii_encryption_configured(),
         skattekort_available=skattekort_avail,
@@ -974,15 +1126,109 @@ async def _settings_response(
     )
 
 
+def _parse_extra_tax_override_field(
+    item: BaseModel,
+    field_name: str,
+    *,
+    error_message: str,
+) -> Decimal | None:
+    """Resolve an optional per-run extra-tax override field using ``model_fields_set``.
+
+    - Field omitted -> ``None`` (inherit employee standing setting or draft default).
+    - Field explicitly ``null`` or ``0`` -> ``Decimal("0.00")`` (disable extra tax for this run).
+    - Field set to a numeric value -> parsed ``Decimal``.
+    """
+    if field_name not in item.model_fields_set:
+        return None
+    raw = getattr(item, field_name)
+    if raw is None:
+        return Decimal("0.00")
+    return _parse_employment_decimal(raw, error_message=error_message)
+
+
+def _parse_optional_target_tax(raw: Decimal | str | None) -> Decimal | None:
+    """Parse an optional target total withholding tax in NOK (None/blank -> automatic)."""
+    if raw is None:
+        return None
+    if isinstance(raw, str) and not raw.strip():
+        return None
+    return _parse_employment_decimal(raw, error_message=_TARGET_TAX_ERROR)
+
+
 def _to_overrides(items: list[PayrollLineOverrideRequest]) -> list[service.LineOverrideInput]:
     return [
         service.LineOverrideInput(
             employee_id=item.employee_id,
-            base_salary=item.base_salary,
-            bonus=item.bonus,
-            other_taxable=item.other_taxable,
-            vacation_deduction=item.vacation_deduction,
-            holiday_pay_payout=item.holiday_pay_payout,
+            base_salary=(
+                _parse_employment_decimal(item.base_salary, error_message=_AMOUNT_ERROR)
+                if item.base_salary is not None
+                else None
+            ),
+            bonus=_parse_employment_decimal(item.bonus, error_message=_AMOUNT_ERROR),
+            other_taxable=_parse_employment_decimal(
+                item.other_taxable, error_message=_AMOUNT_ERROR
+            ),
+            vacation_deduction=_parse_employment_decimal(
+                item.vacation_deduction, error_message=_AMOUNT_ERROR
+            ),
+            holiday_pay_payout=(
+                _parse_employment_decimal(item.holiday_pay_payout, error_message=_AMOUNT_ERROR)
+                if item.holiday_pay_payout is not None
+                else None
+            ),
+            extra_tax_amount=_parse_extra_tax_override_field(
+                item, "extra_tax_amount", error_message=_EXTRA_TAX_AMOUNT_ERROR
+            ),
+            extra_tax_min_percent=_parse_extra_tax_override_field(
+                item, "extra_tax_min_percent", error_message=_EXTRA_TAX_PERCENT_ERROR
+            ),
+            target_forskuddstrekk=_parse_optional_target_tax(item.target_forskuddstrekk),
+        )
+        for item in items
+    ]
+
+
+def _to_draft_override_patches(
+    items: list[PayrollDraftLineOverrideRequest],
+) -> list[service.DraftLineOverridePatch]:
+    return [
+        service.DraftLineOverridePatch(
+            employee_id=item.employee_id,
+            base_salary=(
+                _parse_employment_decimal(item.base_salary, error_message=_AMOUNT_ERROR)
+                if item.base_salary is not None
+                else None
+            ),
+            bonus=(
+                _parse_employment_decimal(item.bonus, error_message=_AMOUNT_ERROR)
+                if item.bonus is not None
+                else None
+            ),
+            other_taxable=(
+                _parse_employment_decimal(item.other_taxable, error_message=_AMOUNT_ERROR)
+                if item.other_taxable is not None
+                else None
+            ),
+            vacation_deduction=(
+                _parse_employment_decimal(item.vacation_deduction, error_message=_AMOUNT_ERROR)
+                if item.vacation_deduction is not None
+                else None
+            ),
+            holiday_pay_payout=(
+                _parse_employment_decimal(item.holiday_pay_payout, error_message=_AMOUNT_ERROR)
+                if item.holiday_pay_payout is not None
+                else None
+            ),
+            extra_tax_amount=_parse_extra_tax_override_field(
+                item, "extra_tax_amount", error_message=_EXTRA_TAX_AMOUNT_ERROR
+            ),
+            extra_tax_min_percent=_parse_extra_tax_override_field(
+                item, "extra_tax_min_percent", error_message=_EXTRA_TAX_PERCENT_ERROR
+            ),
+            clear_extra_tax_amount_override=item.clear_extra_tax_amount_override,
+            clear_extra_tax_min_percent_override=item.clear_extra_tax_min_percent_override,
+            target_forskuddstrekk=_parse_optional_target_tax(item.target_forskuddstrekk),
+            clear_target_forskuddstrekk_override=item.clear_target_forskuddstrekk_override,
         )
         for item in items
     ]
@@ -1045,11 +1291,16 @@ async def update_payroll_settings(
     Configures ``underenhet_orgnr`` (9-digit virksomhetsnummer required by
     A-melding), ``aga_zone`` (``1``, ``1a``, ``2``, ``3``, ``4``, ``4a``, ``5``),
     ``aga_beregningsregel`` (``generelleNaeringer`` or ``landbruk``),
-    ``default_feriepenger_rate`` (``0.1020``, ``0.1200``, ``0.1250``, or ``0.1430``),
-    ``otp_rate`` (0.00 to 0.25), optional OTP provider info, and default payday
-    (1-31). Needs ``ledger:write``; keys need ``write``.
+    ``default_feriepenger_rate`` (``0.1020``, ``0.1200``, ``0.1250``, ``0.1430``, or
+    ``0.0000`` for no holiday pay, meant for someone the Holidays Act does not
+    cover, such as an owner who is the company's only employee),
+    ``otp_rate`` (0.00 to 0.25), optional OTP provider info, default payday
+    (1-31), and optional ``show_manual_tax_withholding`` (UI toggle showing a
+    direct per-run total withholding column; defaults to ``false``). Needs
+    ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    otp_rate = _parse_employment_decimal(payload.otp_rate, error_message=_OTP_RATE_ERROR)
     row = await service.upsert_settings(
         db,
         company=context.company,
@@ -1058,10 +1309,11 @@ async def update_payroll_settings(
         aga_zone=payload.aga_zone,
         aga_beregningsregel=payload.aga_beregningsregel,
         default_feriepenger_rate=payload.default_feriepenger_rate,
-        otp_rate=payload.otp_rate,
+        otp_rate=otp_rate,
         otp_provider_name=payload.otp_provider_name,
         otp_provider_orgnr=payload.otp_provider_orgnr,
         default_payday_day=payload.default_payday_day,
+        show_manual_tax_withholding=payload.show_manual_tax_withholding,
     )
     return await _settings_response(db, context, row)
 
@@ -1101,7 +1353,11 @@ async def create_employee(
 
     Validates the 11-digit Norwegian fødselsnummer or D-nummer (mod-11, real and
     Tenor synthetic numbers accepted), encrypts it with Fernet, and stores a
-    keyed HMAC-SHA256 digest for per-company deduplication.
+    keyed HMAC-SHA256 digest for per-company deduplication. Optional standing
+    voluntary extra tax withholding (``extra_tax_amount`` in NOK >= 0 and/or
+    ``extra_tax_min_percent`` in (0, 100], skattebetalingsloven § 5-5 andre ledd)
+    is stored separately from the official skattekort so Skatteetaten refreshes
+    never overwrite it.
 
     Security rule 5: an API key may never set an employee's ``bank_account``
     (payee kontonummer). Omit ``bank_account`` when calling with an agent key;
@@ -1116,6 +1372,18 @@ async def create_employee(
             "en API-nøkkel kan ikke sette bankkontonummer for ansatte. Personen må legge inn "
             "kontonummer selv i Myntos."
         )
+    extra_tax_amount = (
+        _parse_employment_decimal(payload.extra_tax_amount, error_message=_EXTRA_TAX_AMOUNT_ERROR)
+        if payload.extra_tax_amount is not None
+        else None
+    )
+    extra_tax_min_percent = (
+        _parse_employment_decimal(
+            payload.extra_tax_min_percent, error_message=_EXTRA_TAX_PERCENT_ERROR
+        )
+        if payload.extra_tax_min_percent is not None
+        else None
+    )
     emp = await service.create_employee(
         db,
         company=context.company,
@@ -1130,6 +1398,8 @@ async def create_employee(
         city=payload.city,
         country_code=payload.country_code,
         feriepenger_rate=payload.feriepenger_rate,
+        extra_tax_amount=extra_tax_amount,
+        extra_tax_min_percent=extra_tax_min_percent,
     )
     return _employee_response(emp)
 
@@ -1158,7 +1428,19 @@ async def update_employee(
     context: CurrentCompany,
     db: DbSession,
 ) -> EmployeeResponse:
-    """Update an employee's name, email, address, feriepenger rate, or active status.
+    """Update employee details, feriepenger rate, voluntary extra tax, or active status.
+
+    ``feriepenger_rate`` overrides the company default with the same values as
+    the settings (``0.0000`` included, for no holiday pay);
+    ``clear_feriepenger_rate`` returns the employee to the company default.
+
+    Supports standing voluntary extra tax withholding (``extra_tax_amount`` in
+    NOK >= 0 and/or ``extra_tax_min_percent`` in (0, 100], skattebetalingsloven
+    § 5-5 andre ledd); pass ``null`` (or ``clear_extra_tax_amount`` /
+    ``clear_extra_tax_min_percent``) to remove a standing extra withholding.
+    Voluntary extra withholding is strictly one-way (can only increase tax above
+    the official skattekort, never reduce it) and survives Skatteetaten
+    skattekort refreshes.
 
     Security rule 5: an API key may never set or change ``bank_account``.
     Including ``bank_account`` in the payload when calling with an agent key
@@ -1172,6 +1454,20 @@ async def update_employee(
             "en API-nøkkel kan ikke sette eller endre bankkontonummer for ansatte. Personen må "
             "gjøre dette selv i Myntos."
         )
+    update_extra_amt = "extra_tax_amount" in payload.model_fields_set
+    update_extra_pct = "extra_tax_min_percent" in payload.model_fields_set
+    extra_tax_amount = (
+        _parse_employment_decimal(payload.extra_tax_amount, error_message=_EXTRA_TAX_AMOUNT_ERROR)
+        if payload.extra_tax_amount is not None
+        else None
+    )
+    extra_tax_min_percent = (
+        _parse_employment_decimal(
+            payload.extra_tax_min_percent, error_message=_EXTRA_TAX_PERCENT_ERROR
+        )
+        if payload.extra_tax_min_percent is not None
+        else None
+    )
     emp = await service.update_employee(
         db,
         company=context.company,
@@ -1188,6 +1484,12 @@ async def update_employee(
         country_code=payload.country_code,
         feriepenger_rate=payload.feriepenger_rate,
         clear_feriepenger_rate=payload.clear_feriepenger_rate,
+        extra_tax_amount=extra_tax_amount,
+        update_extra_tax_amount=update_extra_amt,
+        clear_extra_tax_amount=payload.clear_extra_tax_amount,
+        extra_tax_min_percent=extra_tax_min_percent,
+        update_extra_tax_min_percent=update_extra_pct,
+        clear_extra_tax_min_percent=payload.clear_extra_tax_min_percent,
         is_active=payload.is_active,
     )
     return _employee_response(emp)
@@ -1245,19 +1547,32 @@ async def create_employment(
     automatically if omitted. Needs ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    start_date = _parse_employment_date(payload.start_date, error_message=_START_DATE_ERROR)
+    end_date = (
+        _parse_employment_date(payload.end_date, error_message=_END_DATE_ERROR)
+        if payload.end_date is not None
+        else None
+    )
+    monthly_salary = _parse_employment_decimal(
+        payload.monthly_salary, error_message=_MONTHLY_SALARY_ERROR
+    )
+    fte_percent = _parse_employment_decimal(payload.fte_percent, error_message=_FTE_PERCENT_ERROR)
+    hours_per_week = _parse_employment_decimal(
+        payload.hours_per_week, error_message=_HOURS_PER_WEEK_ERROR
+    )
     row = await service.create_employment(
         db,
         company=context.company,
         employee_id=employee_id,
-        start_date=payload.start_date,
-        monthly_salary=payload.monthly_salary,
+        start_date=start_date,
+        monthly_salary=monthly_salary,
         arbeidsforhold_id=payload.arbeidsforhold_id,
         employment_type=payload.employment_type,
-        end_date=payload.end_date,
+        end_date=end_date,
         end_reason=payload.end_reason,
         occupation_code=payload.occupation_code,
-        fte_percent=payload.fte_percent,
-        hours_per_week=payload.hours_per_week,
+        fte_percent=fte_percent,
+        hours_per_week=hours_per_week,
         salary_type=payload.salary_type,
         remuneration_type=payload.remuneration_type,
         working_time_scheme=payload.working_time_scheme,
@@ -1276,21 +1591,47 @@ async def update_employment(
     context: CurrentCompany,
     db: DbSession,
 ) -> EmploymentResponse:
-    """Update an existing employment (salary, FTE %, occupation code, or end date).
+    """Update an existing employment (start date, salary, FTE %, occupation code, or end date).
 
     Refusals: 404 ``employment_not_found``, 422 ``invalid_payroll_data``. Needs
     ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    start_date = (
+        _parse_employment_date(payload.start_date, error_message=_START_DATE_ERROR)
+        if payload.start_date is not None
+        else None
+    )
+    monthly_salary = (
+        _parse_employment_decimal(payload.monthly_salary, error_message=_MONTHLY_SALARY_ERROR)
+        if payload.monthly_salary is not None
+        else None
+    )
+    fte_percent = (
+        _parse_employment_decimal(payload.fte_percent, error_message=_FTE_PERCENT_ERROR)
+        if payload.fte_percent is not None
+        else None
+    )
+    hours_per_week = (
+        _parse_employment_decimal(payload.hours_per_week, error_message=_HOURS_PER_WEEK_ERROR)
+        if payload.hours_per_week is not None
+        else None
+    )
+    end_date = (
+        _parse_employment_date(payload.end_date, error_message=_END_DATE_ERROR)
+        if payload.end_date is not None
+        else None
+    )
     row = await service.update_employment(
         db,
         company=context.company,
         employment_id=employment_id,
-        monthly_salary=payload.monthly_salary,
-        fte_percent=payload.fte_percent,
-        hours_per_week=payload.hours_per_week,
+        start_date=start_date,
+        monthly_salary=monthly_salary,
+        fte_percent=fte_percent,
+        hours_per_week=hours_per_week,
         occupation_code=payload.occupation_code,
-        end_date=payload.end_date,
+        end_date=end_date,
         clear_end_date=payload.clear_end_date,
         end_reason=payload.end_reason,
         is_primary=payload.is_primary,
@@ -1404,7 +1745,10 @@ async def preview_payroll_run(
     """Compute a complete payroll run and balanced NS 4102 voucher without saving.
 
     Calculates 2026 forskuddstrekk (tabellkort/prosentkort/frikort/kildeskatt/50 %
-    fallback, with optional ``halv_skatt`` in November/December), 2026 zone-based
+    fallback, with optional ``halv_skatt`` in November/December and voluntary
+    extra withholding per skattebetalingsloven § 5-5 andre ledd via standing
+    employee settings or per-run ``overrides.extra_tax_amount`` /
+    ``overrides.extra_tax_min_percent`` / ``overrides.target_forskuddstrekk``), 2026 zone-based
     AGA (including zone 1a 850 000 kr fribeløp tracking), feriepenger accrual
     (including 60+ 6G cap), OTP pension, hourly/variable lines (``variable_lines``),
     approved AS travel claims (``travel_claim_ids``), optional June holiday-pay
@@ -1413,12 +1757,17 @@ async def preview_payroll_run(
     agent keys run this immediately with ``write`` scope (preview).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    payday = (
+        _parse_employment_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
+        if payload.payday is not None
+        else None
+    )
     prev = await service.preview_payroll_run(
         db,
         company=context.company,
         year=payload.year,
         month=payload.month,
-        payday=payload.payday,
+        payday=payday,
         is_june_settlement=payload.is_june_settlement,
         halv_skatt=payload.halv_skatt,
         overrides=_to_overrides(payload.overrides),
@@ -1474,6 +1823,10 @@ async def preview_payroll_run(
                 garnishment_deduction=ln.garnishment_deduction,
                 gross_salary=ln.gross_salary,
                 forskuddstrekk=ln.forskuddstrekk,
+                extra_forskuddstrekk=ln.extra_forskuddstrekk,
+                extra_tax_override_amount=ln.extra_tax_override_amount,
+                extra_tax_override_min_percent=ln.extra_tax_override_min_percent,
+                target_forskuddstrekk_override=ln.target_forskuddstrekk_override,
                 net_pay=ln.net_pay,
                 feriepenger_basis=ln.feriepenger_basis,
                 feriepenger_rate=ln.feriepenger_rate,
@@ -1561,13 +1914,18 @@ async def create_payroll_run(
     ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    payday = (
+        _parse_employment_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
+        if payload.payday is not None
+        else None
+    )
     run = await service.create_payroll_run_draft(
         db,
         company=context.company,
         user_id=user.id,
         year=payload.year,
         month=payload.month,
-        payday=payload.payday,
+        payday=payday,
         is_june_settlement=payload.is_june_settlement,
         halv_skatt=payload.halv_skatt,
         overrides=_to_overrides(payload.overrides),
@@ -1589,6 +1947,58 @@ async def get_payroll_run(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     run = await service.get_payroll_run(db, context.company, payroll_run_id)
+    claims_map = await service.travel_claims_by_run(db, context.company, [run.id])
+    return _run_response(run, travel_claims=claims_map.get(run.id, []))
+
+
+@router.patch(
+    "/companies/{company_id}/lonn/kjoringer/{payroll_run_id}",
+    openapi_extra=key_write("endre utkast til lønnskjøring"),
+)
+async def update_payroll_run(
+    payroll_run_id: int,
+    payload: UpdatePayrollRunDraftRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> PayrollRunResponse:
+    """Update an unposted ``utkast`` payroll run and recalculate tax, AGA, holiday pay, and OTP.
+
+    Allows adjusting ``payday``, ``is_june_settlement``, ``halv_skatt``,
+    per-employee ``overrides`` (``base_salary``, ``bonus``, ``other_taxable``,
+    ``vacation_deduction``, ``holiday_pay_payout``, ``extra_tax_amount``,
+    ``extra_tax_min_percent``, ``target_forskuddstrekk``), ``variable_lines``, and
+    ``travel_claim_ids`` before posting. Omitted fields preserve the draft's
+    existing values while recomputing all totals against the company's current
+    payroll settings (such as OTP rate or AGA zone) and employee tax cards.
+    Posted and reversed payroll runs are immutable and refuse edits with 409
+    ``payroll_run_state`` (use ``POST …/reverser`` instead). Refusals: 404
+    ``payroll_run_not_found`` / ``employee_not_found``; 409 ``payroll_run_state`` /
+    ``payroll_run_conflict``; 422 ``invalid_payroll_data``. Needs
+    ``ledger:write``; keys need ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    payday = (
+        _parse_employment_date(payload.payday, error_message=_PAYDAY_DATE_ERROR)
+        if payload.payday is not None
+        else None
+    )
+    overrides = (
+        _to_draft_override_patches(payload.overrides) if payload.overrides is not None else None
+    )
+    variable_lines = (
+        _to_variable_lines(payload.variable_lines) if payload.variable_lines is not None else None
+    )
+    run = await service.update_payroll_run_draft(
+        db,
+        company=context.company,
+        payroll_run_id=payroll_run_id,
+        payday=payday,
+        is_june_settlement=payload.is_june_settlement,
+        halv_skatt=payload.halv_skatt,
+        overrides=overrides,
+        variable_lines=variable_lines,
+        travel_claim_ids=payload.travel_claim_ids,
+    )
     claims_map = await service.travel_claims_by_run(db, context.company, [run.id])
     return _run_response(run, travel_claims=claims_map.get(run.id, []))
 
@@ -1920,12 +2330,13 @@ async def create_employee_benefit(
 ) -> EmployeeBenefitResponse:
     """Register a taxable non-cash benefit (naturalytelse) on an employee.
 
-    Supports 2026 Norwegian statutory defaults when ``monthly_taxable_value`` is
+    Supports Norwegian statutory defaults when ``monthly_taxable_value`` is
     omitted: ``ekom`` defaults to ``366.00`` kr/month (4 392 kr/year statutory
     cap, FSFIN § 5-12-20); ``firmabil`` computes 30 % of ``car_list_price`` up
-    to 362 300 kr + 20 % above, divided by 12 (with 75 % list-price basis when
-    ``year - car_first_reg_year > 3`` per FSFIN § 5-13-5). Refusals: 404
-    ``employee_not_found``; 422 ``invalid_payroll_data``. Needs
+    to 370 300 kr (2026; 362 300 kr in 2025) + 20 % above, divided by 12 (with
+    75 % list-price basis when ``year - car_first_reg_year > 3`` per FSFIN
+    § 5-13-5, recalculated automatically for each payroll run's income year).
+    Refusals: 404 ``employee_not_found``; 422 ``invalid_payroll_data``. Needs
     ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
@@ -1959,9 +2370,10 @@ async def update_employee_benefit(
     """Update description, taxable value, car details, dates, or active status of a benefit.
 
     Pass ``recalculate_value=true`` to recompute EKOM or firmabil statutory
-    monthly taxable value from the current car list price and registration year.
-    Refusals: 404 ``employee_benefit_not_found``; 422 ``invalid_payroll_data``.
-    Needs ``ledger:write``; keys need ``write``.
+    monthly taxable value from the current car list price and registration year
+    (against ``year`` if given, or the current income year). Refusals: 404
+    ``employee_benefit_not_found``; 422 ``invalid_payroll_data``. Needs
+    ``ledger:write``; keys need ``write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     row = await service.update_employee_benefit(
@@ -1973,12 +2385,13 @@ async def update_employee_benefit(
         car_list_price=payload.car_list_price,
         car_first_reg_year=payload.car_first_reg_year,
         recalculate_value=payload.recalculate_value,
+        year=payload.year,
         active=payload.active,
         start_date=payload.start_date,
         end_date=payload.end_date,
         clear_end_date=payload.clear_end_date,
     )
-    return _benefit_response(row)
+    return _benefit_response(row, year=payload.year)
 
 
 @router.delete(

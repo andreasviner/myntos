@@ -1,7 +1,7 @@
 """What bokføringsforskriften § 5-1 requires, as checks that run before issue.
 
-Pure functions over the models. No session, no HTTP — the same reasoning as
-:mod:`myntos.domain.ledger.posting`: the rules that matter legally belong in one
+Pure functions over the models, with no session and no HTTP, for the same reason
+as :mod:`myntos.domain.ledger.posting`: the rules that matter legally belong in one
 place that can be tested without a database, not spread across a request handler
 and a template.
 
@@ -12,10 +12,10 @@ field they were about to fill in.
 
 Two severities, and the distinction is not cosmetic:
 
-- :attr:`Severity.BLOKKERENDE` — the document would not satisfy the regulation.
+- :attr:`Severity.BLOKKERENDE`: the document would not satisfy the regulation.
   Issue refuses. Letting it through would produce a numbered, posted, archived
   document that is unlawful, and there is no edit path afterwards to fix it.
-- :attr:`Severity.ADVARSEL` — the document is lawful but something is worth
+- :attr:`Severity.ADVARSEL`: the document is lawful but something is worth
   knowing: a deadline already missed (§ 5-2-2), or a requirement that is not in
   force yet but will be. Blocking on these would be us inventing rules.
 
@@ -24,11 +24,12 @@ One blocking finding is **not** a legal requirement: a missing kontonummer
 above it would be a warning. It blocks anyway, because the outcome of letting it
 through is the same as an unlawful document and not recoverable in any other
 way: a numbered, posted, archived invoice with nowhere to pay it, an EHF file
-with no ``PaymentMeans`` at all, and a KID that went nowhere — correctable only
-by crediting the whole thing and writing it again. A warning would have been
-shown to the person who already could not see the field they needed to fill in.
-Its ``rule`` says where it comes from rather than citing a paragraph that does
-not exist; if a check here ever wants to invent law, that is the bug.
+with no ``PaymentMeans`` at all, and a KID that went nowhere. All of it is
+correctable only by crediting the whole thing and writing it again. A warning
+would have been shown to the person who already could not see the field they
+needed to fill in. Its ``rule`` says where it comes from rather than citing a
+paragraph that does not exist; if a check here ever wants to invent law, that
+is the bug.
 
 The e-invoice requirement is the one that moves. Lov 19. juni 2026 nr. 39
 (pliktig digital bokføring og e-fakturering) makes documentation of sales to
@@ -122,7 +123,7 @@ def check(
     """Every requirement ``document`` does not meet, in the order § 5-1 states them.
 
     ``today`` is passed rather than read from the clock so the caller decides
-    what "now" means — the e-invoice rule changes behaviour on a date, and a test
+    what "now" means: the e-invoice rule changes behaviour on a date, and a test
     that cannot move the date cannot cover both sides of it.
 
     ``peppol_setup_required`` is passed by the API layer when the deployment has
@@ -136,7 +137,7 @@ def check(
     total EHF attachment ceiling blocks issue so the document does not fail at
     the access point.
 
-    § 5-1-1 nr. 1 — nummer og dokumentasjonsdato — has no check of its own. Both
+    § 5-1-1 nr. 1 (nummer og dokumentasjonsdato) has no check of its own. Both
     are set by :func:`~myntos.domain.faktura.service.issue` at the moment it
     assigns them, from the number series and the clock; neither can be supplied
     or withheld by a caller, so a missing one would be our bug rather than the
@@ -156,7 +157,7 @@ def check(
 
 
 def _check_seller(document: SalesDocument) -> list[Violation]:
-    """§ 5-1-2 second paragraph — the seller's own details."""
+    """§ 5-1-2 second paragraph: the seller's own details."""
     found: list[Violation] = []
     if not document.seller_name.strip():
         found.append(
@@ -166,6 +167,32 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
                 message="selgerens navn mangler",
             )
         )
+    if document.seller_is_private:
+        # Private individuals without an orgnr are identified by name and
+        # postal address rather than a 9-digit Brønnøysund number.
+        if not (document.seller_address_line and document.seller_address_line.strip()):
+            found.append(
+                Violation(
+                    rule="Selgeropplysninger (privatperson)",
+                    field="seller_address_line",
+                    message=(
+                        "privatperson uten organisasjonsnummer må oppgi adresse på "
+                        "salgsdokumentet. Legg inn adresse under Organisasjon → Selskapet"
+                    ),
+                )
+            )
+        if document.seller_in_foretaksregisteret:
+            found.append(
+                Violation(
+                    rule="bokføringsforskriften § 5-1-2",
+                    field="seller_in_foretaksregisteret",
+                    message=(
+                        "privatperson uten organisasjonsnummer kan ikke være registrert i "
+                        "Foretaksregisteret"
+                    ),
+                )
+            )
+        return found
     if not document.seller_orgnr:
         found.append(
             Violation(
@@ -188,7 +215,7 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
             )
         )
     # The marking is applied whenever the flag is set, so the flag is what has to
-    # be checked — and the organisasjonsform is the evidence. An AS whose flag was
+    # be checked, and the organisasjonsform is the evidence. An AS whose flag was
     # never set would otherwise issue documents silently missing a word the
     # regulation requires, and nothing in the document itself would show it.
     if (
@@ -210,7 +237,7 @@ def _check_seller(document: SalesDocument) -> list[Violation]:
 
 
 def _check_buyer(document: SalesDocument) -> list[Violation]:
-    """§ 5-1-2 first paragraph — the buyer, by name and address or orgnr."""
+    """§ 5-1-2 first paragraph: the buyer, by name and address or orgnr."""
     found: list[Violation] = []
     if not document.buyer_name.strip():
         found.append(
@@ -236,7 +263,7 @@ def _check_buyer(document: SalesDocument) -> list[Violation]:
 
 
 def _check_lines(lines: list[SalesDocumentLine]) -> list[Violation]:
-    """§ 5-1-1 nr. 3 — ytelsens art og omfang."""
+    """§ 5-1-1 nr. 3: ytelsens art og omfang."""
     if not lines:
         return [
             Violation(
@@ -267,7 +294,7 @@ def _check_lines(lines: list[SalesDocumentLine]) -> list[Violation]:
 
 
 def _check_delivery(document: SalesDocument, *, today: date) -> list[Violation]:
-    """§ 5-1-1 nr. 4 — leveringstidspunkt og leveringssted, and § 5-2-2's deadline."""
+    """§ 5-1-1 nr. 4: leveringstidspunkt og leveringssted, and § 5-2-2's deadline."""
     found: list[Violation] = []
     if document.delivery_date is None:
         found.append(
@@ -279,7 +306,7 @@ def _check_delivery(document: SalesDocument, *, today: date) -> list[Violation]:
         )
     elif (today - document.delivery_date).days > ISSUE_DEADLINE_DAYS:
         # A warning, not a refusal. The document is late, and it stays late
-        # whether or not we issue it — refusing would leave the sale
+        # whether or not we issue it; refusing would leave the sale
         # undocumented, which is the worse of the two breaches.
         found.append(
             Violation(
@@ -304,7 +331,7 @@ def _check_delivery(document: SalesDocument, *, today: date) -> list[Violation]:
 
 
 def _check_payment(document: SalesDocument, *, today: date) -> list[Violation]:
-    """§ 5-1-1 nr. 5 — vederlag og forfallsdato.
+    """§ 5-1-1 nr. 5: vederlag og forfallsdato.
 
     A kreditnota is exempt from the due date: it does not fall due, it reverses
     something that did.
@@ -322,7 +349,7 @@ def _check_payment(document: SalesDocument, *, today: date) -> list[Violation]:
     found = _check_payment_account(document)
     found += _check_payment_reference(document)
     if document.due_date < today:
-        # Lawful — § 5-1-1 nr. 5 asks for a forfallsdato, not for a future one —
+        # Lawful (§ 5-1-1 nr. 5 asks for a forfallsdato, not for a future one)
         # and the ordinary consequence of invoicing late with terms counted from
         # delivery. Worth saying out loud, because an invoice that arrives
         # already overdue is as often a mistyped date as a deliberate one.
@@ -343,12 +370,12 @@ def _check_payment(document: SalesDocument, *, today: date) -> list[Violation]:
 def _check_payment_account(document: SalesDocument) -> list[Violation]:
     """No kontonummer, and therefore nowhere to pay the invoice.
 
-    Blocking, and deliberately so — see this module's docstring for why a finding
+    Blocking, and deliberately so: see this module's docstring for why a finding
     that cites no paragraph is allowed to stop an issue. What the buyer receives
     without it is a demand for money with no account on it, in print, and an EHF
     file whose ``cac:PaymentMeans`` is omitted entirely rather than left empty
     (:mod:`myntos.domain.faktura.ehf` cannot emit a partial one without failing
-    BR-49) — so the KID disappears with it.
+    BR-49), so the KID disappears with it.
 
     A kreditnota is exempt: it pays nothing out, it reverses something that was
     charged, and it is filtered out by the caller before this runs.
@@ -389,8 +416,8 @@ def _check_payment_account(document: SalesDocument) -> list[Violation]:
 def _check_payment_reference(document: SalesDocument) -> list[Violation]:
     """A hand-typed KID whose check digit does not work.
 
-    Not a legal requirement at all — a KID is a banking convenience, and nothing
-    in § 5-1 asks for one — so this can only ever be a warning. It is worth
+    Not a legal requirement at all (a KID is a banking convenience, and nothing
+    in § 5-1 asks for one), so this can only ever be a warning. It is worth
     making because the consequence is invisible until it happens: the payer's
     bank refuses the number, or worse accepts it against a different invoice, and
     the seller finds out when the payment does not reconcile.
@@ -468,9 +495,25 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
     computed = totals(document, lines)
 
     # Charging output VAT without being in Merverdiavgiftsregisteret is not a
-    # formality — it is collecting a tax on the state's behalf without the right
-    # to, and the money is still owed once discovered.
-    if not document.seller_vat_registered and computed.tax_total > ZERO:
+    # formality; it is collecting a tax on the state's behalf without the right
+    # to, and the money is still owed once discovered. Private individuals
+    # without an orgnr can never register for VAT or issue invoices with MVA > 0 %.
+    if document.seller_is_private and (
+        document.seller_vat_registered
+        or computed.tax_total > ZERO
+        or any(line.tax_rate > ZERO for line in lines)
+    ):
+        found.append(
+            Violation(
+                rule="merverdiavgiftsloven § 15-14",
+                field="seller_vat_registered",
+                message=(
+                    "privatperson uten organisasjonsnummer kan ikke være mva-registrert "
+                    "eller beregne merverdiavgift på salgsdokumentet"
+                ),
+            )
+        )
+    elif not document.seller_vat_registered and computed.tax_total > ZERO:
         found.append(
             Violation(
                 rule="merverdiavgiftsloven § 15-14",
@@ -499,7 +542,7 @@ def _check_vat(document: SalesDocument, lines: list[SalesDocumentLine]) -> list[
         )
 
     # § 5-1-1 nr. 7. The marking and the suppression of VAT are both applied
-    # automatically once the flag is set, so this cannot fail — what it can do is
+    # automatically once the flag is set, so this cannot fail; what it can do is
     # surprise. Someone who ticks omvendt avgiftsplikt on lines coded 25 % gets a
     # document with no VAT on it and no error, and the difference between that
     # and a mistake is only visible if we say so.
@@ -546,7 +589,7 @@ def _check_e_invoice(
     today: date,
     peppol_setup_required: bool = False,
 ) -> list[Violation]:
-    """The e-invoice requirement — lov 19. juni 2026 nr. 39.
+    """The e-invoice requirement: lov 19. juni 2026 nr. 39.
 
     An EHF invoice is addressed by the buyer's organisasjonsnummer: it becomes
     the Peppol participant identifier under scheme 0192, and without it there is
@@ -558,7 +601,7 @@ def _check_e_invoice(
     Consumers are outside the requirement entirely, which is why
     ``buyer_is_business`` is asked rather than inferred from a missing orgnr.
     """
-    if not document.buyer_is_business:
+    if document.seller_is_private or not document.buyer_is_business:
         return []
     found: list[Violation] = []
     if peppol_setup_required and not document.is_credit_note:
@@ -637,7 +680,7 @@ def describe_markings(document: SalesDocument) -> list[str]:
     """The sentences the document itself must carry, in print and in the XML.
 
     Collected in one function so the PDF and the EHF cannot disagree about what
-    the document says — the § 5-1-1 nr. 7 marking in particular is prescribed
+    the document says; the § 5-1-1 nr. 7 marking in particular is prescribed
     wording, not a note the renderer is free to phrase.
     """
     markings: list[str] = []

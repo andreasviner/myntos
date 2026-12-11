@@ -30,7 +30,7 @@ class ClientDeadlineResponse(BaseModel):
 class ClientOverviewRowResponse(BaseModel):
     company_id: int
     name: str
-    orgnr: str
+    orgnr: str | None
     organisation_form: str | None
     role: str
     verified: bool

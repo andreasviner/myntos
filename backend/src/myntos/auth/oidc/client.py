@@ -1,8 +1,8 @@
 """A provider-agnostic OpenID Connect client.
 
 One flow, several providers. The differences between Google, Microsoft and the
-BankID broker are data — scopes, extra authorization parameters, how the issuer
-is checked, which claims carry the email, whether there is an email at all —
+BankID broker are data (scopes, extra authorization parameters, how the issuer
+is checked, which claims carry the email, whether there is an email at all)
 and live in :mod:`.providers`. The protocol itself is here, once.
 
 The flow, and why each piece is there:
@@ -20,7 +20,7 @@ The flow, and why each piece is there:
 3. The ID token's signature, issuer, audience, expiry and nonce are all
    verified before a single claim is trusted.
 
-Step 3 is arguably redundant — the token came straight from the token endpoint
+Step 3 is arguably redundant: the token came straight from the token endpoint
 over an authenticated TLS connection, and OIDC Core §3.1.3.7 permits skipping
 signature verification in exactly that case. It is done anyway, because the
 nonce still has to be checked, the code is the same either way, and "we trusted
@@ -93,7 +93,7 @@ class OidcProfile:
     See :func:`myntos.domain.identity.service.sign_in_with_provider`.
 
     Providers differ on how they say it, and one of them (Microsoft) does not
-    say it at all unless configured to — which is why deriving this value is
+    say it at all unless configured to, which is why deriving this value is
     each provider's own job in :mod:`.providers`, and why every one of them
     treats absence as *not verified*.
 

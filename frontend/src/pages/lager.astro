@@ -663,6 +663,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     stockHealthBadge,
   } from '../lib/erp';
   import { isoDate, kroner, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -867,7 +868,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         delBtn.className = 'btn-link';
         delBtn.textContent = 'Slett';
         delBtn.addEventListener('click', () => {
-          if (!window.confirm(`Slette lagerstedet «${wh.name}»?`)) return;
+          if (
+            !window.confirm(t(`Slette lagerstedet «${wh.name}»?`, `Delete warehouse "${wh.name}"?`))
+          )
+            return;
           void deleteWarehouse(company.id, wh.id)
             .then(() => refreshAll())
             .catch((err: unknown) =>
@@ -1004,7 +1008,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           cancelBtn.className = 'btn-link';
           cancelBtn.textContent = 'Kanseller';
           cancelBtn.addEventListener('click', () => {
-            if (!window.confirm(`Kansellere innkjøpsordre IO-${po.po_number}?`)) return;
+            if (
+              !window.confirm(
+                t(
+                  `Kansellere innkjøpsordre IO-${po.po_number}?`,
+                  `Cancel purchase order PO-${po.po_number}?`,
+                ),
+              )
+            )
+              return;
             void updatePurchaseOrderStatus(company.id, po.id, 'kansellert')
               .then(() => refreshAll())
               .catch((err: unknown) =>

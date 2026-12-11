@@ -23,6 +23,8 @@ const NB_MONTHS_SHORT: Record<string, string> = {
 
 function translateRoleLabel(role: string): string {
   switch (role.trim()) {
+    case 'Eier':
+      return 'Owner';
     case 'Administrator eller eier':
       return 'Administrator or owner';
     case 'Regnskapsfører / medlem':
@@ -84,11 +86,96 @@ function translateApprovalStatus(status: string): string {
       return 'Approved';
     case 'Avvist':
       return 'Rejected';
+    case 'Trukket':
     case 'Trukket tilbake':
       return 'Withdrawn';
     default:
       return status;
   }
+}
+
+function translateAttesteringDocKind(kind: string): string {
+  switch (kind.trim()) {
+    case 'Alle dokumenter':
+      return 'All documents';
+    case 'Leverandørfaktura':
+      return 'Supplier invoice';
+    case 'Reiseregning / utlegg':
+      return 'Travel / expense claim';
+    default:
+      return kind;
+  }
+}
+
+function translateFillPart(part: string): string {
+  switch (part.trim()) {
+    case 'kunden':
+      return 'the customer';
+    case 'kjøperen':
+      return 'the buyer';
+    case 'leveringsdatoen':
+      return 'the delivery date';
+    case 'forfallsdatoen':
+      return 'the due date';
+    case 'leveringsstedet':
+      return 'the delivery place';
+    case 'referansen':
+      return 'the reference';
+    case 'en linje':
+      return 'one line';
+    default:
+      return part.replace(/^(\d+) linjer$/, '$1 lines');
+  }
+}
+
+function translateDocDiscount(raw: string): string {
+  const pct = /^(.+?) % fakturarabatt$/.exec(raw.trim());
+  if (pct) return `${pct[1].replace(',', '.')}% invoice discount`;
+  const amt = /^(.+?) kr fakturarabatt \(eks\. mva\)$/.exec(raw.trim());
+  if (amt) {
+    const enAmt = amt[1].replace(',', '.').replace(/[\s\u00a0]+/g, ',');
+    return `NOK ${enAmt} invoice discount (excl. VAT)`;
+  }
+  return raw;
+}
+
+function translateDoneFiles(text: string): string {
+  switch (text.trim()) {
+    case 'PDF-en er lagret sammen med bilaget.':
+      return 'The PDF has been saved with the voucher.';
+    case 'PDF-en og EHF-filen er lagret sammen med bilaget.':
+      return 'The PDF and EHF file have been saved with the voucher.';
+    case 'EHF-filen er laget, men ikke sendt. Send den med «Send som EHF» når du er klar.':
+      return 'The EHF file has been created, but not sent. Send it with "Send as EHF" when ready.';
+    case 'Kunden kan ikke ta imot e-faktura (EHF), så last ned PDF-en og send den selv.':
+      return 'The customer cannot receive e-invoices (EHF), so download the PDF and send it yourself.';
+    case 'EHF-filen er laget, men kunden har ikke organisasjonsnummer, så send PDF-en selv.':
+      return 'The EHF file has been created, but the customer has no organisation number, so send the PDF yourself.';
+    case 'EHF-filen er laget og lagret sammen med PDF-en. Filene sendes for hånd.':
+      return 'The EHF file has been created and saved with the PDF. The files must be sent manually.';
+    default:
+      return text;
+  }
+}
+
+function translateSendingSentence(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === 'EHF-en er levert til kundens system.') {
+    return "The EHF has been delivered to the customer's system.";
+  }
+  if (trimmed === 'EHF-en er sendt. Vi venter på kvittering fra kundens system.') {
+    return "The EHF has been sent. Waiting for receipt from the customer's system.";
+  }
+  const fail =
+    /^EHF-en kom ikke fram til kunden\.(?: Tilgangspunktet sa: «(.+)»\.)? Du kan sende den på nytt, eller sende PDF-en selv\.$/.exec(
+      trimmed,
+    );
+  if (fail) {
+    return fail[1]
+      ? `The EHF did not reach the customer. The access point replied: "${fail[1]}". You can resend it, or send the PDF yourself.`
+      : 'The EHF did not reach the customer. You can resend it, or send the PDF yourself.';
+  }
+  return text;
 }
 
 function translateDateSegment(text: string): string {
@@ -100,7 +187,7 @@ function translateDateSegment(text: string): string {
 
 const EXACT: Record<string, string> = {
   // =========================================================================
-  // /attestering/ — Purchase approvals & approval workflow
+  // /attestering/: Purchase approvals & approval workflow
   // =========================================================================
   Internkontroll: 'Internal control',
   'Attestering for': 'Approvals for',
@@ -158,7 +245,7 @@ const EXACT: Record<string, string> = {
     'No approval rules have been set up yet. Without rules, all supplier invoices can be paid as normal, and documents can still be submitted for single-step approval.',
 
   // =========================================================================
-  // /autopost/ — Automatic posting & supplier/EHF line rules
+  // /autopost/: Automatic posting & supplier/EHF line rules
   // =========================================================================
   'Mottatt og automatisering': 'Inbox and automation',
   'Styr valgfri automatisk bokføring av mottatte EHF- og e-postfakturaer. Med leverandør- og EHF-linjeregler kan ulike varelinjer på samme EHF-faktura konteres på ulike kontoer, mva-koder og avdelinger. Fakturaer som feiler sikkerhetskontrollene holdes alltid tilbake i Mottatt med tydelig norsk forklaring.':
@@ -254,7 +341,7 @@ const EXACT: Record<string, string> = {
   'Forklaring og lenke': 'Explanation and link',
 
   // =========================================================================
-  // /faktura/ — Sales invoices, credit notes, reminders, recurring, logo
+  // /faktura/: Sales invoices, credit notes, reminders, recurring, logo
   // =========================================================================
   Salgsdokument: 'Sales document',
   Produkter: 'Products',
@@ -391,6 +478,10 @@ const EXACT: Record<string, string> = {
   Fakturarabatt: 'Invoice discount',
   'Prosent (%)': 'Percentage (%)',
   'Fritekst på fakturaen': 'Free text on invoice',
+  'Valgfri melding, dagslogg for måneden eller spesifikasjon til kunden. Lim gjerne inn flere linjer.':
+    'Optional message, monthly daily log, or specification for the customer. Feel free to paste multiple lines.',
+  'Støtter flere linjer. Hvis teksten ikke får plass på side 1, fortsetter den automatisk på side 2 av PDF-en.':
+    'Supports multiple lines. If the text does not fit on page 1, it continues automatically on page 2 of the PDF.',
   'Hver linje må beskrive ytelsens art og omfang, jf. § 5-1-1 nr. 3. Pris og beløp er uten merverdiavgift.':
     'Each line must describe the nature and scope of the supply, cf. § 5-1-1 no. 3. Price and amount exclude VAT.',
   'Beskriv salget, så setter vi opp linjene': 'Describe the sale and we will set up the lines',
@@ -454,6 +545,45 @@ const EXACT: Record<string, string> = {
   'Pris eks. mva': 'Price excl. VAT',
   'Merknad på kreditnotaen': 'Note on credit note',
   'Utsted kreditnota': 'Issue credit note',
+  'Endre fakturadato': 'Change invoice date',
+  'Endre dato': 'Change date',
+  'Endrer fakturadato …': 'Changing invoice date …',
+  'Ny fakturadato': 'New invoice date',
+  'Gjeldende fakturadato': 'Current invoice date',
+  'Beløp inkl. mva': 'Amount incl. VAT',
+  'Betalingsstatus': 'Payment status',
+  'Vanligvis dagens dato.': "Normally today's date.",
+  'En utstedt faktura kan ikke endres direkte etter norsk bokføringslov. Myntos krediterer denne fakturaen automatisk i bakgrunnen og oppretter en ny faktura med nytt fakturanummer, ny KID og den nye datoen.':
+    'An issued invoice cannot be edited in place under Norwegian bookkeeping law. Myntos automatically credits this invoice in the background and creates a replacement invoice with a new invoice number, a new KID, and the new date.',
+  'Forfallsdato justeres automatisk etter opprinnelig betalingsfrist.':
+    'Due date adjusts automatically using the original payment terms.',
+  'Justert automatisk etter opprinnelig betalingsfrist.':
+    'Automatically adjusted using the original payment terms.',
+  'For eksempel: Rettet fakturadato': 'For example: Corrected invoice date',
+  'Avansert og regnskapsdetaljer': 'Advanced and accounting details',
+  'Regnskapsføring i bakgrunnen': 'Background accounting',
+  'Etter bokføringsforskriften § 5-2-7 og GBS 1 reverseres den opprinnelige fakturaen med en kreditnota datert i dag, før den nye fakturaen utstedes på valgt dato.':
+    "Under Norwegian bookkeeping rules (§ 5-2-7 and GBS 1), the original invoice is reversed with a credit note dated today before the replacement invoice is issued on the chosen date.",
+  'Lovlig tilbakedatering innen 15 virkedager etter bokføringsforskriften § 5-1-3':
+    'Lawful backdating within 15 Norwegian business days under Bookkeeping Regulations § 5-1-3',
+  'Kreditnota (bakgrunn)': 'Credit note (background)',
+  'Kontrollerer ny fakturadato …': 'Checking new invoice date …',
+  'Kunne ikke kontrollere ny fakturadato.': 'Could not check the new invoice date.',
+  'Velg en ny fakturadato.': 'Choose a new invoice date.',
+  'Løs blokkerende forhold før du endrer fakturadato.':
+    'Resolve blocking issues before changing the invoice date.',
+  'Oppretter kreditnota og ny faktura i bakgrunnen …':
+    'Creating credit note and replacement invoice in the background …',
+  'Kunne ikke endre fakturadato.': 'Could not change the invoice date.',
+  'Utsendelse til kunde': 'Sent to customer',
+  'GBS 1 (kreditnotadato)': 'GBS 1 (credit note date)',
+  'bokføringsforskriften § 5-1-3 (nummerrekkefølge)':
+    'Bookkeeping Regulations § 5-1-3 (numbering sequence)',
+  'merverdiavgiftsloven § 15-10': 'VAT Act § 15-10',
+  'Et nytt salgsdokument skal som hovedregel dateres på utstedelsesdatoen (bokføringsforskriften § 5-1-3). Tilbakedatering er bare lov innen de første 15 virkedagene i måneden, og da til siste dato i forrige måned dersom leveringen skjedde før månedsskiftet. Ble fakturaen opprinnelig utstedt i et annet program på denne datoen, bør den i stedet bokføres med originalfakturaen som bilag under Betalinger eller Hent regnskap':
+    'Under Norwegian bookkeeping law (bokføringsforskriften § 5-1-3), a new sales invoice must normally carry its actual issue date. Backdating is only permitted during the first 15 business days of a month, and only to the last day of the preceding month if delivery occurred before month-end. If this invoice was originally issued in another program on this date, book it with the original invoice PDF under Payments or Previous program instead.',
+  'et nytt salgsdokument skal som hovedregel dateres på utstedelsesdatoen (bokføringsforskriften § 5-1-3). Tilbakedatering er bare lov innen de første 15 virkedagene i måneden, og da til siste dato i forrige måned dersom leveringen skjedde før månedsskiftet. Ble fakturaen opprinnelig utstedt i et annet program på denne datoen, bør den i stedet bokføres med originalfakturaen som bilag under Betalinger eller Hent regnskap':
+    'Under Norwegian bookkeeping law (bokføringsforskriften § 5-1-3), a new sales invoice must normally carry its actual issue date. Backdating is only permitted during the first 15 business days of a month, and only to the last day of the preceding month if delivery occurred before month-end. If this invoice was originally issued in another program on this date, book it with the original invoice PDF under Payments or Previous program instead.',
   'Utbetaling / refusjon på kreditnota': 'Payout / refund on credit note',
   'Registrerte utbetalinger': 'Recorded payouts',
   'Registrer tilbakebetalingen til kunden med datoen og beløpet slik kontoutskriften viser dem. Utbetalingen føres som debet 1500 / kredit 1920 (eller 1900).':
@@ -483,12 +613,55 @@ const EXACT: Record<string, string> = {
   'Betalingsfrist (dager)': 'Payment terms (days)',
   'Selskapets poststed': 'Company city',
   Fritekst: 'Free text',
+  'Valgfri melding eller fast spesifikasjon som kopieres til hvert fakturautkast.':
+    'Optional message or recurring specification copied to every generated invoice draft.',
+  'Vises på fakturaen (støtter flere linjer; fortsetter på side 2 ved behov)':
+    'Printed on the invoice (supports multiple lines; continues on page 2 if needed)',
   'Linjer i malen': 'Template lines',
   'Legg til linje fra produktregisteret i fast faktura':
     'Add line from product catalogue to recurring invoice',
   'Lagre fast faktura': 'Save recurring invoice',
   'Firmalogo på faktura-PDF og i selskapsvelgeren':
     'Company logo on invoice PDFs and in the company selector',
+  Fakturanummerering: 'Invoice numbering',
+  'Velg format for faktura- og kreditnotanummer. Allerede utstedte dokumenter endres ikke, og løpenummeret kan bare flyttes fremover (bokføringsforskriften § 5-1-3).':
+    'Choose the format for invoice and credit note numbers. Already-issued documents are not changed, and the sequence number can only move forward (Bookkeeping Regulations § 5-1-3).',
+  'Neste fakturanummer': 'Next invoice number',
+  'Forventet KID i dag': 'Expected KID today',
+  'Beregnes ved lagring': 'Calculated when saved',
+  Nummerformat: 'Number format',
+  'Årstall og løpenummer': 'Year and sequence number',
+  'Starter på 0001 ved hvert årsskifte.': 'Resets to 0001 each calendar year.',
+  'Nullstilles ved hvert årsskifte med årstall først.':
+    'Resets each calendar year with the year first.',
+  'Fortløpende nummer': 'Continuous sequence',
+  'Løper videre uten å nullstilles ved årsskifte.':
+    'Continues without resetting at the start of a new year.',
+  'Antall sifre': 'Number of digits',
+  Skilletegn: 'Separator',
+  'Ingen nullutfylling (1, 2, 3 …)': 'No leading zeros (1, 2, 3 …)',
+  'Neste løpenummer': 'Next sequence number',
+  'Lagre fakturanummerering': 'Save invoice numbering',
+  'Kunne ikke oppdatere fakturanummereringen.': 'Could not update invoice numbering.',
+  'Oppgi et heltall på minst 1.': 'Enter a whole number of at least 1.',
+  'Fakturanummeret er for høyt.': 'The invoice number is too high.',
+  'Filtrer fakturaer etter status': 'Filter invoices by status',
+  'Søk i fakturaer': 'Search invoices',
+  'Søk på nr., kunde, org.nr., KID eller referanse …':
+    'Search by no., customer, org. no., KID, or reference …',
+  'Filtrer etter dokumenttype': 'Filter by document type',
+  'Filtrer etter år': 'Filter by year',
+  'Alle år': 'All years',
+  'Skjul krediterte': 'Hide credited',
+  'Nullstill filter': 'Reset filters',
+  'Ingen fakturaer passer med valgt filter.': 'No invoices match the selected filters.',
+  'Vis alle fakturaer': 'Show all invoices',
+  'Sortert etter standard rekkefølge': 'Sorted by default order',
+  Handlinger: 'Actions',
+  Kopier: 'Copy',
+  'Kopierer …': 'Copying …',
+  'Kopier som ny faktura': 'Copy as new invoice',
+  'Vi fikk ikke kopiert fakturaen.': 'Could not copy the invoice.',
   'Vises øverst til venstre på nye fakturaer, kreditnotaer, tilbud, pakksedler og purringer, og i selskapsvelgeren. Du finner den samme innstillingen under':
     'Shown at the top left on new invoices, credit notes, quotes, packing slips, and payment reminders, and in the company selector. You can also find the same setting under',
   'I selskapsvelgeren': 'In the company selector',
@@ -504,7 +677,7 @@ const EXACT: Record<string, string> = {
   'Fjern logo': 'Remove logo',
 
   // =========================================================================
-  // /innkommende/ — Incoming EHF & email invoices
+  // /innkommende/: Incoming EHF & email invoices
   // =========================================================================
   'Behandle ubehandlede': 'Process unprocessed',
   'E-fakturainnstillinger': 'E-invoice settings',
@@ -587,7 +760,7 @@ const EXACT: Record<string, string> = {
   'Leverandørens kontonummer (valgfritt)': 'Supplier bank account number (optional)',
 
   // =========================================================================
-  // /leverandorfaktura/ — Supplier invoices, prepayments, currency revaluation
+  // /leverandorfaktura/: Supplier invoices, prepayments, currency revaluation
   // =========================================================================
   '+ Registrer leverandørfaktura': '+ Record supplier invoice',
   'Bokfør leverandørfakturaer og kreditnotaer mot konto 2400, og registrer betalinger her eller fra':
@@ -667,7 +840,7 @@ const EXACT: Record<string, string> = {
   'Bokfør valutavurdering': 'Post currency revaluation',
 
   // =========================================================================
-  // /massefakturering/ — Batch invoicing, customer groups, reminder schedule
+  // /massefakturering/: Batch invoicing, customer groups, reminder schedule
   // =========================================================================
   'Utsendelse, kundegrupper og purreplan | Myntos':
     'Dispatch, customer groups, and reminder schedule | Myntos',
@@ -765,7 +938,7 @@ const EXACT: Record<string, string> = {
   Mottaker: 'Recipient',
 
   // =========================================================================
-  // /parter/ — Customers and suppliers (counterparties)
+  // /parter/: Customers and suppliers (counterparties)
   // =========================================================================
   'Hvem du handler med': 'Who you do business with',
   'Til kontantstrømmen': 'To cash flow',
@@ -791,7 +964,7 @@ const EXACT: Record<string, string> = {
     'None registered yet. Add your first customer or supplier in the form.',
 
   // =========================================================================
-  // /produkter/ — Product catalogue
+  // /produkter/: Product catalogue
   // =========================================================================
   'Varer og tjenester': 'Goods and services',
   'Legg inn varer og tjenester du fakturerer ofte. Når du velger et produkt på en fakturalinje, fylles beskrivelse, enhet, pris eks. mva, mva-kode og salgskonto inn automatisk.':
@@ -817,7 +990,7 @@ const EXACT: Record<string, string> = {
     'No products found. Add your first product in the form on the left.',
 
   // =========================================================================
-  // /tilbud/ — Quotes and order confirmations
+  // /tilbud/: Quotes and order confirmations
   // =========================================================================
   'Tilbud og ordrebekreftelse | Myntos': 'Quotes and order confirmations | Myntos',
   'Tilbud og ordrebekreftelse': 'Quotes and order confirmations',
@@ -858,7 +1031,7 @@ const EXACT: Record<string, string> = {
   'Forhåndsvisning av tilbud eller ordrebekreftelse': 'Preview of quote or order confirmation',
 
   // =========================================================================
-  // /vis-dokument/ — Public customer document viewer
+  // /vis-dokument/: Public customer document viewer
   // =========================================================================
   'Vis dokument | Myntos': 'View document | Myntos',
   'Henter dokumentet …': 'Loading document …',
@@ -885,7 +1058,10 @@ const EXACT: Record<string, string> = {
   // --- faktura.astro & peppol.ts & purring.ts ---
   'Betalingspåminnelse har alltid 0,00 kr i purregebyr.':
     'A payment reminder always has a 0.00 NOK reminder fee.',
+  'Beskriv salget under «Linjer», eller skriv linjene selv.':
+    'Describe the sale under "Lines", or enter the lines yourself.',
   'Betalt i NOK': 'Paid in NOK',
+  'Bruk automatisk KID': 'Use automatic KID',
   'Bilaget blir stående, og det føres et bilag som nuller det ut slik at kreditnotaen kan utbetales på nytt.':
     'The voucher remains in place, and an offsetting voucher is posted so the credit note can be refunded again.',
   'Bilaget blir stående, og det føres et bilag som nuller det ut. Fakturaen står da ubetalt med beløpet igjen, og den riktige innbetalingen registreres på nytt.':
@@ -935,11 +1111,17 @@ const EXACT: Record<string, string> = {
   'Gjenstår i NOK (1500)': 'Remaining in NOK (1500)',
   'Gjenstår å utbetale': 'Remaining to refund',
   'Henter purringsstatus …': 'Loading reminder status …',
+  'Ikke forfalt': 'Not due',
+  'Innbetalingen ble ikke registrert.': 'The payment was not recorded.',
   'Ingen aktive faste fakturaer er forfalt per i dag.':
     'No active recurring invoices are due as of today.',
   'Ingen registrerte kunder ennå': 'No registered customers yet',
   'Ingenting utstedes før du har sett fakturaen over. Utkastet lagres i det du gjør det.':
     'Nothing is issued until you have reviewed the invoice. The draft is saved when you do.',
+  'Kontroller alt som er merket KI. Det er du som utsteder fakturaen.':
+    'Review everything marked AI. You are responsible for issuing the invoice.',
+  'Kopier linjene fra forrige utkast': 'Copy lines from previous draft',
+  'Krediteringen feilet.': 'Credit note failed.',
   'Kunden kan ikke ta imot e-faktura (EHF), så last ned PDF-en og send den selv.':
     'The customer cannot receive e-invoices (EHF), so download the PDF and send it yourself.',
   'Kunne ikke fjerne logoen.': 'Could not remove the logo.',
@@ -954,12 +1136,16 @@ const EXACT: Record<string, string> = {
   'Opprett utkast nå': 'Create draft now',
   'Opprinnelig beløp': 'Original amount',
   'Opprinnelig fakturabeløp': 'Original invoice amount',
+  Pauset: 'Paused',
+  'Prosentrabatt (%)': 'Percentage discount (%)',
   'Purregebyr kan ikke legges på dette varselet (0,00 kr).':
     'A reminder fee cannot be added to this notice (0.00 NOK).',
   'Purregebyret må være et beløp på 0,00 eller mer.':
     'The reminder fee must be an amount of 0.00 or more.',
+  'Purringen ble ikke opprettet.': 'Could not create the reminder.',
   'Registrer en kunde først før du oppretter en fast faktura.':
     'Register a customer first before creating a recurring invoice.',
+  'Reverseringen feilet.': 'Reversal failed.',
   'Rett det som står over før du utsteder. Ingenting er utstedt, og utkastet ligger trygt.':
     'Fix the items above before issuing. Nothing has been issued, and your draft is safely saved.',
   'Selskapet er bekreftet i Altinn. Trykk på knappen under for å aktivere e-faktura med en gang.':
@@ -970,6 +1156,8 @@ const EXACT: Record<string, string> = {
     'The company must be set up for e-invoicing (EHF) before it can issue invoices to other businesses. This setup applies only to sending.',
   'Sending av e-faktura er ikke satt opp i denne installasjonen av Myntos, så filen sendes for hånd.':
     'E-invoice dispatch is not configured in this Myntos installation, so send the file manually.',
+  'Sendingen feilet.': 'Sending failed.',
+  'Sletting feilet.': 'Deletion failed.',
   'Settes automatisk når fakturaen utstedes: utstedelsesdato, fakturanummer og et kontrollsiffer.':
     'Generated automatically when the invoice is issued: issue date, invoice number, and a check digit.',
   'Skriv beløpet i NOK som kom inn, for eksempel 1 250,00.':
@@ -995,10 +1183,25 @@ const EXACT: Record<string, string> = {
   'Totalt utestående': 'Total outstanding',
   'Totalt å betale': 'Total to pay',
   'Utestående som tapsføres': 'Outstanding amount to write off',
+  'Utbetalingen ble ikke registrert.': 'The payout was not recorded.',
+  'Utbetalt i NOK': 'Paid out in NOK',
   'Utkastet er lagret. Endre det du vil, og se over på nytt.':
     'Draft saved. Edit whatever you need and review again.',
   'Utkastet er lagret. Fakturaen kan ikke utstedes slik den står nå.':
     'Draft saved. The invoice cannot be issued as it currently stands.',
+  'Utsted delkreditnota': 'Issue partial credit note',
+  'Utsted full kreditnota': 'Issue full credit note',
+  'Utstedelsen feilet.': 'Issuing failed.',
+  'Vi fikk ikke fylt ut fakturaen.': 'Could not fill in the invoice.',
+  'Vi fikk ikke hentet purringer for fakturaen.': 'Could not load reminders for the invoice.',
+  'Vi fikk ikke laget linjene.': 'Could not generate the lines.',
+  'Vi fikk ikke lagret.': 'Could not save.',
+  'Vi fikk ikke lagret kunden.': 'Could not save the customer.',
+  'Vi fikk ikke lagret kunden. Fakturaen lagres likevel med kjøperen slik du skrev den.':
+    'Could not save the customer. The invoice will still be saved with the buyer as you entered it.',
+  'Vi fikk ikke vist PDF-en her.': 'Could not display the PDF here.',
+  'Vi fikk ikke vist PDF-en her. Last den ned i stedet.':
+    'Could not display the PDF here. Download it instead.',
   'Utkastet er lagret. Les gjennom, så utsteder du den herfra.':
     'Draft saved. Review it and issue from here.',
   'Utstedelse er endelig: fakturaen får nummer i en ubrutt serie, bokføres, og kan etterpå bare rettes med kreditnota.':
@@ -1007,6 +1210,46 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke slått opp nummeret. Du kan skrive navn og adresse selv.':
     'Could not look up the number. You can enter the name and address manually.',
   'Endre utkast': 'Edit draft',
+  'Åpne utkast': 'Open draft',
+  'Lukk utkast': 'Close draft',
+  'Vis PDF': 'Show PDF',
+  'Skjul PDF': 'Hide PDF',
+  'Dokument og betaling': 'Document and payment',
+  'Ingen linjer ennå.': 'No lines yet.',
+  'Merknad og merking': 'Notes and markings',
+  Fakturautkast: 'Invoice draft',
+  Kreditnotadato: 'Credit note date',
+  'Kreditnota totalt': 'Credit note total',
+  Krediterer: 'Credits',
+  'Kreditert av': 'Credited by',
+  Næringsdrivende: 'Business',
+  'Linjesum eks. mva': 'Line subtotal excl. VAT',
+  'Utbetalt / refundert': 'Paid out / refunded',
+  Utbetalinger: 'Payouts',
+  'Valuta og kurs': 'Currency and exchange rate',
+  'E-faktura (EHF)': 'E-invoice (EHF)',
+  'Registrer innbetaling': 'Record payment',
+  Purringer: 'Reminders',
+  'Vi fikk ikke hentet fakturaene.': 'Could not load invoices.',
+  'Kreditnota (utbetalt)': 'Credit note (refunded)',
+  'Kreditnota (delvis utbetalt)': 'Credit note (partially refunded)',
+  'Delvis betalt, forfalt': 'Partially paid, overdue',
+  stk: 'pcs',
+  time: 'hour',
+  timer: 'hours',
+  dag: 'day',
+  dager: 'days',
+  uke: 'week',
+  måned: 'month',
+  år: 'year',
+  tonn: 'tonnes',
+  liter: 'litres',
+  meter: 'metres',
+  kvadratmeter: 'sq. m',
+  kubikkmeter: 'cu. m',
+  kilometer: 'km',
+  sett: 'set',
+  par: 'pair',
   'Hva er solgt?': 'What was sold?',
   'Legg til fra produktregister …': 'Add from product catalogue …',
   'Oppdater fast faktura': 'Update recurring invoice',
@@ -1332,6 +1575,94 @@ const EXACT: Record<string, string> = {
     'Select or enter a valid expense account (e.g. 6810).',
   'Velg en mva-kode for kjøp.': 'Select a purchase VAT code.',
   'Standard fakturaspråk': 'Default invoice language',
+  'Privatperson uten organisasjonsnummer kan ikke kreve inn merverdiavgift. Alle fakturalinjer settes til 0 % mva.':
+    'Private individuals without an organisation number cannot charge VAT. All invoice lines are set to 0% VAT.',
+  '10 timer rådgivning i mars til 1 500 kroner timen, og to kursmapper à 450':
+    '10 hours consulting in March at 1,500 NOK per hour, plus two course binders at 450 each',
+  'Kort følgebrev til kunden': 'Short cover note to the customer',
+  'Kort forklaring som tas med på fakturalinjen':
+    'Short description included on the invoice line',
+  'Kort introduksjon som vises over varelinjene på PDF-en':
+    'Short introduction shown above the line items on the PDF',
+  'F.eks. betalingsbetingelser, leveringstid eller forbehold':
+    'E.g. payment terms, delivery time, or conditions',
+  'Eventuell melding til avsender': 'Optional message to sender',
+
+  // --- Dynamic UI strings across invoicing, sales, purchasing & approval pages ---
+  'Alle avdelinger og prosjekter': 'All departments and projects',
+  'Blokkerer betaling': 'Blocks payment',
+  'Kommentar (valgfritt)': 'Comment (optional)',
+  'Vi fikk ikke hentet attesteringsreglene.': 'Could not load the approval rules.',
+  'Vi fikk ikke lastet siden.': 'Could not load the page.',
+  Deaktivert: 'Disabled',
+  'Fikk ikke oppdatert regelen.': 'Could not update the rule.',
+  'Fikk ikke slettet regelen.': 'Could not delete the rule.',
+  Linje: 'Line',
+  'Linjene er kopiert. Kontroller beskrivelse, antall og pris, og at leveringsdatoen gjelder denne leveransen.':
+    'Lines copied. Check description, quantity, and price, and confirm the delivery date applies to this delivery.',
+  'Vi fikk ikke laget linjer av beskrivelsen.': 'Could not generate lines from the description.',
+  'Lim inn e-posten fra kunden, eller skriv noen ord om salget.':
+    'Paste the email from the customer, or write a few words about the sale.',
+  'Det var ingenting i teksten å fylle inn.': 'There was nothing in the text to fill in.',
+  'Kjøperen sto allerede i skjemaet, så den er ikke endret.':
+    'The buyer was already entered in the form, so it was not changed.',
+  'Identifisert med': 'Identified by',
+  'ingenting, og § 5-1-2 krever adresse eller organisasjonsnummer':
+    'nothing, and § 5-1-2 requires an address or organisation number',
+  'ingen konto lagt inn, legg den inn under Organisasjon → Selskapet':
+    'no account entered, add it under Organisation → Company',
+  'settes ved utstedelse': 'assigned when issued',
+  'hentes automatisk fra Norges Bank ved utstedelse':
+    'fetched automatically from Norges Bank when issued',
+  'Innbetalingen er reversert.': 'The payment has been reversed.',
+  'Allerede utbetalt': 'Already refunded',
+  'Utbetalingen er reversert.': 'The refund has been reversed.',
+  'Dager over forfall': 'Days overdue',
+  'Maks purregebyr i dag': 'Maximum reminder fee today',
+  'Purregebyr (0 % mva)': 'Reminder fee (0% VAT)',
+  'Forsinkelsesrente (0 % mva)': 'Late payment interest (0% VAT)',
+  'Oppretter purring og arkiverer PDF …': 'Creating reminder and archiving PDF …',
+  'Allerede kreditert': 'Already credited',
+  'E-faktura er ikke satt opp i denne installasjonen av Myntos.':
+    'E-invoicing is not configured in this Myntos installation.',
+  'Innkommende faktura · EHF': 'Incoming invoice · EHF',
+  'Innkommende kreditnota · EHF': 'Incoming credit note · EHF',
+  'Innkommende faktura': 'Incoming invoice',
+  'Innkommende kreditnota': 'Incoming credit note',
+  'Bokført i regnskapet. Ført som leverandørfaktura på konto 2400.':
+    'Posted to the ledger. Recorded as supplier invoice on account 2400.',
+  'Fikk ikke hentet e-fakturaen.': 'Could not load the e-invoice.',
+  'Fikk ikke hentet e-postfakturaen.': 'Could not load the email invoice.',
+  'Fikk ikke lagret godkjent avsender.': 'Could not save approved sender.',
+  '1 ubehandlet faktura i Mottatt': '1 unprocessed invoice in Inbox',
+  'Registrer kreditnota': 'Record credit note',
+  'Legg ved bilag': 'Attach voucher',
+  'Reverser avregning': 'Reverse offset',
+  'Avregn mot faktura': 'Offset against invoice',
+  'Reverser forskudd': 'Reverse prepayment',
+  '25 % (alminnelig sats)': '25% (standard rate)',
+  'Klare for inkasso': 'Ready for debt collection',
+  Klar: 'Ready',
+  'Ikke klar': 'Not ready',
+  'Ikke konfigurert': 'Not configured',
+  'Vi fikk ikke lastet utsendelse og purreplan.':
+    'Could not load dispatch and reminder schedule.',
+  'Registerkontrollen feilet.': 'Registry check failed.',
+  'Vi fikk ikke sjekket organisasjonsnummeret.': 'Could not check the organisation number.',
+  'Vi fikk ikke hentet listen.': 'Could not load the list.',
+  'Dokumentrabatt eks. mva (kr)': 'Document discount excl. VAT (NOK)',
+  'Vi fikk ikke vist PDF-en her. Bruk «Last ned PDF» i stedet.':
+    'Could not display the PDF here. Use "Download PDF" instead.',
+  'Marker sendt': 'Mark sent',
+  'Gyldig til': 'Valid until',
+  'Ikke oppgitt': 'Not specified',
+  Bekreftet: 'Confirmed',
+  'Takk! Aksepten er registrert hos avsender.':
+    'Thank you! Your acceptance has been recorded with the sender.',
+  'Svaret ditt om avslag er registrert hos avsender.':
+    'Your decline response has been recorded with the sender.',
+  'QR-kode for tofaktorautentisering': 'QR code for two-factor authentication',
+  'Intet valgt selskap': 'No company selected',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -1342,6 +1673,48 @@ const PATTERNS: readonly PatternRule[] = [
   },
 
   // --- /attestering/ dynamic patterns ---
+  {
+    pattern: /^(.+?) · nr\. (.+?) · (.+?) \(forfall (.+?)\)$/,
+    replace: (_m, name, num, amt, due) =>
+      `${name} · no. ${num} · ${amt} (due ${translateDateSegment(due)})`,
+  },
+  {
+    pattern:
+      /^(?:(?:Forfall |Innsender |Regel: |Direkte forespørsel \(ingen regel\)|Godkjenner: |Krav: ).+? · )+Sendt .+$/,
+    replace: (full) =>
+      full
+        .split(' · ')
+        .map((part) => {
+          if (part.startsWith('Forfall ')) return `Due ${translateDateSegment(part.slice(8))}`;
+          if (part.startsWith('Innsender ')) return `Submitted by ${part.slice(10)}`;
+          if (part.startsWith('Regel: ')) return `Rule: ${part.slice(7)}`;
+          if (part === 'Direkte forespørsel (ingen regel)') return 'Direct request (no rule)';
+          if (part.startsWith('Godkjenner: ')) return `Approver: ${part.slice(12)}`;
+          if (part.startsWith('Krav: ')) return `Required: ${translateRoleLabel(part.slice(6))}`;
+          const sentBy = /^Sendt (.+?) av (.+)$/.exec(part);
+          if (sentBy) return `Submitted ${translateDateSegment(sentBy[1])} by ${sentBy[2]}`;
+          if (part.startsWith('Sendt ')) return `Submitted ${translateDateSegment(part.slice(6))}`;
+          return part;
+        })
+        .join(' · '),
+  },
+  {
+    pattern: /^(Alle dokumenter|Leverandørfaktura|Reiseregning \/ utlegg) · (.+)$/,
+    replace: (_m, kind, rest) => {
+      const trRest = rest
+        .split(' · ')
+        .map((part) => {
+          const range = /^(.+?) til (.+)$/.exec(part);
+          if (range) return `${range[1]} to ${range[2]}`;
+          if (part.startsWith('Fra ')) return `From ${part.slice(4)}`;
+          if (part.startsWith('Inntil ')) return `Up to ${part.slice(7)}`;
+          if (part.startsWith('Leverandør: ')) return `Supplier: ${part.slice(12)}`;
+          return part;
+        })
+        .join(' · ');
+      return `${translateAttesteringDocKind(kind)} · ${trRest}`;
+    },
+  },
   {
     pattern: /^(\d+) (?:klar|klare) for deg$/,
     replace: '$1 ready for you',
@@ -1373,6 +1746,10 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Sendt (.+?) av (.+)$/,
     replace: (_m, ts, who) => `Submitted ${translateDateSegment(ts)} by ${who}`,
+  },
+  {
+    pattern: /^Sendt (.+)$/,
+    replace: (_m, ts) => `Submitted ${translateDateSegment(ts)}`,
   },
   {
     pattern: /^Trinn (\d+): (Godkjent|Avvist) av (.+?) \((.+?)\)(?:: «(.+)»)?$/,
@@ -1465,6 +1842,14 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Account $1 · VAT $2',
   },
   {
+    pattern: /^(.+?) · mva (\S+)$/,
+    replace: '$1 · VAT $2',
+  },
+  {
+    pattern: /^mva (\S+)$/,
+    replace: 'VAT $1',
+  },
+  {
     pattern: /^Konto (\S+)$/,
     replace: 'Account $1',
   },
@@ -1524,12 +1909,34 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Remaining $1',
   },
   {
+    pattern: /^(Betalt|Tilbakebetalt) (.+?): (.+?) \(bilag (.+?), konto (.+?)\)$/,
+    replace: (_m, verb, dt, amtPart, vno, acc) => {
+      const enVerb = verb === 'Tilbakebetalt' ? 'Refunded' : 'Paid';
+      const enAmt = amtPart
+        .replace(/, betalt (.+?)(?=, |$)/, ', paid $1')
+        .replace(/, valutagevinst (.+?) på 8060/, ', FX gain $1 on 8060')
+        .replace(/, valutatap (.+?) på 8160/, ', FX loss $1 on 8160');
+      return `${enVerb} ${translateDateSegment(dt)}: ${enAmt} (voucher ${vno}, account ${acc})`;
+    },
+  },
+  {
     pattern: /^Betalt (.+)$/,
     replace: (_m, rest) => `Paid ${translateDateSegment(rest)}`,
   },
   {
+    pattern: /^Bokført (.+?)\. Ført som leverandørfaktura på konto 2400\.$/,
+    replace: (_m, d) =>
+      `Posted ${translateDateSegment(d)}. Recorded as supplier invoice on account 2400.`,
+  },
+  {
     pattern: /^Bokført (.+)$/,
     replace: (_m, rest) => `Posted ${translateDateSegment(rest)}`,
+  },
+  {
+    pattern:
+      /^Avregnet (.+?) mot faktura nr\. (.+?): (.+?) \(bilag (.+?)\)(?: \(reversert, bilag (.+?)\))?$/,
+    replace: (_m, d, num, amt, vno, rev) =>
+      `Offset ${translateDateSegment(d)} against invoice no. ${num}: ${amt} (voucher ${vno})${rev ? ` (reversed, voucher ${rev})` : ''}`,
   },
   {
     pattern: /^Avregnet (.+) mot faktura nr\. (.+):$/,
@@ -1601,9 +2008,19 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, cur, d) => `Fetching Norges Bank mid-rate for ${cur} as of ${translateDateSegment(d)} …`,
   },
   {
-    pattern: /^Norges Banks? midkurs per (.+): 1 ([A-Z]{3}) = ([\d,]+) NOK\.$/,
+    pattern:
+      /^Norges Banks? midkurs per (.+?): 1 ([A-Z]{3}) = ([\d.,]+) NOK\. Du kan overstyre kursen manuelt ved behov\.$/,
+    replace: (_m, d, cur, rate) =>
+      `Norges Bank mid-rate as of ${translateDateSegment(d)}: 1 ${cur} = ${rate.replace(',', '.')} NOK. You can override the rate manually if needed.`,
+  },
+  {
+    pattern: /^Norges Banks? midkurs per (.+): 1 ([A-Z]{3}) = ([\d.,]+) NOK\.$/,
     replace: (_m, d, cur, rate) =>
       `Norges Bank mid-rate as of ${translateDateSegment(d)}: 1 ${cur} = ${rate.replace(',', '.')} NOK.`,
+  },
+  {
+    pattern: /^(.+?) · konto (\d+)$/,
+    replace: '$1 · account $2',
   },
   {
     pattern: /^Sluttkurser per (.+?): (.+)$/,
@@ -1664,12 +2081,227 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Organisation number $1',
   },
   {
+    pattern: /^(.+) · (Sendt som EHF|Levert som EHF|EHF kom ikke fram)$/,
+    replace: (_m, docPart, ehfPart) => {
+      const docMap: Record<string, string> = {
+        Ubetalt: 'Unpaid',
+        'Delvis betalt': 'Partially paid',
+        Betalt: 'Paid',
+        Forfalt: 'Overdue',
+        'Delvis betalt, forfalt': 'Partially paid, overdue',
+        Kreditert: 'Credited',
+        Tapsført: 'Written off',
+        Utstedt: 'Issued',
+        Utkast: 'Draft',
+        Kreditnota: 'Credit note',
+        'Kreditnota (utbetalt)': 'Credit note (refunded)',
+        'Kreditnota (delvis utbetalt)': 'Credit note (partially refunded)',
+      };
+      const ehfMap: Record<string, string> = {
+        'Sendt som EHF': 'Sent as EHF',
+        'Levert som EHF': 'Delivered as EHF',
+        'EHF kom ikke fram': 'EHF delivery failed',
+      };
+      const baseDoc = docPart.replace(/ \(delvis kreditert\)$/, '');
+      const translatedBase = docMap[baseDoc] ?? baseDoc;
+      const translatedDoc =
+        baseDoc !== docPart ? `${translatedBase} (partially credited)` : translatedBase;
+      return `${translatedDoc} · ${ehfMap[ehfPart] ?? ehfPart}`;
+    },
+  },
+  {
+    pattern: /^(Ubetalt|Delvis betalt|Betalt|Forfalt|Delvis betalt, forfalt|Utstedt) \(delvis kreditert\)$/,
+    replace: (_m, base) => {
+      const docMap: Record<string, string> = {
+        Ubetalt: 'Unpaid',
+        'Delvis betalt': 'Partially paid',
+        Betalt: 'Paid',
+        Forfalt: 'Overdue',
+        'Delvis betalt, forfalt': 'Partially paid, overdue',
+        Utstedt: 'Issued',
+      };
+      return `${docMap[base] ?? base} (partially credited)`;
+    },
+  },
+  {
     pattern: /^Faktura (.+) er utstedt$/,
     replace: 'Invoice $1 has been issued',
   },
   {
     pattern: /^Faktura (.+) som PDF$/,
     replace: 'Invoice $1 as PDF',
+  },
+  {
+    pattern: /^Kreditnota (.+) som PDF$/,
+    replace: 'Credit note $1 as PDF',
+  },
+  {
+    pattern: /^Fakturautkast som PDF$/,
+    replace: 'Invoice draft as PDF',
+  },
+  {
+    pattern: /^(Åpne|Lukk) (faktura|kreditnota) (.+)$/,
+    replace: (_m, verb, kind, num) =>
+      `${verb === 'Åpne' ? 'Open' : 'Close'} ${translateDocKind(kind)} ${num}`,
+  },
+  {
+    pattern: /^Fakturarabatt \((.+)\)$/,
+    replace: (_m, inner) => `Invoice discount (${translateDocDiscount(inner)})`,
+  },
+  {
+    pattern: /^(.+? % fakturarabatt|.+? kr fakturarabatt \(eks\. mva\)) \(-(.+)\)$/,
+    replace: (_m, disc, amt) => `${translateDocDiscount(disc)} (-${amt})`,
+  },
+  {
+    pattern: /^(.+? kr fakturarabatt \(eks\. mva\)|.+? % fakturarabatt)$/,
+    replace: (_m, disc) => translateDocDiscount(disc),
+  },
+  {
+    pattern:
+      /^(\d+) (?:linje|linjer) satt inn\. Kontroller beskrivelse, antall, pris og mva\. Det er du som utsteder fakturaen\.(?:\s+(.+))?$/,
+    replace: (_m, n, tail) =>
+      `${n} ${n === '1' ? 'line' : 'lines'} inserted. Check description, quantity, price, and VAT. You are the issuer of the invoice.${tail ? ` ${tail}` : ''}`,
+  },
+  {
+    pattern: /^(Fylte inn (.+?)\.|Det var ingenting i teksten å fylle inn\.)(.*)$/,
+    replace: (_m, _first, listStr, rest) => {
+      let enFirst: string;
+      if (listStr) {
+        const ogIdx = listStr.lastIndexOf(' og ');
+        if (ogIdx !== -1) {
+          const head = listStr
+            .slice(0, ogIdx)
+            .split(', ')
+            .map(translateFillPart)
+            .join(', ');
+          const tail = translateFillPart(listStr.slice(ogIdx + 4));
+          enFirst = `Filled in ${head} and ${tail}.`;
+        } else {
+          enFirst = `Filled in ${translateFillPart(listStr)}.`;
+        }
+      } else {
+        enFirst = 'There was nothing in the text to fill in.';
+      }
+      const enRest = rest
+        .replace(
+          'Kjøperen sto allerede i skjemaet, så den er ikke endret.',
+          'The buyer was already entered in the form, so it was not changed.',
+        )
+        .replace(
+          'Kontroller alt som er merket KI. Det er du som utsteder fakturaen.',
+          'Check everything marked AI. You are the issuer of the invoice.',
+        )
+        .replace(
+          'Beskriv salget under «Linjer», eller skriv linjene selv.',
+          'Describe the sale under "Lines", or enter the lines yourself.',
+        );
+      return `${enFirst}${enRest}`;
+    },
+  },
+  {
+    pattern: /^settes ved utstedelse, trolig (.+)$/,
+    replace: 'assigned when issued, likely $1',
+  },
+  {
+    pattern: /^([A-Z]{3}) \(hentes automatisk fra Norges Bank ved utstedelse\)$/,
+    replace: '$1 (fetched automatically from Norges Bank when issued)',
+  },
+  {
+    pattern:
+      /^(.+?) til (.+?), forfall (.+?)(?:, KID ([^.]+))?\. (Den er bokført i regnskapet\. )?(PDF-en .+|EHF-filen .+|Kunden kan ikke ta imot .+)$/,
+    replace: (_m, amt, buyer, due, kid, booked, files) =>
+      `${amt} to ${buyer}, due ${translateDateSegment(due)}${kid ? `, KID ${kid}` : ''}. ${booked ? 'It has been posted to the ledger. ' : ''}${translateDoneFiles(files)}`,
+  },
+  {
+    pattern: /^Ingen kursdifferanse \(0,00 kr mot bokført fordring (.+)\)\.$/,
+    replace: 'No currency difference (NOK 0.00 against booked receivable $1).',
+  },
+  {
+    pattern: /^Ingen kursdifferanse \(0,00 kr mot bokført (.+)\)\.$/,
+    replace: 'No currency difference (NOK 0.00 against booked $1).',
+  },
+  {
+    pattern: /^Skriv et gyldig avregnet beløp i ([A-Z]{3}), eller la feltet stå tomt\.$/,
+    replace: 'Enter a valid settled amount in $1, or leave the field blank.',
+  },
+  {
+    pattern: /^Skriv et gyldig beløp i ([A-Z]{3}), eller la feltet stå tomt\.$/,
+    replace: 'Enter a valid amount in $1, or leave the field blank.',
+  },
+  {
+    pattern: /^Faktisk beløp i norske kroner som ble utbetalt til kunden \(bokført på 1500: (.+)\)\.$/,
+    replace: 'Actual amount in NOK refunded to the customer (booked on 1500: $1).',
+  },
+  {
+    pattern: /^(.+?) \(1\/20 av inkassosats (.+?)\)$/,
+    replace: '$1 (1/20 of debt collection rate $2)',
+  },
+  {
+    pattern:
+      /^sendt (.+?), ny frist (.+?), totalt (.+?)(?:, gebyr (.+?))?(?:, rente (.+?))?(?:, bilag (.+?)( \(reversert\))?)?$/,
+    replace: (_m, sent, due, total, fee, interest, vno, rev) =>
+      `sent ${translateDateSegment(sent)}, new due date ${translateDateSegment(due)}, total ${total}${fee ? `, fee ${fee}` : ''}${interest ? `, interest ${interest}` : ''}${vno ? `, voucher ${vno}${rev ? ' (reversed)' : ''}` : ''}`,
+  },
+  {
+    pattern: /^(\d+) dager med (.+?) p\.a\. på hovedstol (.+)\.$/,
+    replace: (_m, d, rate, prin) =>
+      `${d} ${d === '1' ? 'day' : 'days'} at ${rate.replace(',', '.')} p.a. on principal ${prin}.`,
+  },
+  {
+    pattern: /^Foreslått lovbestemt rente i dag: (.+?) \((.+?) p\.a\.\)\.$/,
+    replace: (_m, amt, rate) =>
+      `Suggested statutory interest today: ${amt} (${rate.replace(',', '.')} p.a.).`,
+  },
+  {
+    pattern: /^(.+?) \((\d+) dager, (.+?)\)$/,
+    replace: (_m, amt, d, rate) =>
+      `${amt} (${d} ${d === '1' ? 'day' : 'days'}, ${rate.replace(',', '.')})`,
+  },
+  {
+    pattern:
+      /^Fakturaen ble sendt som EHF, så kreditnotaen sendes også som EHF til (.+?) \((.+?)\) med en gang\.$/,
+    replace:
+      'The invoice was sent as EHF, so the credit note will also be sent as EHF to $1 ($2) right away.',
+  },
+  {
+    pattern: /^Kreditnota (.+?) \((.+?)\) er utstedt\. (.+)$/,
+    replace: (_m, num, amt, tail) => {
+      let enTail: string;
+      if (tail === 'Sender e-faktura (EHF) …') {
+        enTail = 'Sending e-invoice (EHF) …';
+      } else if (tail.startsWith('Den ble ikke sendt som EHF')) {
+        enTail = `It was not sent as EHF${tail.slice('Den ble ikke sendt som EHF'.length)}`;
+      } else {
+        enTail = translateSendingSentence(tail);
+      }
+      return `Credit note ${num} (${amt}) has been issued. ${enTail}`;
+    },
+  },
+  {
+    pattern: /^Den ble ikke sendt som EHF(\.|: .+)$/,
+    replace: 'It was not sent as EHF$1',
+  },
+  {
+    pattern: /^Mva (.+)$/,
+    replace: 'VAT $1',
+  },
+  {
+    pattern: /^Merking: (.+)$/,
+    replace: 'Markings: $1',
+  },
+  {
+    pattern: /^(.+), (kontant|til banken|fra banken), bilag (.+)$/,
+    replace: (_m, datePart, where, voucherNo) => {
+      const enWhere =
+        where === 'kontant' ? 'cash' : where === 'fra banken' ? 'from bank' : 'to bank';
+      const enVoucher = voucherNo
+        .replace(/\bbetalt /g, 'paid ')
+        .replace(/\butbetalt /g, 'refunded ')
+        .replace(/agio 8060:/g, 'FX gain 8060:')
+        .replace(/disagio 8160:/g, 'FX loss 8160:')
+        .replace(/forskudd kunde 2900:/g, 'customer prepayment 2900:');
+      return `${translateDateSegment(datePart)}, ${enWhere}, voucher ${enVoucher}`;
+    },
   },
   {
     pattern: /^Faktura (.+) er betalt\.(.*)$/,
@@ -1724,6 +2356,112 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Kreditnota for faktura (.+) til (.+)$/,
     replace: 'Credit note for invoice $1 to $2',
+  },
+  {
+    pattern: /^Endre fakturadato for faktura (.+) til (.+)$/,
+    replace: 'Change invoice date for invoice $1 to $2',
+  },
+  {
+    pattern:
+      /^Faktura (.+) krediteres \((.+)\) og erstattes av ny faktura (.+)\. Har du ikke sendt originalen til kunden, trenger du bare å sende den nye fakturaen\.$/,
+    replace:
+      'Invoice $1 will be credited ($2) and replaced by new invoice $3. If you have not sent the original to the customer, you only need to send the new invoice.',
+  },
+  {
+    pattern: /^Faktura (.+) krediteres \((.+)\) og erstattes av ny faktura (.+)\.$/,
+    replace: 'Invoice $1 will be credited ($2) and replaced by new invoice $3.',
+  },
+  {
+    pattern: /^Bruk (.+) \(siste dag i forrige måned\)$/,
+    replace: (_m, dt) => `Use ${translateDateSegment(dt)} (last day of previous month)`,
+  },
+  {
+    pattern: /^(.+) · datert (.+)$/,
+    replace: (_m, num, dt) => `${num} · dated ${translateDateSegment(dt)}`,
+  },
+  {
+    pattern: /^(.+) · fakturadato (.+), forfall (.+)$/,
+    replace: (_m, num, idt, ddt) =>
+      `${num} · invoice date ${translateDateSegment(idt)}, due ${translateDateSegment(ddt)}`,
+  },
+  {
+    pattern: /^(.+) · fakturadato (.+)$/,
+    replace: (_m, num, idt) => `${num} · invoice date ${translateDateSegment(idt)}`,
+  },
+  {
+    pattern: /^(.+) overføres automatisk til ny faktura \(bankkonto 1920 røres ikke\)$/,
+    replace: '$1 transferred automatically to the new invoice (bank account 1920 is untouched)',
+  },
+  {
+    pattern: /^Betalt \((.+)\)$/,
+    replace: 'Paid ($1)',
+  },
+  {
+    pattern: /^Delvis betalt \((.+)\)$/,
+    replace: 'Partially paid ($1)',
+  },
+  {
+    pattern: /^Fakturadato endret til (.+?)\. Ny faktura (.+?) er klar, og tidligere faktura er kreditert i bakgrunnen\.(.*)$/,
+    replace: (_m, dt, repl, rest) => {
+      let tr = rest
+        .replace(
+          /Innbetaling på (.+?) er overført automatisk\./,
+          'Payment of $1 has been transferred automatically.',
+        )
+        .replace(
+          /Husk å sende både kreditnotaen og den nye fakturaen til kunden siden originalfakturaen allerede var sendt\./,
+          'Remember to send both the credit note and the new invoice to the customer since the original invoice was already sent.',
+        );
+      return `Invoice date changed to ${translateDateSegment(dt)}. New invoice ${repl} is ready, and the previous invoice has been credited in the background.${tr}`;
+    },
+  },
+  {
+    pattern: /^Settes når fakturaen utstedes\. Blir (\d+) hvis den utstedes med fakturadato (.+) før en annen faktura: dato, fakturanummer og et kontrollsiffer\.$/,
+    replace: (_m, kidNo, dt) =>
+      `Assigned when issued. Will be ${kidNo} if issued with invoice date ${translateDateSegment(dt)} before another invoice: date, invoice number, and check digit.`,
+  },
+  {
+    pattern: /^[Nn]y fakturadato \((.+)\) er den samme som dagens fakturadato\. Velg en annen dato for å flytte fakturaen$/,
+    replace: 'The new invoice date ($1) is the same as the current invoice date. Choose a different date to move the invoice.',
+  },
+  {
+    pattern: /^[Kk]reditnotaen får dagens dato \((.+)\) etter bokføringsforskriften § 5-2-7 og GBS 1 \(kreditnotaer tilbakedateres ikke\)\. Fordi opprinnelig faktura var datert (.+), føres kreditnotaen i inneværende periode og ikke i den opprinnelige måneden$/,
+    replace:
+      'The credit note receives today\'s date ($1) under Bookkeeping Regulations § 5-2-7 and GBS 1 (credit notes are not backdated). Because the original invoice was dated $2, the credit note posts in the current period rather than the original month.',
+  },
+  {
+    pattern: /^[Ff]aktura (.+) er allerede sendt til kunden via (.+)\. Når du endrer dato, opprettes både en kreditnota og en ny faktura med nytt fakturanummer og ny KID\. Husk å sende begge dokumentene til kunden$/,
+    replace: (_m, num, via) => {
+      const trVia = via
+        .replace(/\be-post\b/g, 'email')
+        .replace(/\bdelingslenke\b/g, 'share link');
+      return `Invoice ${num} was already sent to the customer via ${trVia}. Changing the date creates both a credit note and a new invoice with a new invoice number and new KID. Remember to send both documents to the customer.`;
+    },
+  },
+  {
+    pattern: /^[Ff]akturadatoen \((.+)\) er tidligere enn leveringsdatoen \((.+)\)\. Salgsdokument med merverdiavgift kan som hovedregel ikke utstedes før levering$/,
+    replace:
+      'The invoice date ($1) is earlier than the delivery date ($2). Sales invoices with VAT generally cannot be issued before delivery.',
+  },
+  {
+    pattern: /^[Mm]va-meldingen for (.+) er allerede sendt inn\. Kontroller om du må sende en endringsmelding under Mva etterpå$/,
+    replace:
+      'The VAT return for $1 has already been submitted. Check whether you need to file an amended VAT return under VAT afterwards.',
+  },
+  {
+    pattern: /^[Dd]et finnes allerede utstedte dokumenter i (\d{4}) med en senere dato \((.+)\)\. Kontroller at fakturadato og nummerrekkefølge er i samsvar med bokføringsreglene$/,
+    replace:
+      'There are already issued documents in $1 with a later date ($2). Verify that the invoice date and numbering sequence comply with bookkeeping rules.',
+  },
+  {
+    pattern: /^[Pp]erioden (\d{4}-\d{2}) er låst\. Lås opp perioden under Periodelås før du kan bokføre en faktura med denne datoen$/,
+    replace:
+      'Period $1 is locked. Unlock the period under Period locks before posting an invoice with this date.',
+  },
+  {
+    pattern: /^[Rr]egnskapsåret (\d{4}) er lukket\. Åpne året på nytt under Årsavslutning før du kan bokføre en faktura med denne datoen$/,
+    replace:
+      'Financial year $1 is closed. Reopen the year under Year-end closing before posting an invoice with this date.',
   },
   {
     pattern: /^Purring og inkassovarsel for faktura (.+) til (.+)$/,
@@ -1889,6 +2627,20 @@ const PATTERNS: readonly PatternRule[] = [
   },
 
   // --- /massefakturering/ dynamic patterns ---
+  {
+    pattern: /^(.+?) \((\d+) kunder · (\d+) dager\)$/,
+    replace: (_m, name, c, d) =>
+      `${name} (${c} ${c === '1' ? 'customer' : 'customers'} · ${d} ${d === '1' ? 'day' : 'days'})`,
+  },
+  {
+    pattern: /^(\d+) kunder · Standard frist (\d+) dager(?: · (.+))?$/,
+    replace: (_m, c, d, desc) =>
+      `${c} ${c === '1' ? 'customer' : 'customers'} · Default due ${d} ${d === '1' ? 'day' : 'days'}${desc ? ` · ${desc}` : ''}`,
+  },
+  {
+    pattern: /^Avslått av (.+)$/,
+    replace: 'Declined by $1',
+  },
   {
     pattern: /^Kundegruppen «(.+)» er opprettet\.$/,
     replace: 'Customer group "$1" has been created.',
@@ -2072,8 +2824,12 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Discount $1%',
   },
   {
+    pattern: /^Bekreftet · (.+)$/,
+    replace: (_m, ts) => `Confirmed · ${translateDateSegment(ts)}`,
+  },
+  {
     pattern: /^Bekreftet av (.+)$/,
-    replace: 'Confirmed by $1',
+    replace: (_m, rest) => `Confirmed by ${translateDateSegment(rest)}`,
   },
   {
     pattern: /^Registrert av (.+)$/,
@@ -2101,8 +2857,22 @@ const PATTERNS: readonly PatternRule[] = [
     replace: '$1 of $2 files · $3 of 15 MB for EHF',
   },
   {
+    pattern: /^(\d+) vedlegg i EHF: (.+?) · (\d+) kun på portal\/e-post: (.+)$/,
+    replace: (_m, n1, f1, n2, f2) =>
+      `${n1} ${n1 === '1' ? 'attachment' : 'attachments'} in EHF: ${f1} · ${n2} on portal/email only: ${f2}`,
+  },
+  {
     pattern: /^(\d+) vedlegg i EHF: (.+)$/,
-    replace: '$1 attachment(s) in EHF: $2',
+    replace: (_m, n, files) =>
+      `${n} ${n === '1' ? 'attachment' : 'attachments'} in EHF: ${files}`,
+  },
+  {
+    pattern: /^(\d+) kun på portal\/e-post: (.+)$/,
+    replace: '$1 on portal/email only: $2',
+  },
+  {
+    pattern: /^Mangler felt (.+)$/,
+    replace: 'Missing field $1',
   },
   {
     pattern: /^Laster opp (.+) …$/,
@@ -2129,8 +2899,92 @@ const PATTERNS: readonly PatternRule[] = [
     replace: '$1 (no. $2) has been updated.',
   },
   {
+    pattern: /^Neste løpenummer i (\d{4})$/,
+    replace: 'Next sequence number in $1',
+  },
+  {
+    pattern: /^Høyeste utstedte i (\d{4}) er (.+)\. Minste tillatte løpenummer er (\d+)\.$/,
+    replace: 'Highest issued in $1 is $2. Minimum allowed sequence number is $3.',
+  },
+  {
+    pattern: /^Høyeste utstedte nummer er (.+)\. Minste tillatte nummer er (\d+)\.$/,
+    replace: 'Highest issued number is $1. Minimum allowed number is $2.',
+  },
+  {
+    pattern: /^Ingen dokumenter utstedt i (\d{4})-serien ennå\. Minste tillatte løpenummer er (\d+)\.$/,
+    replace: 'No documents issued in the $1 series yet. Minimum allowed sequence number is $2.',
+  },
+  {
+    pattern: /^Ingen dokumenter utstedt i fortløpende serie ennå\. Minste tillatte nummer er (\d+)\.$/,
+    replace: 'No documents issued in the continuous series yet. Minimum allowed number is $1.',
+  },
+  {
+    pattern: /^Fakturanummereringen er oppdatert\. Neste dokument får nummer (.+)\.$/,
+    replace: 'Invoice numbering updated. The next document will receive number $1.',
+  },
+  {
+    pattern: /^Fakturaserien for (\d{4}) kan ikke gå bakover\. Minste tillatte nummer er (\d+) \((.+)\)\.$/,
+    replace: 'The invoice series for $1 cannot move backwards. Minimum allowed number is $2 ($3).',
+  },
+  {
+    pattern: /^Fakturaserien kan ikke gå bakover\. Minste tillatte nummer er (\d+) \((.+)\)\.$/,
+    replace: 'The invoice series cannot move backwards. Minimum allowed number is $1 ($2).',
+  },
+  {
+    pattern: /^Fakturaserien kan ikke gå bakover\. Minste tillatte nummer er (\d+)\.$/,
+    replace: 'The invoice series cannot move backwards. Minimum allowed number is $1.',
+  },
+  {
+    pattern: /^Viser (\d+) av (\d+) dokumenter$/,
+    replace: 'Showing $1 of $2 documents',
+  },
+  {
+    pattern: /^Sortert etter (Nr\.|Dato|Kjøper|Beløp|Status), (stigende|synkende)$/,
+    replace: (_m, col, dir) => {
+      const enCol: Record<string, string> = {
+        'Nr.': 'No.',
+        Dato: 'Date',
+        Kjøper: 'Buyer',
+        Beløp: 'Amount',
+        Status: 'Status',
+      };
+      return `Sorted by ${enCol[col] ?? col}, ${dir === 'stigende' ? 'ascending' : 'descending'}`;
+    },
+  },
+  {
+    pattern: /^(\d+) sifre \((.+)\)$/,
+    replace: '$1 digits ($2)',
+  },
+  {
+    pattern: /^Bindestrek \((.+)\)$/,
+    replace: 'Hyphen ($1)',
+  },
+  {
+    pattern: /^Ingen skilletegn \((.+)\)$/,
+    replace: 'No separator ($1)',
+  },
+  {
+    pattern:
+      /^Kopi opprettet som nytt utkast fra (faktura|kreditnota) (.+)\. Kontroller datoer, linjer og beløp før du utsteder\.$/,
+    replace: (_m, kind, num) =>
+      `Copied as a new draft from ${translateDocKind(kind)} ${num}. Check dates, lines, and amounts before issuing.`,
+  },
+  {
+    pattern:
+      /^Kopi opprettet som nytt utkast fra utkastet\. Kontroller datoer, linjer og beløp før du utsteder\.$/,
+    replace: 'Copied as a new draft from the draft. Check dates, lines, and amounts before issuing.',
+  },
+  {
+    pattern: /^(.+?) Fakturaen lagres likevel med kjøperen slik du skrev den\.$/,
+    replace: '$1 The invoice will still be saved with the buyer as you entered it.',
+  },
+  {
     pattern: /^Faktura (.+)$/,
     replace: 'Invoice $1',
+  },
+  {
+    pattern: /^Kreditnota (.+)$/,
+    replace: 'Credit note $1',
   },
 ];
 

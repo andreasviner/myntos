@@ -59,6 +59,58 @@ const isActive = (target: string) =>
           window.removeEventListener('unhandledrejection', onRej);
         };
       })();
+      // Last siden på nytt en gang hvis et hashet /_astro/-skript eller
+      // stilark feiler under oppstart (for eksempel ved utrulling eller gammel
+      // mellomlagret HTML). Beskyttet mot løkker med sessionStorage (30 s) og
+      // hopper over frakoblet nettleser.
+      (function myntosInlineAssetRecovery() {
+        var KEY = 'myntos.asset-reload';
+        var WINDOW_MS = 30000;
+        window.addEventListener(
+          'error',
+          function myntosInlineAssetError(e) {
+            var target = e && e.target;
+            if (!target || target === window || !target.tagName) return;
+            var tag = String(target.tagName).toUpperCase();
+            var raw =
+              tag === 'SCRIPT'
+                ? target.getAttribute('src')
+                : tag === 'LINK' && target.getAttribute('rel') === 'stylesheet'
+                  ? target.getAttribute('href')
+                  : null;
+            if (!raw) return;
+            var path = raw;
+            if (raw.charAt(0) !== '/') {
+              try {
+                var parsed = new URL(raw, window.location.href);
+                if (parsed.origin !== window.location.origin) return;
+                path = parsed.pathname;
+              } catch (_err) {
+                return;
+              }
+            }
+            if (path.indexOf('/_astro/') !== 0) return;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+            try {
+              var now = Date.now();
+              var prev = window.sessionStorage.getItem(KEY);
+              if (prev) {
+                var sep = prev.lastIndexOf(':');
+                var prevPath = sep > 0 ? prev.slice(0, sep) : '';
+                var prevAt = sep > 0 ? Number(prev.slice(sep + 1)) : 0;
+                if (prevPath === window.location.pathname && now - prevAt < WINDOW_MS) {
+                  return;
+                }
+              }
+              window.sessionStorage.setItem(KEY, window.location.pathname + ':' + now);
+              window.location.reload();
+            } catch (_err) {
+              // Aldri risiko for lasteløkke når sessionStorage er utilgjengelig.
+            }
+          },
+          true,
+        );
+      })();
       try {
         const urlLang = new URLSearchParams(window.location.search).get('lang');
         let lang = urlLang === 'en' || urlLang === 'nb' ? urlLang : null;
@@ -453,7 +505,8 @@ const isActive = (target: string) =>
     --danger-bg: #fdeceb;
     --danger-line: #f0c4c2;
     --danger-fg: #ffffff;
-    --shadow: 0 1px 2px rgb(10 26 22 / 4%), 0 8px 24px -16px rgb(10 26 22 / 14%);
+    --card-border: transparent;
+    --shadow: 0 1px 1px 0 rgb(0 28 36 / 30%), 1px 1px 1px 0 rgb(0 28 36 / 15%), -1px 1px 1px 0 rgb(0 28 36 / 15%);
     --shadow-lifted: 0 4px 12px rgb(10 26 22 / 6%), 0 24px 48px -20px rgb(10 26 22 / 22%);
     --radius: 16px;
     --radius-small: 10px;
@@ -495,6 +548,7 @@ const isActive = (target: string) =>
     --danger-bg: #2c1615;
     --danger-line: #55231f;
     --danger-fg: #2a0807;
+    --card-border: var(--border);
     --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px -16px rgb(0 0 0 / 70%);
     --shadow-lifted: 0 4px 12px rgb(0 0 0 / 45%), 0 24px 48px -20px rgb(0 0 0 / 82%);
   }
@@ -889,7 +943,7 @@ const isActive = (target: string) =>
 
   .card {
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
     padding: 1.25rem 1.35rem;
     box-shadow: var(--shadow);
@@ -1005,7 +1059,7 @@ const isActive = (target: string) =>
   .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.85rem; margin-bottom: 1.05rem; }
   .kpi {
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
     padding: 0.95rem 1.1rem;
     box-shadow: var(--shadow);

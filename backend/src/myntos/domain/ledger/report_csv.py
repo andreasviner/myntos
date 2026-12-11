@@ -85,9 +85,14 @@ def _encode_csv(rows: Sequence[Sequence[str]]) -> bytes:
 
 
 def _company_header(company: Company, title: str, period_label: str) -> list[list[str]]:
+    company_row = (
+        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr]
+        if company.orgnr
+        else ["Navn", _safe_text(company.name)]
+    )
     return [
         [_safe_text(title)],
-        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr],
+        company_row,
         ["Periode", period_label],
         [],
     ]

@@ -37,7 +37,7 @@ Read the connection skill and follow it before anything else. In short:
 5. If anything looks wrong, or the person says stop, call `POST /api/v1/agent/revoke` with any of the key's tokens, then tell the person.
 6. When a key is dead, ask the person: «Lag en ny nøkkel i Myntos under Innstillinger for selskapet → Tilgang → Inviter en KI, og lim den inn her.»
 
-- [Connecting to Myntos](https://myntos.no/llms/skills/myntos-connect.md): the exchange, refreshing, stopping, `Idempotency-Key` retries, `X-RateLimit-*` / `X-Request-Id`, `GET /api/v1/meta/errors`, `GET /api/v1/webhooks/events`, and every refusal.
+- [Connecting to Myntos](https://myntos.no/llms/skills/myntos-connect.md): the exchange, refreshing, stopping, `Idempotency-Key` retries, `X-RateLimit-*` / `X-Request-Id`, `GET /api/v1/status`, `GET /api/v1/meta/errors`, `GET /api/v1/webhooks/events`, and every refusal.
 - [The developer portal & interactive API explorer](https://myntos.no/api/): quickstarts (cURL, TypeScript, Python), live interactive OpenAPI 3.1 explorer, webhook event & signature docs, searchable error code catalogue, and SDK generation commands.
 - [The OpenAPI document](https://api.myntos.no/api/v1/openapi.json): every route and field, readable without a key. Each operation's `x-myntos-key-scope` says what your key needs to call it (`read`, `write`, `post`, or `none` for no key at all); an operation without it is closed to keys.
 
@@ -53,7 +53,7 @@ Read the connection skill and follow it before anything else. In short:
 
 ## Where the data goes
 
-Myntos runs in Norway and does not send the company's books to any model provider outside the EEA. Its own KI, Løynd, runs inside the EEA (with nothing stored or trained there) and sees only what is put in a KI box, uploaded as a bilag, the vouchers of a period opened on «Analyse» at «Lite» in Norway, or the compiled period summary (and deterministic check findings for «KI-revisor») when someone starts «Dyp KI-analyse» or «KI-revisor». You fetch the books, so they go wherever the model you run on sends them; the person chose that when they made the key, and Myntos told them so. Read only what the task needs.
+Myntos runs in Norway and does not send the company's books to any built-in model provider outside the EEA. Its built-in KI runs strictly inside Norway and the EU/EEA with zero training and no disk retention: open models («Lite», «Medium», «Smart»), background «Analyse» reading, and all image/PDF OCR via Løynd (own servers in Norway + OVHcloud AI Endpoints in France), plus optional closed-weights «Ultra» on Google Cloud Vertex AI in the EU (text-only, ephemeral RAM cache) for companies on KI Pro or KI Ekspert, unless an owner or administrator explicitly configures a custom AI backend under `/utvikler/`. Built-in KI sees only what is put in a KI box, uploaded as a bilag, the vouchers of a period opened on «Analyse» at «Lite» in Norway, the compiled period summary (and deterministic check findings for «KI-revisor») when someone starts «Dyp KI-analyse» or «KI-revisor», or the books snapshot plus up to 25 relevant vouchers in KI chat. You fetch the books, so they go wherever the model you run on sends them; the person chose that when they made the key, and Myntos told them so. Read only what the task needs.
 
 ## When something is wrong or missing
 
@@ -188,6 +188,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Delete a payment](https://myntos.no/llms/help/payments/delete-a-payment.md)
 - [Describe what a payment was for](https://myntos.no/llms/help/payments/describe-a-payment.md)
 - [Import a payment-service settlement (Vipps, Stripe, Klarna)](https://myntos.no/llms/help/payments/import-payment-settlement.md)
+- [Import payments from Excel](https://myntos.no/llms/help/payments/import-payments-from-excel.md)
 - [Take a photo of a receipt](https://myntos.no/llms/help/payments/photograph-a-receipt.md)
 - [Put a payment on an avdeling or prosjekt](https://myntos.no/llms/help/payments/put-a-payment-on-an-avdeling.md)
 - [Read the payment register](https://myntos.no/llms/help/payments/read-the-payment-register.md)
@@ -255,18 +256,19 @@ You have no access to the books here and must not ask for a password or a key. I
 - [Bill project expenses and markup to a customer](https://myntos.no/llms/help/invoices/bill-expenses-and-markup-from-projects.md)
 - [Book a foreign-currency supplier invoice and run year-end FX revaluation](https://myntos.no/llms/help/invoices/book-foreign-currency-supplier-invoice.md)
 - [Change a draft invoice](https://myntos.no/llms/help/invoices/change-a-draft-invoice.md)
+- [Change the date of an issued invoice](https://myntos.no/llms/help/invoices/change-the-date-of-an-issued-invoice.md)
 - [Choose the account an invoice is paid to](https://myntos.no/llms/help/invoices/choose-the-account-an-invoice-is-paid-to.md)
 - [Choose the VAT rate on a line](https://myntos.no/llms/help/invoices/choose-the-vat-rate-on-a-line.md)
 - [Choose who the invoice is to](https://myntos.no/llms/help/invoices/choose-who-the-invoice-is-to.md)
 - [Configure automatic invoice posting (autopost) and supplier coding rules](https://myntos.no/llms/help/invoices/configure-automatic-invoice-posting.md)
 - [Configure email invoice inbox security and approved senders](https://myntos.no/llms/help/invoices/configure-email-inbox-sender-security.md)
 - [Convert a quote to an invoice](https://myntos.no/llms/help/invoices/convert-a-quote-to-an-invoice.md)
-- [Copy the lines from a previous invoice](https://myntos.no/llms/help/invoices/copy-lines-from-a-previous-invoice.md)
+- [Copy an existing invoice as a template](https://myntos.no/llms/help/invoices/copy-lines-from-a-previous-invoice.md)
 - [Correct an issued invoice](https://myntos.no/llms/help/invoices/correct-an-issued-invoice.md)
 - [Create and send a quote or order confirmation](https://myntos.no/llms/help/invoices/create-and-send-a-quote.md)
 - [Credit an invoice](https://myntos.no/llms/help/invoices/credit-an-invoice.md)
 - [Delete a draft invoice](https://myntos.no/llms/help/invoices/delete-a-draft-invoice.md)
-- [Download an invoice](https://myntos.no/llms/help/invoices/download-an-invoice.md)
+- [View and download an invoice](https://myntos.no/llms/help/invoices/download-an-invoice.md)
 - [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md)
 - [Fix an invoice that cannot be issued](https://myntos.no/llms/help/invoices/fix-an-invoice-that-cannot-be-issued.md)
 - [Invoice in a foreign currency](https://myntos.no/llms/help/invoices/invoice-in-foreign-currency.md)
@@ -565,5 +567,7 @@ You have no access to the books here and must not ask for a password or a key. I
 
 ### Feedback: bugs, improvements and wishes
 
+- [Check system status and uptime](https://myntos.no/llms/help/feedback/check-system-status.md)
 - [Follow up on what you reported](https://myntos.no/llms/help/feedback/follow-up-on-what-you-reported.md)
 - [Report a bug or ask for something](https://myntos.no/llms/help/feedback/report-a-bug-or-ask-for-something.md)
+- [Review security and encryption](https://myntos.no/llms/help/feedback/review-security-and-encryption.md)

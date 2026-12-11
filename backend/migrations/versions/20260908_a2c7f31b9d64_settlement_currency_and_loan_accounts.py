@@ -18,8 +18,8 @@ refuses to guess: anything about a company with no financial year at all, which
 is skipped rather than dated from today.
 
 The two P&L accounts are grouped onto the næringsspesifikasjon posts their
-neighbours already use — 8060 with 8050 under ``finansinntekt``, 8160 with 8150
-under ``finanskostnad`` — the same way 3010 and 3020 group under 3000. The three
+neighbours already use (8060 with 8050 under ``finansinntekt``, 8160 with 8150
+under ``finanskostnad``), the same way 3010 and 3020 group under 3000. The three
 balance-sheet accounts get "NA", which is what SAF-T prescribes for them.
 
 **Written against Core tables rather than raw SQL strings**, for the reason

@@ -58,6 +58,8 @@ export interface ActiveCompany {
   name: string;
   /** Whether anyone has proved in Altinn that they may act for it. */
   verified: boolean;
+  /** True for private individuals without a 9-digit organisation number. */
+  isPrivate?: boolean;
 }
 
 function storage(): Storage | null {
@@ -107,6 +109,7 @@ function parse(raw: string): ActiveCompany | null {
     id: record.id as number,
     name: record.name,
     verified: record.verified === true,
+    ...(record.isPrivate === true ? { isPrivate: true } : {}),
   };
 }
 
@@ -141,10 +144,12 @@ export function activeCompanyId(): number | null {
  * chrome on screen is repainted in the same breath.
  */
 export function setActiveCompany(company: Company): ActiveCompany {
+  const isPrivate = company.orgnr === null || company.is_private === true;
   const active: ActiveCompany = {
     id: company.id,
     name: company.name,
     verified: company.verified,
+    ...(isPrivate ? { isPrivate: true } : {}),
   };
   frozen = active;
   try {
@@ -175,9 +180,10 @@ export function clearActiveCompany(): void {
  * account's company in the header for a round trip, which is the same failure
  * this module exists to prevent, one account further out.
  *
- * The id stays, because /auth/me answers "nobody" for a network failure and an
- * expired cookie alike, and a regnskapsfører with a dozen clients should not be
- * dropped back to the first one every time the API hiccups. An id alone paints
+ * The id stays so a regnskapsfører with a dozen clients whose session cookie
+ * expired returns to the same client after signing back in, rather than being
+ * dropped back to the first one on the list. (Transient `/auth/me` network
+ * failures keep the full record intact and do not call this.) An id alone paints
  * nothing: `currentCompany` either finds it in the account's list or falls back
  * to the first company, which is what it does for a deleted company anyway.
  */

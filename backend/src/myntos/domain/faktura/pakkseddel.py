@@ -15,7 +15,7 @@ from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from myntos.domain.faktura.catalogue import UNITS
+from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.models import DEFAULT_LANGUAGE, SalesDocument
 from myntos.domain.faktura.pdf import (
     MARGIN,
@@ -35,8 +35,6 @@ from myntos.domain.tilbud.models import Quote
 
 if TYPE_CHECKING:
     from myntos.domain.faktura.logo import LogoImage
-
-_UNIT_LABELS: dict[str, str] = {unit.code: unit.label for unit in UNITS}
 
 _LABELS: dict[str, dict[str, str]] = {
     "nb": {
@@ -119,7 +117,7 @@ class _PackingData:
     language: str
     currency_code: str
     seller_name: str
-    seller_orgnr: str
+    seller_orgnr: str | None
     seller_address_line: str | None
     seller_postal_code: str | None
     seller_city: str | None
@@ -175,7 +173,7 @@ def _data_from_invoice(document: SalesDocument) -> _PackingData:
                 line_no=line.line_no,
                 description=line.description,
                 quantity=line.quantity,
-                unit_label=_UNIT_LABELS.get(line.unit_code, line.unit_code),
+                unit_label=unit_label(line.unit_code, lang=lang, compact=True),
                 unit_price=line.unit_price,
                 net_amount=line.net_amount,
             )
@@ -253,9 +251,10 @@ def _header(
             page.text(MARGIN, y, value, size=8.5)
             y -= 11
 
-    suffix = " MVA" if data.seller_vat_registered else ""
-    page.text(MARGIN, y, f"Org.nr. {data.seller_orgnr}{suffix}", size=8.5)
-    y -= 11
+    if data.seller_orgnr:
+        suffix = " MVA" if data.seller_vat_registered else ""
+        page.text(MARGIN, y, f"Org.nr. {data.seller_orgnr}{suffix}", size=8.5)
+        y -= 11
 
     meta: list[tuple[str, str, bool]] = [
         (labels[data.ref_label_key], data.reference_number, True),

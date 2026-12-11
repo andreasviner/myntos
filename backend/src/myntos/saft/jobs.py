@@ -631,7 +631,8 @@ async def _parse(
         ).first()
     if company_row is None:
         raise ImportNotFoundError("finner ikke selskapet innlesingen gjelder")
-    company_orgnr, company_name = str(company_row[0]), str(company_row[1])
+    company_orgnr = str(company_row[0]) if company_row[0] is not None else ""
+    company_name = str(company_row[1])
     parsed: list[move.SourceFile] = []
     for index, (file_pk, filename, key) in enumerate(files):
         await _progress(

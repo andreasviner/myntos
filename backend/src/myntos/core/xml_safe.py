@@ -1,7 +1,7 @@
 """XXE-hardened Expat XML parsing shared across untrusted-input readers.
 
-Every external XML document Myntos reads — bank statements (CAMT.053), incoming
-EHF/UBL invoices, Peppol SMP lookups, SAF-T exports, and Excel workbooks — goes
+Every external XML document Myntos reads (CAMT.053 bank statements, incoming
+EHF/UBL invoices, Peppol SMP lookups, SAF-T exports, and Excel workbooks) goes
 through Expat driven directly rather than ``ElementTree.fromstring``. The C
 accelerator behind ``fromstring`` does not expose Expat's DTD/entity hooks, and
 those hooks are the whole defence: the DOCTYPE handler fires before any

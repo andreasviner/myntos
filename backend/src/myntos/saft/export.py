@@ -150,7 +150,7 @@ class Balance:
 
 @dataclass(frozen=True)
 class CompanyHeader:
-    orgnr: str
+    orgnr: str | None
     name: str
     address: Address
     # Header/Company/Contact is mandatory and must name a person. It names the
@@ -479,7 +479,7 @@ def _header(root: ET.Element, audit: AuditFile, version: SaftVersion) -> None:
     _sub(header, "SoftwareVersion", audit.software_version)
 
     company = _sub(header, "Company")
-    _sub(company, "RegistrationNumber", _req(audit.company.orgnr))
+    _sub(company, "RegistrationNumber", _req(audit.company.orgnr or ""))
     _sub(company, "Name", _req(audit.company.name))
     _address(company, audit.company.address)
     contact = _sub(company, "Contact")
@@ -489,7 +489,7 @@ def _header(root: ET.Element, audit: AuditFile, version: SaftVersion) -> None:
     _sub(person, "LastName", last)
     _opt(contact, "Telephone", audit.company.telephone)
     _opt(contact, "Email", audit.company.email)
-    if audit.company.vat_registered:
+    if audit.company.vat_registered and audit.company.orgnr:
         registration = _sub(company, "TaxRegistration")
         _sub(registration, "TaxRegistrationNumber", _req(audit.company.orgnr))
         _sub(registration, "TaxAuthority", "Skatteetaten")

@@ -767,7 +767,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
   } from '../lib/api_skatt_ekstra';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyFileSlug, companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     FISHING_DEDUCTION_LABELS,
@@ -1202,7 +1202,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     const period = rawPeriod ? Number(rawPeriod) : null;
     try {
       const blob = await downloadMvaCompensationXml(company.id, year, period);
-      triggerDownload(blob, `mva-kompensasjon-${company.orgnr}-${year}.xml`);
+      triggerDownload(blob, `mva-kompensasjon-${companyFileSlug(company)}-${year}.xml`);
     } catch (err) {
       setStatus(el('#komp-status'), errorMessage(err, 'Kunne ikke laste ned XML.'));
     }
@@ -1214,7 +1214,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
     const quarter = rawQ ? Number(rawQ) : null;
     try {
       const blob = await downloadOssVoecCsv(company.id, year, quarter);
-      triggerDownload(blob, `oss-voec-${company.orgnr}-${year}.csv`);
+      triggerDownload(blob, `oss-voec-${companyFileSlug(company)}-${year}.csv`);
     } catch (err) {
       setStatus(el('#oss-status'), errorMessage(err, 'Kunne ikke laste ned CSV.'));
     }
@@ -1511,7 +1511,7 @@ import { CUSTOMS_CODE_OPTIONS, QUANTITY_UNIT_LABELS } from '../lib/skatt_ekstra'
         return;
       }
       company = found;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       const today = todayIso();
       el<HTMLInputElement>('#toll-date').value = today;
       el<HTMLInputElement>('#prop-date').value = today;

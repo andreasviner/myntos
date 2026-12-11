@@ -1,12 +1,12 @@
 """The Altinn 3 app instance API.
 
-Every submission this system will ever make — MVA-melding, skattemelding,
-årsregnskap — travels the same five steps through an Altinn 3 app:
+Every submission this system will ever make (MVA-melding, skattemelding,
+årsregnskap) travels the same five steps through an Altinn 3 app:
 
 1. create an instance, owned by the person or company the filing is for;
 2. upload one or more data elements (the melding itself, then attachments);
 3. ``PUT process/next`` to end the filling step;
-4. ``PUT process/next`` **again** to submit — two calls, not one;
+4. ``PUT process/next`` **again** to submit (two calls, not one);
 5. read the receipt back off the instance.
 
 Only the app URL and the data-type names differ between them, so the mechanics
@@ -55,7 +55,7 @@ from myntos.integrations.altinn.attachments import (
 
 # A melding with attachments is a slow upload against a service that is not
 # fast; the read timeout has to be generous or a working submission fails on the
-# clock. The connect timeout stays short — an unreachable Altinn should say so.
+# clock. The connect timeout stays short: an unreachable Altinn should say so.
 _HTTP_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
 # Altinn's attachment rules, as documented for the MVA app: 57 files, 25 MB
@@ -135,8 +135,8 @@ class Instance:
 class AppInstanceClient:
     """One Altinn 3 app, addressed by its absolute URL.
 
-    ``app_url`` is the whole thing — ``https://skd.apps.tt02.altinn.no/skd/
-    formueinntekt-skattemelding-v2`` — because the host and the app id both
+    ``app_url`` is the whole thing (``https://skd.apps.tt02.altinn.no/skd/
+    formueinntekt-skattemelding-v2``), because the host and the app id both
     differ between test and production, and splitting them into pieces to
     reassemble invites a mismatched pair.
     """
@@ -163,14 +163,14 @@ class AppInstanceClient:
         the business has an orgnr, so passing both would let a caller submit a
         correct melding against the wrong taxpayer.
 
-        ``data_values`` carries the app's own metadata — ``inntektsaar`` for the
-        skattemelding app, for instance — which some apps require at creation
+        ``data_values`` carries the app's own metadata (``inntektsaar`` for the
+        skattemelding app, for instance), which some apps require at creation
         and cannot be set afterwards.
         """
         if bool(organisation_number) == bool(person_number):
             raise AltinnInstanceError(
                 "an instance is owned by either an organisasjonsnummer or a "
-                "fødselsnummer — give exactly one"
+                "fødselsnummer: give exactly one"
             )
         owner: dict[str, str] = (
             {"organisationNumber": organisation_number}
@@ -202,8 +202,8 @@ class AppInstanceClient:
     ) -> DataElement:
         """Upload one data element to an instance.
 
-        ``content_type`` is required rather than inferred — see this module's
-        docstring on ``text/xml``.
+        ``content_type`` is required rather than inferred (see this module's
+        docstring on ``text/xml``).
         """
         # Altinn requires Content-Disposition on every upload, named or not:
         # without it the answer is 400 "The request must include a
@@ -334,7 +334,7 @@ class AppInstanceClient:
         return [item for item in payload if isinstance(item, dict)]
 
     async def complete_and_submit(self, ref: InstanceRef, *, token: str) -> Instance:
-        """Complete the filling step and submit — the two ``process/next`` calls.
+        """Complete the filling step and submit: the two ``process/next`` calls.
 
         The token this is called with decides who is submitting, and for an
         MVA-melding or a skattemelding that has to be a person's
@@ -351,7 +351,7 @@ class AppInstanceClient:
         return _instance_from(payload, fallback=ref)
 
     async def download_data(self, ref: InstanceRef, *, token: str, element_id: str) -> bytes:
-        """Download one data element's bytes — a receipt PDF, a validation result."""
+        """Download one data element's bytes: a receipt PDF, a validation result."""
         from urllib.parse import quote
 
         response = await self._send(
@@ -463,7 +463,7 @@ def _instance_from(payload: dict[str, Any], *, fallback: InstanceRef | None = No
 
     ``process/next`` answers with the process state rather than the whole
     instance in some app versions, so the reference we already had is used when
-    the answer does not repeat it — losing track of the instance id at the
+    the answer does not repeat it: losing track of the instance id at the
     submit step would be the worst possible moment for it.
     """
     instance_id = payload.get("id")

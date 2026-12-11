@@ -198,6 +198,155 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
       </section>
 
+      {/* --- Importer ansatte og arbeidsforhold fra Altinn (A07) ---------- */}
+      <section class="card" id="import-a07" hidden>
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Importer ansatte og arbeidsforhold fra Altinn (A07)</h2>
+            <p class="card-hint">
+              Hent ansatte, arbeidsforhold med eksakt arbeidsforhold-ID, underenhet og AGA-sone
+              direkte fra Skatteetaten eller ved å laste opp en A07-fil (JSON eller XML) fra Altinn.
+              Importen oppretter ikke lønnskjøring eller lønnsslipp og bokfører ingenting i
+              regnskapet.
+            </p>
+          </div>
+        </div>
+
+        <div class="a07-mode-switch" role="group" aria-label="Kilde for A07-import">
+          <button type="button" class="a07-mode-btn" id="a07-mode-live" aria-pressed="false">
+            Hent direkte fra Skatteetaten (A07)
+          </button>
+          <button type="button" class="a07-mode-btn" id="a07-mode-file" aria-pressed="true">
+            Last opp A07-fil fra Altinn (JSON eller XML)
+          </button>
+        </div>
+
+        <div class="a07-source-panel" id="a07-panel-live" hidden>
+          <div class="period-controls">
+            <label class="inline-field">
+              <span>År</span>
+              <input type="number" id="a07-year" min="2020" max="2100" />
+            </label>
+            <label class="inline-field">
+              <span>Fra mnd</span>
+              <input type="number" id="a07-from" min="1" max="12" value="1" />
+            </label>
+            <label class="inline-field">
+              <span>Til mnd</span>
+              <input type="number" id="a07-to" min="1" max="12" value="12" />
+            </label>
+            <button type="button" class="btn btn-soft btn-small" id="a07-preview-live-btn">
+              Forhåndsvis import
+            </button>
+          </div>
+          <p class="card-hint" id="a07-live-disabled-hint" hidden>
+            Direkte henting krever godkjent Altinn-systembruker med tilgang til «A-melding
+            avstemmingsinformasjon (A07)» under <a href="/organisasjon/#altinn">Altinn-tilkobling</a>.
+            Du kan laste opp en A07-fil fra Altinn uten systembruker.
+          </p>
+        </div>
+
+        <div class="a07-source-panel" id="a07-panel-file">
+          <div class="period-controls">
+            <label class="inline-field a07-file-field">
+              <span>A07-fil fra Altinn (JSON eller XML)</span>
+              <input
+                type="file"
+                id="a07-file"
+                accept=".json,.xml,application/json,application/xml,text/xml"
+              />
+            </label>
+            <button type="button" class="btn btn-soft btn-small" id="a07-preview-file-btn">
+              Forhåndsvis import
+            </button>
+          </div>
+        </div>
+
+        <p class="status" id="a07-status" role="status" hidden></p>
+
+        <div id="a07-preview" class="a07-preview" hidden>
+          <ul class="findings notes" id="a07-warnings" hidden></ul>
+
+          <dl class="totals" id="a07-summary">
+            <div>
+              <dt>Periode i A07</dt>
+              <dd id="a07-sum-period"></dd>
+            </div>
+            <div>
+              <dt>Underenhet / AGA-sone</dt>
+              <dd id="a07-sum-settings"></dd>
+            </div>
+            <div>
+              <dt>Ansatte</dt>
+              <dd id="a07-sum-employees"></dd>
+            </div>
+            <div>
+              <dt>Arbeidsforhold</dt>
+              <dd id="a07-sum-employments"></dd>
+            </div>
+            <div>
+              <dt>Innrapportert bruttolønn (A07)</dt>
+              <dd id="a07-sum-gross"></dd>
+            </div>
+            <div>
+              <dt>Innrapportert forskuddstrekk (A07)</dt>
+              <dd id="a07-sum-tax"></dd>
+            </div>
+            <div>
+              <dt>Innrapportert AGA (A07)</dt>
+              <dd id="a07-sum-aga"></dd>
+            </div>
+          </dl>
+
+          <div class="table-scroll" id="a07-recipients-wrap" hidden>
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Ansatt</th>
+                  <th>Fødselsnummer</th>
+                  <th>Arbeidsforhold</th>
+                  <th class="num">Innrapportert brutto</th>
+                  <th class="num">Innrapportert trekk</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="a07-recipients-body"></tbody>
+            </table>
+          </div>
+
+          <div class="notice a07-info-note">
+            <p>
+              A07-importen oppretter bare ansatte, arbeidsforhold og lønnsinnstillinger. Tallene
+              over bokføres ikke som lønnskjøring eller lønnsslipp. Historiske regnskapstall fra
+              tidligere program importeres under <a href="/tidligere-program/">Tidligere program</a>
+              (SAF-T) eller <a href="/inngaende-balanse/">Inngående balanse</a>.
+            </p>
+          </div>
+
+          <label class="a07-check-field" id="a07-save-rec-wrap" hidden>
+            <input type="checkbox" id="a07-save-rec" checked />
+            <span>
+              Lagre også A07-tallene som avstemmingsgrunnlag under «Avstemming mot regnskapet
+              (A07)» (bokfører ingenting)
+            </span>
+          </label>
+
+          <div class="form-actions">
+            <button type="button" class="btn btn-primary btn-small" id="a07-confirm-btn">
+              Importer fra A07
+            </button>
+            <button type="button" class="btn btn-ghost btn-small" id="a07-reset-btn">
+              Avbryt forhåndsvisning
+            </button>
+          </div>
+        </div>
+
+        <div class="a07-done-box" id="a07-done" hidden>
+          <p id="a07-done-summary"></p>
+          <a class="btn btn-soft btn-small" href="/lonn/">Gå til ansatte og lønn →</a>
+        </div>
+      </section>
+
       {/* --- Sammenstillingsoppgave (skatteforvaltningsloven § 7-12) ------ */}
       <section class="card" id="sammenstilling">
         <div class="card-head">
@@ -467,6 +616,90 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.92rem;
     margin: 0.6rem 0;
   }
+  .a07-mode-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.85rem;
+  }
+  .a07-mode-btn {
+    padding: 0.55rem 0.9rem;
+    min-height: 2.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .a07-mode-btn[aria-pressed='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .a07-mode-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .a07-source-panel {
+    margin-bottom: 0.75rem;
+  }
+  .a07-file-field input[type='file'] {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    font-size: 0.88rem;
+  }
+  .a07-preview {
+    margin-top: 0.9rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+  .a07-info-note {
+    margin-top: 0.85rem;
+    margin-bottom: 0.75rem;
+    background: var(--bg-tint);
+  }
+  .a07-info-note p {
+    margin: 0;
+  }
+  .a07-check-field {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 2.75rem;
+    margin-top: 0.85rem;
+    font-size: 0.9rem;
+    line-height: 1.45;
+    cursor: pointer;
+  }
+  .a07-check-field input[type='checkbox'] {
+    flex-shrink: 0;
+  }
+  .a07-done-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.9rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+  }
+  .a07-done-box p {
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+  .amelding-page :global(.mono-cell) {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
 </style>
 
 <script>
@@ -493,14 +726,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     BANK_KID_WARNING,
     FORSKUDDSTREKK_2026_INFO,
     ameldingStatusMeta,
+    formatA07Period,
     formatAccountNumber,
     hasDiscrepancy,
     incomeDescriptionLabel,
     reconciliationSourceLabel,
   } from '../lib/amelding';
+  import {
+    importA07FromFile,
+    importA07FromSkatteetaten,
+    type A07ImportResult,
+  } from '../lib/api_a07_import';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, orgnummer } from '../lib/format';
   import { MONTH_NAMES, formatPeriodLabel } from '../lib/lonn';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
@@ -508,9 +747,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const sendStatus = el<HTMLParagraphElement>('#am-send-status');
   const subsStatus = el<HTMLParagraphElement>('#subs-status');
   const recStatus = el<HTMLParagraphElement>('#rec-status');
+  const a07Status = el<HTMLParagraphElement>('#a07-status');
 
   let company: Company;
   let overview: AmeldingOverview;
+  let a07Mode: 'live' | 'file' = 'file';
+  let a07ModeInitialized = false;
+  let a07LastPreview: A07ImportResult | null = null;
+  let a07PreviewPeriod: { year: number; from: number; to: number } | null = null;
+  let a07SelectedFile: File | null = null;
 
   const mayWrite = (): boolean => canInCompany(company, 'ledger:write');
 
@@ -530,6 +775,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const m = now.getMonth() + 1;
     el<HTMLInputElement>('#am-year').value = String(y);
     el<HTMLInputElement>('#rec-year').value = String(y);
+    el<HTMLInputElement>('#a07-year').value = String(y);
+    el<HTMLInputElement>('#a07-from').value = '1';
+    el<HTMLInputElement>('#a07-to').value = String(m);
     el<HTMLInputElement>('#sam-year').value = String(y);
 
     const monthSel = el<HTMLSelectElement>('#am-month');
@@ -818,9 +1066,111 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     renderSammenstilling(data);
   }
 
+  function setA07Mode(mode: 'live' | 'file'): void {
+    a07Mode = mode;
+    el('#a07-mode-live').setAttribute('aria-pressed', String(mode === 'live'));
+    el('#a07-mode-file').setAttribute('aria-pressed', String(mode === 'file'));
+    show(el('#a07-panel-live'), mode === 'live');
+    show(el('#a07-panel-file'), mode === 'file');
+    a07LastPreview = null;
+    a07PreviewPeriod = null;
+    show(el('#a07-preview'), false);
+    show(el('#a07-done'), false);
+    setStatus(a07Status, '');
+  }
+
+  function renderA07ImportAccess(): void {
+    const writable = mayWrite();
+    show(el('#import-a07'), writable);
+    if (!writable) return;
+    const liveReady = overview.systembruker_avstemming_klar;
+    el<HTMLButtonElement>('#a07-preview-live-btn').disabled = !liveReady;
+    show(el('#a07-live-disabled-hint'), !liveReady);
+    if (!a07ModeInitialized) {
+      a07ModeInitialized = true;
+      setA07Mode(liveReady ? 'live' : 'file');
+    }
+  }
+
+  function formatA07SettingsSummary(res: A07ImportResult): string {
+    const parts: string[] = [];
+    if (res.virksomhet_orgnr) parts.push(orgnummer(res.virksomhet_orgnr));
+    if (res.aga_zone) parts.push(`Sone ${res.aga_zone}`);
+    if (parts.length === 0) return 'Ingen endring';
+    const joined = parts.join(' · ');
+    return res.will_update_settings ? `${joined} (oppdateres)` : joined;
+  }
+
+  function renderA07Preview(res: A07ImportResult): void {
+    a07LastPreview = res;
+    show(el('#a07-done'), false);
+
+    const warnList = el('#a07-warnings');
+    warnList.replaceChildren(
+      ...res.warnings.map((msg) => {
+        const li = document.createElement('li');
+        li.textContent = msg;
+        return li;
+      }),
+    );
+    show(warnList, res.warnings.length > 0);
+
+    el('#a07-sum-period').textContent = formatA07Period(res.year, res.month_from, res.month_to);
+    el('#a07-sum-settings').textContent = formatA07SettingsSummary(res);
+    el('#a07-sum-employees').textContent = `${res.employees_created} nye · ${res.employees_existing} eksisterer`;
+    el('#a07-sum-employments').textContent =
+      `${res.employments_created} nye · ${res.employments_existing} eksisterer`;
+    el('#a07-sum-gross').textContent = kroner(res.sum_gross);
+    el('#a07-sum-tax').textContent = kroner(res.sum_forskuddstrekk);
+    el('#a07-sum-aga').textContent = kroner(res.sum_aga);
+
+    el('#a07-recipients-body').replaceChildren(
+      ...res.recipients.map((rec) => {
+        const tr = document.createElement('tr');
+        const afText = rec.employments.length
+          ? rec.employments
+              .map((a) => `${a.arbeidsforhold_id} (${a.fte_percent} %, kode ${a.occupation_code})`)
+              .join(', ')
+          : 'Ingen arbeidsforhold';
+
+        const statusTd = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        if (rec.action === 'opprettes') {
+          badge.dataset.tone = 'positive';
+          badge.textContent = 'Ny';
+        } else if (rec.action === 'ugyldig_fnr') {
+          badge.dataset.tone = 'negative';
+          badge.textContent = 'Ugyldig fnr';
+        } else {
+          badge.textContent = 'Eksisterer';
+        }
+        statusTd.append(badge);
+
+        tr.append(
+          cell(rec.full_name),
+          cell(rec.fnr_masked, 'mono-cell'),
+          cell(afText),
+          cell(kroner(rec.gross_total), 'num'),
+          cell(kroner(rec.forskuddstrekk), 'num'),
+          statusTd,
+        );
+        return tr;
+      }),
+    );
+    show(el('#a07-recipients-wrap'), res.recipients.length > 0);
+
+    const canSaveRec = res.year !== null && res.month_to !== null;
+    const saveRecBox = el<HTMLInputElement>('#a07-save-rec');
+    saveRecBox.checked = canSaveRec;
+    show(el('#a07-save-rec-wrap'), canSaveRec);
+    show(el('#a07-preview'), true);
+  }
+
   async function refreshOverview(): Promise<void> {
     overview = await getAmeldingOverview(company.id);
     renderSubmissions(overview.submissions);
+    renderA07ImportAccess();
   }
 
   el('#am-refresh-btn').addEventListener('click', () => {
@@ -907,6 +1257,175 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     });
   });
 
+  el('#a07-mode-live').addEventListener('click', () => {
+    setA07Mode('live');
+  });
+
+  el('#a07-mode-file').addEventListener('click', () => {
+    setA07Mode('file');
+  });
+
+  el('#a07-file').addEventListener('change', () => {
+    const input = el<HTMLInputElement>('#a07-file');
+    a07SelectedFile = input.files?.[0] ?? null;
+    a07LastPreview = null;
+    a07PreviewPeriod = null;
+    show(el('#a07-preview'), false);
+    show(el('#a07-done'), false);
+    setStatus(a07Status, '');
+  });
+
+  for (const fieldId of ['#a07-year', '#a07-from', '#a07-to']) {
+    el(fieldId).addEventListener('change', () => {
+      a07LastPreview = null;
+      a07PreviewPeriod = null;
+      show(el('#a07-preview'), false);
+    });
+  }
+
+  el('#a07-preview-live-btn').addEventListener('click', () => {
+    const btn = el<HTMLButtonElement>('#a07-preview-live-btn');
+    const year = Number(el<HTMLInputElement>('#a07-year').value);
+    const from = Number(el<HTMLInputElement>('#a07-from').value);
+    const to = Number(el<HTMLInputElement>('#a07-to').value);
+    btn.disabled = true;
+    btn.textContent = 'Henter A07 fra Skatteetaten …';
+    setStatus(a07Status, '');
+    void importA07FromSkatteetaten(company.id, {
+      year,
+      month_from: from,
+      month_to: to,
+      save_reconciliation: false,
+      dry_run: true,
+    })
+      .then((res) => {
+        a07PreviewPeriod = { year, from, to };
+        renderA07Preview(res);
+        setStatus(
+          a07Status,
+          `Forhåndsvisning klar: ${res.employees_created} nye ansatte og ${res.employments_created} nye arbeidsforhold. Kontroller tallene før du importerer.`,
+          'ok',
+        );
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          a07Status,
+          err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise A07-importen.',
+        );
+      })
+      .finally(() => {
+        btn.textContent = 'Forhåndsvis import';
+        btn.disabled = !overview.systembruker_avstemming_klar;
+      });
+  });
+
+  el('#a07-preview-file-btn').addEventListener('click', () => {
+    const input = el<HTMLInputElement>('#a07-file');
+    const file = input.files?.[0] ?? a07SelectedFile;
+    if (!file) {
+      setStatus(a07Status, 'Velg en A07-fil (JSON eller XML) før du forhåndsviser.');
+      return;
+    }
+    a07SelectedFile = file;
+    const btn = el<HTMLButtonElement>('#a07-preview-file-btn');
+    btn.disabled = true;
+    btn.textContent = 'Leser A07-filen …';
+    setStatus(a07Status, '');
+    void importA07FromFile(company.id, file, { save_reconciliation: false, dry_run: true })
+      .then((res) => {
+        renderA07Preview(res);
+        setStatus(
+          a07Status,
+          `Forhåndsvisning klar: ${res.employees_created} nye ansatte og ${res.employments_created} nye arbeidsforhold. Kontroller tallene før du importerer.`,
+          'ok',
+        );
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          a07Status,
+          err instanceof ApiError ? err.message : 'Klarte ikke å forhåndsvise A07-importen.',
+        );
+      })
+      .finally(() => {
+        btn.textContent = 'Forhåndsvis import';
+        btn.disabled = false;
+      });
+  });
+
+  el('#a07-reset-btn').addEventListener('click', () => {
+    a07LastPreview = null;
+    a07PreviewPeriod = null;
+    show(el('#a07-preview'), false);
+    setStatus(a07Status, '');
+  });
+
+  el('#a07-confirm-btn').addEventListener('click', () => {
+    if (!a07LastPreview) return;
+    const btn = el<HTMLButtonElement>('#a07-confirm-btn');
+    const saveRec = el<HTMLInputElement>('#a07-save-rec').checked;
+    btn.disabled = true;
+    btn.textContent = 'Importerer fra A07 …';
+    setStatus(a07Status, '');
+
+    let req: Promise<A07ImportResult>;
+    if (a07Mode === 'live') {
+      const year = a07PreviewPeriod?.year ?? Number(el<HTMLInputElement>('#a07-year').value);
+      const from = a07PreviewPeriod?.from ?? Number(el<HTMLInputElement>('#a07-from').value);
+      const to = a07PreviewPeriod?.to ?? Number(el<HTMLInputElement>('#a07-to').value);
+      req = importA07FromSkatteetaten(company.id, {
+        year,
+        month_from: from,
+        month_to: to,
+        save_reconciliation: saveRec,
+        dry_run: false,
+      });
+    } else {
+      const input = el<HTMLInputElement>('#a07-file');
+      const file = input.files?.[0] ?? a07SelectedFile;
+      if (!file) {
+        btn.disabled = false;
+        btn.textContent = 'Importer fra A07';
+        setStatus(a07Status, 'Velg en A07-fil (JSON eller XML) før du forhåndsviser.');
+        return;
+      }
+      req = importA07FromFile(company.id, file, {
+        save_reconciliation: saveRec,
+        dry_run: false,
+      });
+    }
+
+    void req
+      .then((res) => {
+        a07LastPreview = null;
+        show(el('#a07-preview'), false);
+        if (res.reconciliation_id !== null && res.year !== null && res.month_to !== null) {
+          el<HTMLInputElement>('#rec-year').value = String(res.year);
+          el<HTMLInputElement>('#rec-from').value = String(res.month_from ?? 1);
+          el<HTMLInputElement>('#rec-to').value = String(res.month_to);
+        }
+        const doneMsg =
+          res.reconciliation_id !== null
+            ? `Import fullført: ${res.employees_created} nye ansatte, ${res.employments_created} nye arbeidsforhold, og A07-avstemmingsgrunnlaget er lagret.`
+            : `Import fullført: ${res.employees_created} nye ansatte, ${res.employments_created} nye arbeidsforhold.`;
+        el('#a07-done-summary').textContent = doneMsg;
+        show(el('#a07-done'), true);
+        setStatus(a07Status, doneMsg, 'ok');
+        void Promise.all([loadPreview(), loadReconciliation(), loadSammenstilling()]).catch(
+          () => undefined,
+        );
+      })
+      .catch((err: unknown) => {
+        setStatus(
+          a07Status,
+          err instanceof ApiError ? err.message : 'Klarte ikke å gjennomføre A07-importen.',
+        );
+      })
+      .finally(() => {
+        btn.textContent = 'Importer fra A07';
+        btn.disabled = false;
+      });
+  });
+
   populateDefaults();
 
   void loadSession().then(async (session) => {
@@ -923,7 +1442,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const chosen = currentCompany(companies);
       if (chosen === undefined) return;
       company = chosen;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await refreshOverview();
       await Promise.all([loadPreview(), loadReconciliation(), loadSammenstilling()]);
       show(el('#content'), true);

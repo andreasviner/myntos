@@ -3,7 +3,7 @@
 Astro, prerendered, no framework, no client-side router. Every page is a `.astro`
 file with a `<script>` block that runs on load; shared logic lives in
 `frontend/src/lib/`. This file is the short version of what those pages assume
-about each other — read it before adding a page, and update it when one of these
+about each other. Read it before adding a page, and update it when one of these
 rules changes.
 
 For what the frontend *is* (rendering model, auth hint, page table), see
@@ -28,7 +28,7 @@ and nothing writes `style.display`.
 The browser's own rule for `hidden` lives in the **user-agent stylesheet**, which
 every author rule outranks regardless of specificity. So a single innocuous line
 like `.field { display: block }` is enough to make `<label class="field" hidden>`
-fully visible — with no error, no warning, and nothing in the markup to suggest
+fully visible, with no error, no warning, and nothing in the markup to suggest
 it. That bug shipped once: it left the "which organization?" picker on the
 company-setup form visible for users who had exactly one organization, i.e. the
 question the form had explicitly decided not to ask.
@@ -100,11 +100,24 @@ to "use the default".
   request. Pass `force = true` only after something changed the session itself.
 - `bootstrapChrome()` runs once from `BaseLayout` and sets `data-auth` on
   `<html>` to `inn` / `ut`. Markup marked `data-auth-only="inn"` or `"ut"` is
-  shown or hidden by CSS from that attribute — this is separate from `hidden`
+  shown or hidden by CSS from that attribute; this is separate from `hidden`
   and takes precedence over it.
 - The `localStorage` hint (`myntos.signed-in`) exists only to avoid a flash of
   the wrong page before `/auth/me` answers. It is **not a credential** and grants
-  nothing; the API's answer overrules it either way.
+  nothing; a confirmed `401` from the API overrules it.
+- **A network failure or `5xx` is not a sign-out.** `loadSession()` distinguishes
+  `401` (`unauthenticated`) from transient transport/gateway errors (`unreachable`),
+  and retries a fast transient failure (< 4 s, such as a deploy restart returning
+  `502`) once after 1.2 s before surfacing an error. When `/auth/me` remains
+  unreachable, `applyChrome()` keeps `myntos.signed-in`, `myntos.chrome`,
+  `myntos.company`, and `data-auth="inn"` intact, withholds `SESSION_EVENT` and
+  `dataset.sessionReady` so `siteprefs.ts` never treats a signed-in user as an
+  anonymous visitor (SEC-31), and reveals `[data-session-unreachable]` with a
+  «Prøv igjen» probe. `redirectToLogin()` refuses to navigate to `/logg-inn/`
+  while `isSessionUnreachable()` is true (unless `{ force: true }` is passed),
+  hiding initial `.loading-box` placeholders inside `main.page` instead. The
+  `ansatt/` and `timelister/` portals mirror the same fast retry and only wipe
+  cached company/auth state or redirect on `401`.
 - The company being worked on is **one record** in `localStorage`
   (`myntos.company`), owned by `lib/tenant.ts`, and `setActiveCompany(company)`
   is the only way to change it. Read
@@ -147,7 +160,7 @@ to "use the default".
 - Every request is `credentials: 'include'` against another origin; writes carry
   the `Origin` header the backend's CSRF check requires.
 - `ApiError` carries the backend's own message. Show `error.message` when it is
-  an `ApiError` and a written fallback otherwise — never a raw `String(error)`.
+  an `ApiError` and a written fallback otherwise, never a raw `String(error)`.
 - `error.isUnauthenticated` (401) is the ordinary answer for a visitor, not a
   failure. `redirectToLogin()` preserves where they were going in `?neste=`,
   which is validated as site-relative so it cannot become an open redirect.
@@ -224,7 +237,7 @@ to "use the default".
   not be reported as a failure of the post: «Vi fikk ikke ført betalingen»
   about a payment that was posted is an invitation to post it twice.
 - One `.status` element per form, written through `setStatus(node, message,
-  tone)`. It uses `textContent`, never `innerHTML` — some of these messages
+  tone)`. It uses `textContent`, never `innerHTML`: some of these messages
   originate from the API and could one day contain something a user typed.
 - An optional field is still a question. Anything the form can work without,
   and that the user may not know yet, is one more thing standing between them
@@ -306,7 +319,7 @@ needs at least one article, or `test_every_page_has_a_help_article` fails.
 
 ## Irreversible actions get a step, not a dialog
 
-`window.confirm()` is fine for something a page can undo — deleting a draft,
+`window.confirm()` is fine for something a page can undo: deleting a draft,
 removing a member. It is not fine for issuing a salgsdokument, which numbers the
 document, posts it and can only be corrected with a kreditnota. `/faktura/`
 shows a **review card** instead: the fields the buyer will receive, the account
@@ -319,7 +332,7 @@ Two things follow from that:
   `GET .../kontroll`). A second opinion computed in the browser could only ever
   disagree with the one that decides.
 - Saving is not a question. A draft has to exist before the backend can check
-  anything, so submitting the form saves it and opens the review — there is no
+  anything, so submitting the form saves it and opens the review; there is no
   "save draft" button beside "issue" asking the user to pick.
 
 `/inngaende-balanse/` and `/arsavslutning/` follow the same shape without a
@@ -347,7 +360,7 @@ page:
 - **"Not recorded" counts as an author.** A register where some rows are
   attributed and some are not has genuinely been written by more than one hand,
   and hiding the mark there would hide the one thing the reader needs: which
-  rows nobody can be asked about. Such a row reads «ukjent» — never blank, and
+  rows nobody can be asked about. Such a row reads «ukjent», never blank, and
   never a name.
 - **Authors are counted by id, not by name.** Two people called Ola Nordmann on
   the same books are two authors, and telling them apart is the point.
@@ -373,7 +386,7 @@ screenshots and invoices filled the screen.
 `/organisasjon/#selskap` is the only editor for the company's bank accounts,
 `vat_registered` and the date it took effect (`vat_registered_from`),
 `in_foretaksregisteret` and the address. It needs
-`organization:manage` — whether the business is VAT-registered is a statement
+`organization:manage`: whether the business is VAT-registered is a statement
 about the entity that every future invoice repeats, not a bookkeeping entry, and
 neither is where a customer is told to send money.
 
@@ -381,7 +394,7 @@ The accounts are the one **list** on a page of facts, and they are a list
 because a company has as many as its bank gave it. The rules the page follows:
 
 - The marked one («Hovedkonto») is where an invoice is paid when it names none
-  itself, and it is marked rather than merely first — the order is a hint, the
+  itself, and it is marked rather than merely first: the order is a hint, the
   word is the answer.
 - There is no way to un-mark it. Moving it is promoting another account, which
   is the only shape that cannot leave a company with accounts and no default;
@@ -413,18 +426,41 @@ deactivated account's category is not offered.
 ## Don't warn where you can decide
 
 A banner saying "this company is not VAT-registered" is not a substitute for
-selecting «Ikke mva-registrert» on the line and offering nothing else — which is
+selecting «Ikke mva-registrert» on the line and offering nothing else, which is
 what the line editor does, mirroring the restriction the backend puts on
 model-proposed lines. Reserve the banner for saying what has *already* been
 done. The same rule is why the company-setup form sends
 `vat_registered` / `in_foretaksregisteret` / `organisation_form` straight from
 Enhetsregisteret instead of leaving them false and warning about it afterwards.
 
+## Hide the accounting plumbing, never the consequences
+
+Almost everyone using Myntos is a business owner who wants to send an invoice,
+fix a date, or register a payment, not an accountant who wants to read NS 4102
+account numbers or statutory paragraph citations mid-task. Norwegian bookkeeping
+law stays 100% strict in the backend and fully traceable under `/bilag/` and
+`/regnskap/`, while the everyday form speaks in plain actions:
+
+- **Default view = the everyday task.** Show the one or two fields most users
+  actually touch (for example, just «Ny fakturadato» on `#redate-card`), with
+  plain-language hints and automatic defaults for the rest.
+- **Fold mechanics and edge-case overrides into `<details>`.** Put debit/credit
+  explanations (`1500` / `1920`), legal references (`§ 5-1-1`, `§ 5-2-7`,
+  `GBS 1`), background voucher/credit-note previews, and optional manual
+  overrides (such as overriding an auto-shifted due date or adding a memo)
+  inside a collapsed `<details>` («Avansert» or «Avansert og regnskapsdetaljer»)
+  so accountants and power users can inspect or adjust them in one click without
+  overwhelming everyone else.
+- **Keep real consequences and blockers directly visible.** Never fold away
+  warnings the user must act on, such as «originalfakturaen er allerede sendt
+  til kunden», a filed MVA period warning, a backdating legality warning, or a
+  hard block from a locked period or closed year.
+
 ## Text
 
 - Norwegian bokmål throughout, including code comments in `.astro` files (the
   `.ts` files under `lib/` are in English, as is the backend).
-- Never "åpen kildekode" — Myntos is source-available, not open source.
+- Never "åpen kildekode": Myntos is source-available, not open source.
 - No stress accent on «en»/«ett»: «en konto», never «én konto» or «Én». The
   accent is correct bokmål, but it is rare in ordinary Norwegian writing and
   common in machine-written text, so readers take it as a sign the page was
@@ -432,7 +468,7 @@ Enhetsregisteret instead of leaving them false and warning about it afterwards.
   the article, rewrite the sentence («samme konto», «for hvert år», «bare
   ett») instead of putting the accent back. Older pages still have it; fix it
   when touching them.
-- No em dashes (`—`, U+2014) anywhere in user-facing copy on the website
+- No em dashes (U+2014) anywhere in user-facing copy on the website
   (Norwegian or English, across `frontend/`, `ansatt/`, `timelister/`, and the
   served `docs/agents/` help articles and skills). Use commas, colons,
   semicolons, periods, parentheses, or middle dots (`·`) for UI separators, and
@@ -491,7 +527,7 @@ So on any page about a company:
 Myntos's green-coin mascot (**«Mynt»**) and orbiting loading mark (**«Kjerne»**)
 are generated as pure, parametric SVGs from one module:
 `frontend/src/lib/mascot.ts`. Never paste raw mascot SVG markup or hex colours
-into a page or script — everything reads `--mascot-*` and `--logo-*` tokens from
+into a page or script; everything reads `--mascot-*` and `--logo-*` tokens from
 `BaseLayout.astro`, so light and dark themes switch automatically with zero JS.
 
 ### Using on an Astro page
@@ -535,7 +571,7 @@ slot.replaceChildren(
 
 ### Extending or modifying the mascot
 
-Edit `frontend/src/lib/mascot.ts` — never duplicate shapes across files:
+Edit `frontend/src/lib/mascot.ts`; never duplicate shapes across files:
 
 - **Adjust the coin globally** (rim thickness, notches, blush, inner ring):
   edit `COIN_GEOMETRY` or `buildCoinChassis()`. Both static `Mynt` and the
@@ -575,7 +611,7 @@ than decorating legal text or dense table rows.
 `data-theme`, so the CSS has one palette in `:root` and one override rather than
 two fighting. The first application happens in an inline `<head>` script, before
 first paint; `chrome.ts` only handles the toggle afterwards. The choice is stored
-only when the visitor actively makes one — writing on every load would turn the
+only when the visitor actively makes one: writing on every load would turn the
 default into a decision they never made, and make a later change of default
 invisible to everyone who had ever loaded the site.
 
@@ -639,7 +675,9 @@ The rest of what a crawler reads lives in `BaseLayout`'s head:
   renders: the questions on `/priser/`, `/gratis-regnskapsprogram/` and
   `/regnskapsprogram/*` as `FAQPage`, each moving guide as `BreadcrumbList` and
   `HowTo` from `data/flytting.ts`, each comparison on `/sammenlign/*` as
-  `BreadcrumbList` from `data/sammenligning.ts`, and `/ordbok/` plus
+  `BreadcrumbList` from `data/sammenligning.ts`, `/bankpriser/` as `Dataset`
+  (including `license`, enforced by `check:seo`) and `BreadcrumbList` from
+  `data/bankpriser.ts`, and `/ordbok/` plus
   `/ordbok/*` as `DefinedTermSet` / `DefinedTerm` and `BreadcrumbList` from
   `data/ordbok.ts`. Never write the text a
   second time for the markup; Google ignores structured data that says
@@ -652,10 +690,36 @@ The rest of what a crawler reads lives in `BaseLayout`'s head:
 - **The share image** is `public/og-image.png`, 1200×630, drawn from the logo
   by `pnpm og-image`. Regenerate it when the mark or the tagline changes.
 
-`/404.html` is served for any address that matches no file, with status 404,
-through `not_found_handling` in `wrangler.jsonc`. A page kept out of the index
-carries no canonical link, since the 404 page is served at whatever address
-missed and would name the wrong one.
+`/404.html` is served for any page address that matches no file, with status
+404 and `Cache-Control: no-store`, through each app's edge Worker
+(`frontend/src/worker.ts`, `ansatt/src/worker.ts`, `timelister/src/worker.ts`)
+and `wrangler.deploy.jsonc` (`not_found_handling: "none"`). A page kept out of
+the index carries no canonical link, since the 404 page is served at whatever
+address missed and would name the wrong one.
+
+**Never let Cloudflare Static Assets apply `_headers` to a `/_astro/*` 404.**
+`@astrojs/cloudflare` writes `/_astro/* → Cache-Control: public,
+max-age=31536000, immutable` into `dist/client/_headers`, and Cloudflare
+Workers Static Assets attaches `_headers` by URL path even when
+`not_found_handling: "404-page"` serves a 404. A transient 404 during a deploy
+rollout (for instance on `company.<hash>.js`) therefore came back as an
+`immutable` 404 HTML page that Chrome kept for a year across normal reloads,
+leaving the signed-in overview stuck on grey placeholders until a hard reload
+(`Ctrl+Shift+R`). Two layers prevent it across all three frontends:
+
+- **Edge Worker 404 guard:** `wrangler.deploy.jsonc` sets
+  `not_found_handling: "none"`, `frontend/src/worker.ts` handles `/_astro/*`
+  directly (so `!/_astro/*` must never return to `run_worker_first`), and
+  `ansatt`/`timelister` use asset-first routing so 200 OK assets bypass their
+  Worker while misses fall through. Every 4xx/5xx response explicitly sends
+  `Cache-Control: no-store` with no `ETag`, and missing `/_astro/*` paths
+  return plain-text `404 Not Found` rather than `404.html`.
+- **Single-shot browser recovery:** the inline `<head>` script in
+  `BaseLayout.astro`, `AnsattLayout.astro`, and `PortalLayout.astro` listens in
+  the capture phase (`myntosInlineAssetRecovery`) for failed first-party
+  `/_astro/` `<script>` or `<link rel="stylesheet">` loads and calls
+  `window.location.reload()` at most once per path per 30 seconds (guarded by
+  `sessionStorage` and `navigator.onLine`).
 
 For assistants that read rather than crawl, `docs/agents/llms.txt` opens with
 «About Myntos»: what it is, the price, what is not built yet, and where the data
@@ -684,10 +748,29 @@ English (`en`) with the `EN` / `NO` toggle in the header, `?lang=en`, or the
   without reloading or clearing form inputs. Mark user-owned or literal nodes
   (company names, user names, language codes, code blocks) with
   `data-no-translate` so the runtime never rewrites them.
+- **Shared vs. route strings (avoid single-bundle traps):** Any label, button,
+  tab, or placeholder used on pages in 2+ route bundles (such as `Innstillinger`,
+  `Ansatte`, `Legg til ansatt`, `Lagre`, `Avbryt`) **must live in
+  `src/lib/i18n/en/common.ts`**, not only in one page bundle. Keeping
+  `Innstillinger` solely in `company_admin_core.ts` previously left the
+  `Innstillinger` tab untranslated on `/faktura/` (`invoicing_sales.ts`).
+- **Dynamic `<script>` copy:** `check:i18n` audits built static HTML and
+  attributes, so whenever you add or edit dynamic strings written from a
+  `<script>` block (`.textContent`, `setStatus`, `aria-label`, `title`,
+  `placeholder`, template literals), add matching exact entries or `patterns`
+  to the route's English bundle (or use `t(nb, en)`), and cover them in
+  `src/lib/i18n.test.ts`.
 - **API & portals:** `lib/api.ts` attaches `Accept-Language: en` only when
   English is active (CORS-safelisted; Norwegian requests stay byte-identical),
   and `ansatt/` and `timelister/` mirror the same runtime and `?lang=en`
-  cross-portal propagation.
-- **Verification:** when adding a new page or substantial new Norwegian copy,
-  register the route in `src/lib/i18n/en/routes.ts`, add English translations
-  to its bundle, and run `pnpm build && pnpm check:i18n`.
+  cross-portal propagation. Any copy change in `ansatt/` or `timelister/` must
+  update `ansatt/src/lib/i18n.ts` or `timelister/src/lib/i18n.ts` in the same
+  change.
+- **Verification (mandatory, 100% strict):** Every change that adds a page or
+  adds/edits Norwegian copy or help-article titles must register new routes in
+  both `src/lib/i18n/en/routes.ts` and `scripts/check-i18n.mjs`, add English
+  translations to `common.ts` / `pages/*.ts` (or portal `i18n.ts`), and pass:
+  - `cd frontend && pnpm build && pnpm check:i18n --strict` (fails on any
+    missing or shared-missing string)
+  - `cd ansatt && pnpm build && pnpm check:i18n`
+  - `cd timelister && pnpm build && pnpm check:i18n`

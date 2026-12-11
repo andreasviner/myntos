@@ -431,7 +431,7 @@ def test_exhaustive_openapi_books_isolation_for_ansatt_session_and_agent_key(
 
             url = _substitute_dummy_params(raw_path, cid)
 
-            # 1. Browser session check — dependency-level employee wall refuses
+            # 1. Browser session check: dependency-level employee wall refuses
             # every non-portal route with 403 BEFORE body/query validation.
             if method == "GET":
                 r_sess = emp_client.get(url)

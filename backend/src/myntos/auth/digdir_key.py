@@ -5,7 +5,7 @@ a form. The private half stays here; the portal never sees it, and neither does
 anything that writes logs. This module exists because getting that one step
 wrong is the single most common way the whole integration silently fails: the
 ``kid`` in the JWT header has to be the ``kid`` the portal recorded, and there
-is no error message that says so — Maskinporten answers ``invalid_client`` and
+is no error message that says so: Maskinporten answers ``invalid_client`` and
 leaves you guessing whether the key, the id or the environment is wrong.
 
     # what to register for the key already configured in .env
@@ -87,7 +87,7 @@ def _show(client: str) -> int:
 
     try:
         # Loaded with the configured kid so this reports exactly what the token
-        # requests will send — including the case where a PEM has no kid at all,
+        # requests will send, including the case where a PEM has no kid at all,
         # which is the failure this command exists to make visible.
         signing_key = load_signing_key(path, kid=kid)
     except SigningKeyError as error:
@@ -133,7 +133,7 @@ def _generate(out: Path) -> int:
     """Write a new private key and print what to register and configure."""
     if out.exists():
         print(
-            f"{out} already exists. Refusing to overwrite it — a key file may "
+            f"{out} already exists. Refusing to overwrite it: a key file may "
             "be the only copy of a key some registration depends on.",
             file=sys.stderr,
         )

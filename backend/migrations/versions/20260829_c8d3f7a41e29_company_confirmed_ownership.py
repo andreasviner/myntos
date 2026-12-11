@@ -2,7 +2,7 @@
 
 Creating a company proves nothing: anyone can type nine digits into a form. The
 columns added here record the moment somebody proved through Altinn that they
-may act for the orgnr — the same evidence a submission later rests on.
+may act for the orgnr, the same evidence a submission later rests on.
 
 The partial unique index is the point of the revision. ``orgnr`` stays unique
 per organization, because two accounting firms may legitimately keep books for
@@ -12,8 +12,8 @@ alone. The domain checks the same thing first and answers with prose people can
 act on (:class:`~myntos.domain.ledger.errors.CompanyAlreadyClaimedError`); the
 index is what makes two confirmations racing produce one winner instead of two.
 
-Partial indexes exist on both databases we run on — PostgreSQL since forever,
-SQLite since 3.8 — so this is one index rather than a dialect fork. Both
+Partial indexes exist on both databases we run on (PostgreSQL since forever,
+SQLite since 3.8), so this is one index rather than a dialect fork. Both
 ``postgresql_where`` and ``sqlite_where`` are passed for that reason.
 
 Nothing is backfilled. Every existing set of books is unconfirmed, which is the
@@ -44,7 +44,7 @@ def _company_table(*extra: sa.Column[object]) -> sa.Table:
     """The shape of ``company`` before this revision, plus anything passed in.
 
     SQLite rebuilds the table to add a foreign key, and a rebuild needs the
-    whole definition — batch mode cannot reflect a constraint SQLite never
+    whole definition: batch mode cannot reflect a constraint SQLite never
     stored by name.
     """
     return sa.Table(
@@ -90,7 +90,7 @@ def upgrade() -> None:
         for column in _added():
             batch.add_column(column)
         # SET NULL and not CASCADE: the person who confirmed may leave the
-        # organization, and the company stays confirmed — it was confirmed.
+        # organization, and the company stays confirmed: it was confirmed.
         batch.create_foreign_key(
             "fk_company_verified_by_user_id_app_user",
             "app_user",

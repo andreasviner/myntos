@@ -129,6 +129,34 @@ function translatePeriod(raw: string): string {
   return `${enMonth} ${m[2]}${rest}`;
 }
 
+const INCOME_DESC_EN: Record<string, string> = {
+  Fastlønn: 'Fixed salary',
+  Timelønn: 'Hourly wage',
+  Overtidsgodtgjørelse: 'Overtime pay',
+  Bonus: 'Bonus',
+  Provisjon: 'Commission',
+  'Annen trekkpliktig lønn': 'Other taxable pay',
+  'Trekk i lønn for ferie': 'Holiday pay deduction',
+  Feriepenger: 'Holiday pay',
+  'Kilometergodtgjørelse bil': 'Car mileage allowance',
+  'Diett med overnatting': 'Per diem with overnight stay',
+  'Diett uten overnatting': 'Per diem without overnight stay',
+  'Ulegitimert nattillegg': 'Unreceipted overnight allowance',
+};
+
+const MEAL_EN: Record<string, string> = {
+  frokost: 'breakfast',
+  lunsj: 'lunch',
+  middag: 'dinner',
+};
+
+function translateDateSegment(text: string): string {
+  return text.replace(
+    /\b(\d{1,2})\.\s+(jan|feb|mar|apr|mai|jun|jul|aug|sep|okt|nov|des)\.?\s+(\d{4})\b/gi,
+    (_m, d, mon, y) => `${d} ${NB_MONTH_SHORT[mon.toLowerCase()] ?? mon} ${y}`,
+  );
+}
+
 function decDot(num: string): string {
   return num.replace(',', '.');
 }
@@ -141,7 +169,7 @@ const EXACT: Record<string, string> = {
   Post: 'Item',
 
   // =========================================================================
-  // /amelding/ — A-melding & reconciliation
+  // /amelding/: A-melding & reconciliation
   // =========================================================================
   'A-melding | Myntos': 'A-melding & reconciliation | Myntos',
   'A-melding og avstemming': 'A-melding & reconciliation',
@@ -187,6 +215,48 @@ const EXACT: Record<string, string> = {
   'Regnskapskonto (LONN)': 'Ledger account (LONN)',
   Innrapportert: 'Reported',
   'Bokført i regnskapet': 'Posted in ledger',
+  'Importer ansatte og arbeidsforhold fra Altinn (A07)':
+    'Import employees and employments from Altinn (A07)',
+  'Hent ansatte, arbeidsforhold med eksakt arbeidsforhold-ID, underenhet og AGA-sone direkte fra Skatteetaten eller ved å laste opp en A07-fil (JSON eller XML) fra Altinn. Importen oppretter ikke lønnskjøring eller lønnsslipp og bokfører ingenting i regnskapet.':
+    'Import employees, employments with exact employment IDs, sub-unit number, and AGA zone directly from Skatteetaten or by uploading an A07 file (JSON or XML) from Altinn. The import does not create a payroll run or payslip and posts nothing to the ledger.',
+  'Kilde for A07-import': 'Source for A07 import',
+  'Hent direkte fra Skatteetaten (A07)': 'Fetch directly from Skatteetaten (A07)',
+  'Last opp A07-fil fra Altinn (JSON eller XML)': 'Upload A07 file from Altinn (JSON or XML)',
+  'Forhåndsvis import': 'Preview import',
+  'Direkte henting krever godkjent Altinn-systembruker med tilgang til «A-melding avstemmingsinformasjon (A07)» under':
+    'Direct fetching requires an approved Altinn system user with access to "A-melding avstemmingsinformasjon (A07)" under',
+  '. Du kan laste opp en A07-fil fra Altinn uten systembruker.':
+    '. You can upload an A07 file from Altinn without a system user.',
+  'A07-fil fra Altinn (JSON eller XML)': 'A07 file from Altinn (JSON or XML)',
+  'Periode i A07': 'Period in A07',
+  'Ikke oppgitt i filen': 'Not specified in file',
+  'Underenhet / AGA-sone': 'Sub-unit / AGA zone',
+  'Innrapportert bruttolønn (A07)': 'Reported gross salary (A07)',
+  'Innrapportert forskuddstrekk (A07)': 'Reported withholding tax (A07)',
+  'Innrapportert AGA (A07)': "Reported employer's NIC (A07)",
+  'Innrapportert brutto': 'Reported gross',
+  'Innrapportert trekk': 'Reported tax',
+  'A07-importen oppretter bare ansatte, arbeidsforhold og lønnsinnstillinger. Tallene over bokføres ikke som lønnskjøring eller lønnsslipp. Historiske regnskapstall fra tidligere program importeres under':
+    'The A07 import only creates employees, employments, and payroll settings. The figures above are not posted as a payroll run or payslip. Historical accounting figures from previous software are imported under',
+  'Tidligere program': 'Previous software',
+  '(SAF-T) eller': '(SAF-T) or',
+  'Lagre også A07-tallene som avstemmingsgrunnlag under «Avstemming mot regnskapet (A07)» (bokfører ingenting)':
+    'Also save the A07 figures as reconciliation baseline under "Reconciliation against the ledger (A07)" (posts nothing to the ledger)',
+  'Importer fra A07': 'Import from A07',
+  'Avbryt forhåndsvisning': 'Cancel preview',
+  'Gå til ansatte og lønn →': 'Go to employees and payroll →',
+  'Ingen endring': 'No change',
+  Ny: 'New',
+  Eksisterer: 'Exists',
+  'Ugyldig fnr': 'Invalid national ID',
+  'Ingen arbeidsforhold': 'No employments',
+  'Velg en A07-fil (JSON eller XML) før du forhåndsviser.':
+    'Select an A07 file (JSON or XML) before previewing.',
+  'Henter A07 fra Skatteetaten …': 'Fetching A07 from Skatteetaten …',
+  'Leser A07-filen …': 'Reading the A07 file …',
+  'Importerer fra A07 …': 'Importing from A07 …',
+  'Klarte ikke å forhåndsvise A07-importen.': 'Could not preview the A07 import.',
+  'Klarte ikke å gjennomføre A07-importen.': 'Could not complete the A07 import.',
   'Sammenstillingsoppgave til ansatte': 'Annual income statement for employees',
   'Lovpålagt årsoppgave til hver ansatt (skatteforvaltningsloven § 7-12), med frist 1. februar året etter. PDF-ene inneholder aldri fødselsnummer.':
     'Statutory annual summary for each employee (Tax Administration Act § 7-12), due 1 February the following year. PDFs never include national ID numbers.',
@@ -241,7 +311,7 @@ const EXACT: Record<string, string> = {
   Kontantytelse: 'Cash benefit',
 
   // =========================================================================
-  // /fravaer/ — Holiday & absence
+  // /fravaer/: Holiday & absence
   // =========================================================================
   'NAV-refusjon': 'NAV refund',
   'Gå til lønn': 'Go to payroll',
@@ -409,7 +479,7 @@ const EXACT: Record<string, string> = {
     'Do you want to delete this absence record?',
 
   // =========================================================================
-  // /hr/ — HR & personnel
+  // /hr/: HR & personnel
   // =========================================================================
   'Min lønn': 'My pay',
   'Samle personalmapper, lag norske arbeidsavtaler etter arbeidsmiljøloven § 14-6 som PDF, følg opp onboarding og offboarding, hold oversikt over sertifikater som utløper og registrer utlevert utstyr.':
@@ -568,7 +638,7 @@ const EXACT: Record<string, string> = {
     'Select a specific employee and enter the task.',
 
   // =========================================================================
-  // /lonn/ — Payroll
+  // /lonn/: Payroll
   // =========================================================================
   Reiseregninger: 'Travel claims',
   'Gå til a-melding →': 'Go to A-melding →',
@@ -591,11 +661,41 @@ const EXACT: Record<string, string> = {
   'Forhåndsvis beregning og bilag før du oppretter utkast og bokfører. Bokførte lønnskjøringer kan ikke slettes eller endres, men kan reverseres med skriftlig begrunnelse.':
     'Preview calculations and journal entries before creating a draft and posting. Posted payroll runs cannot be deleted or edited, but can be reversed with a written reason.',
   'Ny lønnskjøring': 'New payroll run',
+  'Velg år og måned, også for tidligere måneder i år. Du kan justere beløpene per ansatt under eller redigere utkastet direkte før du bokfører.':
+    'Select year and month, including previous months this year. You can adjust amounts per employee below or edit the draft directly before posting.',
   'Utbetalingsdato (bilagsdato)': 'Payday (voucher date)',
   'Feriepengeoppgjør (juni: utbetaler opptjente feriepenger fra i fjor)':
     'June holiday pay settlement (pays out accrued holiday pay from last year)',
   'Halvt skattetrekk (november eller desember, gjelder ikke kildeskatt)':
     'Half-tax withholding (November or December, excludes PAYE/kildeskatt)',
+  'Lønn per ansatt denne måneden': 'Salary per employee this month',
+  'Juster grunnlønn eller legg til bonus bare for denne kjøringen. Ansattens faste arbeidsforhold endres ikke.':
+    "Adjust base salary or add a bonus for this run only. The employee's fixed employment contract is not changed.",
+  'Endre arbeidsforhold →': 'Edit employment →',
+  'Grunnlønn denne måneden (kr)': 'Base salary this month (NOK)',
+  'Skattetrekk denne måneden (kr)': 'Tax withheld this month (NOK)',
+  'Grunnlønn (kr)': 'Base salary (NOK)',
+  'Skattetrekk (kr)': 'Tax withheld (NOK)',
+  'Auto (skattekort)': 'Auto (tax card)',
+  'La «Skattetrekk denne måneden» stå tomt for å bruke skattekortet automatisk. Beløp kan ikke være lavere enn skattekortet.':
+    'Leave "Tax withheld this month" blank to use the tax card automatically. Amounts cannot be lower than the tax card.',
+  'Bonus (kr)': 'Bonus (NOK)',
+  'Feriepenger utb. (kr)': 'Holiday pay paid (NOK)',
+  'Avansert: ekstra skattetrekk': 'Advanced: extra tax withholding',
+  'Overstyrer ansattens faste ekstra skattetrekk bare for denne kjøringen. La stå tomt for å bruke fast innstilling, eller skriv 0 for å trekke kun etter skattekortet. Ved halvt skattetrekk hoppes fast ekstra trekk over automatisk hvis du ikke fyller inn overstyring her.':
+    "Overrides the employee's standing extra tax withholding for this run only. Leave blank to use the standing setting, or enter 0 to withhold strictly per the tax card. During half-tax runs, standing extra tax is skipped automatically unless you enter an override here.",
+  'Ekstra trekk (kr)': 'Extra tax (NOK)',
+  'Min. skatt (%)': 'Min. tax (%)',
+  'Frivillig ekstra skattetrekk': 'Voluntary extra tax withholding',
+  'Trekker mer skatt enn skattekortet, aldri mindre. For å trekke mindre skatt må skattekortet endres hos Skatteetaten.':
+    'Withholds more tax than the tax card, never less. To withhold less tax, the tax card must be changed with Skatteetaten.',
+  'Ekstra beløp per måned (kr)': 'Extra amount per month (NOK)',
+  'Minimum skatteprosent (%)': 'Minimum tax rate (%)',
+  'F.eks. 40': 'E.g. 40',
+  'Ekstra skattetrekk i kroner må være 0 eller høyere.':
+    'Extra tax withholding in NOK must be 0 or higher.',
+  'Minimum skatteprosent må være større enn 0 og høyst 100 %.':
+    'Minimum tax rate must be greater than 0 and at most 100%.',
   'Variable lønnslinjer (timelønn, overtid, bonus, provisjon, tillegg, trekk)':
     'Variable payroll lines (hourly wages, overtime, bonus, commission, allowances, deductions)',
   'Legg til variabel linje': 'Add variable line',
@@ -619,7 +719,6 @@ const EXACT: Record<string, string> = {
   'Fødselsnummer krypteres i databasen, vises alltid maskert og trykkes aldri på lønnsslipper.':
     'National ID numbers are encrypted in the database, always displayed masked, and never printed on payslips.',
   'Hent skattekort fra Skatteetaten': 'Fetch tax cards from Skatteetaten',
-  'Legg til ansatt': 'Add employee',
   'Krypteringsnøkkel for fødselsnummer (':
     'Encryption key for national ID numbers (',
   ') er ikke satt opp i denne installasjonen. Ansatte kan ikke opprettes før nøkkelen er konfigurert.':
@@ -644,15 +743,19 @@ const EXACT: Record<string, string> = {
   'Kildeskatt (flat sats, ingen halv skatt)':
     'PAYE withholding tax (flat rate, no half-tax)',
   'Mangler skattekort (50 % trekk)': 'Missing tax card (50% withholding)',
-  'Tabellnummer (f.eks. 8000, 8010, 8200, 9000)':
-    'Table number (e.g. 8000, 8010, 8200, 9000)',
+  'Tabellnummer (f.eks. 8000, 8010, 9010, 6300)':
+    'Table number (e.g. 8000, 8010, 9010, 6300)',
   'Prosentsats (biinntekt / prosentkort / kildeskatt)':
     'Percentage rate (secondary income / percentage card / PAYE)',
   'Frikortbeløp (kr)': 'Tax-free card limit (NOK)',
   'Allerede brukt frikort hos annen arbeidsgiver (kr)':
     'Tax-free card already used with another employer (NOK)',
   'Nytt arbeidsforhold': 'New employment',
+  'Sett datoen arbeidsforholdet startet, for eksempel 1. januar hvis du skal registrere tidligere måneder i år.':
+    'Set the date the employment started, for example 1 January if you need to register previous months this year.',
   'Fast månedslønn (kr)': 'Fixed monthly salary (NOK)',
+  'Skriv 0 hvis du endrer beløpet fra måned til måned eller bruker timelønn. Beløpet kan alltid justeres i lønnskjøringen.':
+    'Enter 0 if you vary the amount from month to month or use hourly wages. You can always adjust the amount in each payroll run.',
   'Stillingsprosent (%)': 'FTE percentage (%)',
   'Timer per uke (100 % stilling)': 'Hours per week (100% FTE)',
   'Yrkeskode (7 siffer STYRK-08)': 'Occupation code (7-digit STYRK-08)',
@@ -661,6 +764,7 @@ const EXACT: Record<string, string> = {
   'Arbeidsforhold-ID (valgfri, genereres automatisk)':
     'Employment ID (optional, generated automatically)',
   'Lagre arbeidsforhold': 'Save employment',
+  'Legg til nytt arbeidsforhold': 'Add new employment',
   'Koble bruker til ansattportal': 'Link user to employee portal',
   'Når en ansatt er koblet til sin Myntos-brukerkonto, får vedkommende innsyn i egne lønnsslipper, skattekort og sammenstillingsoppgave under':
     'When an employee is linked to their Myntos user account, they gain access to their own payslips, tax card, and annual income statement under',
@@ -759,12 +863,21 @@ const EXACT: Record<string, string> = {
   'Generelle næringer': 'General industries',
   'Landbruk / primærnæring': 'Agriculture / primary industries',
   'Standard feriepengesats': 'Default holiday pay rate',
+  'Selskapet er omfattet av OTP (obligatorisk tjenestepensjon)':
+    'Company has mandatory occupational pension (OTP)',
+  'Enperson-AS (eier som eneste ansatt) er normalt unntatt fra OTP-plikt. Fjern avkryssingen hvis selskapet ikke betaler tjenestepensjon.':
+    'One-person limited companies (owner as sole employee) are normally exempt from OTP. Uncheck this if the company does not pay occupational pension.',
+  'OTP-sats (%, f.eks. 2,0 for 2 %)': 'OTP pension rate (%, e.g. 2.0 for 2%)',
   'OTP-sats (desimaltall, f.eks. 0.0200 for 2 %)':
     'OTP pension rate (decimal, e.g. 0.0200 for 2%)',
   'Standard utbetalingsdag i måneden (1-31)':
     'Default payday of the month (1–31)',
   'OTP-leverandør (valgfritt)': 'OTP provider (optional)',
   'OTP-leverandør org.nr. (valgfritt)': 'OTP provider org. no. (optional)',
+  'Vis eget felt for skattetrekk i lønnskjøringer':
+    'Show tax withholding column in payroll runs',
+  'Legger til kolonnen «Skattetrekk denne måneden (kr)» direkte i lønnstabellen slik at du kan oppgi ønsket totalt forskuddstrekk uten å regne ut ekstra beløp. Kan bare øke trekket over skattekortet, aldri trekke mindre (skattebetalingsloven § 5-5).':
+    'Adds a "Tax withheld this month (NOK)" column directly to the payroll table so you can enter a target total withholding amount without calculating extra tax on top. Can only increase withholding above the tax card, never below it (Tax Payment Act § 5-5).',
   'Virksomhetsnummer (underenhet, 9 siffer) er påkrevd av Skatteetaten før a-melding kan sendes.':
     'A 9-digit sub-unit organisation number is required by Skatteetaten before submitting A-melding.',
   'Lagre lønnsinnstillinger': 'Save payroll settings',
@@ -786,6 +899,7 @@ const EXACT: Record<string, string> = {
   '12,0 % (5 uker ferie)': '12.0% (5 weeks holiday)',
   '12,5 % (60+, 4 uker + 1 dag)': '12.5% (60+, 4 weeks + 1 day)',
   '14,3 % (60+, 5 uker ferie)': '14.3% (60+, 5 weeks holiday)',
+  '0 % (ingen feriepenger)': '0% (no holiday pay)',
   '10,2 % (4 uker + 1 dag, lovens minimum)':
     '10.2% (4 weeks + 1 day, statutory minimum)',
   '12,0 % (5 uker ferie, standard i AS)':
@@ -793,6 +907,12 @@ const EXACT: Record<string, string> = {
   '12,5 % (over 60 år med 4 uker + 1 dag)':
     '12.5% (age 60+ with 4 weeks + 1 day)',
   '14,3 % (over 60 år med 5 uker ferie)': '14.3% (age 60+ with 5 weeks holiday)',
+  '0 % (ingen feriepenger, utenfor ferieloven)':
+    '0% (no holiday pay, outside the Holidays Act)',
+  'Alle som ansettes senere, starter også på 0 %, og de har krav på minst 10,2 %. Gjelder det bare eieren, sett 0 % på eierens egen ansattprofil i stedet («Endre» under «Ansatte og skattekort»).':
+    "Anyone hired later also starts on 0%, and they are entitled to at least 10.2%. If this is only about the owner, set 0% on the owner's own employee profile instead (Change, under Employees & tax cards).",
+  'Velg 0 % bare når ferieloven ikke gjelder, for eksempel for en eier som er eneste ansatt og ikke arbeider underordnet noen (ferieloven § 2). Alle andre har krav på minst 10,2 %.':
+    'Choose 0% only when the Holidays Act does not apply, for example for an owner who is the only employee and works under no one else (ferieloven § 2). Everyone else is entitled to at least 10.2%.',
   'Bruk selskapets standard': 'Use company default',
   'EKOM (telefon / bredbånd, 366 kr/mnd)':
     'EKOM (phone / broadband, NOK 366/month)',
@@ -821,7 +941,19 @@ const EXACT: Record<string, string> = {
   'Ikke koblet': 'Not linked',
   'Koble bruker': 'Link user',
   'Registrer utbetalt': 'Mark paid',
+  'Juster utkast': 'Adjust draft',
+  'Lagre og beregn på nytt': 'Save and recalculate',
   'Slett utkast': 'Delete draft',
+  'Forskuddstrekk, nettolønn, feriepenger, AGA og OTP beregnes på nytt automatisk når du lagrer.':
+    "Withholding tax, net pay, holiday pay, employer's NIC (AGA), and OTP are recalculated automatically when you save.",
+  'Ingen ansatte har registrert arbeidsforhold ennå. Legg til et arbeidsforhold under Ansatte og skattekort før du kjører lønn.':
+    'No employees have a registered employment yet. Add an employment under Employees & tax cards before running payroll.',
+  'Inkluderer 1 variabel linje (beholdes)': 'Includes 1 variable line (kept)',
+  'Oppgi en gyldig utbetalingsdato.': 'Enter a valid payday.',
+  'Oppgi en gyldig OTP-sats i prosent mellom 0 og 25.':
+    'Enter a valid OTP rate in percent between 0 and 25.',
+  'OTP-sats må være mellom 0 % og 25 %.': 'OTP rate must be between 0% and 25%.',
+  'Klarte ikke å oppdatere utkastet.': 'Could not update the draft.',
   'Valgfri tekst': 'Optional text',
   'Timesats (kr)': 'Hourly rate (NOK)',
   'Oppgi listepris som ny for automatisk 2026 firmabilberegning.':
@@ -881,12 +1013,25 @@ const EXACT: Record<string, string> = {
   'Mangler arbeidsforhold': 'No employment record',
   'Mottatt utbetaling fra NAV er bokført (1920 / 1579).':
     'Received payment from NAV has been posted (1920 / 1579).',
+  'Oppgi antall timer per uke for 100 % stilling.':
+    'Enter weekly hours for a 100% position.',
+  'Oppgi en gyldig fast månedslønn i kroner, for eksempel 55 000 eller 55000,00.':
+    'Enter a valid fixed monthly salary in NOK, for example 55 000 or 55000.00.',
+  'Oppgi en gyldig startdato.': 'Enter a valid start date.',
+  'Oppgi fast månedslønn i kroner (skriv 0 ved ren timelønn).':
+    'Enter fixed monthly salary in NOK (enter 0 for hourly-only employees).',
   'Oppgi skattepliktig verdi per måned (kr).':
     'Enter taxable value per month (NOK).',
+  'Oppgi stillingsprosent mellom 0 og 100.':
+    'Enter an FTE percentage between 0 and 100.',
   'Oppgi utbetalingsdato fra NAV (ÅÅÅÅ-MM-DD):':
     'Enter payment date from NAV (YYYY-MM-DD):',
   'Registrer minst en ansatt før du legger til variable lønnslinjer.':
     'Register at least one employee before adding variable payroll lines.',
+  'Stillingsprosent må være et tall mellom 0 og 100.':
+    'FTE percentage must be a number between 0 and 100.',
+  'Timer per uke for 100 % stilling må være større enn 0 og høyst 168.':
+    'Weekly hours for a 100% position must be greater than 0 and at most 168.',
   'Trekk i nettolønn (etter skatt)': 'Net pay deduction (after tax)',
   'Velg ansatt og fyll ut periode og refusjonsbeløp.':
     'Select an employee and enter the period and refund amount.',
@@ -894,7 +1039,7 @@ const EXACT: Record<string, string> = {
   'godkjent, bokføres i LONN': 'approved, will be posted in LONN',
 
   // =========================================================================
-  // /min-lonn/ — Employee portal redirect
+  // /min-lonn/: Employee portal redirect
   // =========================================================================
   'Ansattportalen har flyttet til ansatt.myntos.no | Myntos':
     'The Employee Portal has moved to ansatt.myntos.no | Myntos',
@@ -908,7 +1053,7 @@ const EXACT: Record<string, string> = {
   'Åpne ansatt.myntos.no →': 'Open ansatt.myntos.no →',
 
   // =========================================================================
-  // /reise/ — Travel, expenses & mileage log
+  // /reise/: Travel, expenses & mileage log
   // =========================================================================
   'Reise, utlegg og kjørebok': 'Travel, expenses & mileage log',
   'Registrer reiseregninger, utlegg og ENK-kjørebok etter norske 2026-satser, med bokføring i':
@@ -1148,7 +1293,7 @@ const EXACT: Record<string, string> = {
     'The draft has been saved. Approve or post it in the overview above.',
 
   // =========================================================================
-  // /timelister/ — Timesheets redirect
+  // /timelister/: Timesheets redirect
   // =========================================================================
   'Timelister har flyttet til timelister.myntos.no | Myntos':
     'Timesheets have moved to timelister.myntos.no | Myntos',
@@ -1163,7 +1308,7 @@ const EXACT: Record<string, string> = {
     'Need to invoice hours or view project profitability? That is still under',
 
   // =========================================================================
-  // /timer/ — Time tracking & projects
+  // /timer/: Time tracking & projects
   // =========================================================================
   'Timelister og stempling ↗': 'Timesheets & time clock ↗',
   'Eksporter lønnsomhet (CSV)': 'Export profitability (CSV)',
@@ -1325,7 +1470,7 @@ const EXACT: Record<string, string> = {
     'Select a customer on the project to create an invoice draft.',
 
   // =========================================================================
-  // /vaktplan/ — Shifts & capacity
+  // /vaktplan/: Shifts & capacity
   // =========================================================================
   'Lønn og ansatte': 'Payroll & employees',
   'Sett opp ukentlige vaktplaner med estimert bemanningskostnad, håndter forespørsler om vaktbytte, og planlegg konsulentkapasitet på tvers av prosjekter med varsel ved overbooking.':
@@ -1410,6 +1555,20 @@ const EXACT: Record<string, string> = {
   'Kunne ikke slette vakten.': 'Could not delete the shift.',
   'Velg en tildelt vakt fra listen.': 'Select an assigned shift from the list.',
   'Velg tildelt vakt …': 'Select assigned shift …',
+
+  // --- Dynamic UI strings across payroll, travel, time & HR ---
+  'Overnatting på hybel uten kokemulighet / pensjonat / brakke':
+    'Overnight in lodging without cooking facilities / guesthouse / barracks',
+  'Overnatting på hybel med kokemulighet eller privat':
+    'Overnight in lodging with cooking facilities or private',
+  'Langtransportsjåfør (døgn)': 'Long-haul driver (per 24 h)',
+  'Reisekostnad, ikke opplysningspliktig (billetter, hotell, bom)':
+    'Travel expense, non-reportable (tickets, hotel, tolls)',
+  'Diettkostnad, ikke opplysningspliktig (faktisk mat på reise)':
+    'Meal expense, non-reportable (actual meals on travel)',
+  'Reisekostnad, opplysningspliktig': 'Travel expense, reportable',
+  'Bilgodtgjørelse, opplysningspliktig': 'Mileage allowance, reportable',
+  'mangler underenhet': 'missing sub-unit',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -1429,6 +1588,25 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(.+?) \/ mangler underenhet$/,
     replace: '$1 / missing sub-unit',
+  },
+  {
+    pattern: /^[^,]+ \([\d.,]+ %, kode \S+\)(?:, [^,]+ \([\d.,]+ %, kode \S+\))*$/,
+    replace: (full) =>
+      full.replace(/\(([\d.,]+) %, kode ([^)]+)\)/g, (_m, pct, code) => `(${decDot(pct)}%, code ${code})`),
+  },
+  {
+    pattern:
+      /^(?:Fastlønn|Timelønn|Overtidsgodtgjørelse|Bonus|Provisjon|Annen trekkpliktig lønn|Trekk i lønn for ferie|Feriepenger|Kilometergodtgjørelse bil|Diett med overnatting|Diett uten overnatting|Ulegitimert nattillegg)(?: \([\d.,]+ (?:km|t)\))?(?: \[trekkfri\])?: .+$/,
+    replace: (full) =>
+      full.replace(
+        /(Fastlønn|Timelønn|Overtidsgodtgjørelse|Bonus|Provisjon|Annen trekkpliktig lønn|Trekk i lønn for ferie|Feriepenger|Kilometergodtgjørelse bil|Diett med overnatting|Diett uten overnatting|Ulegitimert nattillegg)(?: \(([\d.,]+) (km|t)\))?( \[trekkfri\])?:/g,
+        (_m, label, qty, unit, taxFree) => {
+          const enLabel = INCOME_DESC_EN[label] ?? label;
+          const enQty = qty ? ` (${decDot(qty)} ${unit === 't' ? 'h' : unit})` : '';
+          const enTax = taxFree ? ' [tax-free]' : '';
+          return `${enLabel}${enQty}${enTax}:`;
+        },
+      ),
   },
   {
     pattern: /^(.+?) \(etter NAV-refusjon AGA -(.+?)\)$/,
@@ -1457,13 +1635,13 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Forskuddstrekk KID: (.+?)(?: \(forfall (.+?)\))?$/,
     replace: (_m, kid, due) =>
       `Withholding tax KID: ${kid === 'Venter på A03' ? 'Awaiting A03' : kid}` +
-      (due ? ` (due ${due})` : ''),
+      (due ? ` (due ${translateDateSegment(due)})` : ''),
   },
   {
     pattern: /^AGA KID: (.+?)(?: \(forfall (.+?)\))?$/,
     replace: (_m, kid, due) =>
       `AGA KID: ${kid === 'Venter på A03' ? 'Awaiting A03' : kid}` +
-      (due ? ` (due ${due})` : ''),
+      (due ? ` (due ${translateDateSegment(due)})` : ''),
   },
   {
     pattern: /^Hentet A03-tilbakemelding for (.+)\.$/,
@@ -1478,6 +1656,52 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^(Offisiell A07-avstemmingsrapport fra Skatteetaten|Godkjente a-meldinger lagret i Myntos \(hent A07 for offisiell bekreftelse\))(?: \(ref\. (.+?)\))?\.$/,
     replace: (_m, src, ref) => `${EXACT[src] ?? src}${ref ? ` (ref. ${ref})` : ''}.`,
+  },
+  {
+    pattern: /^(.+?) · Sone ([1-5]a?) \(oppdateres\)$/,
+    replace: '$1 · Zone $2 (will update)',
+  },
+  {
+    pattern: /^(.+?) · Sone ([1-5]a?)$/,
+    replace: '$1 · Zone $2',
+  },
+  {
+    pattern: /^Sone ([1-5]a?) \(oppdateres\)$/,
+    replace: 'Zone $1 (will update)',
+  },
+  {
+    pattern: /^Sone ([1-5]a?)$/,
+    replace: 'Zone $1',
+  },
+  {
+    pattern: /^(.+?) \(oppdateres\)$/,
+    replace: '$1 (will update)',
+  },
+  {
+    pattern: /^(\d+) nye · (\d+) eksisterer$/,
+    replace: '$1 new · $2 existing',
+  },
+  {
+    pattern:
+      /^(Januar|Februar|Mars|April|Mai|Juni|Juli|August|September|Oktober|November|Desember)\u2013(januar|februar|mars|april|mai|juni|juli|august|september|oktober|november|desember) (\d{4})$/,
+    replace: (_m, m1, m2, yr) =>
+      `${NB_MONTH_NAMES[m1.toLowerCase()] ?? m1}\u2013${NB_MONTH_NAMES[m2.toLowerCase()] ?? m2} ${yr}`,
+  },
+  {
+    pattern:
+      /^Forhåndsvisning klar: (\d+) nye ansatte og (\d+) nye arbeidsforhold\. Kontroller tallene før du importerer\.$/,
+    replace:
+      'Preview ready: $1 new employees and $2 new employments. Review the figures before importing.',
+  },
+  {
+    pattern:
+      /^Import fullført: (\d+) nye ansatte, (\d+) nye arbeidsforhold, og A07-avstemmingsgrunnlaget er lagret\.$/,
+    replace:
+      'Import complete: $1 new employees, $2 new employments, and the A07 reconciliation baseline has been saved.',
+  },
+  {
+    pattern: /^Import fullført: (\d+) nye ansatte, (\d+) nye arbeidsforhold\.$/,
+    replace: 'Import complete: $1 new employees, $2 new employments.',
   },
 
   // --- /lonn/ dynamic lines ---
@@ -1504,8 +1728,16 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, pct, yr) => `PAYE ${decDot(pct)}%${yr ? ` (${yr})` : ''}`,
   },
   {
-    pattern: /^Beregnet 2026 firmabilfordel: (.+?)\/mnd \(30 % inntil 362 300 kr \+ 20 % over\)\.$/,
-    replace: 'Estimated 2026 company car benefit: $1/month (30% up to NOK 362,300 + 20% above).',
+    pattern:
+      /^Beregnet 2026 firmabilfordel: (.+?)\/mnd \(30 % inntil 370 300 kr \+ 20 % over\)\. La feltet stå tomt for automatisk beregning per lønnsår\.$/,
+    replace:
+      'Estimated 2026 company car benefit: $1/month (30% up to NOK 370,300 + 20% above). Leave blank for automatic calculation per payroll year.',
+  },
+  {
+    pattern:
+      /^Satser for naturalytelser \(firmabil\/EKOM\) for (\d{4}) er ikke bekreftet ennå; foreløpige (\d{4})-satser er brukt\.$/,
+    replace:
+      'Rates for benefits in kind (company car/EKOM) for $1 are not confirmed yet; provisional $2 rates were used.',
   },
   {
     pattern: /^Koblet: (.+)$/,
@@ -1514,6 +1746,11 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Bruker #(\d+)$/,
     replace: 'User #$1',
+  },
+  {
+    pattern: /^(.+?)\/mnd \(([\d.,]+) %, fra (.+?), kode (\d+)\)$/,
+    replace: (_m, sal, fte, startDate, code) =>
+      `${sal}/month (${decDot(fte)}%, from ${translateDateSegment(startDate)}, code ${code})`,
   },
   {
     pattern: /^(.+?)\/mnd \(([\d.,]+) %, kode (\d+)\)$/,
@@ -1578,6 +1815,131 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Nytt arbeidsforhold for (.+)$/,
     replace: 'New employment for $1',
+  },
+  {
+    pattern: /^Endre arbeidsforhold for (.+)$/,
+    replace: 'Edit employment for $1',
+  },
+  {
+    pattern: /^Juster utkast for (.+)$/,
+    replace: (_m, period) => `Adjust draft for ${translatePeriod(period)}`,
+  },
+  {
+    pattern: /^Oppdaterte utkastet for (.+)\.$/,
+    replace: (_m, period) => `Updated draft for ${translatePeriod(period)}.`,
+  },
+  {
+    pattern: /^Inkluderer (\d+) variable linjer \(beholdes\)$/,
+    replace: 'Includes $1 variable lines (kept)',
+  },
+  {
+    pattern:
+      /^Ingen ansatte har arbeidsforhold som dekker (.+?) \(tidligste startdato er (.+?)\)\. Oppdater startdatoen på arbeidsforholdet for å registrere tidligere måneder\.$/,
+    replace: (_m, period, earliest) =>
+      `No employees have an employment covering ${translatePeriod(period)} (earliest start date is ${earliest}). Update the start date on the employment to register previous months.`,
+  },
+  {
+    pattern:
+      /^Oppgi et gyldig beløp i kroner for (grunnlønn|bonus|feriepenger) for (.+?), for eksempel 45 000 eller 45000,00\.$/,
+    replace: (_m, field, name) => {
+      const enField =
+        field === 'grunnlønn' ? 'base salary' : field === 'bonus' ? 'bonus' : 'holiday pay';
+      return `Enter a valid amount in NOK for ${enField} for ${name}, for example 45 000 or 45000.00.`;
+    },
+  },
+  {
+    pattern: /^Grunnlønn denne måneden for (.+)$/,
+    replace: 'Base salary this month for $1',
+  },
+  {
+    pattern: /^Grunnlønn for (.+)$/,
+    replace: 'Base salary for $1',
+  },
+  {
+    pattern: /^Bonus for (.+)$/,
+    replace: 'Bonus for $1',
+  },
+  {
+    pattern: /^Feriepenger utbetalt for (.+)$/,
+    replace: 'Holiday pay paid for $1',
+  },
+  {
+    pattern: /^Ekstra skattetrekk i kroner for (.+) må være 0 eller høyere\.$/,
+    replace: 'Extra tax withholding in NOK for $1 must be 0 or higher.',
+  },
+  {
+    pattern: /^Skattetrekk i kroner for (.+) må være 0 eller høyere\.$/,
+    replace: 'Tax withheld in NOK for $1 must be 0 or higher.',
+  },
+  {
+    pattern:
+      /^Kan ikke kombinere «Skattetrekk denne måneden» og ekstra skattetrekk under Avansert for (.+)\.$/,
+    replace:
+      'Cannot combine "Tax withheld this month" and extra tax withholding under Advanced for $1.',
+  },
+  {
+    pattern: /^Minimum skatteprosent for (.+) må være mellom 0 og 100 %\.$/,
+    replace: 'Minimum tax rate for $1 must be between 0 and 100%.',
+  },
+  {
+    pattern: /^Ekstra skattetrekk i kroner for (.+)$/,
+    replace: 'Extra tax withholding in NOK for $1',
+  },
+  {
+    pattern: /^Skattetrekk denne måneden i kroner for (.+)$/,
+    replace: 'Tax withheld this month in NOK for $1',
+  },
+  {
+    pattern: /^Skattetrekk i kroner for (.+)$/,
+    replace: 'Tax withheld in NOK for $1',
+  },
+  {
+    pattern: /^Minimum skatteprosent for (.+)$/,
+    replace: 'Minimum tax rate for $1',
+  },
+  {
+    pattern: /^inkl\. ekstra (.+)$/,
+    replace: 'incl. extra $1',
+  },
+  {
+    pattern: /^Fast: \+([\d\s,]+) kr\/mnd · Min\. ([\d,]+) %$/,
+    replace: (_m, amt, pct) =>
+      `Standing: +NOK ${decDot(amt).replace(/\s+/g, ',')}/mo · Min. ${decDot(pct)}%`,
+  },
+  {
+    pattern: /^Fast: \+([\d\s,]+) kr\/mnd$/,
+    replace: (_m, amt) => `Standing: +NOK ${decDot(amt).replace(/\s+/g, ',')}/mo`,
+  },
+  {
+    pattern: /^Fast: Min\. ([\d,]+) % skatt$/,
+    replace: (_m, pct) => `Standing: Min. ${decDot(pct)}% tax`,
+  },
+  {
+    pattern: /^Fast: ([\d,]+) %$/,
+    replace: (_m, pct) => `Standing: ${decDot(pct)}%`,
+  },
+  {
+    pattern: /^Fast: ([\d\s,]+)$/,
+    replace: (_m, amt) => `Standing: ${decDot(amt).replace(/\s+/g, ',')}`,
+  },
+  {
+    pattern: /^\+([\d\s,]+) kr\/mnd · Min\. ([\d,]+) %$/,
+    replace: (_m, amt, pct) =>
+      `+NOK ${decDot(amt).replace(/\s+/g, ',')}/mo · Min. ${decDot(pct)}%`,
+  },
+  {
+    pattern: /^\+([\d\s,]+) kr\/mnd$/,
+    replace: (_m, amt) => `+NOK ${decDot(amt).replace(/\s+/g, ',')}/mo`,
+  },
+  {
+    pattern: /^Min\. ([\d,]+) % skatt$/,
+    replace: (_m, pct) => `Min. ${decDot(pct)}% tax`,
+  },
+  {
+    pattern:
+      /^Frivillig ekstra skattetrekk for (.+?) ble begrenset til ([\d.]+) kr \(totalt forskuddstrekk ([\d.]+) kr\) slik at utbetalt nettolønn ikke blir negativ\.$/,
+    replace:
+      'Voluntary extra tax withholding for $1 was capped at NOK $2 (total withholding tax NOK $3) so net pay does not go negative.',
   },
   {
     pattern: /^Koble bruker til ansattportal for (.+)$/,
@@ -1707,7 +2069,7 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Første fraværsdag (.+?)(?: · Arbeidsgiverperiode (.+?) – (.+))?$/,
     replace: (_m, d, agp1, agp2) =>
-      `First day of absence ${d}${agp1 && agp2 ? ` · Employer period ${agp1} – ${agp2}` : ''}`,
+      `First day of absence ${translateDateSegment(d)}${agp1 && agp2 ? ` · Employer period ${translateDateSegment(agp1)} – ${translateDateSegment(agp2)}` : ''}`,
   },
   {
     pattern: /^Innrapportert månedsinntekt: (.+)$/,
@@ -1780,16 +2142,17 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(\d+) mnd oppsigelse(?: · prøvetid til (.+))?$/,
     replace: (_m, m, prob) =>
-      `${m} mo. notice${prob ? ` · probation until ${prob}` : ''}`,
+      `${m} mo. notice${prob ? ` · probation until ${translateDateSegment(prob)}` : ''}`,
   },
   {
     pattern: /^(.+?) \(løpende\) · (.+?) \(([\d.,]+) t\/uke\)$/,
-    replace: (_m, start, place, hrs) => `${start} (permanent) · ${place} (${decDot(hrs)} h/week)`,
+    replace: (_m, start, place, hrs) =>
+      `${translateDateSegment(start)} (permanent) · ${place} (${decDot(hrs)} h/week)`,
   },
   {
     pattern: /^(.+?) – (.+?) · (.+?) \(([\d.,]+) t\/uke\)$/,
     replace: (_m, start, end, place, hrs) =>
-      `${start} – ${end} · ${place} (${decDot(hrs)} h/week)`,
+      `${translateDateSegment(start)} – ${translateDateSegment(end)} · ${place} (${decDot(hrs)} h/week)`,
   },
   {
     pattern:
@@ -1970,6 +2333,53 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Linjer \((\d+)\)(?: og vedlegg \((\d+)\))?$/,
     replace: (_m, lines, att) => `Lines (${lines})${att ? ` and attachments (${att})` : ''}`,
   },
+  {
+    pattern: /^(.+?) \((.+?)\/døgn\)$/,
+    replace: '$1 ($2/24 h)',
+  },
+  {
+    pattern: /^(\d+) (natt|netter)(?: \| (.+))?$/,
+    replace: (_m, n, _u, rest) =>
+      `${n} ${n === '1' ? 'night' : 'nights'}${rest ? ` | ${rest}` : ''}`,
+  },
+  {
+    pattern:
+      /^(?:.+ \| )?(?:Dagsreise 6 til 12 timer|Dagsreise over 12 timer|Overnatting på hotell \(uten måltider\)|Overnatting på hybel uten kokemulighet \/ pensjonat \/ brakke|Overnatting på hybel med kokemulighet eller privat|Langtransportsjåfør \(døgn\))(?:\s*\|\s*.+)?$/,
+    replace: (full) =>
+      full
+        .split(' | ')
+        .map((part) => {
+          if (Object.hasOwn(DIETT_LABELS_EN, part)) return DIETT_LABELS_EN[part];
+          const days = /^(\d+) døgn$/.exec(part);
+          if (days) return `${days[1]} ${days[1] === '1' ? 'day' : 'days'}`;
+          const meals = /^måltidstrekk: (.+)$/.exec(part);
+          if (meals) {
+            const enMeals = meals[1]
+              .split(', ')
+              .map((m) => MEAL_EN[m.trim()] ?? m.trim())
+              .join(', ');
+            return `meal deduction: ${enMeals}`;
+          }
+          return part;
+        })
+        .join(' | '),
+  },
+  {
+    pattern: /^.+ \| (?:[\d\s.,]+ km|.+? \| (?:tilhenger|skogs-\/anleggsvei)).*$/,
+    replace: (full) =>
+      full
+        .split(' | ')
+        .map((part, idx) => {
+          if (idx === 0) {
+            const route = /^(.+?) til (.+)$/.exec(part);
+            if (route) return `${route[1]} to ${route[2]}`;
+          }
+          if (part === 'tilhenger') return 'trailer';
+          if (part === 'skogs-/anleggsvei') return 'forest/construction road';
+          return part;
+        })
+        .join(' | '),
+  },
 
   // --- /timer/ dynamic lines ---
   {
@@ -2003,6 +2413,39 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Dimensjon: (.+)$/,
     replace: 'Dimension: $1',
+  },
+  {
+    pattern: /^(.+?) · Netto (.+?) \/ inkl\. mva (.+?) · Gjenstående kontrakt: (.+)$/,
+    replace: '$1 · Net $2 / incl. VAT $3 · Remaining contract: $4',
+  },
+  {
+    pattern:
+      /^(.+?) · (\d+) timeregistrering(?:er)? \(([\d.,]+) t\)(?: · (\d+) utlegg)? · Netto (.+?) \/ inkl\. mva (.+)$/,
+    replace: (_m, proj, n, hrs, exp, net, gross) =>
+      `${proj} · ${n} time ${n === '1' ? 'entry' : 'entries'} (${decDot(hrs)} h)${exp ? ` · ${exp} ${exp === '1' ? 'expense' : 'expenses'}` : ''} · Net ${net} / incl. VAT ${gross}`,
+  },
+  {
+    pattern: /^(Fastpris|Timepris) · (.+)$/,
+    replace: (_m, kind, rest) => {
+      const enKind = kind === 'Fastpris' ? 'Fixed price' : 'Hourly rate';
+      const enRest = rest
+        .split(' · ')
+        .map((part) => {
+          if (part.startsWith('Kunde: ')) return `Customer: ${part.slice(7)}`;
+          const fp = /^Fastpris: (.+?) \(([\d.,]+) % fremdrift\)$/.exec(part);
+          if (fp) return `Fixed price: ${fp[1]} (${decDot(fp[2])}% progress)`;
+          if (part.startsWith('Underprosjekt av ')) return `Sub-project of ${part.slice(17)}`;
+          const pct = /^([\d.,]+) %$/.exec(part);
+          if (pct) return `${decDot(pct[1])}%`;
+          return part;
+        })
+        .join(' · ');
+      return `${enKind} · ${enRest}`;
+    },
+  },
+  {
+    pattern: /^Mangler felt (.+)$/,
+    replace: 'Missing field $1',
   },
   {
     pattern: /^Fastpris · ([\d,]+) %$/,
@@ -2100,7 +2543,8 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^(.+?) til (.+?) · (\d+) aktive vakter$/,
-    replace: '$1 to $2 · $3 active shifts',
+    replace: (_m, d1, d2, n) =>
+      `${translateDateSegment(d1)} to ${translateDateSegment(d2)} · ${n} active shifts`,
   },
   {
     pattern: /^(Man|Tir|Ons|Tor|Fre|Lør|Søn) (\d{1,2})\. (jan|feb|mar|apr|mai|jun|jul|aug|sep|okt|nov|des)$/,
@@ -2117,7 +2561,7 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Uke (\d*) \((.+?)\)$/,
-    replace: 'Week $1 ($2)',
+    replace: (_m, wk, d) => `Week ${wk} (${translateDateSegment(d)})`,
   },
   {
     pattern: /^([\d,]+) t\/uke · Snitt ([\d,]+) %$/,

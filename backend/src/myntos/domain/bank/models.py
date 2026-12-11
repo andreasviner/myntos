@@ -3,7 +3,7 @@
 Three tables, one per thing that exists separately:
 
 - :class:`BankStatementFile` is **the file**, as received. It is primary
-  documentation — the bank's own account of what moved — so it is kept the
+  documentation (the bank's own account of what moved), so it is kept the
   way every other bilag is kept: the bytes in :mod:`myntos.storage`, the digest
   and the key here, and no delete path anywhere (bokføringsloven § 13).
 - :class:`BankStatement` is **one statement** inside it: one account, one

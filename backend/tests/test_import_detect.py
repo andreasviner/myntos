@@ -287,3 +287,31 @@ def test_detect_requires_auth_and_company_isolation(client: TestClient) -> None:
     )
     assert bad.status_code == 200
     assert bad.json()["files"][0]["export_type"] == "unsupported"
+
+
+def test_detect_routes_altinn_mva_and_a07_xml(client: TestClient) -> None:
+    company = _books(client)
+    mva_xml = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<mvaMeldingDto xmlns="no:skatteetaten:fastsetting:avgift:mva:'
+        b'skattemeldingformerverdiavgift:v1.0"/>'
+    )
+    a07_xml = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b"<A07AOrdningenAvstemmingsinformasjon><mottatt/></A07AOrdningenAvstemmingsinformasjon>"
+    )
+    resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{company['id']}/import/gjenkjenn",
+        files=[
+            ("files", ("mva-t1.xml", mva_xml, "application/xml")),
+            ("files", ("a07-2026.xml", a07_xml, "application/xml")),
+        ],
+    )
+    assert resp.status_code == 200, resp.text
+    by_name = {f["filename"]: f for f in resp.json()["files"]}
+    assert by_name["mva-t1.xml"]["export_type"] == "mva_melding_xml"
+    assert by_name["mva-t1.xml"]["target_route"] == "mva"
+    assert by_name["a07-2026.xml"]["export_type"] == "a07_avstemming"
+    assert by_name["a07-2026.xml"]["target_route"] == "amelding"

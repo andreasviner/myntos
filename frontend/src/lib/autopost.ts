@@ -180,6 +180,8 @@ export function actionTypeLabel(actionType: ChatActionType): string {
       return 'Kontantstrøm-bilag';
     case 'reverser_bilag':
       return 'Reversering av bilag';
+    case 'api_utfor':
+      return 'Handling';
   }
 }
 
@@ -189,6 +191,9 @@ export function actionConfirmButtonLabel(actionType: ChatActionType): string {
   }
   if (actionType === 'reverser_bilag') {
     return 'Bekreft og reverser';
+  }
+  if (actionType === 'api_utfor') {
+    return 'Godkjenn og utfør';
   }
   return 'Bekreft og bokfør';
 }
@@ -205,6 +210,8 @@ export function actionOpenLinkLabel(resultKind: string | null): string {
       return 'Åpne bilag i kontantstrøm';
     case 'reversering':
       return 'Åpne reverseringsbilag';
+    case 'api_handling':
+      return 'Åpne side';
     default:
       return 'Åpne opprettet dokument';
   }
@@ -323,6 +330,24 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
     return rows;
   }
 
+  if (proposal.action_type === 'api_utfor') {
+    const rawRows = Array.isArray(payload.summary_rows) ? payload.summary_rows : [];
+    for (const raw of rawRows) {
+      if (typeof raw !== 'object' || raw === null) continue;
+      const item = raw as Record<string, unknown>;
+      const label = asString(item.label);
+      const detail = asString(item.detail);
+      const value = asString(item.value);
+      if (label === '' && value === '') continue;
+      rows.push({
+        label: label || detail,
+        detail: label !== '' ? detail : '',
+        amount: value,
+      });
+    }
+    return rows;
+  }
+
   // utkast_kontantstrom
   const occurred = asString(payload.occurred_on);
   const typeCode = asString(payload.type_code);
@@ -337,12 +362,13 @@ export function extractActionPreviewRows(proposal: ChatActionProposal): ActionPr
 }
 
 /**
- * Parse a KI chat action deep-link hash such as `#bilag-5365`, `#utkast-12`, or
- * `#tilbud-4` into its positive integer record id, or `null` for any other hash.
+ * Parse a KI chat or deep-link action hash such as `#bilag-5365`, `#utkast-12`,
+ * `#faktura-42`, or `#tilbud-4` into its positive integer record id, or `null`
+ * for any other hash.
  */
 export function parseActionHashId(
   hash: string,
-  prefix: 'bilag' | 'utkast' | 'tilbud',
+  prefix: 'bilag' | 'utkast' | 'tilbud' | 'faktura',
 ): number | null {
   const cleaned = hash.startsWith('#') ? hash.slice(1) : hash;
   const match = new RegExp(`^${prefix}-([1-9]\\d*)$`).exec(cleaned.trim());

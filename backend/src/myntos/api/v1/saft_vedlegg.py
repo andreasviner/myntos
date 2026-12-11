@@ -241,6 +241,10 @@ async def upload_printouts(
     away, or for 14 days. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    # Release the database connection before validating and uploading up to
+    # 200 MB of PDFs to working storage.
+    await db.commit()
+    await db.close()
     kept = await intake.keep_printouts(working, files)
     try:
         job = await jobs.create(
@@ -252,13 +256,19 @@ async def upload_printouts(
             user_id=user.id,
             key_id=context.agent_key.id if context.agent_key is not None else None,
         )
+        # Build the response before committing and closing so ``_response``
+        # does not open a fresh transaction that sits idle while
+        # ``BackgroundTasks`` runs ``jobs.read_documents`` ahead of
+        # ``get_session`` teardown.
+        response = await _response(db, context, job)
         # Committed before the answer, so the work below finds the row it reads.
         await db.commit()
+        await db.close()
     except Exception:
         await jobs.forget(working, [file.key for file in kept])
         raise
     background.add_task(jobs.read_documents, sessions, working, job.id)
-    return await _response(db, context, job)
+    return response
 
 
 @router.get("/companies/{company_id}/saft/vedlegg", openapi_extra=KEY_READ)
@@ -352,9 +362,11 @@ async def archive_printouts(
         may_chart=has_permission(context.membership.role, Permission.LEDGER_CHART),
         purposes=_PURPOSES,
     )
+    response = await _response(db, context, job)
     await db.commit()
+    await db.close()
     background.add_task(jobs.post_documents, sessions, working, job.id, storage)
-    return await _response(db, context, job)
+    return response
 
 
 @router.delete(
@@ -377,5 +389,6 @@ async def discard_printouts(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     keys = await jobs.discard(db, company=context.company, import_pk=import_id, purposes=_PURPOSES)
     await db.commit()
+    await db.close()
     await jobs.forget(working, keys)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

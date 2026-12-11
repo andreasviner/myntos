@@ -507,8 +507,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   .checks-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+    gap: 1.25rem;
   }
 
   /* Kortene bygges i skriptet og trenger :global() forankret på beholderen. */
@@ -516,12 +516,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     display: flex;
     flex-direction: column;
     gap: 0.85rem;
+    min-width: 0;
+    container-type: inline-size;
   }
   #checks-grid :global(.check-head) {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 0.75rem;
+  }
+  #checks-grid :global(.check-head > div) {
+    min-width: 0;
   }
   #checks-grid :global(.check-title) {
     margin: 0;
@@ -569,9 +574,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #checks-grid :global(.balance-triplet) {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
-    gap: 0.5rem;
-    padding: 0.65rem 0.75rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.65rem 1rem;
+    padding: 0.75rem 0.9rem;
     background: var(--surface-2);
     border-radius: var(--radius-small);
     border: 1px solid var(--border);
@@ -579,7 +584,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #checks-grid :global(.balance-cell) {
     display: flex;
     flex-direction: column;
-    gap: 0.15rem;
+    justify-content: space-between;
+    gap: 0.2rem;
+    min-width: 0;
   }
   #checks-grid :global(.balance-label) {
     font-size: 0.72rem;
@@ -591,32 +598,56 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   #checks-grid :global(.balance-amount) {
     font-size: 0.92rem;
     font-weight: 700;
+    line-height: 1.25;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   #checks-grid :global(.balance-diff-error) {
     color: var(--danger);
   }
+  @container (max-width: 31rem) {
+    #checks-grid :global(.balance-triplet) {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.4rem;
+    }
+    #checks-grid :global(.balance-cell) {
+      flex-direction: row;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    #checks-grid :global(.balance-amount) {
+      text-align: right;
+    }
+  }
   #checks-grid :global(.metric-list) {
     margin: 0;
     display: grid;
-    gap: 0.3rem;
+    gap: 0.35rem;
     font-size: 0.88rem;
   }
   #checks-grid :global(.metric-row) {
     display: flex;
+    align-items: baseline;
     justify-content: space-between;
     gap: 0.75rem;
     border-bottom: 1px dashed var(--border);
-    padding-bottom: 0.25rem;
+    padding-bottom: 0.3rem;
+  }
+  #checks-grid :global(.metric-row:last-child) {
+    border-bottom: none;
+    padding-bottom: 0;
   }
   #checks-grid :global(.metric-row dt) {
     color: var(--muted);
+    min-width: 0;
   }
   #checks-grid :global(.metric-row dd) {
     margin: 0;
     font-weight: 600;
     text-align: right;
     font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
   }
   #checks-grid :global(.issue-list) {
     margin: 0;
@@ -765,7 +796,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/avstemming';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin, safeNext } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -1353,7 +1384,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (current === undefined) return;
       company = current;
 
-      el('#orgnr').textContent = company.orgnr !== null ? `Org.nr. ${orgnummer(company.orgnr)}` : '';
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       mayRead = canInCompany(company, 'ledger:read');
       mayWrite = canInCompany(company, 'ledger:write');
 

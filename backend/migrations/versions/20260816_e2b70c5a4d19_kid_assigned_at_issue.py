@@ -1,13 +1,13 @@
 """Let a seller say whether Myntos should assign the KID itself.
 
 The KID carries the invoice number (see ``myntos.domain.faktura.kid``), so it
-cannot be written on a draft — the number does not exist yet. What the draft can
+cannot be written on a draft: the number does not exist yet. What the draft can
 carry is the *decision*: assign one at issue, or leave the payment reference to
 the seller. That is this column.
 
 ``true`` for existing rows, which is both the model's default and the right
 answer for them: every row already in the table is either a draft that has not
-been issued — and would want a KID like any other — or an issued document, where
+been issued (and would want a KID like any other) or an issued document, where
 the flag is read by nothing, because issue has already been and gone.
 
 Added with ``server_default`` so existing rows get a value, then dropped: the
@@ -34,7 +34,7 @@ depends_on: str | Sequence[str] | None = None
 COLUMN = "payment_reference_auto"
 
 # Created separately in revision 7b4e0d92a1c8, so it is not part of the table
-# definition below — and a SQLite batch rebuild drops what the definition does
+# definition below, and a SQLite batch rebuild drops what the definition does
 # not mention. Declared here so the unique index survives this migration; on
 # PostgreSQL nothing is rebuilt and it is a no-op either way.
 CREDIT_INDEX = "uq_sales_document_credits"
@@ -44,8 +44,8 @@ def _sales_document_table(*extra: sa.Column[object]) -> sa.Table:
     """``sales_document`` as of the previous revision, plus anything passed in.
 
     Spelled out rather than reflected so the table SQLite rebuilds keeps the
-    constraint names the models declare — the same reasoning as revisions
-    3d7c15ba90e4, 7b4e0d92a1c8 and c4a91f60b2d7.
+    constraint names the models declare (the same reasoning as revisions
+    3d7c15ba90e4, 7b4e0d92a1c8 and c4a91f60b2d7).
     """
     return sa.Table(
         "sales_document",

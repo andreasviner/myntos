@@ -332,10 +332,15 @@ def parse_sie4(
                     )
                 )
 
-    if file_orgnr is not None and file_orgnr != company_orgnr:
+    if file_orgnr is not None and file_orgnr != (company_orgnr or ""):
+        target_label = (
+            f"dette selskapet ({company_orgnr})"
+            if company_orgnr
+            else f"{company_name} (privatperson uten org.nr.)"
+        )
         raise SaftWrongCompanyError(
-            f"SIE4-filen tilhører org.nr. {file_orgnr} ({fnamn or 'ukjent'}), ikke dette "
-            f"selskapet ({company_orgnr}). Velg riktig selskap, eller eksporter riktig firma"
+            f"SIE4-filen tilhører org.nr. {file_orgnr} ({fnamn or 'ukjent'}), ikke "
+            f"{target_label}. Velg riktig selskap, eller eksporter riktig firma"
         )
 
     # Determine financial year span from #RAR 0, else transaction dates.

@@ -31,9 +31,12 @@ dist/
 *.tsbuildinfo
 
 # --- Local data (bilag uploads, dev databases) ---
-# Root-anchored: LOCAL_STORAGE_PATH is <repo>/data/bilag. An unanchored `data/`
-# would also swallow source directories such as frontend/src/data/.
+# Root-anchored: LOCAL_STORAGE_PATH is ./data/bilag, which resolves to
+# <repo>/data/bilag from the repo root and <repo>/backend/data/bilag when
+# uvicorn or scripts are started from backend/. An unanchored `data/` would
+# also swallow source directories such as frontend/src/data/.
 /data/
+/backend/data/
 *.sqlite3
 
 # --- Local deploy helpers (personal shortcuts, not project infra) ---
@@ -70,3 +73,12 @@ Desktop.ini
 # Claude Code's agent worktrees: full checkouts of this repository, which
 # `git add -A` would otherwise record as embedded repositories.
 /.claude/worktrees/
+
+# --- ZTL PSD2 sandbox test data & acceptance artifacts (never commit) ---
+# Holds sandbox test runs, acceptance checklists, mock bank responses, and
+# partner test exports that must stay strictly local and out of public history.
+/ztl_test_data/
+*ztl*acceptance*
+*ZTL*Acceptance*
+*ztl*credentials*
+*ztl*secret*

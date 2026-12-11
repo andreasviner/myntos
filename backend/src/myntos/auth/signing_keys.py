@@ -3,22 +3,22 @@
 Maskinporten and ID-porten both authenticate a *client* with a signed JWT
 rather than a shared secret: the JWT grant (RFC 7523) in Maskinporten's case,
 ``private_key_jwt`` client authentication in ID-porten's. Both need the same
-three things — a private key, the ``kid`` it was registered under, and the
-signing algorithm — so both read it through here. The BankID sign-in does the
+three things (a private key, the ``kid`` it was registered under, and the
+signing algorithm), so both read it through here. The BankID sign-in does the
 same against its broker (Idura recommends ``private_key_jwt`` over a secret),
 and so does that; its assertion is built by :func:`client_assertion`.
 
 **Two file encodings, one setting.** ``MASKINPORTEN_JWK_PATH`` is documented as
 a JWK, and Digdir's self-service hands you one. But a key generated with
 ``openssl genrsa`` is a PEM, and one is as valid as the other once it has been
-registered — so both are read, decided by looking at the file rather than by a
+registered, so both are read, decided by looking at the file rather than by a
 second configuration flag someone would have to keep in step with reality.
 
 **The ``kid`` cannot be guessed.** Digdir looks the signing key up by the
 ``kid`` in the JWT header; a value that does not match a registered key is an
 ``invalid_client`` rejection, not a signature failure, and the difference
 matters when reading the error. A JWK carries its own ``kid`` and that one wins.
-A PEM carries nothing, so the ``kid`` has to be configured — and if the key is
+A PEM carries nothing, so the ``kid`` has to be configured, and if the key is
 registered with the thumbprint this module computes, ``python -m
 myntos.auth.digdir_key`` prints both the ``kid`` and the public JWK to paste
 into Samarbeidsportalen.
@@ -93,7 +93,7 @@ def load_signing_key(path: Path, *, kid: str | None = None) -> SigningKey:
 
     ``kid`` is used when the file does not carry one of its own. A JWK's own
     ``kid`` takes precedence, because that is the value the key was registered
-    with — silently overriding it from configuration would produce a token
+    with; silently overriding it from configuration would produce a token
     request that fails for a reason nothing in the configuration explains.
     """
     try:
@@ -234,7 +234,7 @@ def public_jwk(key: RSAPrivateKey, *, kid: str | None = None) -> dict[str, str]:
 
     Digdir does not necessarily keep it. Samarbeidsportalen assigns a UUID of
     its own to a registered key, and *that* is the value the JWT header has to
-    carry — so the thumbprint here is a proposal and a default, never an
+    carry, so the thumbprint here is a proposal and a default, never an
     assumption. Read the kid back from the portal after registering.
     """
     numbers = key.public_key().public_numbers()

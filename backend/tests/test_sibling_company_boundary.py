@@ -52,7 +52,7 @@ from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
 from myntos.domain.altinn import dialoger as dialoger_domain
 from myntos.domain.server_errors.recorder import RECORDER
-from myntos.integrations import ademico
+from myntos.integrations import ademico, ztl
 from myntos.integrations.altinn import dialogporten
 from myntos.main import create_app
 from tests.conftest import (
@@ -63,6 +63,9 @@ from tests.conftest import (
     block_register_lookups,
     insert_aarsregnskap_filing,
     insert_aksjonaer_filing,
+    insert_bank_connected_account,
+    insert_bank_consent,
+    insert_bank_payment_instruction,
     insert_imported_document,
     insert_incoming_ehf,
     insert_incoming_mail,
@@ -153,8 +156,26 @@ def access_point(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "_default_transport",
         lambda: httpx.MockTransport(refuse),
     )
+    monkeypatch.setenv("ZTL_TEST_CLIENT_ID", "boundary-ztl-cid")
+    monkeypatch.setenv("ZTL_TEST_SECRET", "boundary-ztl-sec")
+    ztl.ZTL_CLIENT.clear_caches()
+    monkeypatch.setattr(
+        ztl.ZTL_CLIENT,
+        "_oidc_client",
+        lambda base_url: httpx.AsyncClient(
+            base_url=base_url, transport=httpx.MockTransport(refuse)
+        ),
+    )
+    monkeypatch.setattr(
+        ztl.ZTL_CLIENT,
+        "_api_client",
+        lambda base_url: httpx.AsyncClient(
+            base_url=base_url, transport=httpx.MockTransport(refuse)
+        ),
+    )
     get_settings.cache_clear()
     yield
+    ztl.ZTL_CLIENT.clear_caches()
     get_settings.cache_clear()
 
 
@@ -2291,6 +2312,53 @@ def _a_payment_batch(client: TestClient, company_id: int) -> tuple[int, Callable
     return batch_id, readable
 
 
+def _a_bank_consent(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
+    """A PSD2 BankConsent belonging to the sibling company."""
+    consent_id = insert_bank_consent(client, company_id)
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}",
+            params={"oppdater": "false"},
+        )
+        assert owner.status_code == 200, owner.text
+
+    return consent_id, readable
+
+
+def _a_connected_bank_account(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A PSD2 BankConnectedAccount belonging to the sibling company."""
+    consent_id = insert_bank_consent(client, company_id)
+    acct_id = insert_bank_connected_account(client, company_id, consent_id)
+
+    def readable() -> None:
+        owner = client.get(f"/api/v1/companies/{company_id}/betalinger/bankkobling/kontoer")
+        assert owner.status_code == 200, owner.text
+        assert acct_id in {row["id"] for row in owner.json()}
+
+    return acct_id, readable
+
+
+def _a_bank_payment_instruction(
+    client: TestClient, company_id: int
+) -> tuple[int, Callable[[], None]]:
+    """A PSD2 BankPaymentInstruction belonging to the sibling company."""
+    consent_id = insert_bank_consent(client, company_id)
+    acct_id = insert_bank_connected_account(client, company_id, consent_id)
+    instr_id = insert_bank_payment_instruction(client, company_id, consent_id, acct_id)
+
+    def readable() -> None:
+        owner = client.get(
+            f"/api/v1/companies/{company_id}/betalinger/bankkobling/betalinger/{instr_id}",
+            params={"oppdater": "false"},
+        )
+        assert owner.status_code == 200, owner.text
+
+    return instr_id, readable
+
+
 def _an_aml_check(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
     """An AML/KYC due-diligence record belonging to the sibling company."""
     made = write(
@@ -3306,6 +3374,9 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     "check_id": _an_aml_check,
     "checklist_id": _a_byraa_checklist,
     "comment_id": _a_voucher_comment,
+    "connected_account_id": _a_connected_bank_account,
+    "consent_id": _a_bank_consent,
+    "instruction_id": _a_bank_payment_instruction,
     "contact_id": _a_crm_contact,
     "contract_id": _an_avtaler_contract,
     "deal_id": _a_crm_deal,
@@ -3484,10 +3555,17 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("GET", f"{_COMPANIES}/faktura/{{document_id}}"): {},
     ("PATCH", f"{_COMPANIES}/faktura/{{document_id}}"): {"json": _FAKTURA_BODY},
     ("DELETE", f"{_COMPANIES}/faktura/{{document_id}}"): {},
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/kopier"): {},
     ("GET", f"{_COMPANIES}/faktura/{{document_id}}/ehf"): {},
     ("GET", f"{_COMPANIES}/faktura/{{document_id}}/kontroll"): {},
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/kreditnota"): {
         "json": {"note": "Feil fakturert"}
+    },
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/endre-dato/forhandsvis"): {
+        "json": {"issue_date": f"{THIS_YEAR}-01-15"}
+    },
+    ("POST", f"{_COMPANIES}/faktura/{{document_id}}/endre-dato"): {
+        "json": {"issue_date": f"{THIS_YEAR}-01-15"}
     },
     ("GET", f"{_COMPANIES}/faktura/{{document_id}}/pdf"): {},
     ("POST", f"{_COMPANIES}/faktura/{{document_id}}/utsted"): {},
@@ -3748,6 +3826,7 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "json": {"monthly_salary": "55000.00"}
     },
     ("GET", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}"): {},
+    ("PATCH", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}"): {"json": {"overrides": []}},
     ("DELETE", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}"): {},
     ("POST", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}/bokfor"): {},
     ("POST", f"{_COMPANIES}/lonn/kjoringer/{{payroll_run_id}}/reverser"): {
@@ -3864,6 +3943,20 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/godkjenn"): {},
     ("POST", f"{_COMPANIES}/betalinger/remittering/{{batch_id}}/pain002"): {
         "files": {"file": ("pain002.xml", _PAIN002_XML, "application/xml")}
+    },
+    ("GET", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}"): {},
+    ("DELETE", f"{_COMPANIES}/betalinger/bankkobling/samtykke/{{consent_id}}"): {},
+    ("GET", f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/saldo"): {},
+    ("POST", f"{_COMPANIES}/betalinger/bankkobling/kontoer/{{connected_account_id}}/synkroniser"): {
+        "json": {}
+    },
+    ("GET", f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}"): {},
+    (
+        "POST",
+        f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/oppdater-kurs",
+    ): {},
+    ("POST", f"{_COMPANIES}/betalinger/bankkobling/betalinger/{{instruction_id}}/avbryt"): {
+        "json": {"callback_url": "https://myntos.no/betalinger/"}
     },
     ("PATCH", f"{_COMPANIES}/byraa/aml/{{check_id}}"): {"json": {"risk_level": "middels"}},
     ("DELETE", f"{_COMPANIES}/byraa/aml/{{check_id}}"): {},

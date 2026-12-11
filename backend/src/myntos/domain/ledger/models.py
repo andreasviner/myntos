@@ -20,8 +20,8 @@ are expensive to reverse:
    :class:`TransactionLine` is a copy of the rate that applied on the
    transaction date, not a lookup through :class:`TaxRate`. A posted entry
    must keep saying what it said when it was posted, even after the rate
-   tables change — see the 2025-07-01 water/wastewater cut, which moved one
-   SAF-T code to a new rate mid-year.
+   tables change (see the 2025-07-01 water/wastewater cut, which moved one
+   SAF-T code to a new rate mid-year).
 3. **Only opening balances are stored; closing balances are computed.** A
    stored closing balance is a second source of truth that silently drifts
    from the postings. SAF-T wants both, so the exporter derives closing from
@@ -57,7 +57,7 @@ from myntos.core.clock import utc_now
 from myntos.db.base import Base
 from myntos.domain.identity.models import EMAIL_LENGTH, Organization
 
-# SAF-T v1.40 widened the monetary datatype to 38 digits. Scale 2 is øre —
+# SAF-T v1.40 widened the monetary datatype to 38 digits. Scale 2 is øre:
 # the MVA-melding reports øre and explicitly must not be rounded to kroner.
 MONEY = Numeric(38, 2)
 
@@ -74,6 +74,10 @@ GROUPING_NOT_APPLICABLE = "NA"
 # the tax tables rather than in the MVA aggregator (myntos.domain.mva.melding),
 # because it is a property of the code list itself; see docs/integrations/mva.md.
 NON_REPORTABLE_STANDARD_TAX_CODES = frozenset({"0", "7", "20", "21", "22"})
+
+# Canonical ``organisation_form`` marker for private individuals billing and
+# keeping optional simple books without a 9-digit Norwegian orgnr.
+PRIVATE_ORG_FORM = "PRIVAT"
 
 
 class AccountType(enum.StrEnum):
@@ -103,7 +107,7 @@ class PartyType(enum.StrEnum):
 
 
 class Company(Base):
-    """The reporting entity — SAF-T ``Header`` / ``Company``.
+    """The reporting entity: SAF-T ``Header`` / ``Company``.
 
     One row per bookkeeping-obligated business. ``organization_id`` says which
     account set it up and is what decides where a *new* company may be added;
@@ -114,7 +118,7 @@ class Company(Base):
 
     ``orgnr`` is unique **per organization**, not globally: two accounting firms
     may each keep a set of books for the same client, and a global constraint
-    would make the first one to add that orgnr block the second — a tenancy leak
+    would make the first one to add that orgnr block the second: a tenancy leak
     disguised as a data-quality rule.
 
     A *confirmed* claim is not unique either. ``verified_at`` is stamped when
@@ -129,18 +133,22 @@ class Company(Base):
 
     __tablename__ = "company"
     __table_args__ = (
-        CheckConstraint("length(orgnr) = 9", name="orgnr_is_nine_digits"),
-        # One set of open books per orgnr in an account. Open only: books an
-        # owner deleted are kept locked for five years, and must not stop the
-        # same orgnr being set up again in the meantime (migration
-        # f4a9d2c63b18; reopening is refused in myntos.domain.identity.closure).
+        CheckConstraint(
+            "orgnr IS NULL OR length(orgnr) = 9",
+            name="orgnr_is_nine_digits",
+        ),
+        # One set of open books per orgnr in an account. Open and non-NULL only:
+        # books an owner deleted are kept locked for five years (migration
+        # f4a9d2c63b18), and private-person profiles without an orgnr
+        # (``orgnr IS NULL``) never collide with one another or with businesses
+        # (migration o3c4d5e6f703).
         Index(
             "uq_company_open_orgnr",
             "organization_id",
             "orgnr",
             unique=True,
-            sqlite_where=text("closed_at IS NULL"),
-            postgresql_where=text("closed_at IS NULL"),
+            sqlite_where=text("closed_at IS NULL AND orgnr IS NOT NULL"),
+            postgresql_where=text("closed_at IS NULL AND orgnr IS NOT NULL"),
         ),
         # What "somebody else has confirmed this orgnr" is asked of, before
         # confirming and beside the Altinn list. Not unique since migration
@@ -148,27 +156,31 @@ class Company(Base):
         # been warned about the first, so the warning is the domain's to give
         # and there is nothing left for the database to refuse.
         #
-        # Open books only. A company deleted from Myntos is kept for up to five
-        # years and must not warn whoever runs the business next all that time
-        # (myntos.domain.identity.closure).
+        # Open books with an orgnr only. A company deleted from Myntos is kept
+        # for up to five years and must not warn whoever runs the business next
+        # all that time (myntos.domain.identity.closure).
         Index(
             "ix_company_verified_orgnr",
             "orgnr",
-            sqlite_where=text("verified_at IS NOT NULL AND closed_at IS NULL"),
-            postgresql_where=text("verified_at IS NOT NULL AND closed_at IS NULL"),
+            sqlite_where=text(
+                "verified_at IS NOT NULL AND closed_at IS NULL AND orgnr IS NOT NULL"
+            ),
+            postgresql_where=text(
+                "verified_at IS NOT NULL AND closed_at IS NULL AND orgnr IS NOT NULL"
+            ),
         ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     organization_id: Mapped[int] = mapped_column(ForeignKey("organization.id", ondelete="CASCADE"))
-    orgnr: Mapped[str] = mapped_column(String(9))
+    orgnr: Mapped[str | None] = mapped_column(String(9), nullable=True)
     name: Mapped[str] = mapped_column(String(255))
     address_line: Mapped[str | None] = mapped_column(String(255))
     postal_code: Mapped[str | None] = mapped_column(String(16))
     city: Mapped[str | None] = mapped_column(String(128))
     country: Mapped[str] = mapped_column(String(2), default="NO")
     # SAF-T Header/DefaultCurrencyCode. Kept configurable, but everything in
-    # the ledger is carried in NOK regardless — see TransactionLine.
+    # the ledger is carried in NOK regardless (see TransactionLine).
     currency_code: Mapped[str] = mapped_column(String(3), default="NOK")
 
     # --- What a salgsdokument has to be able to state about the seller ---
@@ -217,8 +229,8 @@ class Company(Base):
     # the marking above can be checked against what the register says rather than
     # against what somebody ticked.
     organisation_form: Mapped[str | None] = mapped_column(String(16))
-    # Where invoices are paid is a table of its own — see
-    # :class:`CompanyBankAccount`. It used to be a column here, and one column
+    # Where invoices are paid is a table of its own (see
+    # :class:`CompanyBankAccount`). It used to be a column here, and one column
     # is one account: a business with a driftskonto and a skattetrekkskonto had
     # to keep the second one somewhere else, which in practice meant on a
     # sticky note beside the screen.
@@ -250,7 +262,7 @@ class Company(Base):
     # Defaults to True, which is what the register has always done, and the
     # switch is what makes that a choice rather than a fact. Off means off:
     # no classification, no field extraction, and no upload to Løynd's
-    # extractor either — the local PDF reader does the work and the proposal is
+    # extractor either; the local PDF reader does the work and the proposal is
     # whatever the parser can manage on its own.
     # A Python-side default only, like every other boolean on this table: the
     # migration adds a server default to backfill the existing rows and then
@@ -302,15 +314,15 @@ class Company(Base):
     # --- What Enhetsregisteret says ------------------------------------------
     #
     # Filled from the register rather than typed, and refreshed whenever the
-    # company is confirmed or the user asks — see
-    # :func:`myntos.domain.ledger.service.refresh_company_from_register`. The
+    # company is confirmed or the user asks (see
+    # :func:`myntos.domain.ledger.service.refresh_company_from_register`). The
     # register is the authority for every one of them, so a copy here is a cache
     # with a timestamp rather than a second opinion.
     #
     # These are the fields the system *uses*: an invoice repeats them, a filing
     # asks for them, and code reads them by name. Everything else the register
     # holds is kept too, but whole and off to one side, in
-    # :class:`CompanyRegisterSnapshot` — a column per field would mean a
+    # :class:`CompanyRegisterSnapshot`; a column per field would mean a
     # migration every time Brønnøysund adds one.
 
     # SN2007. The næringsspesifikasjon asks for it, which is why this one is
@@ -337,14 +349,14 @@ class Company(Base):
     # still work: bookkeeping is not gated on a government login, and a person
     # setting up on a Sunday evening should not be stopped by BankID. What the
     # confirmation settles is *whose* company this is, and it is the same
-    # evidence a submission will later rest on — Altinn's own answer to "which
+    # evidence a submission will later rest on: Altinn's own answer to "which
     # parties may this person report for".
     #
     # Stamped by myntos.domain.ledger.service.confirm_company_ownership and
     # never by a form: a column a user could tick would confirm nothing.
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Who did the confirming. SET NULL rather than CASCADE: the person may leave
-    # the organization, and the company stays confirmed — it was confirmed.
+    # the organization, and the company stays confirmed: it was confirmed.
     verified_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL")
     )
@@ -390,6 +402,16 @@ class Company(Base):
     @property
     def is_verified(self) -> bool:
         return self.verified_at is not None
+
+    @property
+    def has_orgnr(self) -> bool:
+        """Whether this set of books carries a 9-digit Norwegian organisasjonsnummer."""
+        return self.orgnr is not None and len(self.orgnr) == 9
+
+    @property
+    def is_private(self) -> bool:
+        """Whether this profile is a private individual without an organisasjonsnummer."""
+        return self.orgnr is None
 
     @property
     def primary_bank_account(self) -> CompanyBankAccount | None:
@@ -448,8 +470,8 @@ class CompanyBankAccount(Base):
        before it is written. It reaches the outside world on every invoice and
        an issued salgsdokument cannot be corrected.
     2. **Unique per company, not globally.** Two sets of books may legitimately
-       name the same account — a sole trader's ENK and the AS that took it over
-       is the ordinary case — and a global constraint would let whoever typed it
+       name the same account (a sole trader's ENK and the AS that took it over
+       is the ordinary case), and a global constraint would let whoever typed it
        first lock everybody else out. Same reasoning as ``orgnr`` on
        :class:`Company`.
     3. **At most one primary**, enforced by a partial unique index rather than
@@ -488,7 +510,7 @@ class CompanyBankAccount(Base):
     # a written identifier that may begin with a zero, and arithmetic on one is
     # never the right thing to do.
     account: Mapped[str] = mapped_column(String(11))
-    # What the person calls it — "Drift", "Skattetrekk", "Valuta". Optional,
+    # What the person calls it: "Drift", "Skattetrekk", "Valuta". Optional,
     # because a company with one account does not need to name it, and required
     # naming would be a form field to skip rather than a fact to record.
     label: Mapped[str | None] = mapped_column(String(64))
@@ -521,7 +543,7 @@ class CompanyBankAccount(Base):
 class CompanyRegisterSnapshot(Base):
     """Everything Enhetsregisteret answered about a company, kept whole.
 
-    The columns on :class:`Company` are the handful the system reads by name —
+    The columns on :class:`Company` are the handful the system reads by name:
     the næringskode a næringsspesifikasjon asks for, the address and flags an
     invoice repeats. This is the rest, and the reason it is stored rather than
     shown and discarded is that the alternative is asking Brønnøysund again for
@@ -531,8 +553,8 @@ class CompanyRegisterSnapshot(Base):
 
     Kept as JSON rather than as columns on purpose. Nothing in here is queried
     by field, the register adds fields without asking, and a column per field
-    would make every one of those additions a migration. What *is* queried —
-    which company, and how old the answer is — is a column.
+    would make every one of those additions a migration. What *is* queried
+    (which company, and how old the answer is) is a column.
 
     One row per company, replaced rather than appended: this is the current
     picture, not a history. A register answer that has been superseded says
@@ -542,7 +564,7 @@ class CompanyRegisterSnapshot(Base):
     lists companies and none of them wants a document-sized blob dragged along
     for the ride.
 
-    It is public data — Enhetsregisteret publishes all of it — but it does name
+    It is public data (Enhetsregisteret publishes all of it), but it does name
     people, and a copy that is never refreshed is a copy that quietly goes
     wrong. ``fetched_at`` is what keeps it honest, and it is shown next to the
     data wherever the data is shown.
@@ -596,7 +618,7 @@ class FinancialYear(Base):
 
 
 class Account(Base):
-    """A general ledger account — SAF-T ``MasterFiles/GeneralLedgerAccounts``."""
+    """A general ledger account: SAF-T ``MasterFiles/GeneralLedgerAccounts``."""
 
     __tablename__ = "account"
     __table_args__ = (
@@ -611,7 +633,7 @@ class Account(Base):
     description: Mapped[str] = mapped_column(String(255))
     account_type: Mapped[AccountType] = mapped_column(
         # values_callable stores "eiendel" rather than SQLAlchemy's default of
-        # the member *name*, "EIENDEL" — the values are what the rest of the
+        # the member *name*, "EIENDEL": the values are what the rest of the
         # system and any SQL an accountant reads will use.
         Enum(AccountType, name="account_type", values_callable=lambda e: [m.value for m in e])
     )
@@ -659,7 +681,7 @@ class AccountGrouping(Base):
     Since SAF-T v1.30 the old 2-/4-digit ``StandardAccountID`` is gone: every
     account carries a ``GroupingCategory`` + ``GroupingCode`` instead, the code
     lists are versioned per year, and history must be retained. That is why
-    this is a child table and not two columns on :class:`Account` — an account
+    this is a child table and not two columns on :class:`Account`: an account
     remapped for 2027 must still export 2026 with its 2026 mapping.
     """
 
@@ -727,7 +749,7 @@ class TaxCode(Base):
     """An internal VAT code mapped to a Norwegian ``StandardTaxCode``.
 
     Internal codes are free-form, but SAF-T has required the mapping to the
-    standard code since v1.30 — and it is the same code dimension that drives
+    standard code since v1.30, and it is the same code dimension that drives
     the MVA-melding, so the mapping is load-bearing in two places.
     """
 
@@ -777,7 +799,7 @@ class TaxRate(Base):
 
 
 class Party(Base):
-    """A customer or supplier — SAF-T ``Customers`` / ``Suppliers``.
+    """A customer or supplier: SAF-T ``Customers`` / ``Suppliers``.
 
     ``balance_account_id`` is SAF-T's ``BalanceAccountStructure``: the GL
     account this party's sub-ledger settles against (kundefordringer /
@@ -794,7 +816,7 @@ class Party(Base):
     party_type: Mapped[PartyType] = mapped_column(
         Enum(PartyType, name="party_type", values_callable=lambda e: [m.value for m in e])
     )
-    # SAF-T CustomerID / SupplierID — the number the user knows the party by.
+    # SAF-T CustomerID / SupplierID: the number the user knows the party by.
     party_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(255))
     orgnr: Mapped[str | None] = mapped_column(String(9))
@@ -834,7 +856,7 @@ class PartyOpeningBalance(Base):
 
 
 class DimensionType(Base):
-    """An analysis dimension — SAF-T ``AnalysisType`` (avdeling, prosjekt …)."""
+    """An analysis dimension: SAF-T ``AnalysisType`` (avdeling, prosjekt …)."""
 
     __tablename__ = "dimension_type"
     __table_args__ = (UniqueConstraint("company_id", "code", name="uq_dimension_type_company_id"),)
@@ -854,7 +876,7 @@ class DimensionType(Base):
 
 
 class DimensionValue(Base):
-    """One value within a dimension — SAF-T ``AnalysisID``."""
+    """One value within a dimension: SAF-T ``AnalysisID``."""
 
     __tablename__ = "dimension_value"
     __table_args__ = (
@@ -877,7 +899,7 @@ class DimensionValue(Base):
 
 
 class Journal(Base):
-    """A journal (bilagsjournal) — SAF-T ``GeneralLedgerEntries/Journal``."""
+    """A journal (bilagsjournal): SAF-T ``GeneralLedgerEntries/Journal``."""
 
     __tablename__ = "journal"
     __table_args__ = (UniqueConstraint("company_id", "journal_id", name="uq_journal_company_id"),)
@@ -886,7 +908,7 @@ class Journal(Base):
     company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
     journal_id: Mapped[str] = mapped_column(String(64))
     description: Mapped[str] = mapped_column(String(255))
-    # SAF-T Journal/Type — free-form ("salg", "kjøp", "bank", "diverse").
+    # SAF-T Journal/Type: free-form ("salg", "kjøp", "bank", "diverse").
     journal_type: Mapped[str] = mapped_column(String(64))
 
     transactions: Mapped[list[Transaction]] = relationship(
@@ -895,7 +917,7 @@ class Journal(Base):
 
 
 class Transaction(Base):
-    """A voucher (bilag) — SAF-T ``Journal/Transaction``.
+    """A voucher (bilag): SAF-T ``Journal/Transaction``.
 
     ``posted_at`` is the immutability switch. Before it is set the transaction
     is a draft and may be edited freely; once set, bokføringsloven's
@@ -906,7 +928,7 @@ class Transaction(Base):
     ``reverses_transaction_pk`` is what makes that correction legible. Without
     it a reversal is just another voucher that happens to carry mirrored
     amounts, and neither a user interface nor an auditor can tell which entry
-    it undoes — or whether one has already been undone twice. The unique index
+    it undoes, or whether one has already been undone twice. The unique index
     enforces at most one reversal per voucher.
     """
 
@@ -927,7 +949,7 @@ class Transaction(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     journal_id: Mapped[int] = mapped_column(ForeignKey("journal.id", ondelete="CASCADE"))
-    # SAF-T TransactionID — the bilagsnummer the user sees.
+    # SAF-T TransactionID: the bilagsnummer the user sees.
     transaction_id: Mapped[str] = mapped_column(String(64))
     financial_year: Mapped[int] = mapped_column(Integer)
     period: Mapped[int] = mapped_column(Integer)
@@ -980,7 +1002,7 @@ class Transaction(Base):
         ForeignKey("agent_key.id", ondelete="SET NULL")
     )
     description: Mapped[str] = mapped_column(String(255))
-    # SAF-T TransactionType — bilagstype.
+    # SAF-T TransactionType: bilagstype.
     voucher_type: Mapped[str | None] = mapped_column(String(64))
     # SAF-T SourceDocumentID. A plain reference for now; roadmap phase 2 turns
     # this into a foreign key once the bilag archive exists.
@@ -996,8 +1018,8 @@ class Transaction(Base):
     # Correcting a posted entry produces three vouchers: the original, the
     # reversal that cancels it, and this one. ``reverses_transaction_pk`` joins
     # the first two and stops there, which left the third indistinguishable
-    # from an unrelated entry posted the same day — for the register, and for
-    # anyone auditing it. Without the link the only way to pair them is to
+    # from an unrelated entry posted the same day (for the register, and for
+    # anyone auditing it). Without the link the only way to pair them is to
     # guess from dates and amounts, and a guess that is usually right is worse
     # here than no answer at all.
     #
@@ -1018,7 +1040,7 @@ class Transaction(Base):
 
 
 class TransactionLine(Base):
-    """One ledger line — SAF-T ``Transaction/Line``.
+    """One ledger line: SAF-T ``Transaction/Line``.
 
     Amounts are a debit/credit pair in NOK. Foreign-currency amounts sit
     alongside in ``currency_amount`` / ``exchange_rate``; the NOK columns are
@@ -1027,7 +1049,7 @@ class TransactionLine(Base):
     bokføringsforskriften § 4-2).
 
     ``TaxInformation`` belongs on the **basis** line, not on the VAT account
-    line — the classic exporter bug. This model does not prevent it, but the
+    line (the classic exporter bug). This model does not prevent it, but the
     posting engine's :func:`~myntos.domain.ledger.posting.apply_tax` puts it in
     the right place.
     """
@@ -1043,7 +1065,7 @@ class TransactionLine(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     transaction_pk: Mapped[int] = mapped_column(ForeignKey("gl_transaction.id", ondelete="CASCADE"))
-    # SAF-T RecordID — unique within the transaction.
+    # SAF-T RecordID: unique within the transaction.
     record_id: Mapped[str] = mapped_column(String(64))
     account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="RESTRICT"))
     party_id: Mapped[int | None] = mapped_column(ForeignKey("party.id", ondelete="RESTRICT"))
@@ -1057,8 +1079,8 @@ class TransactionLine(Base):
     exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
 
     tax_code_id: Mapped[int | None] = mapped_column(ForeignKey("tax_code.id", ondelete="RESTRICT"))
-    # Snapshot of the rate that applied on the transaction date — see the
-    # module docstring on why this is not a lookup.
+    # Snapshot of the rate that applied on the transaction date (see the
+    # module docstring on why this is not a lookup).
     tax_rate: Mapped[Decimal | None] = mapped_column(RATE)
     tax_base: Mapped[Decimal | None] = mapped_column(MONEY)
     # Mandatory whenever TaxInformation is present; 0.00 is a valid value and
@@ -1125,7 +1147,7 @@ class TransactionLine(Base):
 
 
 class TransactionLineAnalysis(Base):
-    """A dimension allocation on a line — SAF-T ``Line/Analysis`` (repeatable).
+    """A dimension allocation on a line: SAF-T ``Line/Analysis`` (repeatable).
 
     The table is ``gl_line_analysis`` rather than the more symmetrical
     ``gl_transaction_line_analysis``: the latter pushes the generated foreign

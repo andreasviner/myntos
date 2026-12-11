@@ -386,7 +386,7 @@ export const MASCOT_PROPS = {
 export type MascotProp = keyof typeof MASCOT_PROPS;
 
 // ---------------------------------------------------------------------------
-// Declarative pose registry — adding a new pose is one config object
+// Declarative pose registry: adding a new pose is one config object
 // ---------------------------------------------------------------------------
 
 export interface MascotPoseSpec {
@@ -641,7 +641,7 @@ export function renderMascotSvg(pose: MascotPose, options: RenderMascotOptions =
 }
 
 // ---------------------------------------------------------------------------
-// «Kjerne» animated loading mark — «Roterende ring»
+// «Kjerne» animated loading mark: «Roterende ring»
 // Uses the exact same canonical coin chassis inside the orbiting 4-segment
 // Myntos logo ring. All motion lives in BaseLayout.astro CSS keyframes and
 // turns off automatically under `prefers-reduced-motion: reduce`.

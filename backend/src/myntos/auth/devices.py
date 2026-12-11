@@ -19,7 +19,12 @@ also says "Safari"). A wrong guess costs a label; a library that tracks every
 user agent on the market costs a dependency for a cosmetic answer.
 """
 
+import re
+from typing import Literal
+
 from myntos.core.i18n import Language
+
+ClientClass = Literal["browser", "mobile_app", "script"]
 
 # Ordered: the first match wins, so the browsers that also claim to be Chrome or
 # Safari come before them.
@@ -49,9 +54,52 @@ _SYSTEMS: tuple[tuple[str, str], ...] = (
     ("Linux", "Linux"),
 )
 
+# Script / CLI HTTP clients used to detect cross-class replay (e.g. a browser
+# session cookie pasted into curl or Python). Deliberately excludes testclient
+# so automated test suites stay unaffected unless they explicitly set headers.
+_SCRIPT_CLIENTS: tuple[str, ...] = (
+    "curl/",
+    "python-httpx/",
+    "python-requests/",
+    "wget/",
+    "httpie/",
+    "go-http-client/",
+    "libwww-perl/",
+    "aiohttp/",
+    "undici",
+)
+
 # Clients that are not browsers. A bearer-token script is a legitimate session
 # and should be recognisable as one rather than as "unknown".
 _PROGRAMS: tuple[str, ...] = ("curl/", "python-httpx/", "python-requests/", "testclient")
+
+# Matches first-party native mobile app User-Agents (e.g. "MyntosMobile/1.0 (iOS)")
+# anchored at the start so standard browser UAs containing "Mobile/15E148" never match.
+_MOBILE_APP_UA = re.compile(r"^[a-z0-9_-]+mobile/\d")
+
+
+def client_class(user_agent: str | None) -> ClientClass | None:
+    """Coarse client class for zero-friction session hijack detection.
+
+    Returns ``"mobile_app"``, ``"script"``, or ``"browser"`` when the
+    ``User-Agent`` clearly belongs to one of those disjoint client worlds, and
+    ``None`` otherwise. Deliberately ignores browser/OS versions, IP addresses,
+    and ``Accept-Language`` so auto-updates, roaming networks, VPNs, iOS
+    desktop-mode toggles, and language switches never break legitimate sessions.
+    """
+    if not user_agent:
+        return None
+    stripped = user_agent.strip()
+    if not stripped:
+        return None
+    lowered = stripped.lower()
+    if _MOBILE_APP_UA.match(lowered):
+        return "mobile_app"
+    if any(marker in lowered for marker in _SCRIPT_CLIENTS):
+        return "script"
+    if any(marker in stripped for marker, _ in _BROWSERS):
+        return "browser"
+    return None
 
 
 def describe_device(user_agent: str | None, *, language: Language = "nb") -> str | None:

@@ -31,7 +31,7 @@ class OrganizationResponse(BaseModel):
     id: int
     name: str
     slug: str
-    # See MembershipResponse in myntos.api.v1.auth — same flag, same purpose.
+    # See MembershipResponse in myntos.api.v1.auth: same flag, same purpose.
     name_is_placeholder: bool
     role: str
     permissions: list[str]

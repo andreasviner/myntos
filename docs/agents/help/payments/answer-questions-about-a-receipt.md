@@ -92,8 +92,11 @@ Questions only appear when something is unclear; most bilag get none.
   wrote themselves is kept as written.
 - A field they choose by hand, or with an answer button, is not changed by
   later answers.
-- Answers go only to Myntos's own AI (Løynd, inside the EEA), never to
-  an outside AI provider and never into a web search.
+- Answers go to Myntos's built-in KI inside the EEA (Løynd in Norway/France
+  for «Lite», «Medium» and «Smart», or Google Cloud Vertex AI in the EU on
+  «Ultra» for KI Pro/Ekspert, with zero training, no disk retention, and never into
+  a web search), unless an owner or administrator explicitly enabled a custom
+  AI backend under `/utvikler/`.
 - Turning «Penger inn» / «Penger ut» around reads the bilag again; answers
   about the category are dropped, because they were about the other side.
 

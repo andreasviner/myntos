@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from myntos.domain.kontohjelp import (
     GLOSSARY_BY_ID,
     GLOSSARY_TERMS,
+    MAX_QUERY_LENGTH,
     ROUTE_HELP_BY_PATH,
     SCENARIOS,
     SCENARIOS_BY_ID,
@@ -18,6 +19,7 @@ from myntos.domain.kontohjelp import (
     search_kontohjelp,
 )
 from myntos.domain.ledger.chart import EXTENDED_NS4102_ACCOUNTS, KNOWN_ACCOUNTS
+from myntos.domain.server_errors.recorder import RECORDER
 from myntos.saft import codes
 from tests.conftest import PASSWORD, agent_header, join_company, register, write
 
@@ -381,3 +383,63 @@ def test_company_kontohjelp_allows_revisor_viewer_and_agent_read_key(
 def test_company_kontohjelp_requires_auth(client: TestClient) -> None:
     response = client.get("/api/v1/companies/1/kontohjelp")
     assert response.status_code == 401
+
+
+def test_kontohjelp_handles_long_natural_language_questions_without_validation_error(
+    client: TestClient,
+) -> None:
+    """Long natural-language help queries succeed with 200 and bound scoring work."""
+    RECORDER.take()
+
+    question = (
+        "Hvordan bokfører jeg kjøp av programvare fra utlandet i et norsk AS når vi "
+        "allerede er mva-registrert, og hvilken konto og mva-kode skal brukes for å få "
+        "riktig omvendt avgiftsplikt på mva-meldingen?"
+    )
+    assert len(question) > 120
+
+    public_res = client.get("/api/v1/kontohjelp", params={"q": question, "side": "/ki/"})
+    assert public_res.status_code == 200, public_res.text
+    public_body = public_res.json()
+    assert public_body["query"] == question
+    assert any(s["id"] == "programvare-utland" for s in public_body["scenarios"])
+
+    # Queries beyond MAX_QUERY_LENGTH (up to the 4 000-char textarea limit) are
+    # clamped cleanly inside search_kontohjelp instead of failing with HTTP 422.
+    very_long = f"{question} " + ("ekstra ord " * 120)
+    assert MAX_QUERY_LENGTH < len(very_long) <= 4000
+    long_public = client.get("/api/v1/kontohjelp", params={"q": very_long})
+    assert long_public.status_code == 200, long_public.text
+    assert len(long_public.json()["query"]) <= MAX_QUERY_LENGTH
+    assert RECORDER.take() == []
+
+    session = register(client)
+    company = _create_company(
+        client,
+        session,
+        orgnr=ORGNR_AS,
+        name="Sporsmal AS",
+        organisation_form="AS",
+        vat_registered=True,
+    )
+    RECORDER.take()  # Discard test-offline Brreg lookup logged during company creation.
+    company_res = client.get(
+        f"/api/v1/companies/{company['id']}/kontohjelp",
+        params={"q": very_long, "side": "/ki/"},
+    )
+    assert company_res.status_code == 200, company_res.text
+    assert len(company_res.json()["query"]) <= MAX_QUERY_LENGTH
+    assert RECORDER.take() == []
+
+    # True contract mismatches still return HTTP 422 and land in server errors.
+    bad_category = client.get("/api/v1/kontohjelp", params={"kategori": "ugyldig"})
+    assert bad_category.status_code == 422
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].exception == "fastapi.exceptions.RequestValidationError"
+
+    absurd_query = client.get("/api/v1/kontohjelp", params={"q": "x" * 4001})
+    assert absurd_query.status_code == 422
+    recorded_long = RECORDER.take()
+    assert len(recorded_long) == 1
+    assert recorded_long[0].exception == "fastapi.exceptions.RequestValidationError"

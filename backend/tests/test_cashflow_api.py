@@ -1,7 +1,7 @@
 """End-to-end tests for companies, the cash-flow register and the bilag archive.
 
 The whole stack runs: HTTP, the service layer, the posting engine and SQLite.
-That is the point — the arithmetic is already covered by
+That is the point: the arithmetic is already covered by
 ``test_cashflow_domain``, so what these check is that a payment survives the
 round trip as a balanced, immutable, correctly-scoped voucher.
 """
@@ -285,8 +285,8 @@ def test_a_kreditnota_reduces_the_sale_and_gives_the_output_vat_back(
     """Money out that is not a cost, which is the refund case in reverse.
 
     A cancelled sale has to leave turnover and take its output VAT with it. The
-    old rule picked the VAT account off the bank's direction — money out meant
-    2710 — so a kreditnota claimed a deduction on goods the company had sold
+    old rule picked the VAT account off the bank's direction (money out meant
+    2710), so a kreditnota claimed a deduction on goods the company had sold
     while leaving the 250 kroner it charged the customer standing as tax owed.
     Both halves are wrong by the same amount, so the summary is the test.
     """
@@ -417,7 +417,7 @@ def test_a_type_without_vat_books_the_whole_amount(client: TestClient) -> None:
 
 
 def test_the_default_vat_code_can_be_overridden(client: TestClient) -> None:
-    """Rented premises without VAT — the note on the type says to expect this."""
+    """Rented premises without VAT: the note on the type says to expect this."""
     company = signed_in_company(client)
     entry = record(
         client, company["id"], type_code="husleie", gross_amount="10000.00", tax_code="0"
@@ -621,7 +621,7 @@ def test_reversing_a_voucher_from_another_company_is_not_found(client: TestClien
 
 
 def sign_in(client: TestClient, email: str) -> None:
-    """Become an account that already exists — ``join_company`` left us as the
+    """Become an account that already exists: ``join_company`` left us as the
     invitee, and some of these tests have to read the register as the owner."""
     write(client, "POST", "/api/v1/auth/logout")
     response = write(
@@ -1066,7 +1066,7 @@ def test_correcting_a_correction_chains_back_to_the_first_entry(client: TestClie
     """Rettings can be rettet, and the trail has to survive it.
 
     The entry that is already reversed cannot be edited again, but the
-    replacement can — it is an ordinary posted voucher. Each correction points
+    replacement can: it is an ordinary posted voucher. Each correction points
     at the one before it, so the register can walk the chain back and show five
     vouchers as one line rather than as three separate payments plus a pair.
 
@@ -1125,7 +1125,7 @@ def test_a_correction_is_not_counted_three_times_in_the_years_figures(
     had been paid nothing all year. Reversing a purchase debits the bank, so
     the reversal looked exactly like income, and the same purchase appeared in
     *ut i år* twice. Only the net was right, because the pair does genuinely
-    cancel — which is precisely what makes the error easy to miss.
+    cancel, which is precisely what makes the error easy to miss.
     """
     company = signed_in_company(client)
     original = record(
@@ -1179,7 +1179,7 @@ def test_a_failed_correction_leaves_the_original_alone(client: TestClient) -> No
     """The reason the reversal and the replacement are one request.
 
     Two calls from the browser can be interrupted between them, and the state
-    that leaves behind — reversed, with no replacement — is worse than the
+    that leaves behind (reversed, with no replacement) is worse than the
     mistake being corrected. Here the replacement is rejected, and the original
     has to come back untouched rather than reversed.
     """
@@ -1215,8 +1215,8 @@ def test_an_import_computes_vat_on_top_and_posts_both_sides(client: TestClient) 
 
     A foreign seller charged no Norwegian VAT, so nothing is carved out of the
     27 108,49: the whole sum is the cost of the machine. The import VAT is
-    computed on top, and it goes on *both* sides — owed on 2700, reclaimed on
-    2710 — because the MVA-melding reports it twice and a single net-zero line
+    computed on top, and it goes on *both* sides (owed on 2700, reclaimed on
+    2710), because the MVA-melding reports it twice and a single net-zero line
     would report it nowhere.
     """
     company = signed_in_company(client)

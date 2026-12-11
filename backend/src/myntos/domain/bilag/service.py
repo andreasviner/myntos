@@ -37,7 +37,7 @@ from myntos.storage.keys import thumbnail_key
 logger = logging.getLogger(__name__)
 
 # Anything outside this is replaced. Keeps Norwegian letters, drops quotes,
-# newlines, slashes and control characters — the three things that would let a
+# newlines, slashes and control characters: the three things that would let a
 # filename escape into a path or into a Content-Disposition header.
 _UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._ -]+")
 _FILENAME_MAX_LENGTH = 200
@@ -69,7 +69,7 @@ def validate_document(content: bytes) -> str:
     Returning the type rather than nothing is what makes this the single place
     the format is decided. It used to be called ``validate_pdf`` and the answer
     was always ``application/pdf``; now that a bilag may be a photograph, the
-    caller needs to know which, and letting it re-sniff or — worse — read the
+    caller needs to know which, and letting it re-sniff or, worse, read the
     upload's own ``Content-Type`` would put the decision back in the hands of
     whoever is uploading.
     """
@@ -87,8 +87,8 @@ def validate_document(content: bytes) -> str:
 def validate_pdf(content: bytes) -> None:
     """A PDF, and only a PDF.
 
-    Kept for the places where the format is not the user's choice — an EHF
-    attachment, a generated salgsdokument — and where widening it would mean
+    Kept for the places where the format is not the user's choice (an EHF
+    attachment, a generated salgsdokument) and where widening it would mean
     accepting a JPEG as something that has to be a PDF by law.
     """
     if validate_document(content) != PDF_CONTENT_TYPE:
@@ -109,8 +109,8 @@ async def attach_document(
     """Store a document and link it to ``transaction``.
 
     The file is written before the row is added, so a failed write never leaves
-    a database row pointing at nothing. The reverse — an orphaned file after a
-    failed transaction — is the harmless direction: it wastes bytes, where the
+    a database row pointing at nothing. The reverse (an orphaned file after a
+    failed transaction) is the harmless direction: it wastes bytes, where the
     other loses a legally required document.
     """
     # Validated here even when the caller already did it. Attaching is the step

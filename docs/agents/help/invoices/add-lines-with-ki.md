@@ -62,8 +62,11 @@ they typed.
 
 ## Good to know
 
-- The description goes to Løynd, the KI service Myntos uses, inside the EEA.
-  What it sees is explained on the KI about page (`https://myntos.no/ki/about/`).
+- The description goes to Myntos's built-in KI inside the EEA (Løynd in
+  Norway/France for «Lite», «Medium» and «Smart», or Google Cloud Vertex AI in
+  the EU for «Ultra» on KI Pro/Ekspert), or to the company's opt-in custom
+  backend under `/utvikler/`. What it sees is explained on the KI about page
+  (`https://myntos.no/ki/about/`).
 - A sentence that also names the buyer or the delivery date can go in the box
   at the top instead, which fills in those as well:
   [Let KI fill in the invoice from the customer's e-mail](https://myntos.no/llms/help/invoices/fill-in-an-invoice-with-ki.md).

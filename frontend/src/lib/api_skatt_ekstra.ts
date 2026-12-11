@@ -707,3 +707,142 @@ export function importBilagZip(
     { method: 'POST', body: form },
   );
 }
+
+// --- Plain-language spreadsheet imports (sales invoices & expenses) -----------
+
+export type SalesInvoiceImportMode = 'utkast' | 'utstedt';
+export type ExpenseImportDefaultStatus = 'betalt' | 'ubetalt';
+
+export interface ImportedSalesInvoice {
+  row_numbers: number[];
+  invoice_ref: string;
+  customer_name: string;
+  customer_orgnr: string | null;
+  party_action: string;
+  invoice_date: string | null;
+  due_date: string | null;
+  currency: string;
+  line_count: number;
+  net_total: string;
+  vat_total: string;
+  gross_total: string;
+  paid_date: string | null;
+  status: string;
+  message: string;
+  document_id: number | null;
+  document_number: string | null;
+  payment_voucher_id: number | null;
+  payment_voucher_no: string | null;
+}
+
+export interface SalesInvoiceSpreadsheetImportResponse {
+  company_id: number;
+  dry_run: boolean;
+  mode: SalesInvoiceImportMode;
+  total_rows: number;
+  total_invoices: number;
+  valid_count: number;
+  created_count: number;
+  issued_count: number;
+  payments_recorded_count: number;
+  error_count: number;
+  total_net: string;
+  total_vat: string;
+  total_gross: string;
+  invoices: ImportedSalesInvoice[];
+}
+
+export interface ImportedExpenseRow {
+  row_number: number;
+  expense_date: string | null;
+  due_date: string | null;
+  invoice_number: string | null;
+  supplier_name: string;
+  party_action: string;
+  description: string;
+  category_code: string;
+  category_label: string;
+  account_number: string;
+  tax_code: string;
+  currency: string;
+  net_amount: string;
+  vat_amount: string;
+  gross_amount: string;
+  payment_mode: ExpenseImportDefaultStatus;
+  status: string;
+  message: string;
+  voucher_id: number | null;
+  voucher_no: string | null;
+  supplier_invoice_id: number | null;
+}
+
+export interface ExpenseSpreadsheetImportResponse {
+  company_id: number;
+  dry_run: boolean;
+  default_status: ExpenseImportDefaultStatus;
+  total_rows: number;
+  valid_count: number;
+  booked_paid_count: number;
+  registered_unpaid_count: number;
+  error_count: number;
+  total_net: string;
+  total_vat: string;
+  total_gross: string;
+  rows: ImportedExpenseRow[];
+}
+
+export function importSalesInvoicesSpreadsheet(
+  companyId: number,
+  file: File,
+  options: {
+    mode?: SalesInvoiceImportMode;
+    createMissingParties?: boolean;
+    registerPayments?: boolean;
+    dryRun?: boolean;
+  } = {},
+): Promise<SalesInvoiceSpreadsheetImportResponse> {
+  const qs = new URLSearchParams({
+    mode: options.mode ?? 'utkast',
+    create_missing_parties: options.createMissingParties === false ? 'false' : 'true',
+    register_payments: options.registerPayments ? 'true' : 'false',
+    dry_run: options.dryRun ? 'true' : 'false',
+  });
+  const form = new FormData();
+  form.append('file', file);
+  return request<SalesInvoiceSpreadsheetImportResponse>(
+    `/api/v1/companies/${companyId}/utvidet/migrering/fakturaer-csv?${qs.toString()}`,
+    { method: 'POST', body: form },
+  );
+}
+
+export function importExpensesSpreadsheet(
+  companyId: number,
+  file: File,
+  options: {
+    defaultStatus?: ExpenseImportDefaultStatus;
+    defaultCategory?: string | null;
+    createMissingParties?: boolean;
+    dryRun?: boolean;
+  } = {},
+): Promise<ExpenseSpreadsheetImportResponse> {
+  const qs = new URLSearchParams({
+    default_status: options.defaultStatus ?? 'betalt',
+    create_missing_parties: options.createMissingParties === false ? 'false' : 'true',
+    dry_run: options.dryRun ? 'true' : 'false',
+  });
+  if (options.defaultCategory) qs.set('default_category', options.defaultCategory);
+  const form = new FormData();
+  form.append('file', file);
+  return request<ExpenseSpreadsheetImportResponse>(
+    `/api/v1/companies/${companyId}/utvidet/migrering/utgifter-csv?${qs.toString()}`,
+    { method: 'POST', body: form },
+  );
+}
+
+export function downloadSalesInvoicesTemplate(companyId: number): Promise<Blob> {
+  return requestBlob(`/api/v1/companies/${companyId}/utvidet/migrering/mal/fakturaer.csv`);
+}
+
+export function downloadExpensesTemplate(companyId: number): Promise<Blob> {
+  return requestBlob(`/api/v1/companies/${companyId}/utvidet/migrering/mal/utgifter.csv`);
+}

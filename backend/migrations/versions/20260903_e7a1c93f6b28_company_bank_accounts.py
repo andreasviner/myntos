@@ -1,14 +1,14 @@
 """Many kontonummer per company, instead of one column holding the first.
 
 ``company.bank_account`` could hold exactly one account, so a business with a
-driftskonto and a skattetrekkskonto — which skattebetalingsloven § 5-12 requires
-be kept apart from the operating money — had to keep the second one somewhere
+driftskonto and a skattetrekkskonto (which skattebetalingsloven § 5-12 requires
+be kept apart from the operating money) had to keep the second one somewhere
 that was not Myntos. This moves the number into ``company_bank_account``, one
 row per account, and lets a salgsdokument name which of them it is paid into.
 
 What it infers, and it is the only inference here: **the account that was in the
 column becomes the company's primary account**, unlabelled. That is exactly what
-it was — the number every invoice carried — so nothing about any existing
+it was (the number every invoice carried), so nothing about any existing
 company changes. A company whose column was NULL gets no row, which is also what
 it had: no account, and no invoice it could issue.
 

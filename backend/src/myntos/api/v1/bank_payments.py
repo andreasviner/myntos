@@ -23,7 +23,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, Form, Query, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from myntos.api.deps import (
@@ -37,6 +37,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.api.v1 import open_banking_ztl as ztl_api
 from myntos.domain.bank import ocr as ocr_service
 from myntos.domain.bank import pain001 as pain001_service
 from myntos.domain.bank import service as bank_service
@@ -50,7 +51,7 @@ from myntos.domain.bank.payment_models import (
 from myntos.domain.identity.access import Permission, has_permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError
 from myntos.domain.ledger.cashflow import CashFlowDirection
-from myntos.integrations import open_banking
+from myntos.integrations import open_banking, ztl, ztl_service
 
 router = APIRouter(tags=["betalinger"])
 
@@ -332,13 +333,21 @@ class BankConsentResponse(BaseModel):
     provider: str
     bank_account_id: int | None
     bank_account: str | None
+    bic: str | None = None
+    bank_name: str | None = None
+    bank_branch: str | None = None
+    usage: str = "BUSINESS"
+    provider_status: str | None = None
+    sca_type: str | None = None
     external_consent_id: str | None
     status: str
     effective_status: str
     consent_url: str | None
+    sca: ztl_api.ScaChallengeResponse | None = None
     valid_days: int
     granted_at: datetime | None
     expires_at: datetime | None
+    revoked_at: datetime | None = None
     last_synced_at: datetime | None
     days_until_expiry: int | None
     needs_renewal_reminder: bool
@@ -347,12 +356,19 @@ class BankConsentResponse(BaseModel):
 
 
 class OpenBankingStatusResponse(BaseModel):
-    """Registered Open Banking providers and this company's active/historical consents."""
+    """Registered PSD2 providers, plan status, onboarding, consents, accounts, and payments."""
 
     company_id: int
     any_configured: bool
+    ztl_environment: str = "sandbox"
+    plan_allowed: bool = True
+    paid_plan_required: bool = False
+    plan_message: str | None = None
     providers: list[OpenBankingProviderStatusResponse]
+    onboarding: ztl_api.BankOnboardingResponse | None = None
     consents: list[BankConsentResponse]
+    connected_accounts: list[ztl_api.ConnectedAccountResponse] = []
+    payments: list[ztl_api.PaymentInstructionResponse] = []
 
 
 class InitiateConsentRequest(BaseModel):
@@ -362,6 +378,14 @@ class InitiateConsentRequest(BaseModel):
     bank_account_id: int | None = Field(default=None, ge=1)
     redirect_uri: str = Field(min_length=8, max_length=1024)
     valid_days: Literal[90, 180] = 180
+    # ZTL V2 fields (required when starting a live ZTL bank consent flow):
+    bic: str | None = Field(default=None, min_length=8, max_length=11)
+    bank_user_id: str | None = Field(default=None, min_length=1, max_length=64)
+    country_code: Literal["NO", "SE", "DK"] = "NO"
+    bank_branch: str | None = Field(default=None, max_length=64)
+    usage: Literal["BUSINESS", "PRIVATE"] = "BUSINESS"
+    preferred_sca_method: Literal["Redirect", "Qr"] = "Redirect"
+    organization_number_override: str | None = Field(default=None, max_length=16)
 
 
 # --- Response builders ----------------------------------------------------------
@@ -463,7 +487,10 @@ def _batch_response(batch: PaymentBatch) -> PaymentBatchResponse:
 
 
 def _consent_response(
-    consent: BankConsent, health: open_banking.ConsentHealth
+    consent: BankConsent,
+    health: open_banking.ConsentHealth,
+    *,
+    sca: ztl.ZtlScaChallenge | None = None,
 ) -> BankConsentResponse:
     acct = consent.__dict__.get("bank_account")
     return BankConsentResponse(
@@ -472,13 +499,21 @@ def _consent_response(
         provider=consent.provider,
         bank_account_id=consent.bank_account_id,
         bank_account=acct.account if acct is not None else None,
+        bic=consent.bic,
+        bank_name=consent.bank_name,
+        bank_branch=consent.bank_branch,
+        usage=consent.usage,
+        provider_status=consent.provider_status,
+        sca_type=consent.sca_type,
         external_consent_id=consent.external_consent_id,
         status=consent.status,
         effective_status=health.effective_status,
         consent_url=consent.consent_url,
+        sca=ztl_api._sca_response(sca),
         valid_days=consent.valid_days,
         granted_at=consent.granted_at,
         expires_at=consent.expires_at,
+        revoked_at=consent.revoked_at,
         last_synced_at=consent.last_synced_at,
         days_until_expiry=health.days_until_expiry,
         needs_renewal_reminder=health.needs_renewal_reminder,
@@ -1035,9 +1070,17 @@ async def get_open_banking_status(
     require_permission(context.membership.role, Permission.LEDGER_READ)
     providers = open_banking.list_provider_statuses()
     consents = await open_banking.list_company_consents(db, company=context.company)
+    plan_access = await ztl_service.evaluate_plan_access(db, company=context.company)
+    onboarding = await ztl_service.get_latest_onboarding(db, company=context.company)
+    connected_accounts = await ztl_service.list_connected_accounts(db, company=context.company)
+    payments = await ztl_service.list_payment_instructions(db, company=context.company, limit=50)
     return OpenBankingStatusResponse(
         company_id=context.company.id,
         any_configured=any(p.configured for p in providers),
+        ztl_environment=ztl.resolve_environment(),
+        plan_allowed=plan_access.allowed,
+        paid_plan_required=plan_access.paid_plan_required,
+        plan_message=plan_access.message,
         providers=[
             OpenBankingProviderStatusResponse(
                 code=p.code,
@@ -1049,7 +1092,10 @@ async def get_open_banking_status(
             )
             for p in providers
         ],
+        onboarding=ztl_api.onboarding_response(onboarding) if onboarding is not None else None,
         consents=[_consent_response(c, health) for c, health in consents],
+        connected_accounts=[ztl_api.connected_account_response(a) for a in connected_accounts],
+        payments=[ztl_api.instruction_response(p) for p in payments],
     )
 
 
@@ -1062,23 +1108,45 @@ async def get_open_banking_status(
 )
 async def initiate_open_banking_consent(
     payload: InitiateConsentRequest,
+    request: Request,
     context: CurrentCompany,
     user: CurrentUser,
     db: DbSession,
 ) -> BankConsentResponse:
-    """Start a PSD2 account-information consent session (90 or 180 days) with a configured
-    Open Banking provider (``ztl``, ``aritma``, or ``neonomics``) and persist a
+    """Start a PSD2 account-information and payment consent session (90 or 180 days) with a
+    configured Open Banking provider (``ztl``, ``aritma``, or ``neonomics``) and persist a
     :class:`~myntos.domain.bank.payment_models.BankConsent` record.
 
-    When the chosen provider's API credentials (e.g. ``ZTL_CLIENT_ID`` and
-    ``ZTL_CLIENT_SECRET``) are not yet configured in ``.env``, answers gracefully with HTTP
-    503 ``open_banking_not_configured`` explaining how to enable live bank sync while pointing
-    users to manual ``camt.053`` and OCR/``camt.054`` import. Always waits for human approval
-    when called by an agent key (``key_send``). Refusals: 404 ``bank_account_not_found``;
-    422 ``invalid_open_banking_request``; 503 ``open_banking_not_configured``.
+    For ZTL Payment V2, pass ``bic`` (from ``GET .../bankkobling/banker``), ``bank_user_id``
+    (the user's bank login ID or sandbox test ID), optional ``bank_branch`` (required for
+    Danske Bank), and ``usage`` (``BUSINESS`` or ``PRIVATE`` for ENK sole proprietorships).
+    When credentials are not configured yet, answers 503 ``open_banking_not_configured``.
+    In production, requires a paid subscription plan (403 ``open_banking_plan_required``).
+    Always waits for human approval when called by an agent key (``key_send``).
+    Refusals: 403 ``open_banking_plan_required``; 404 ``bank_account_not_found``; 422
+    ``invalid_open_banking_request``; 503 ``open_banking_not_configured``.
     Needs ``organization:manage``.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    if payload.provider == "ztl" and payload.bic:
+        consent, health, sca = await ztl_service.create_ztl_consent(
+            db,
+            company=context.company,
+            bic=payload.bic,
+            bank_user_id=payload.bank_user_id or "",
+            redirect_uri=payload.redirect_uri,
+            psu=ztl_api.extract_psu(request),
+            country_code=payload.country_code,
+            bank_branch=payload.bank_branch,
+            usage=payload.usage,
+            bank_account_id=payload.bank_account_id,
+            valid_days=payload.valid_days,
+            preferred_sca_method=payload.preferred_sca_method,
+            organization_number_override=payload.organization_number_override,
+            user_id=user.id,
+        )
+        return _consent_response(consent, health, sca=sca)
+
     consent, health = await open_banking.initiate_company_consent(
         db,
         company=context.company,

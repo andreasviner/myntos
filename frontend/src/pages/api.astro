@@ -1294,6 +1294,7 @@ uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
     type SnippetLanguage,
   } from '../lib/apiexplorer';
   import { el, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
 
   interface PortalConfig {
     apiBase: string;
@@ -1681,7 +1682,15 @@ uvx openapi-python-client generate --url {prodOpenApiUrl}</code></pre>
     respPre.hidden = true;
 
     runBtn.addEventListener('click', async () => {
-      if (op.method !== 'GET' && !window.confirm(`Sende et ekte ${op.method}-kall til ${op.path}?`)) {
+      if (
+        op.method !== 'GET' &&
+        !window.confirm(
+          t(
+            `Sende et ekte ${op.method}-kall til ${op.path}?`,
+            `Send a live ${op.method} request to ${op.path}?`,
+          ),
+        )
+      ) {
         return;
       }
       const pVals: Record<string, string> = {};

@@ -4,7 +4,7 @@ Implements a minimal RFC 8949 CBOR decoder, RFC 8152 COSE_Key decoder
 (``-7`` ES256 / NIST P-256 and ``-257`` RS256), WebAuthn ``authenticatorData``
 and ``clientDataJSON`` checks, signature verification via ``cryptography``,
 single-use challenge consumption, and per-company mandatory 2FA compliance
-evaluation — with ZERO extra pip dependencies.
+evaluation, with ZERO extra pip dependencies.
 """
 
 from __future__ import annotations

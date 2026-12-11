@@ -113,27 +113,32 @@ async def detect_import_files(
 
     Inspects real file contents without storing or posting anything:
 
-    - **SAF-T Financial** (``saft_xml``, ``saft_zip``, ``complete_export_zip`` —
+    - **SAF-T Financial** (``saft_xml``, ``saft_zip``, ``complete_export_zip``,
       including Fiken's «Komplett eksport» and Visma eAccounting's nested SAF-T
       ZIPs): reads ``Header/SoftwareCompanyName``, ``Header/SoftwareID``,
       ``RegistrationNumber`` (checked against this company's orgnr), and
       selection year.
-    - **Tripletex Årsregnskap CSV dumps** (``tripletex_csv_dump`` — ZIP or loose
+    - **Tripletex Årsregnskap CSV dumps** (``tripletex_csv_dump``: ZIP or loose
       monthly CSVs) and **Tripletex printout PDFs** (``tripletex_printout_pdf``).
-    - **Nordic SIE4** (``sie4`` — ``.se``/``.si``) and **Norwegian GBAT10**
+    - **Nordic SIE4** (``sie4``: ``.se``/``.si``) and **Norwegian GBAT10**
       (``gbat10``).
     - **Hovedbok / General Ledger**, **Saldobalanse / Trial Balance**,
+      **Salgsfakturaer** (``invoices_csv``, ``invoices_xlsx``),
+      **Utgifter / leverandørfakturaer** (``expenses_csv``, ``expenses_xlsx``),
       **Kunder/leverandører**, and **Produkter** in both CSV and Excel
       (``.xlsx``) from Tripletex, Fiken, PowerOffice Go, Conta, Visma, DNB,
       SpareBank 1, Uni Economy, 24SevenOffice, Duett, Xledger, Luca, Systima,
       Agro, Fortnox, Xero, and QuickBooks.
     - **Standalone Bilag ZIP archives** (``bilag_zip``), **bank camt.053**
-      (``bank_camt``), and **EHF invoices** (``ehf_invoice``).
+      (``bank_camt``), **EHF invoices** (``ehf_invoice``), **Altinn MVA-melding
+      XML** (``mva_melding_xml``), and **Altinn A07 reconciliation reports**
+      (``a07_avstemming``).
 
     Each file reports ``target_route`` (``ledger_import``, ``printout_vedlegg``,
-    ``bilag_zip``, ``saldobalanse``, ``parties``, ``products``, ``bank``,
-    ``ehf``, or ``unsupported``) and optional ``ledger_format`` to forward to
-    ``POST /api/v1/companies/{company_id}/saft/innlesing``.
+    ``bilag_zip``, ``saldobalanse``, ``parties``, ``products``,
+    ``invoices_csv``, ``expenses_csv``, ``bank``, ``ehf``, ``mva``,
+    ``amelding``, or ``unsupported``) and optional ``ledger_format`` to forward
+    to ``POST /api/v1/companies/{company_id}/saft/innlesing``.
 
     Refusals: 422 ``invalid_saft_file`` when no files or more than 100 files
     are sent. Preview-only (stores nothing); requires ``ledger:read``.

@@ -2,7 +2,7 @@
 
 Every other test here checks that something *works*. These check that something
 cannot happen: that no part of the API hands one organization anything belonging
-to another's set of books — not a figure, not an invoice, not so much as a name.
+to another's set of books: not a figure, not an invoice, not so much as a name.
 
 The list of routes is read out of the application rather than written down. That
 is the whole point. A hand-written list is a list of the routes somebody
@@ -13,8 +13,8 @@ exists, and one that forgets its scoping fails here rather than in production.
 
 The mechanism being locked in is :func:`myntos.api.deps.get_company_context`,
 which resolves ``{company_id}`` through a join on the caller's memberships and
-raises ``CompanyNotFoundError`` — 404, the same answer as a company that does
-not exist — for anything else. 404 and not 403 is deliberate: 403 would confirm
+raises ``CompanyNotFoundError`` (404, the same answer as a company that does
+not exist) for anything else. 404 and not 403 is deliberate: 403 would confirm
 the id is real, turning the API into a way to enumerate other people's books.
 """
 
@@ -81,7 +81,7 @@ def _cross_org_wall(tmp_path_factory: pytest.TempPathFactory) -> Iterator[_Cross
         with block_register_lookups():
             first = register(wall_client)
             theirs = _company(wall_client, first, MINE)
-            # A different person, a different organization, with books of their own —
+            # A different person, a different organization, with books of their own,
             # so a refusal cannot be explained away by the caller having none.
             second = register(wall_client, "per@example.no", full_name="Per Hansen")
             own = _company(wall_client, second, THEIRS)
@@ -124,7 +124,7 @@ def _company_scoped_routes() -> list[tuple[str, str]]:
         for method in sorted(operations)
         if method in {"get", "post", "patch", "put", "delete"}
     ]
-    assert found, "no company-scoped routes found — has the path parameter been renamed?"
+    assert found, "no company-scoped routes found; has the path parameter been renamed?"
     return found
 
 
@@ -145,7 +145,7 @@ def test_no_route_answers_for_another_organizations_company(
     """A company in somebody else's organization is a 404 on every route.
 
     Both accounts are real, both keep real books, and the second asks about the
-    first's company by id — which is the shape an accident takes: not an attack,
+    first's company by id, which is the shape an accident takes: not an attack,
     but a stale id in a bookmark, a copied link, a switched company that a
     request had already been built for.
 
@@ -156,7 +156,7 @@ def test_no_route_answers_for_another_organizations_company(
     assert url != path, f"no company id substituted in {path}"
     # Every other path parameter becomes 1, whatever it is called. Filling them
     # from a list of names was the first version of this, and the list went
-    # stale within the hour — which is the same failure the whole file exists to
+    # stale within the hour, which is the same failure the whole file exists to
     # avoid. What they name is never looked up anyway: the company check runs
     # first, and this test is about it refusing before anything else happens.
     url = re.sub(r"\{[^}]+\}", "1", url)
@@ -209,7 +209,7 @@ def test_a_name_is_not_readable_across_the_wall(client: TestClient) -> None:
     """Named explicitly, because a name is the leak nobody thinks to test for.
 
     Figures are obviously private. A company *name* feels like public
-    information — it is, in Enhetsregisteret — but which names sit inside a
+    information (it is, in Enhetsregisteret), but which names sit inside a
     given Myntos account is not, and neither is the fact that an account keeps
     books for a particular business.
     """

@@ -27,7 +27,7 @@ export interface GroupMember {
   group_id: number;
   member_company_id: number;
   member_company_name: string;
-  member_orgnr: string;
+  member_orgnr: string | null;
   ownership_percent: string;
   role: GroupMemberRole;
 }
@@ -72,7 +72,7 @@ export interface ConsolidatedLine {
 export interface ConsolidatedMemberSummary {
   company_id: number;
   company_name: string;
-  orgnr: string;
+  orgnr: string | null;
   role: GroupMemberRole;
   ownership_percent: string;
   driftsinntekter: string;
@@ -116,7 +116,7 @@ export interface SimpleReportLine {
 export interface MellombalanseReport {
   company_id: number;
   company_name: string;
-  orgnr: string;
+  orgnr: string | null;
   start_date: string;
   as_of_date: string;
   voucher_count: number;

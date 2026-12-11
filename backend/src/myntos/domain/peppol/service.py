@@ -48,7 +48,7 @@ from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.errors import InvalidBankAccountError, InvalidOrgnrError
 from myntos.domain.ledger.models import Company, Party, PartyType, Transaction
-from myntos.domain.ledger.orgnr import validate_orgnr
+from myntos.domain.ledger.orgnr import require_company_orgnr, validate_orgnr
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.leverandor.service import SupplierInvoiceLineInput
@@ -190,11 +190,13 @@ def mark_verified(registration: PeppolRegistration) -> None:
 
 
 def require_registrable(company: Company) -> None:
-    """Refuse a company that has not been confirmed through Altinn.
+    """Refuse a private individual or a company not confirmed through Altinn.
 
-    Without that, a new account that typed somebody else's orgnr would be one
-    click from sending or receiving invoices in that business's name.
+    Peppol/EHF requires a 9-digit Norwegian organisasjonsnummer (scheme 0192),
+    and without Altinn confirmation a new account that typed somebody else's
+    orgnr would be one click from sending or receiving invoices in their name.
     """
+    require_company_orgnr(company, feature="E-faktura over Peppol (EHF)")
     if not company.is_verified:
         raise CompanyNotConfirmedError(
             "selskapet må bekreftes med ID-porten før det kan registreres for e-faktura, "
@@ -220,11 +222,12 @@ async def require_receiving_claimable(db: AsyncSession, *, company: Company) -> 
     orgnr's inbox would make routing ambiguous or leak supplier invoices across
     accounts.
     """
+    orgnr = require_company_orgnr(company, feature="Mottak av e-faktura (EHF)")
     other = await db.scalar(
         select(PeppolRegistration.id)
         .join(Company, Company.id == PeppolRegistration.company_id)
         .where(
-            PeppolRegistration.orgnr == company.orgnr,
+            PeppolRegistration.orgnr == orgnr,
             PeppolRegistration.receiving_enabled.is_(True),
             PeppolRegistration.company_id != company.id,
             Company.closed_at.is_(None),

@@ -4,7 +4,7 @@ Constraint naming follows ``myntos.db.base.NAMING_CONVENTION``, which
 ``op.create_table`` applies here just as it does to the models. That matters
 for CHECK constraints specifically: their convention is
 ``ck_%(table_name)s_%(constraint_name)s``, so passing an already-prefixed
-name yields ``ck_company_ck_company_...`` and — past 63 characters —
+name yields ``ck_company_ck_company_...`` and, past 63 characters,
 a silently truncated identifier. Check names are therefore given in the same
 short form as in the models; unique, foreign key and primary key conventions
 do not interpolate the given name, so those are spelled out in full.

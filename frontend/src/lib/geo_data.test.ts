@@ -3,7 +3,7 @@
  * legal-form landing pages, competitor comparisons, and accounting glossary).
  *
  * Enforces Myntos text conventions (never "åpen kildekode" / "open source",
- * never stressed "én"/"Én", never em dashes "—") and SEO length budgets before a full Astro build.
+ * never stressed "én"/"Én", never the em dash U+2014) and SEO length budgets before a full Astro build.
  */
 
 import { existsSync, readFileSync } from 'node:fs';

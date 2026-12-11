@@ -6,7 +6,7 @@ Create Date: 2026-11-29 22:05:00.000000
 
 Purely additive identity tables for hardware-backed mobile biometric sign-in on
 iOS (Face ID / Touch ID) and Android (BiometricPrompt). Stores only the public
-NIST P-256 SPKI key, a coarse device label, and hashed opaque identifiers — no
+NIST P-256 SPKI key, a coarse device label, and hashed opaque identifiers. No
 biometric templates ever leave the device. Infers nothing from existing rows
 and touches no accounting tables.
 """

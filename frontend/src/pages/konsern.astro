@@ -855,7 +855,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyFileSlug, companyOrgnrLabel, kroner, orgnummer, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { formatPercent, triggerBlobDownload, validatePartnerOwnershipTotal } from '../lib/spesial';
 
@@ -1040,7 +1041,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         rm.className = 'btn btn-ghost btn-small btn-danger-text';
         rm.textContent = 'Fjern';
         rm.addEventListener('click', () => {
-          if (!window.confirm(`Fjerne «${m.member_company_name}» fra konsernet?`)) return;
+          if (
+            !window.confirm(
+              t(
+                `Fjerne «${m.member_company_name}» fra konsernet?`,
+                `Remove "${m.member_company_name}" from the group?`,
+              ),
+            )
+          )
+            return;
           void removeKonsernGroupMember(company.id, grp.id, m.id)
             .then(() => refreshGroups())
             .catch((err: unknown) =>
@@ -1092,7 +1101,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small btn-danger-text';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          if (!window.confirm(`Slette elimineringslinjen på konto ${e.account_number}?`)) return;
+          if (
+            !window.confirm(
+              t(
+                `Slette elimineringslinjen på konto ${e.account_number}?`,
+                `Delete the elimination line on account ${e.account_number}?`,
+              ),
+            )
+          )
+            return;
           void deleteKonsernElimination(company.id, activeGroupId!, e.id)
             .then(() => refreshEliminations())
             .catch((err: unknown) =>
@@ -1452,8 +1469,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#delete-group-btn').addEventListener('click', () => {
     if (activeGroupId === null) return;
     const grp = groups.find((g) => g.id === activeGroupId);
-    const label = grp ? `konsernet «${grp.name}»` : 'konsernoppsettet';
-    if (!window.confirm(`Slette ${label} og alle tilhørende elimineringer?`)) return;
+    const label = grp
+      ? t(`konsernet «${grp.name}»`, `the group "${grp.name}"`)
+      : t('konsernoppsettet', 'the group configuration');
+    if (
+      !window.confirm(
+        t(
+          `Slette ${label} og alle tilhørende elimineringer?`,
+          `Delete ${label} and all associated eliminations?`,
+        ),
+      )
+    )
+      return;
     void deleteKonsernGroup(company.id, activeGroupId)
       .then(() => {
         activeGroupId = null;
@@ -1525,7 +1552,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (activeGroupId === null) return;
     void downloadKonsernPdf(company.id, activeGroupId, selectedYear())
       .then((blob) =>
-        triggerBlobDownload(blob, `konsernregnskap_${company.orgnr}_${selectedYear()}.pdf`),
+        triggerBlobDownload(blob, `konsernregnskap_${companyFileSlug(company)}_${selectedYear()}.pdf`),
       )
       .catch((err: unknown) =>
         setStatus(
@@ -1538,7 +1565,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (activeGroupId === null) return;
     void downloadKonsernCsv(company.id, activeGroupId, selectedYear())
       .then((blob) =>
-        triggerBlobDownload(blob, `konsernregnskap_${company.orgnr}_${selectedYear()}.csv`),
+        triggerBlobDownload(blob, `konsernregnskap_${companyFileSlug(company)}_${selectedYear()}.csv`),
       )
       .catch((err: unknown) =>
         setStatus(
@@ -1656,7 +1683,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#mb-pdf-btn').addEventListener('click', () => {
     const cutoff = el<HTMLInputElement>('#mb-date').value || todayIso();
     void downloadMellombalansePdf(company.id, cutoff)
-      .then((blob) => triggerBlobDownload(blob, `mellombalanse_${company.orgnr}_${cutoff}.pdf`))
+      .then((blob) => triggerBlobDownload(blob, `mellombalanse_${companyFileSlug(company)}_${cutoff}.pdf`))
       .catch((err: unknown) =>
         setStatus(
           el('#mb-status'),
@@ -1668,7 +1695,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#rf-refresh-btn').addEventListener('click', () => void loadRf1321());
   el('#rf-xml-btn').addEventListener('click', () => {
     void downloadRf1321Xml(company.id, selectedYear())
-      .then((blob) => triggerBlobDownload(blob, `rf1321_${company.orgnr}_${selectedYear()}.xml`))
+      .then((blob) => triggerBlobDownload(blob, `rf1321_${companyFileSlug(company)}_${selectedYear()}.xml`))
       .catch((err: unknown) =>
         setStatus(
           el('#rf-status'),
@@ -1754,7 +1781,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const chosen = currentCompany(allCompanies);
       if (chosen === undefined) return;
       company = chosen;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       populateCompanyOptions();
       await refreshGroups();
       show(el('#konsern-shell'), true);

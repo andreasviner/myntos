@@ -1,6 +1,6 @@
 ---
 name: myntos-amelding
-description: Preview and submit monthly Norwegian A-melding (A02) to Skatteetaten via Altinn 3 systembruker, poll A03 feedback and payment info (KID, account 7694 05 24802, due dates), reconcile A07 avstemmingsrapport against LONN ledger accounts (5000, 2600, 2770), and generate annual Sammenstillingsoppgave PDFs in Myntos. Use when the person asks about A-melding, A03 KID/payment deadlines, A07 reconciliation, or annual employee summaries due 1 February.
+description: Preview and submit monthly Norwegian A-melding (A02) to Skatteetaten via Altinn 3 systembruker, poll A03 feedback and payment info (KID, account 7694 05 24802, due dates), reconcile A07 avstemmingsrapport against LONN ledger accounts (5000, 2600, 2770), bootstrap employees, employments, settings, and A07 reconciliation snapshots (live or uploaded JSON/XML), and generate annual Sammenstillingsoppgave PDFs in Myntos. Use when the person asks about A-melding, A03 KID/payment deadlines, A07 reconciliation, importing employees from Altinn A07, or annual employee summaries due 1 February.
 ---
 
 # A-melding (A02/A03/A07) and Sammenstillingsoppgave
@@ -33,6 +33,7 @@ Key 2026 rules to communicate accurately:
 - «Send a-meldingen til Skatteetaten»
 - «Hent A03-tilbakemelding og KID for forskuddstrekk og arbeidsgiveravgift»
 - «Avstem a-meldingen / hent A07 mot regnskapet (konto 5000, 2600 og 2770)»
+- «Importer ansatte og arbeidsforhold fra Altinn A07»
 - «Lag sammenstillingsoppgave for de ansatte for i fjor»
 
 ## Before you start
@@ -97,7 +98,36 @@ Send a one-sentence `Myntos-Note` header on every write.
    and stores the reconciliation snapshot. Always returns 202 `approval_pending`
    for a key.
 
-### 4. Annual Sammenstillingsoppgave (due 1 February)
+### 4. Bootstrap employees, employments, settings, and A07 reconciliation from A07
+
+When onboarding an existing Norwegian employer onto Myntos payroll, import their
+employees, exact `arbeidsforhold_id` values, `underenhet_orgnr`, and `aga_zone`
+directly from Altinn A07 so future A-meldinger continue existing employments
+without breaks. Always preview with `dry_run: true` first and show the detected
+period, employee/employment counts, and reported A07 totals to the person before
+applying. Applying with `save_reconciliation: true` (default) also saves a
+read-only A07 reconciliation snapshot for `/amelding/#avstemming`. A07 import
+never creates a `PayrollRun`, payslip, or ledger voucher (historical accounting
+balances belong in SAF-T via `myntos-tidligere-program` or opening balances via
+`myntos-inngaende-balanse`; passing `import_ytd_payroll: true` is refused with
+422 `invalid_amelding_data`). Responses return masked `fnr_masked` only, never
+plaintext fødselsnummer.
+
+1. `POST /api/v1/companies/{company_id}/amelding/import-a07/hent`: body
+   `{"year": 2026, "month_from": 1, "month_to": 6, "save_reconciliation": true, "dry_run": true}`.
+   Fetches detailed A07 with `utenInntektsmottakere=false` via the company's
+   approved Altinn 3 systembruker (`ske-avstemmingsinformasjon-amelding`).
+   Always returns 202 `approval_pending` for a key (`key_send`). Re-run with
+   `"dry_run": false` after the person confirms the preview.
+2. `POST /api/v1/companies/{company_id}/amelding/import-a07/fil`: multipart
+   `file` upload of an Altinn A07 JSON or XML file (max 25 MB, works without a
+   systembruker) with query parameters `?dry_run=true&save_reconciliation=true`
+   (and optional `year`, `month_from`, `month_to`). Refuses any file whose
+   `opplysningspliktig` organisation number does not match the company
+   (422 `invalid_amelding_data`). Needs `post` scope (`key_post`). Re-run with
+   `dry_run=false` to apply.
+
+### 5. Annual Sammenstillingsoppgave (due 1 February)
 
 1. `GET /api/v1/companies/{company_id}/amelding/sammenstilling`: pass
    `?year=2026`. Lists every employee with posted payroll in `year` and their
@@ -112,7 +142,7 @@ Send a one-sentence `Myntos-Note` header on every write.
 | --- | --- | --- |
 | 404 `amelding_not_found` | Submission id does not belong to this company | Read `GET /api/v1/companies/{company_id}/amelding` |
 | 409 `amelding_not_ready` | Blocking pre-flight findings (e.g. missing `underenhet_orgnr` or no employments/runs) | Fix settings in `myntos-lonn` or post the month's payroll run, then preview again |
-| 422 `invalid_amelding_data` | Invalid year or month range | Correct `year`, `month`, `month_from`, or `month_to` |
+| 422 `invalid_amelding_data` | Invalid year/month range, malformed A07 JSON/XML, A07 file belongs to a different organisation number, or `import_ytd_payroll=true` was passed | Correct period parameters, verify the A07 report matches this company's orgnr, and omit `import_ytd_payroll` (historical accounting figures go through SAF-T or opening balance) |
 | 502 `amelding_remote` | Skatteetaten or Maskinporten rejected or failed the call | Read `detail` (and `a03_messages` if rejected), fix any validation error, and send a replacement |
 | 503 `amelding_not_available` | A-melding API unconfigured or systembruker lacks `ske-innrapportering-amelding` / `ske-avstemmingsinformasjon-amelding` | Ask an owner/admin to update Altinn systembruker under «Innstillinger for selskapet» → «Altinn-tilkobling», or download A02 XML manually on `/amelding/` |
 

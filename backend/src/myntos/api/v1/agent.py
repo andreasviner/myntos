@@ -253,7 +253,7 @@ class AgentSelfResponse(BaseModel):
     approval_scopes: list[str]
     company_id: int
     company_name: str
-    orgnr: str
+    orgnr: str | None
     # Whose permissions the key works with. Every write is registered in
     # their name, "via" the key.
     person_name: str

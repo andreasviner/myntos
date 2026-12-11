@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from myntos.api.deps import KEY_READ, CurrentCompany, DbSession
 from myntos.api.files import file_response
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.likviditet import export as likviditet_export
 from myntos.domain.likviditet import service as likviditet_service
@@ -295,10 +296,11 @@ async def get_cash_forecast_csv(
         include_mva=inkluder_mva,
     )
     content = likviditet_export.render_cash_forecast_csv(context.company, forecast)
+    slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)
     return file_response(
         content,
         media_type="text/csv; charset=utf-8",
-        filename=f"likviditetsprognose-{context.company.orgnr}-{forecast.as_of.isoformat()}.csv",
+        filename=f"likviditetsprognose-{slug}-{forecast.as_of.isoformat()}.csv",
         disposition="attachment",
         fallback="likviditetsprognose.csv",
     )

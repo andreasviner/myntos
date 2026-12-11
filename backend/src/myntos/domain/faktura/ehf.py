@@ -1,8 +1,8 @@
-"""EHF / Peppol BIS Billing 3.0 — the invoice as UBL 2.1 XML.
+"""EHF / Peppol BIS Billing 3.0: the invoice as UBL 2.1 XML.
 
 This is the format lov 19. juni 2026 nr. 39 requires for sales to another
 bokføringspliktig. EHF is Norway's profile of Peppol BIS Billing 3.0, which is
-itself a CEN EN 16931 implementation on OASIS UBL 2.1 — so the document below
+itself a CEN EN 16931 implementation on OASIS UBL 2.1, so the document below
 answers to three rule sets at once, and the constraints that look arbitrary are
 usually one of them.
 
@@ -10,7 +10,7 @@ Written against the standard rather than through a library, for the same reason
 :mod:`myntos.storage.sigv4` signs its own requests: the whole format is a few
 hundred lines of element construction, the alternative pulls in a dependency
 that must be trusted with the one artefact an auditor will read back, and the
-element **order** — the part a generator most easily gets wrong — is fixed by the
+element **order** (the part a generator most easily gets wrong) is fixed by the
 XSD sequence either way. Doing it here means the ordering is visible and
 testable instead of implicit.
 
@@ -18,16 +18,16 @@ Three things worth knowing before changing anything:
 
 **Order is not style.** UBL declares every element in ``xsd:sequence``, so a
 document with the right elements in the wrong order is invalid. ``Invoice`` and
-``CreditNote`` do not share an order — ``Invoice`` runs *DueDate,
+``CreditNote`` do not share an order: ``Invoice`` runs *DueDate,
 InvoiceTypeCode, Note*, while ``CreditNote`` runs *DueDate, TaxPointDate,
-CreditNoteTypeCode, Note* — which is why the two heads are written out
+CreditNoteTypeCode, Note*, which is why the two heads are written out
 separately below instead of being parameterised into one.
 
 **VAT is reported per breakdown group, not per line.** ``TaxSubtotal`` mirrors
 § 5-1-5 exactly (:mod:`myntos.domain.faktura.totals`), and EN 16931's
 BR-CO-14 checks the document's tax total against the sum of those groups.
 
-**A zero-rate group needs a reason — except the one that must not have one.**
+**A zero-rate group needs a reason, except the one that must not have one.**
 BR-E-10, BR-G-10 and BR-AE-10 require ``TaxExemptionReason`` where no VAT is
 charged, and the reasons come from :mod:`myntos.domain.faktura.vat` so the
 printed document and the XML give the customer the same explanation. Category
@@ -71,7 +71,7 @@ from myntos.domain.faktura.totals import (
 from myntos.domain.faktura.vat import VatCategory, category_for, percent
 from myntos.domain.ledger.posting import ZERO, quantize_money
 
-# Unit prices are carried at four decimals — see myntos.domain.faktura.models.
+# Unit prices are carried at four decimals; see myntos.domain.faktura.models.
 # Rounding BT-146 to øre would turn an hourly rate of 1 234.5625 into a
 # different rate, and the line total is computed from the unrounded value.
 PRICE_EXPONENT = Decimal("0.0001")
@@ -90,7 +90,7 @@ PROFILE_ID = "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0"
 # turns an orgnr into a routable address.
 NORWEGIAN_ORGNR_SCHEME = "0192"
 
-# UNCL 4461. 31 is credit transfer — a Norwegian bank payment.
+# UNCL 4461. 31 is credit transfer: a Norwegian bank payment.
 PAYMENT_MEANS_CREDIT_TRANSFER = "31"
 
 # UNCL 5153. The only tax scheme this system deals in.
@@ -336,7 +336,7 @@ def _seller_tax_registration(document: SalesDocument) -> str | None:
     - **A seller outside Merverdiavgiftsregisteret.** Its lines are category
       ``E``, and BR-E-02 refuses an ``E`` line unless the seller states *some*
       tax identifier. Such a seller has no VAT number by definition, so its
-      organisasjonsnummer — the identifier Skatteetaten knows it by — is the
+      organisasjonsnummer (the identifier Skatteetaten knows it by) is the
       honest one. This is how XRechnung does the same for the German
       Kleinunternehmer, with the Steuernummer in the same slot.
 
@@ -354,7 +354,7 @@ def _seller_tax_registration(document: SalesDocument) -> str | None:
 
 
 def _supplier(parent: ET.Element, document: SalesDocument) -> None:
-    """``cac:AccountingSupplierParty`` — us."""
+    """``cac:AccountingSupplierParty``: us."""
     party = _sub(_sub(parent, _cac("AccountingSupplierParty")), _cac("Party"))
     _sub(
         party,
@@ -395,7 +395,7 @@ def _supplier(parent: ET.Element, document: SalesDocument) -> None:
 
 
 def _customer(parent: ET.Element, document: SalesDocument) -> None:
-    """``cac:AccountingCustomerParty`` — the buyer.
+    """``cac:AccountingCustomerParty``: the buyer.
 
     The endpoint is what a Peppol access point routes on. It is omitted when the
     buyer has no orgnr, which is the consumer case; the compliance check is what
@@ -428,7 +428,7 @@ def _customer(parent: ET.Element, document: SalesDocument) -> None:
 
 
 def _tax_category(parent: ET.Element, subtotal: TaxSubtotal) -> None:
-    """``cac:TaxCategory`` — the category, its rate, and why it is zero."""
+    """``cac:TaxCategory``: the category, its rate, and why it is zero."""
     category = _sub(parent, _cac("TaxCategory"))
     _sub(category, _cbc("ID"), subtotal.category.value)
     _sub(category, _cbc("Percent"), _plain(subtotal.percent))
@@ -577,7 +577,7 @@ def _payment(parent: ET.Element, document: SalesDocument) -> None:
     """``cac:PaymentMeans`` and ``cac:PaymentTerms``.
 
     Emitted only when there is somewhere to pay. An empty ``PaymentMeans`` fails
-    BR-49, which wants a means code on any that is present — so the choice is
+    BR-49, which wants a means code on any that is present, so the choice is
     between a complete block and none, never a placeholder.
     """
     seller_iban = getattr(document, "seller_iban", None)
@@ -601,7 +601,7 @@ def _payment(parent: ET.Element, document: SalesDocument) -> None:
 
 
 def _delivery(parent: ET.Element, document: SalesDocument) -> None:
-    """``cac:Delivery`` — § 5-1-1 nr. 4's leveringstidspunkt and leveringssted."""
+    """``cac:Delivery``: § 5-1-1 nr. 4's leveringstidspunkt and leveringssted."""
     if document.delivery_date is None and not document.delivery_place:
         return
     delivery = _sub(parent, _cac("Delivery"))
@@ -730,7 +730,7 @@ def build(
 
     The root tag is **unqualified** and carries a literal ``xmlns`` attribute
     rather than being written as ``{namespace}Invoice``. That is what makes the
-    serialiser emit the canonical EHF shape — a default namespace on the root,
+    serialiser emit the canonical EHF shape: a default namespace on the root,
     ``cac``/``cbc`` prefixes below it. ElementTree's own ``default_namespace``
     option would be the obvious way to get there and cannot be used: it rejects
     any unqualified *attribute* name, and UBL's ``currencyID``, ``schemeID`` and
@@ -738,6 +738,10 @@ def build(
     the right namespace once serialised; read it back with ``fromstring`` if you
     need to inspect it.
     """
+    if not document.seller_orgnr:
+        raise ValueError(
+            "EHF / Peppol BIS Billing 3.0 requires a 9-digit seller organisasjonsnummer"
+        )
     is_credit_note = document.document_type is DocumentType.KREDITNOTA
     root_ns = CREDIT_NOTE_NS if is_credit_note else INVOICE_NS
     root = ET.Element("CreditNote" if is_credit_note else "Invoice", {"xmlns": root_ns})
@@ -749,7 +753,7 @@ def build(
     if document.issue_date is not None:
         _sub(root, _cbc("IssueDate"), document.issue_date.isoformat())
 
-    # The two document types order their head differently — see the module
+    # The two document types order their head differently; see the module
     # docstring. Invoice: DueDate, TypeCode, Note. CreditNote: TypeCode, Note.
     if is_credit_note:
         _sub(root, _cbc("CreditNoteTypeCode"), document.document_type.ubl_type_code)

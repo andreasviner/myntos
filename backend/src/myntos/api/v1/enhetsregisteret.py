@@ -4,7 +4,7 @@ Behind authentication even though Enhetsregisteret itself is open: an
 unauthenticated endpoint here would make Myntos a free anonymous proxy for
 Brønnøysundregistrene, and ours is the traffic their rate limiting would see.
 
-Read-only and free of side effects. Nothing is stored and nothing is created —
+Read-only and free of side effects. Nothing is stored and nothing is created:
 the register's answer is a suggestion to whoever is filling in the form, who
 stays the one deciding what actually gets saved.
 """
@@ -31,8 +31,8 @@ class RegisteredUnitResponse(BaseModel):
     """Field-for-field :class:`~myntos.integrations.brreg.RegisteredUnit`.
 
     Everything the register holds that is of any use, rather than the handful
-    the signup form fills in. The extra fields cost nothing — the lookup is one
-    request either way — and each one is a field somebody would otherwise type,
+    the signup form fills in. The extra fields cost nothing (the lookup is one
+    request either way), and each one is a field somebody would otherwise type,
     which is where a set of books ends up describing a subtly different entity.
     """
 
@@ -90,7 +90,7 @@ class RoleResponse(BaseModel):
 
     Names only, never the birth date the register pairs them with. A board list
     is what an accountant needs; a date of birth is personal data with no
-    bookkeeping use, and the place to keep it out of the browser is here — the
+    bookkeeping use, and the place to keep it out of the browser is here: the
     same rule that keeps fødselsnummer out of the Altinn party list.
     """
 
@@ -137,7 +137,7 @@ async def lookup_roles(orgnr: str, _user: CurrentUser) -> list[RoleResponse]:
     needs a name and an address, and the roles are for the page that shows who
     the company is.
 
-    A **subunit** has no roles of its own — the register answers 404 — so the
+    A **subunit** has no roles of its own (the register answers 404), so the
     unit is looked up first and its ``overordnetEnhet`` followed. That costs a
     round trip and saves the caller from having to know the rule.
 

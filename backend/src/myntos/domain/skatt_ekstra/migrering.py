@@ -33,7 +33,12 @@ from myntos.core.clock import utc_now
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, Attachment, sniff_content_type
 from myntos.domain.faktura.catalogue import SALES_TAX_OPTIONS_BY_CODE
-from myntos.domain.faktura.models import DocumentSeries, InvoiceStatus, SalesDocument
+from myntos.domain.faktura.models import (
+    DocumentNumberFormat,
+    DocumentSeries,
+    InvoiceStatus,
+    SalesDocument,
+)
 from myntos.domain.ledger import parties as party_service
 from myntos.domain.ledger.errors import (
     ChartIncompleteError,
@@ -793,9 +798,14 @@ async def set_invoice_start_number(
         )
 
     if series is None:
-        series = DocumentSeries(company_id=company.id, next_number=start_number)
+        series = DocumentSeries(
+            company_id=company.id,
+            number_format=DocumentNumberFormat.SEQUENTIAL,
+            next_number=start_number,
+        )
         db.add(series)
     else:
+        series.number_format = DocumentNumberFormat.SEQUENTIAL
         series.next_number = start_number
     await db.flush()
 

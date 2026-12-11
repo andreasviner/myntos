@@ -268,6 +268,10 @@ describe('ansattportal i18n runtime', () => {
     expect(translateText('30.11.2026')).toBe('30 Nov 2026');
     expect(translateText('01.07.2026 – 14.07.2026')).toBe('01 Jul 2026 – 14 Jul 2026');
     expect(translateText('1 250,50 kr')).toBe('NOK 1,250.50');
+    expect(translateText('inkl. ekstra 2 500,00 kr')).toBe('incl. extra NOK 2,500.00');
+    expect(translateText('Ekstra trekk: +1 500 kr/mnd · Min. 40 %')).toBe(
+      'Extra withholding: +1 500 kr/mo · Min. 40%',
+    );
   });
 
   it('formats dates, hours, days, and NOK in English when active and preserves nb default', () => {
@@ -326,5 +330,12 @@ describe('ansattportal i18n runtime', () => {
       expect(translateText(protoKey)).toBe(protoKey);
     }
     expect(fmtDateNo('<img src=x onerror=alert(1)>')).toBe('&lt;img src=x onerror=alert(1)&gt;');
+  });
+
+  it('translates Kildeskatt tax cards and shift-swap dialog copy', () => {
+    expect(translateText('Kildeskatt 25 %')).toBe('PAYE 25%');
+    expect(translateText('Be om vaktbytte')).toBe('Request shift swap');
+    expect(translateText('Begrunnelse (valgfri)')).toBe('Reason (optional)');
+    expect(translateText('Avbryt')).toBe('Cancel');
   });
 });

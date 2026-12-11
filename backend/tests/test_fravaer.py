@@ -232,6 +232,9 @@ def test_inntektsmelding_xml_and_pdf_render_zero_fnr_in_pdf() -> None:
     assert "INNTEKTSMELDING TIL NAV" in text
     assert "Kari Nordmann" in text
     assert "52 500,00" in text
+    # First absence day is 2026-04-01 (before 1 May 2026), so 6G/12 uses May 2025 G (65 080 kr).
+    assert data.monthly_6g_cap == Decimal("65080.00")
+    assert "65 080,00 kr/mnd per 01.04.2026" in text
     # Strict GDPR guarantee: zero fnr (full or prefix) in PDF.
     assert FNR_YOUNG not in text
     assert FNR_YOUNG[:6] not in text
@@ -888,3 +891,159 @@ def test_patch_edit_cancel_and_agent_key_scopes(
     )
     assert refused_write.status_code == 403
     assert refused_write.json()["code"] == "missing_scope"
+
+
+def test_6g_cap_uses_may_1_effective_date_and_first_absence_day_for_nav_refunds(
+    fravaer_client: TestClient, payroll_pii_key: str
+) -> None:
+    """Verify folketrygdloven § 8-10: 6G uses G on first absence day (1 May boundary)."""
+    del payroll_pii_key
+    session = register(fravaer_client, "6g-boundary@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(
+        fravaer_client,
+        org_id,
+        orgnr="910000012",
+        name="Grense AS",
+    )
+    cid = int(company["id"])
+
+    # High-earning employee above 6G (90 000 kr/mo) so every NAV refund hits the 6G cap.
+    emp_id = _setup_employee(
+        fravaer_client,
+        cid,
+        full_name="Hanne Høylønn",
+        fnr=FNR_YOUNG,
+        monthly_salary="90000.00",
+    )
+
+    # 1) Inntektsmelding draft on 10 March 2026 -> uses May 2025 G (130 160 -> 65 080.00 kr/mnd).
+    im_mar = write(
+        fravaer_client,
+        "POST",
+        f"/api/v1/companies/{cid}/fravaer/inntektsmelding",
+        json={
+            "employee_id": emp_id,
+            "ytelse": "sykepenger",
+            "first_absence_day": "2026-03-10",
+        },
+    )
+    assert im_mar.status_code == 201, im_mar.text
+    assert Decimal(im_mar.json()["monthly_6g_cap"]) == Decimal("65080.00")
+
+    # 2) Inntektsmelding draft on 1 May 2026 -> uses May 2026 G (136 549 -> 68 274.50 kr/mnd).
+    im_may = write(
+        fravaer_client,
+        "POST",
+        f"/api/v1/companies/{cid}/fravaer/inntektsmelding",
+        json={
+            "employee_id": emp_id,
+            "ytelse": "sykepenger",
+            "first_absence_day": "2026-05-01",
+        },
+    )
+    assert im_may.status_code == 201, im_may.text
+    assert Decimal(im_may.json()["monthly_6g_cap"]) == Decimal("68274.50")
+
+    # 3) Sick leave starting 20 Dec 2025 .. 15 Jan 2026: 16-day AGP ends 4 Jan 2026, so
+    #    period_from is 5 Jan 2026 (next year!), yet 6G must use first absence day (2025-12-20).
+    #    Workdays 2026-01-05..2026-01-15 = 9 weekdays (Mon 5..Fri 9, Mon 12..Thu 15).
+    dec_syk = write(
+        fravaer_client,
+        "POST",
+        f"/api/v1/companies/{cid}/fravaer/registreringer",
+        json={
+            "employee_id": emp_id,
+            "kind": "sykemelding",
+            "start_date": "2025-12-20",
+            "end_date": "2026-01-15",
+        },
+    )
+    assert dec_syk.status_code == 201, dec_syk.text
+    dec_id = int(dec_syk.json()["id"])
+    assert (
+        write(
+            fravaer_client,
+            "POST",
+            f"/api/v1/companies/{cid}/fravaer/registreringer/{dec_id}/godkjenn",
+        ).status_code
+        == 200
+    )
+    dec_nav = write(
+        fravaer_client,
+        "POST",
+        f"/api/v1/companies/{cid}/fravaer/registreringer/{dec_id}/nav-refusjon",
+        json={"booked_date": "2026-01-20"},
+    )
+    assert dec_nav.status_code == 201, dec_nav.text
+    assert dec_nav.json()["period_from"] == "2026-01-05"
+    expected_dec = (Decimal("65080.00") * Decimal("9") / Decimal("21.67")).quantize(Decimal("0.01"))
+    assert Decimal(dec_nav.json()["refund_amount"]) == expected_dec
+
+    # 4) Sick leave starting 20 Apr 2026 .. 15 May 2026: AGP pushes period_from to 6 May 2026
+    #    (after 1 May!), yet skjæringstidspunktet is 20 Apr 2026 -> must still use 65 080.00 kr/mnd.
+    #    Workdays 2026-05-06..2026-05-15 (14 May 2026 is Ascension Day holiday!) = 7 workdays.
+    apr_syk = write(
+        fravaer_client,
+        "POST",
+        f"/api/v1/companies/{cid}/fravaer/registreringer",
+        json={
+            "employee_id": emp_id,
+            "kind": "sykemelding",
+            "start_date": "2026-04-20",
+            "end_date": "2026-05-15",
+        },
+    )
+    assert apr_syk.status_code == 201, apr_syk.text
+    apr_id = int(apr_syk.json()["id"])
+    assert (
+        write(
+            fravaer_client,
+            "POST",
+            f"/api/v1/companies/{cid}/fravaer/registreringer/{apr_id}/godkjenn",
+        ).status_code
+        == 200
+    )
+    apr_nav = write(
+        fravaer_client,
+        "POST",
+        f"/api/v1/companies/{cid}/fravaer/registreringer/{apr_id}/nav-refusjon",
+        json={"booked_date": "2026-05-20"},
+    )
+    assert apr_nav.status_code == 201, apr_nav.text
+    assert apr_nav.json()["period_from"] == "2026-05-06"
+    expected_apr = (Decimal("65080.00") * Decimal("7") / Decimal("21.67")).quantize(Decimal("0.01"))
+    assert Decimal(apr_nav.json()["refund_amount"]) == expected_apr
+
+    # 5) Fresh sick leave starting 15 Jun 2026 .. 10 Jul 2026 (>= 16 days gap after 15 May):
+    #    uses May 2026 G (68 274.50 kr/mnd). period_from = 2026-07-01..2026-07-10 = 8 workdays.
+    jun_syk = write(
+        fravaer_client,
+        "POST",
+        f"/api/v1/companies/{cid}/fravaer/registreringer",
+        json={
+            "employee_id": emp_id,
+            "kind": "sykemelding",
+            "start_date": "2026-06-15",
+            "end_date": "2026-07-10",
+        },
+    )
+    assert jun_syk.status_code == 201, jun_syk.text
+    jun_id = int(jun_syk.json()["id"])
+    assert (
+        write(
+            fravaer_client,
+            "POST",
+            f"/api/v1/companies/{cid}/fravaer/registreringer/{jun_id}/godkjenn",
+        ).status_code
+        == 200
+    )
+    jun_nav = write(
+        fravaer_client,
+        "POST",
+        f"/api/v1/companies/{cid}/fravaer/registreringer/{jun_id}/nav-refusjon",
+        json={"booked_date": "2026-07-15"},
+    )
+    assert jun_nav.status_code == 201, jun_nav.text
+    expected_jun = (Decimal("68274.50") * Decimal("8") / Decimal("21.67")).quantize(Decimal("0.01"))
+    assert Decimal(jun_nav.json()["refund_amount"]) == expected_jun

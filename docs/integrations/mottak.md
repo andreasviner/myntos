@@ -1,8 +1,8 @@
-# Mottatt — unified inbox for EHF e-invoices and email invoices
+# Mottatt: unified inbox for EHF e-invoices and email invoices
 
 Companies receive supplier invoices and receipts through two channels:
 
-1. **Peppol EHF** (structured UBL 2.1 XML via Ademico — [peppol.md](peppol.md)),
+1. **Peppol EHF** (structured UBL 2.1 XML via Ademico; see [peppol.md](peppol.md)),
    which requires explicit opt-in in ELMA (`PUT …/peppol/mottak`) so Myntos
    never silently takes over an inbox hosted in another program. Activating
    EHF sending on `/faktura/` is **send-only** (`peppolRegistration: false`)
@@ -11,7 +11,7 @@ Companies receive supplier invoices and receipts through two channels:
    owners and suppliers can forward PDF invoices and receipt photos directly
    into Myntos before booking them.
 
-Both channels land on one top-level tab — **«Mottatt»** (`/innkommende/`) —
+Both channels land on one top-level tab, **«Mottatt»** (`/innkommende/`),
 with a clear segmented toggle (**Alle** / **Kun e-faktura (EHF)** / **Kun
 e-postfaktura**), status filters (**Nye** / **Bokført** / **Avvist** /
 **Alle**), and prominent sender verification on every email item.
@@ -87,8 +87,12 @@ As documented in [ARCHITECTURE.md](../ARCHITECTURE.md#what-the-mail-provider-see
 standard internet SMTP and Cloudflare Email Routing do not guarantee EEA-only
 transit before mail reaches Myntos. Once ingested by the backend, attachments
 and metadata are stored exclusively in Postgres and EU-jurisdiction R2
-(`jurisdiction=eu`), and optional AI reading goes only through Løynd (Norway)
-when the company has `ki_enabled` turned on and the user clicks «Les med KI».
+(`jurisdiction=eu`). When the company has `ki_enabled` turned on and a user
+clicks «Les vedlegg med KI», image/PDF OCR always runs on Løynd's servers in
+Norway while text suggestions follow the chosen KI level (Løynd in Norway /
+OVHcloud in France for «Lite», «Medium» and «Smart»; Google Cloud Vertex AI in
+the EU for optional «Ultra» on KI Pro/Ekspert; or an opt-in custom backend
+explicitly enabled under `/utvikler/`).
 Suppliers who can send Peppol EHF should use EHF as the primary EEA-end-to-end
 channel.
 

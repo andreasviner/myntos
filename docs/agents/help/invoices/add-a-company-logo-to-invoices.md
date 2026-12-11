@@ -47,7 +47,7 @@ normalised automatically and appears in two places:
 ## Steps: upload or remove the company logo from Faktura
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. Click the tab «Firmalogo» at the top of the page.
+2. Click the tab «Innstillinger» at the top of the page, then scroll to «Firmalogo på faktura-PDF og i selskapsvelgeren».
 3. Press «Last opp firmalogo» (or click or drag a PNG, JPEG or WebP file onto
    the upload bar). The logo uploads immediately.
 4. To replace the logo later, press «Bytt logo» or drop a new image onto the
@@ -67,7 +67,7 @@ normalised automatically and appears in two places:
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Firmalogoen kan være maks 2 MB.» or unsupported format error | The image exceeds 2 MB or is not a valid PNG, JPEG or WebP (for example SVG) | Export the logo as PNG, JPEG or WebP under 2 MB and upload again |
-| No «Last opp firmalogo» or «Bytt logo» button under «Firmalogo» | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for a role that may write («Medlem» or higher) |
+| No «Last opp firmalogo» or «Bytt logo» button under «Firmalogo» / «Innstillinger» | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for a role that may write («Medlem» or higher) |
 
 ## Good to know
 

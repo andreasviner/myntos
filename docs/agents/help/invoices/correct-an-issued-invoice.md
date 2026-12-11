@@ -26,7 +26,8 @@ that reverses the wrong invoice in full, and a new invoice that is right.
 ## Steps
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. Credit the wrong invoice: «Krediter» on its row, then OK.
+2. Credit the wrong invoice: click it in the list to open its detail card, press
+   «Krediter», and confirm.
    [Credit an invoice](https://myntos.no/llms/help/invoices/credit-an-invoice.md)
    has the details.
 3. Write the correct invoice. If it is to the same customer, «Kopier linjene
@@ -44,6 +45,11 @@ that reverses the wrong invoice in full, and a new invoice that is right.
 
 ## Good to know
 
+- If **only the invoice date** needs to be corrected, use «Endre dato» beside
+  «Fakturadato» (or «Endre fakturadato») inside the invoice detail card to let
+  Myntos credit the original, issue the replacement on the new date, and move
+  any recorded payments automatically:
+  [Change the date of an issued invoice](https://myntos.no/llms/help/invoices/change-the-date-of-an-issued-invoice.md).
 - The invoice still has a draft? Then it was never issued, and it can simply
   be changed: [Change a draft invoice](https://myntos.no/llms/help/invoices/change-a-draft-invoice.md).
 - Both the credit note and the new invoice get their own numbers, so the
@@ -51,6 +57,7 @@ that reverses the wrong invoice in full, and a new invoice that is right.
 
 ## Related
 
+- [Change the date of an issued invoice](https://myntos.no/llms/help/invoices/change-the-date-of-an-issued-invoice.md)
 - [Credit an invoice](https://myntos.no/llms/help/invoices/credit-an-invoice.md)
 - [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md)
 - An agent with a key can do both steps through the API:

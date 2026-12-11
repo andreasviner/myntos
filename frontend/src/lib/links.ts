@@ -53,7 +53,7 @@ export function safeExternalHttpsUrl(raw: string | null | undefined): string | n
 
 /**
  * Validate a backend-returned link that may be `https:`, `http:` (local dev),
- * or a safe site-relative `/...` path — rejecting `javascript:`, `data:`,
+ * or a safe site-relative `/...` path, rejecting `javascript:`, `data:`,
  * embedded credentials, control chars, and protocol-relative origins.
  */
 export function safePortalLinkUrl(raw: string | null | undefined): string | null {

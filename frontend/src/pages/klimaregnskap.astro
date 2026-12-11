@@ -320,7 +320,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { kroner, orgnummer } from '../lib/format';
+  import { companyFileSlug, companyOrgnrLabel, kroner } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     CLIMATE_SCOPE_LABELS,
@@ -548,7 +548,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#klima-pdf-btn').addEventListener('click', () => {
     void downloadClimatePdf(company.id, selectedYear())
       .then((blob) =>
-        triggerBlobDownload(blob, `klimaregnskap_vsme_${company.orgnr}_${selectedYear()}.pdf`),
+        triggerBlobDownload(blob, `klimaregnskap_vsme_${companyFileSlug(company)}_${selectedYear()}.pdf`),
       )
       .catch((err: unknown) =>
         setStatus(
@@ -561,7 +561,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#klima-csv-btn').addEventListener('click', () => {
     void downloadClimateCsv(company.id, selectedYear())
       .then((blob) =>
-        triggerBlobDownload(blob, `klimaregnskap_${company.orgnr}_${selectedYear()}.csv`),
+        triggerBlobDownload(blob, `klimaregnskap_${companyFileSlug(company)}_${selectedYear()}.csv`),
       )
       .catch((err: unknown) =>
         setStatus(
@@ -589,7 +589,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const chosen = currentCompany(companies);
       if (chosen === undefined) return;
       company = chosen;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       const cat = await listClimateFactors(company.id);
       activitySpecs = cat.activity_factors;
       await refreshReport();

@@ -11,8 +11,8 @@ code lists via `github.com/Skatteetaten/mva-meldingen`).
 ## Model: SAF-T codes, not form posts
 
 Since 2022-01-01 the MVA-melding is a **dynamic list of
-`MvaSpesifikasjonslinje`** keyed on (simplified) SAF-T standard VAT codes —
-the old numbered posts (RF-0002/0004) are gone; ignore any doc that mentions
+`MvaSpesifikasjonslinje`** keyed on (simplified) SAF-T standard VAT codes.
+The old numbered posts (RF-0002/0004) are gone; ignore any doc that mentions
 them. Root element `mvaMeldingDto`; categories (`meldingskategori`):
 `alminnelig`, `primaernaering`, `kompensasjon`, `omvendtAvgiftsplikt`,
 `eHandel`.
@@ -74,7 +74,7 @@ not file.
 ## Rates (date-effective!)
 
 2026: **25 %** standard · **15 %** food *and* water/wastewater (cut from 25 %
-effective **2025-07-01** — same SAF-T code 31 as food, so one-rate-per-code
+effective **2025-07-01**; same SAF-T code 31 as food, so one-rate-per-code
 tables misvalidate 2025 periods straddling the change) · **12 %** passenger
 transport, accommodation, cinema, broadcasting, museums, sport events ·
 **11.11 %** wild marine resources · **0 %** export. Rate list is versioned
@@ -84,7 +84,7 @@ upstream: `Skatteetaten/mva-meldingen … kodelister/sats.xml`.
 
 Auth is **ID-porten** (OIDC authorization-code; scopes `openid` and
 `skatteetaten:mvameldingvalidering`), then exchanged for an Altinn token
-(`…/authentication/api/v1/exchange/id-porten` — a raw ID-porten token against
+(`…/authentication/api/v1/exchange/id-porten`; a raw ID-porten token against
 the app 401s). Maskinporten is only accepted for the MVA read/information
 APIs.
 
@@ -117,7 +117,7 @@ What the picker does offer, none of it required today:
 | --- | --- | --- |
 | `mvaregisteravgiftssubjekt` | MVA-register: who is registered and liable | yes, on **Maskinporten** - `registrertIMvaregisteret` decides whether output VAT is booked at all, and this is the authoritative source rather than Brreg's copy |
 | `mvameldinginnsendingstatus` | "Innsendingsstatus og frister" | yes, on **Maskinporten** - drives which periods are due per client |
-| `mvamelding` | the melding itself | later, when we add a fetch. There is no fetch method today |
+| `mvamelding` | the melding itself | yes, on **Maskinporten** (opt-in via `MASKINPORTEN_SCOPES`) - fetches previously submitted `mvaMeldingDto` returns for reconciliation and auto-sync (`mva_lookup.fetch_filed_mva_melding`) |
 | `mvameldingsopplysning`, `mvafastsetting` | meldingsopplysninger, assessment | no code path |
 | `mvainnsendingsstatustest`, `mvameldinginnsendingsstatus` | test-suffixed and undescribed near-duplicates of the two above | no - prefer the described one of each pair |
 
@@ -269,6 +269,32 @@ UI requirement: the user must see the full aggregated melding (all lines +
   - Altinn 3 attachment filename sanitization, deduplication, size/count limits
     and RFC 5987 `Content-Disposition` rules are enforced via
     `integrations/altinn/attachments.py`.
+
+- **Altinn / Skatteetaten MVA return import and auto-sync (built 2026-12-11):**
+  - `integrations/skatteetaten/mva_lookup.py` adds `MELDING_SCOPE = "skatteetaten:mvamelding"`,
+    `is_melding_fetch_configured(settings)` (strictly opt-in: requires Maskinporten
+    credentials, `SKATTEETATEN_API_BASE_URL`, and `skatteetaten:mvamelding` listed in
+    `MASKINPORTEN_SCOPES`), and `fetch_filed_mva_melding(...)` accepting both
+    `mvaMeldingDto` XML (parsed via `core/xml_safe.py`) and JSON payloads, returning
+    `None` on HTTP 404.
+  - `domain/mva/altinn_import.py` provides two reconciliation/import workflows
+    exposed on `/mva/` under «Hent tidligere mva-meldinger fra Altinn»:
+    1. `POST /api/v1/companies/{company_id}/mva/hent-fra-altinn` (`key_send`,
+       `ledger:write`): combines Skatteetaten `mvameldinginnsendingstatus`,
+       optional `skatteetaten:mvamelding`, and Altinn Dialogporten
+       (`digdir:dialogporten`) MVA receipts as an automatic complement; compares
+       every term of the year against Myntos's ledger and (with `dry_run=false`)
+       idempotently marks ended submitted terms as `annet_program` via
+       `elsewhere.record(...)`.
+    2. `POST /api/v1/companies/{company_id}/mva/importer-xml` (`key_write`,
+       `ledger:write`): works without Maskinporten or an Altinn systembruker.
+       Parses uploaded `mvaMeldingDto` XML (namespaced or plain, capped at 10 MB,
+       DTD/entity declarations blocked via `make_safe_parser`), enforces strict
+       `orgnr` equality against `company.orgnr` (422 `melding_not_buildable` on
+       mismatch), produces a line-by-line comparison grouped by `(mva_kode,
+       spesifikasjon)` against Myntos's computed `Melding`, and (with
+       `dry_run=false`) marks the term as `annet_program` with the exact
+       `fastsattMerverdiavgift`.
 
 Not built: the `kompensasjon` and `eHandel` categories, a line-level `merknad`,
 and tilbakegående avgiftsoppgjør (§ 8-6) for purchases made before registration.
@@ -482,9 +508,9 @@ What the status decides, for *new* entries only:
 - **Not registered:** code 0 for every category, so the whole amount goes to
   the category's account and nothing to 2700 or 2710; only code 0 and the
   non-deductible reverse-charge codes (82, 84, 87, 89, 92: remote services
-  bought from abroad are owed without registration) are accepted — plus code 6
+  bought from abroad are owed without registration) are accepted, plus code 6
   (0 %, outside the VAT act) strictly on dates before `vat_registered_from`
-  that fall inside the company's first registered termin — otherwise
+  that fall inside the company's first registered termin, otherwise
   `tax_code_not_allowed` (422); `mva_innforsel` is refused, because
   border VAT is part of what the goods cost. The company catalogue
   (`GET /companies/{id}/cashflow/types`) and the bilag proposal follow the same
@@ -524,8 +550,8 @@ never constants. Ignore legacy `oidc-ver2.difi.no` hosts in older docs.
 
 Test logins use **TestID** with **synthetic** people from Tenor Testdatasøk
 (`skatteetaten.no/skjema/testdata/`, logged into with a real ID-porten login of
-your own). A synthetic fødselsnummer carries **+80 on the month digits** — born
-in November 2024 gives `0191…` — which is how one is recognised, and why it can
+your own). A synthetic fødselsnummer carries **+80 on the month digits** (born
+in November 2024 gives `0191…`), which is how one is recognised, and why it can
 never collide with a real number. Digdir now recommends TestID for everyone
 rather than the older password-based test users; it has no password and lets the
 caller pick the assurance level.
@@ -536,8 +562,8 @@ ID-porten's `/authorize` accepts
     login_hint=testid:<synthetic pid>_idporten-loa-high
 
 and authenticates without a person or a browser, redirecting straight back with
-a code. The result is a full token — refreshable, introspectable, and carrying
-`amr=TestID` — so the whole submission chain (ID-porten token → Altinn exchange
+a code. The result is a full token (refreshable, introspectable, and carrying
+`amr=TestID`), so the whole submission chain (ID-porten token → Altinn exchange
 → instance → `process/next` twice → receipt) is automatable end to end. Test
 only; production has no equivalent, and the `amr` claim is how a token from it
 is told apart. Verified against docs.digdir.no 2026-08-24.

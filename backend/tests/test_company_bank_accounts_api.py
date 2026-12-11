@@ -1,8 +1,8 @@
 """Several kontonummer per company, and which one an invoice is paid into.
 
-A company has as many accounts as its bank gave it — a driftskonto to invoice
+A company has as many accounts as its bank gave it (a driftskonto to invoice
 against, a skattetrekkskonto that skattebetalingsloven § 5-12 requires be kept
-apart from the operating money — and exactly one of them is the default an
+apart from the operating money), and exactly one of them is the default an
 invoice falls back to. The two rules worth breaking a test over are that there
 is never more than one default while the company has accounts at all, and that
 deleting an account never rewrites what an issued document already said.

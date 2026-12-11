@@ -132,7 +132,7 @@ def _slug_words(name: str) -> list[str]:
 
 def candidate_local_parts(
     name: str,
-    orgnr: str,
+    orgnr: str | None,
     *,
     extra_reserved: frozenset[str] = frozenset(),
 ) -> Iterator[str]:
@@ -152,7 +152,7 @@ def candidate_local_parts(
 
     stem = "".join(stem_words)[:_MAX_BASE_LENGTH]
     full = "".join(words)[:_MAX_BASE_LENGTH]
-    org_digits = _NON_ALNUM.sub("", orgnr)[:16] or "selskap"
+    org_digits = _NON_ALNUM.sub("", orgnr or "")[:16] or "privat"
     fallback_base = f"org{org_digits}"[:_MAX_BASE_LENGTH]
 
     seen: set[str] = set()

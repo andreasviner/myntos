@@ -137,16 +137,15 @@ def render_aksjeeierbok_pdf(
 ) -> bytes:
     """Render a statutory A4 Aksjeeierbok PDF for ``computed.year`` (zero raw FNR)."""
     today = generated_on or date.today()
-    subtitle = (
-        f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}  |  Inntektsår {computed.year}"
-    )
+    orgnr_part = f"  |  Org.nr. {_fmt_orgnr(company.orgnr)}" if company.orgnr else ""
+    subtitle = f"{company.name}{orgnr_part}  |  Inntektsår {computed.year}"
     doc = _PdfBuilder("AKSJEEIERBOK (aksjeloven § 4-5)", subtitle)
 
     # Company summary block
     doc.heading("Selskapsopplysninger og aksjekapital", space_before=0)
     summary_rows = [
         ("Selskap", f"{company.name} ({company.organisation_form or 'AS'})"),
-        ("Organisasjonsnummer", _fmt_orgnr(company.orgnr)),
+        *([("Organisasjonsnummer", _fmt_orgnr(company.orgnr))] if company.orgnr else []),
         (
             "Aksjekapital 01.01." + str(computed.year),
             f"kr {_fmt_nok(computed.company_opening_capital)}",

@@ -7,8 +7,8 @@ one against a signed JWT grant (RFC 7523):
 1. Build a JWT assertion (``iss`` = client id, ``aud`` = the issuer from the
    well-known document, ``scope`` = requested scopes, short lifetime, fresh
    ``jti``).
-2. Sign it with the client's private key — see
-   :mod:`myntos.auth.signing_keys`.
+2. Sign it with the client's private key (see
+   :mod:`myntos.auth.signing_keys`).
 3. POST it to the token endpoint and cache the access token in memory until
    shortly before it expires.
 
@@ -20,7 +20,7 @@ instead of a client that half-works.
 **What Maskinporten does not buy you.** Retrieval and information only. As of
 2026 Skatteetaten requires an ID-porten-logged-in person to validate or submit
 the MVA-melding or the skattemelding, so nothing here should be read as a way to
-file anything headlessly — see :mod:`myntos.auth.idporten.client`.
+file anything headlessly (see :mod:`myntos.auth.idporten.client`).
 
 Sharp edges, each of which is a real failure mode rather than a hypothetical
 (documented at docs/integrations/maskinporten.md):
@@ -28,7 +28,7 @@ Sharp edges, each of which is a real failure mode rather than a hypothetical
 - ``aud`` is the issuer **exactly**, trailing slash included. A trailing-slash
   difference is ``invalid_grant`` with no further explanation.
 - ``exp - iat`` must be at most 120 seconds, and ``iat`` is checked against
-  Maskinporten's clock with only seconds of tolerance — a container with a
+  Maskinporten's clock with only seconds of tolerance: a container with a
   drifting clock fails every request.
 - A grant is **single use**. Retrying with the same assertion fails; the retry
   has to build a new one with a new ``jti``, which is why the assertion is built
@@ -161,7 +161,7 @@ class NotConfiguredTokenProvider:
         raise MaskinportenNotConfiguredError(
             "Maskinporten is not configured. Set MASKINPORTEN_CLIENT_ID and "
             "MASKINPORTEN_JWK_PATH (plus MASKINPORTEN_KID if the key is a PEM) "
-            "in .env — see docs/integrations/maskinporten.md."
+            "in .env. See docs/integrations/maskinporten.md."
         )
 
 
@@ -200,7 +200,7 @@ class JwtGrantTokenProvider:
         self._metadata_fetched_at = utc_now() - _METADATA_TTL
         self._tokens: dict[tuple[str, str | None, str | None, str | None], _CachedToken] = {}
         # Two concurrent requests needing the same scopes should produce one
-        # token request, not two — grants are single-use and Maskinporten
+        # token request, not two: grants are single-use and Maskinporten
         # rate-limits, so the second would be waste at best.
         self._lock = asyncio.Lock()
 
@@ -296,7 +296,7 @@ class JwtGrantTokenProvider:
             # The error body names the reason (invalid_grant, invalid_scope,
             # invalid_client) and is worth having: every one of them points at a
             # different piece of configuration. It cannot contain the assertion,
-            # so it is safe to pass on — but the token, if there were one, would
+            # so it is safe to pass on, but the token, if there were one, would
             # not be in an error response either way.
             logger.error("Maskinporten refused token grant with HTTP %d", response.status_code)
             raise MaskinportenError(
@@ -377,7 +377,7 @@ class JwtGrantTokenProvider:
         """The well-known document, cached.
 
         Digdir's recommendation is to read the issuer and token endpoint from
-        here rather than hardcode them — which also means an environment change
+        here rather than hardcode them, which also means an environment change
         is one URL, and that ``ver2.maskinporten.no`` (dead since 2024) cannot
         be baked into the code.
         """
@@ -456,7 +456,7 @@ def build_token_provider(settings: Settings) -> TokenProvider:
     unconfigured rather than as an error at import time: the application has
     plenty of work that does not touch a government API, and it should still
     start. What it must not do is look configured and fail later at a point
-    where the reason is hard to see — hence a placeholder whose error names the
+    where the reason is hard to see; hence a placeholder whose error names the
     missing variables.
     """
     client_id = (settings.maskinporten_client_id or "").strip()

@@ -1,8 +1,8 @@
 """The invoice rules, without a database.
 
 Everything here runs on plain ORM objects. What is being tested is
-bokføringsforskriften § 5-1 and the arithmetic under it — accounting rules, not
-storage behaviour — so a database would only slow the suite down and add a way
+bokføringsforskriften § 5-1 and the arithmetic under it (accounting rules, not
+storage behaviour), so a database would only slow the suite down and add a way
 for these to fail for reasons that have nothing to do with the rules.
 """
 
@@ -63,6 +63,7 @@ def make_line(
     *,
     description: str = "Rådgivning",
     quantity: str = "1",
+    unit_code: str = "EA",
     unit_price: str = "1000.00",
     tax_code: str = "3",
     discount_rate: str = "0",
@@ -77,7 +78,7 @@ def make_line(
         line_no=line_no,
         description=description,
         quantity=Decimal(quantity),
-        unit_code="EA",
+        unit_code=unit_code,
         unit_price=Decimal(unit_price),
         discount_rate=Decimal(discount_rate),
         tax_code=tax_code,
@@ -146,7 +147,7 @@ def test_line_net_applies_discount_to_the_extended_amount() -> None:
 def test_vat_is_computed_from_the_summed_basis_not_per_line() -> None:
     """Three lines that each round up would over-report VAT by an øre.
 
-    0.10 at 25 % is 0.025, which rounds to 0.03 per line — 0.09 in total. The
+    0.10 at 25 % is 0.025, which rounds to 0.03 per line, 0.09 in total. The
     group basis is 0.30, whose VAT is 0.075 → 0.08. The document reports the
     group, because that is what the recipient's validator checks.
     """
@@ -322,7 +323,7 @@ def test_unntatt_omsetning_may_share_an_invoice_with_taxable_sales() -> None:
     """Code 6 maps to category E, which EN 16931 allows alongside S.
 
     The category that may not be mixed is O (BR-O-11), and 6 is deliberately not
-    mapped to it — see :mod:`myntos.domain.faktura.vat`.
+    mapped to it (see :mod:`myntos.domain.faktura.vat`).
     """
     document = make_document(lines=[make_line(1, tax_code="3"), make_line(2, tax_code="6")])
     assert blocking(check(document, today=TODAY)) == []

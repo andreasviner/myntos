@@ -7,14 +7,20 @@ from xml.etree import ElementTree as ET
 
 from myntos.domain.forening.service import GiftReportSummary
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.report_csv import _encode_csv, _fmt_amount, _safe_text
 
 
 def render_gaveinnberetning_csv(company: Company, summary: GiftReportSummary) -> bytes:
     """Export annual Gaveinnberetning donor summary as Norwegian Excel CSV."""
+    org_row = (
+        ["Organisasjon", _safe_text(company.name), "Org.nr.", company.orgnr]
+        if company.orgnr
+        else ["Organisasjon", _safe_text(company.name)]
+    )
     rows: list[list[str]] = [
         ["Gaveinnberetning (skatteloven § 6-50)"],
-        ["Organisasjon", _safe_text(company.name), "Org.nr.", company.orgnr],
+        org_row,
         ["Inntektsår", str(summary.financial_year)],
         [
             "Grenser",
@@ -65,6 +71,7 @@ def render_gaveinnberetning_csv(company: Company, summary: GiftReportSummary) ->
 
 def render_gaveinnberetning_xml(company: Company, summary: GiftReportSummary) -> bytes:
     """Build annual Gaveinnberetning XML (qualifying donors >= 500 kr)."""
+    orgnr = require_company_orgnr(company, feature="Gaveinnberetning (skatteloven § 6-50)")
     root = ET.Element(
         "melding",
         attrib={
@@ -77,7 +84,7 @@ def render_gaveinnberetning_xml(company: Company, summary: GiftReportSummary) ->
     ET.SubElement(leveranse, "inntektsaar").text = str(summary.financial_year)
 
     oppgavegiver = ET.SubElement(leveranse, "oppgavegiver")
-    ET.SubElement(oppgavegiver, "organisasjonsnummer").text = company.orgnr
+    ET.SubElement(oppgavegiver, "organisasjonsnummer").text = orgnr
     ET.SubElement(oppgavegiver, "navn").text = company.name
 
     gaver = ET.SubElement(leveranse, "gaver")

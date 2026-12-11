@@ -18,7 +18,7 @@ Two things about it are easy to get wrong, and each costs an unexplained status
 code:
 
 - **It is a person's list, not a machine's.** The endpoint reads the ``userId``
-  claim off the Altinn token and answers 401 when there is none — which is
+  claim off the Altinn token and answers 401 when there is none, which is
   exactly what a Maskinporten-derived token has. So the token passed in here is
   the one exchanged from an ID-porten login
   (:func:`~myntos.integrations.altinn.tokens.exchange_id_porten_token`), never
@@ -28,7 +28,7 @@ code:
 - **The scope has to be on the ID-porten client.**
   ``altinn:accessmanagement/authorizedparties``, registered in
   Samarbeidsportalen and requested in ``IDPORTEN_SCOPES``. Missing, the answer
-  is a 403 that names nothing — the same shape of failure the ``altinn:enduser``
+  is a 403 that names nothing: the same shape of failure the ``altinn:enduser``
   scope produced, and the reason :func:`fetch_authorized_parties` spells the cause out
   in its error message.
 
@@ -39,7 +39,7 @@ on each party: Altinn roles stop counting in access checks on 2026-12-01, after
 which parties may be authorized solely via tilgangspakker with an empty
 ``authorizedRoles`` list. ``includeInactiveParties`` is sent as true so
 dissolved/deleted companies the person still has rights for are returned (with
-``isDeleted: true``) regardless of their Altinn profile toggle — a dissolved
+``isDeleted: true``) regardless of their Altinn profile toggle: a dissolved
 company still owes its final skattemelding (forhåndsfastsetting).
 
 Nothing here is stored. The list is a suggestion to whoever is filling in the
@@ -85,15 +85,15 @@ class AuthorizedParty:
     """One entry in the list: something the person may act for.
 
     ``party_id`` is Altinn's own identifier for the party, and it is what an
-    instance is later created under. Carried even though nothing reads it yet —
+    instance is later created under. Carried even though nothing reads it yet:
     an orgnr is not the same key, and looking it up again at submission time
     would be a second call for something we have already been told.
 
     ``person_id`` is a fødselsnummer, present only for person parties (the user
     themselves, and anyone who has delegated to them personally). It is parsed
     because a personal skattemelding is filed for exactly such a party, and it
-    is never sent to a browser — see
-    :class:`myntos.api.v1.skatt.AuthorizedPartyResponse`.
+    is never sent to a browser (see
+    :class:`myntos.api.v1.skatt.AuthorizedPartyResponse`).
 
     ``only_hierarchy_element_with_no_access`` marks a party that is in the list
     only to hold its subunits: the person has no rights on it at all. Altinn
@@ -294,8 +294,8 @@ def _int(value: Any) -> int:
 def flatten(parties: Iterable[AuthorizedParty]) -> Iterator[AuthorizedParty]:
     """Every party in the tree, depth first, a main unit before its subunits.
 
-    A subunit is reported for in its own right — it has its own orgnr and its
-    own books — so a chooser that offered only main units would hide exactly the
+    A subunit is reported for in its own right (it has its own orgnr and its
+    own books), so a chooser that offered only main units would hide exactly the
     entities an accountant is most often engaged to handle.
     """
     for party in parties:

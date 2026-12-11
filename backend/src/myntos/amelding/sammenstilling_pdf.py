@@ -47,7 +47,7 @@ class SammenstillingData:
     year: int
     generated_on: date
     company_name: str
-    company_orgnr: str
+    company_orgnr: str | None
     company_address: str | None
     employee_name: str
     employee_number: str | None
@@ -93,10 +93,12 @@ def render_sammenstilling_pdf(data: SammenstillingData) -> bytes:
     page.text(MARGIN, y, truncate(data.company_name, 10, 240), size=10, bold=True)
     page.text(MARGIN + 260, y, truncate(data.employee_name, 10, 240), size=10, bold=True)
     y -= 13
-    page.text(MARGIN, y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.5)
+    if data.company_orgnr:
+        page.text(MARGIN, y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.5)
     if data.employee_number:
         page.text(MARGIN + 260, y, f"Ansattnr.: {data.employee_number}", size=8.5)
-    y -= 12
+    if data.company_orgnr or data.employee_number:
+        y -= 12
     if data.company_address:
         page.text(MARGIN, y, truncate(data.company_address, 8.5, 240), size=8.5)
         y -= 12

@@ -115,7 +115,7 @@ export function ocrFormatLabel(format: 'nets_ocr' | 'camt054'): string {
 
 /**
  * Sum decimal money strings (e.g. `["1250.50", "49.50"]`) using exact BigInt øre
- * arithmetic — never JavaScript floating-point numbers.
+ * arithmetic, never JavaScript floating-point numbers.
  */
 export function sumDecimalStrings(values: readonly string[]): string {
   let totalOre = 0n;
@@ -278,4 +278,86 @@ export function canUploadPain002(batch: Pick<PaymentBatch, 'status'>): boolean {
 
 export function countRenewableConsents(consents: readonly BankConsent[]): number {
   return consents.filter((c) => c.needs_renewal_reminder).length;
+}
+
+// --- ZTL V2 PSD2 presentation & FX timer helpers --------------------------------
+
+const ONBOARDING_STATUS: Record<string, StatusBadge> = {
+  Created: { label: 'Startet', tone: 'neutral' },
+  AwaitingCustomerAction: { label: 'Venter på signering', tone: 'warn' },
+  Processing: { label: 'Behandles', tone: 'neutral' },
+  ManualHandling: { label: 'Manuell gjennomgang', tone: 'warn' },
+  Accepted: { label: 'Godkjent', tone: 'ok' },
+  Rejected: { label: 'Avvist / avbrutt', tone: 'error' },
+};
+
+const PSD2_PAYMENT_STATUS: Record<string, StatusBadge> = {
+  Unsigned: { label: 'Klar for godkjenning', tone: 'warn' },
+  PartlySigned: { label: 'Venter på 2. godkjenner', tone: 'warn' },
+  Authorized: { label: 'Godkjent (BankID)', tone: 'neutral' },
+  Scheduled: { label: 'Planlagt i bank', tone: 'neutral' },
+  InProgress: { label: 'Under behandling i bank', tone: 'neutral' },
+  Completed: { label: 'Betalt', tone: 'ok' },
+  Rejected: { label: 'Avvist', tone: 'error' },
+  Cancelled: { label: 'Kansellert', tone: 'neutral' },
+  CustomerActionRequired: { label: 'Krever handling', tone: 'warn' },
+  Failed: { label: 'Feilet ved opprettelse', tone: 'error' },
+};
+
+const PSD2_STATUS_REASONS: Record<string, string> = {
+  PartlySigned: 'Delvis signert: venter på BankID-signering fra en 2. godkjenner (to-personers kontroll).',
+  SmsConfirmationRequired: 'Banken krever bekreftelse på SMS før betalingen fullføres.',
+  InsufficientFunds: 'Ikke tilstrekkelig dekning på konto. Banken prøver igjen før eventuell avvisning.',
+  CancelledByUser: 'Kansellert av bruker eller i nettbank.',
+  QuoteExpired: 'Valutakurs utløpt før godkjenning.',
+};
+
+export function onboardingStatusBadge(status: string | null | undefined): StatusBadge {
+  if (!status) return { label: 'Ikke startet', tone: 'neutral' };
+  return ONBOARDING_STATUS[status] ?? { label: status, tone: 'neutral' };
+}
+
+export function psd2PaymentStatusBadge(status: string): StatusBadge {
+  return PSD2_PAYMENT_STATUS[status] ?? { label: status, tone: 'neutral' };
+}
+
+export function psd2StatusReasonLabel(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  return PSD2_STATUS_REASONS[reason] ?? reason;
+}
+
+export function psd2PaymentKindLabel(kind: string): string {
+  if (kind === 'cross_border') return 'Utland / valuta';
+  if (kind === 'payroll') return 'Lønnsutbetaling';
+  return 'Innenlandsbetaling';
+}
+
+/** Remaining whole seconds until an ISO timestamp, clamped to `>= 0`. */
+export function remainingQuoteSeconds(
+  quoteExpiresAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): number | null {
+  if (!quoteExpiresAt) return null;
+  const target = Date.parse(quoteExpiresAt);
+  if (Number.isNaN(target)) return null;
+  return Math.max(0, Math.ceil((target - nowMs) / 1000));
+}
+
+export function formatCountdownMmSs(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function isPsd2Approvable(status: string, statusReason: string | null = null): boolean {
+  return (
+    status === 'Unsigned' ||
+    status === 'PartlySigned' ||
+    (status === 'CustomerActionRequired' && statusReason === 'PartlySigned')
+  );
+}
+
+export function isPsd2Cancellable(status: string): boolean {
+  return status !== 'Completed' && status !== 'Cancelled' && status !== 'Rejected' && status !== 'Failed';
 }

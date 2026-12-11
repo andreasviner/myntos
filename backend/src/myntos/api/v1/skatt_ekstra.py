@@ -26,9 +26,17 @@ from myntos.api.deps import (
 from myntos.api.files import file_response
 from myntos.core.clock import as_utc
 from myntos.core.clock import oslo_today as _today
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.models import PartyType
-from myntos.domain.skatt_ekstra import avvikling, fiskeri, migrering, mva_ekstra, toll
+from myntos.domain.skatt_ekstra import (
+    avvikling,
+    fiskeri,
+    migrering,
+    mva_ekstra,
+    regneark_import,
+    toll,
+)
 from myntos.domain.skatt_ekstra.models import CustomsDeclaration
 
 router = APIRouter(tags=["utvidet"])
@@ -171,7 +179,7 @@ async def create_customs_declaration(
 ) -> CustomsDeclarationResponse:
     """Register a manual Tolletaten import customs declaration (codes 81-85).
 
-    Does not post to the general ledger yet — call ``POST …/utvidet/toll/{declaration_id}/bokfor``
+    Does not post to the general ledger yet. Call ``POST …/utvidet/toll/{declaration_id}/bokfor``
     to post the balanced reverse-charge import VAT voucher. Automatically
     computes ``vat_amount_nok`` from ``customs_value_nok`` and ``mva_code``:
     25 % for ``81``/``82``, 15 % for ``83``/``84``, and 0 % for ``85``.
@@ -507,7 +515,7 @@ async def get_mva_kompensasjon(
     )
     if output_format == "xml":
         suffix = f"-t{period}" if period is not None else ""
-        filename = f"mva-kompensasjon-{context.company.orgnr}-{chosen_year}{suffix}.xml"
+        filename = f"mva-kompensasjon-{summary.orgnr}-{chosen_year}{suffix}.xml"
         return file_response(
             summary.xml.encode("utf-8"),
             media_type="application/xml; charset=utf-8",
@@ -596,7 +604,10 @@ async def get_mva_oss_voec(
     )
     if output_format == "csv":
         suffix = f"-Q{quarter}" if quarter is not None else ""
-        filename = f"oss-voec-{context.company.orgnr}-{chosen_year}{suffix}.csv"
+        filename = (
+            f"oss-voec-{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
+            f"-{chosen_year}{suffix}.csv"
+        )
         return file_response(
             summary.csv_content.encode("utf-8"),
             media_type="text/csv; charset=utf-8",
@@ -1673,4 +1684,332 @@ async def import_bilag_zip(
             )
             for item in result.items
         ],
+    )
+
+
+# --- Plain-language spreadsheet imports (sales invoices & expenses) -------------
+
+
+class ImportedSalesInvoiceResponse(BaseModel):
+    row_numbers: list[int]
+    invoice_ref: str
+    customer_name: str
+    customer_orgnr: str | None = None
+    party_action: str
+    invoice_date: date | None = None
+    due_date: date | None = None
+    currency: str
+    line_count: int
+    net_total: Decimal
+    vat_total: Decimal
+    gross_total: Decimal
+    paid_date: date | None = None
+    status: str
+    message: str
+    document_id: int | None = None
+    document_number: str | None = None
+    payment_voucher_id: int | None = None
+    payment_voucher_no: str | None = None
+
+
+class SalesInvoiceSpreadsheetImportResponse(BaseModel):
+    company_id: int
+    dry_run: bool
+    mode: Literal["utkast", "utstedt"]
+    total_rows: int
+    total_invoices: int
+    valid_count: int
+    created_count: int
+    issued_count: int
+    payments_recorded_count: int
+    error_count: int
+    total_net: Decimal
+    total_vat: Decimal
+    total_gross: Decimal
+    invoices: list[ImportedSalesInvoiceResponse]
+
+
+class ImportedExpenseRowResponse(BaseModel):
+    row_number: int
+    expense_date: date | None = None
+    due_date: date | None = None
+    invoice_number: str | None = None
+    supplier_name: str
+    party_action: str
+    description: str
+    category_code: str
+    category_label: str
+    account_number: str
+    tax_code: str
+    currency: str
+    net_amount: Decimal
+    vat_amount: Decimal
+    gross_amount: Decimal
+    payment_mode: Literal["betalt", "ubetalt"]
+    status: str
+    message: str
+    voucher_id: int | None = None
+    voucher_no: str | None = None
+    supplier_invoice_id: int | None = None
+
+
+class ExpenseSpreadsheetImportResponse(BaseModel):
+    company_id: int
+    dry_run: bool
+    default_status: Literal["betalt", "ubetalt"]
+    total_rows: int
+    valid_count: int
+    booked_paid_count: int
+    registered_unpaid_count: int
+    error_count: int
+    total_net: Decimal
+    total_vat: Decimal
+    total_gross: Decimal
+    rows: list[ImportedExpenseRowResponse]
+
+
+@router.post(
+    "/companies/{company_id}/utvidet/migrering/fakturaer-csv",
+    summary="Import sales invoices from CSV or Excel (.xlsx)",
+    openapi_extra=key_post("importere salgsfakturaer fra CSV eller Excel"),
+)
+async def import_sales_invoices_spreadsheet(
+    file: Annotated[UploadFile, File(...)],
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+    mode: Annotated[Literal["utkast", "utstedt"], Query()] = "utkast",
+    create_missing_parties: Annotated[bool, Query()] = True,
+    register_payments: Annotated[bool, Query()] = False,
+    dry_run: Annotated[bool, Query()] = False,
+) -> SalesInvoiceSpreadsheetImportResponse:
+    """Import plain-language sales invoices from CSV or Excel (``.xlsx``).
+
+    Accepts single-row-per-invoice or multi-row-per-invoice sheets (rows with
+    the same ``fakturanr`` / ``invoice_no`` / ``referanse`` are grouped onto one
+    invoice). Supports UTF-8 BOM and Windows-1252 CSV (auto-detecting ``;``,
+    ``\\t``, or ``,``) as well as Excel ``.xlsx`` files up to 5 MB / 500 rows.
+    Accepts either net unit price (``enhetspris`` / ``netto``) or gross amount
+    incl. VAT (``belop`` / ``belop_inkl_mva``), deriving exact ``Decimal`` net
+    prices so net + VAT equals gross to the øre. Non-VAT-registered companies
+    automatically receive SAF-T VAT code ``0``.
+
+    - ``mode="utkast"`` (default, reversible): creates editable draft invoices
+      visible under ``/faktura/``.
+    - ``mode="utstedt"`` (posts immutable vouchers): creates and immediately
+      issues § 5-1-compliant invoices with gapless numbering, PDF archive, and
+      ledger postings (``1500`` / ``3000`` / ``2700``). When
+      ``register_payments=true`` and a row has ``betalt_dato`` / ``paid_date``,
+      also books the customer payment receipt.
+    - ``dry_run=true`` validates every invoice, computes exact totals, and shows
+      customer matching without writing anything to the database.
+
+    Each invoice runs in its own savepoint so one invalid row does not block
+    valid invoices. Refusals: 403 when lacking ``ledger:write``; 404 for foreign
+    companies; 422 ``invalid_migration_data`` if the file is empty, malformed,
+    or exceeds size/row limits.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    raw = await file.read(regneark_import.MAX_SPREADSHEET_BYTES + 1)
+    result = await regneark_import.import_sales_invoices_spreadsheet(
+        db,
+        storage,
+        company=context.company,
+        raw_bytes=raw,
+        mode=mode,
+        create_missing_parties=create_missing_parties,
+        register_payments=register_payments,
+        dry_run=dry_run,
+        created_by_user_id=user.id,
+        today=_today(),
+    )
+    return SalesInvoiceSpreadsheetImportResponse(
+        company_id=context.company.id,
+        dry_run=result.dry_run,
+        mode=result.mode,
+        total_rows=result.total_rows,
+        total_invoices=result.total_invoices,
+        valid_count=result.valid_count,
+        created_count=result.created_count,
+        issued_count=result.issued_count,
+        payments_recorded_count=result.payments_recorded_count,
+        error_count=result.error_count,
+        total_net=result.total_net,
+        total_vat=result.total_vat,
+        total_gross=result.total_gross,
+        invoices=[
+            ImportedSalesInvoiceResponse(
+                row_numbers=list(inv.row_numbers),
+                invoice_ref=inv.invoice_ref,
+                customer_name=inv.customer_name,
+                customer_orgnr=inv.customer_orgnr,
+                party_action=inv.party_action,
+                invoice_date=inv.invoice_date,
+                due_date=inv.due_date,
+                currency=inv.currency,
+                line_count=inv.line_count,
+                net_total=inv.net_total,
+                vat_total=inv.vat_total,
+                gross_total=inv.gross_total,
+                paid_date=inv.paid_date,
+                status=inv.status,
+                message=inv.message,
+                document_id=inv.document_id,
+                document_number=inv.document_number,
+                payment_voucher_id=inv.payment_voucher_id,
+                payment_voucher_no=inv.payment_voucher_no,
+            )
+            for inv in result.invoices
+        ],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/utvidet/migrering/utgifter-csv",
+    summary="Import expenses and supplier bills from CSV or Excel (.xlsx)",
+    openapi_extra=key_post("importere utgifter og leverandørfakturaer fra CSV eller Excel"),
+)
+async def import_expenses_spreadsheet(
+    file: Annotated[UploadFile, File(...)],
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    default_status: Annotated[Literal["betalt", "ubetalt"], Query()] = "betalt",
+    default_category: Annotated[str | None, Query(max_length=64)] = None,
+    create_missing_parties: Annotated[bool, Query()] = True,
+    dry_run: Annotated[bool, Query()] = False,
+) -> ExpenseSpreadsheetImportResponse:
+    """Import plain-language expenses and unpaid supplier bills from CSV or Excel (``.xlsx``).
+
+    Designed for spreadsheets without double-entry debit/credit columns. Resolves
+    Norwegian and English category names (such as «Programvare», «Kontorrekvisita»,
+    «Husleie», «Reise», «Markedsføring») or 4-digit NS 4102 account numbers onto
+    Myntos cash-flow categories, respecting the company's VAT registration status
+    on each expense date.
+
+    - Paid rows (``status=betalt`` / ``ja`` / ``yes`` or ``default_status="betalt"``)
+      book directly via bank (``1920``) or cash (``1900`` when ``betalt_via=kontant``).
+    - Unpaid rows (``status=ubetalt`` / ``nei`` / ``no`` or ``default_status="ubetalt"``)
+      register an unpaid supplier invoice on ``2400`` (leverandørgjeld), ready to
+      be paid and reconciled under ``/leverandorfaktura/``.
+    - ``dry_run=true`` previews resolved category, account number, VAT code,
+      exact net/VAT/gross split, supplier match, and any per-row errors without
+      writing anything.
+
+    Each row runs inside its own savepoint so a closed financial year or invalid
+    row does not block valid rows. Refusals: 403 when lacking ``ledger:write``;
+    404 for foreign companies; 422 ``invalid_migration_data`` for empty,
+    malformed, oversized (> 5 MB / > 500 rows) files or invalid ``default_category``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    raw = await file.read(regneark_import.MAX_SPREADSHEET_BYTES + 1)
+    result = await regneark_import.import_expenses_spreadsheet(
+        db,
+        company=context.company,
+        raw_bytes=raw,
+        default_status=default_status,
+        default_category=default_category,
+        create_missing_parties=create_missing_parties,
+        dry_run=dry_run,
+        created_by_user_id=user.id,
+    )
+    return ExpenseSpreadsheetImportResponse(
+        company_id=context.company.id,
+        dry_run=result.dry_run,
+        default_status=result.default_status,
+        total_rows=result.total_rows,
+        valid_count=result.valid_count,
+        booked_paid_count=result.booked_paid_count,
+        registered_unpaid_count=result.registered_unpaid_count,
+        error_count=result.error_count,
+        total_net=result.total_net,
+        total_vat=result.total_vat,
+        total_gross=result.total_gross,
+        rows=[
+            ImportedExpenseRowResponse(
+                row_number=r.row_number,
+                expense_date=r.expense_date,
+                due_date=r.due_date,
+                invoice_number=r.invoice_number,
+                supplier_name=r.supplier_name,
+                party_action=r.party_action,
+                description=r.description,
+                category_code=r.category_code,
+                category_label=r.category_label,
+                account_number=r.account_number,
+                tax_code=r.tax_code,
+                currency=r.currency,
+                net_amount=r.net_amount,
+                vat_amount=r.vat_amount,
+                gross_amount=r.gross_amount,
+                payment_mode=r.payment_mode,
+                status=r.status,
+                message=r.message,
+                voucher_id=r.voucher_id,
+                voucher_no=r.voucher_no,
+                supplier_invoice_id=r.supplier_invoice_id,
+            )
+            for r in result.rows
+        ],
+    )
+
+
+@router.get(
+    "/companies/{company_id}/utvidet/migrering/mal/fakturaer.csv",
+    summary="Download CSV template for sales invoice import",
+    openapi_extra=KEY_READ,
+)
+async def download_sales_invoices_template_csv(
+    context: CurrentCompany,
+) -> Response:
+    """Download a UTF-8 BOM semicolon CSV template for importing sales invoices.
+
+    Includes Norwegian column headers and two ready-to-edit example rows using
+    either ``25%`` or ``0%`` VAT depending on the company's MVA registration
+    status. Open directly in Excel, Numbers, or Google Sheets.
+
+    Requires ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    content = regneark_import.sales_invoices_template_csv(
+        vat_registered=context.company.vat_registered,
+        year=_today().year,
+    )
+    return file_response(
+        content,
+        media_type="text/csv; charset=utf-8",
+        filename="myntos-mal-salgsfakturaer.csv",
+        fallback="myntos-mal-salgsfakturaer.csv",
+        extra_headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.get(
+    "/companies/{company_id}/utvidet/migrering/mal/utgifter.csv",
+    summary="Download CSV template for expenses and supplier bills import",
+    openapi_extra=KEY_READ,
+)
+async def download_expenses_template_csv(
+    context: CurrentCompany,
+) -> Response:
+    """Download a UTF-8 BOM semicolon CSV template for importing expenses and supplier bills.
+
+    Includes Norwegian column headers and two example rows (one already paid
+    expense and one unpaid supplier bill on ``2400``), adapted to the company's
+    MVA registration status. Open directly in Excel, Numbers, or Google Sheets.
+
+    Requires ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    content = regneark_import.expenses_template_csv(
+        vat_registered=context.company.vat_registered,
+        year=_today().year,
+    )
+    return file_response(
+        content,
+        media_type="text/csv; charset=utf-8",
+        filename="myntos-mal-utgifter.csv",
+        fallback="myntos-mal-utgifter.csv",
+        extra_headers={"Cache-Control": "private, no-store"},
     )

@@ -3,7 +3,7 @@
 The R2 tests drive an ``httpx.MockTransport`` rather than the network. What
 they check is the part that is ours: the URL, the headers, and that a document
 comes back byte-identical. Whether Cloudflare honours a correct SigV4 signature
-is not something a unit test can or should establish — but whether we produce
+is not something a unit test can or should establish, but whether we produce
 one is, and the vector below settles it.
 """
 
@@ -209,7 +209,7 @@ async def test_r2_signs_every_request() -> None:
 
 
 async def test_r2_reports_a_missing_object_distinctly() -> None:
-    """A 404 means the row and the bucket disagree — worth its own error."""
+    """A 404 means the row and the bucket disagree, worth its own error."""
     storage = r2_with(httpx.MockTransport(lambda _: httpx.Response(404)))
     with pytest.raises(ObjectNotFoundError):
         await storage.load("2026/00000000000000000000000000000000.pdf")
@@ -255,8 +255,8 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch, **overrides: str) -> Sett
 
     Neither the developer's environment nor the repo-root ``.env`` may decide
     the outcome of a configuration test. Set through the environment rather
-    than as constructor arguments, because that is the path a deployment takes
-    — including the string-to-type coercion.
+    than as constructor arguments, because that is the path a deployment takes,
+    including the string-to-type coercion.
     """
     for name in R2_VARIABLES:
         monkeypatch.delenv(name, raising=False)

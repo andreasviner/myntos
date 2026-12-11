@@ -67,6 +67,7 @@ from typing import Any, Protocol
 import httpx
 
 from myntos.core.config import Settings, get_settings
+from myntos.core.mail_guard import guard_outbound_mail, record_recipient_bounce
 
 logger = logging.getLogger(__name__)
 
@@ -287,6 +288,18 @@ class SmtpMailer:
     async def send(self, mail: Mail) -> Delivery:
         try:
             message = build_message(mail, self._settings)
+        except ValueError as error:
+            logger.error("could not build mail for SMTP: %s", type(error).__name__, exc_info=error)
+            return Delivery(sent=False, error=type(error).__name__)
+        recipient = mail.to.strip()
+        decision = await guard_outbound_mail(
+            recipient=recipient,
+            subject=mail.subject,
+            settings=self._settings,
+        )
+        if not decision.allowed:
+            return Delivery(sent=False, error=decision.reason)
+        try:
             await asyncio.to_thread(self._deliver, message)
         except (ValueError, OSError, smtplib.SMTPException) as error:
             # Logged at ERROR (without recipient address) so SMTP relay outages
@@ -295,6 +308,11 @@ class SmtpMailer:
             # Never pass exc_info for SMTPRecipientsRefused because its repr
             # embeds the recipient email address verbatim.
             if isinstance(error, smtplib.SMTPRecipientsRefused):
+                if any(
+                    isinstance(code, int) and 500 <= code < 600
+                    for code, _msg in error.recipients.values()
+                ):
+                    record_recipient_bounce(recipient, settings=self._settings)
                 logger.error("could not send mail via SMTP: %s", type(error).__name__)
             else:
                 logger.error(
@@ -382,6 +400,13 @@ class CloudflareMailer:
             f"{settings.cloudflare_account_id}/email/sending/send_raw"
         )
         recipient = mail.to.strip()
+        decision = await guard_outbound_mail(
+            recipient=recipient,
+            subject=mail.subject,
+            settings=settings,
+        )
+        if not decision.allowed:
+            return Delivery(sent=False, error=decision.reason)
         try:
             async with _client() as client:
                 response = await client.post(
@@ -411,7 +436,9 @@ class CloudflareMailer:
         if problem is not None:
             if recipient_issue:
                 # Permanent bounce or suppression for a specific recipient address:
-                # not a Cloudflare outage, so keep at WARNING without logging PII.
+                # remember locally by hash so retries stop hammering dead addresses,
+                # and keep at WARNING without logging PII.
+                record_recipient_bounce(recipient, settings=settings)
                 logger.warning("Cloudflare rejected mail recipient: %s", problem)
             else:
                 logger.error("Cloudflare Email Sending failed: %s", problem)
@@ -444,7 +471,7 @@ def _cloudflare_problem(response: httpx.Response, *, recipient: str) -> tuple[st
     emailed on the strength of a response nobody could read.
     """
     if response.status_code >= 400:
-        # Log HTTP status and provider error codes only — never raw response
+        # Log HTTP status and provider error codes only, never raw response
         # text, which can echo recipient email addresses into ERROR logs.
         error_codes = ""
         try:

@@ -43,6 +43,7 @@ from myntos.amelding.models import AmeldingSubmission
 from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import utc_now
 from myntos.core.clock import zip_datetime as _zip_datetime
+from myntos.core.formatting import filename_orgnr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.bank.models import BankStatementFile
 from myntos.domain.bilag.models import Attachment, VoucherExplanation
@@ -97,16 +98,20 @@ class CompleteExport:
     file_count: int
 
 
-def export_filename(orgnr: str, exported_at: datetime) -> str:
+def export_filename(
+    orgnr: str | None, exported_at: datetime, *, company_id: int | None = None
+) -> str:
     """``myntos-eksport-<orgnr>-<yyyymmdd>.zip`` in Norwegian time."""
     stamp = exported_at.astimezone(_OSLO).strftime("%Y%m%d")
-    return f"myntos-eksport-{orgnr}-{stamp}.zip"
+    slug = filename_orgnr(orgnr, company_id=company_id)
+    return f"myntos-eksport-{slug}-{stamp}.zip"
 
 
-def section_7_5_filename(orgnr: str, fmt: str) -> str:
+def section_7_5_filename(orgnr: str | None, fmt: str, *, company_id: int | None = None) -> str:
     """Download filename for the bokføringsforskriften § 7-5 letter."""
     ext = "txt" if fmt == "txt" else "pdf"
-    return f"melding-paragraf-7-5-{orgnr}.{ext}"
+    slug = filename_orgnr(orgnr, company_id=company_id)
+    return f"melding-paragraf-7-5-{slug}.{ext}"
 
 
 async def _load_or_missing(
@@ -244,7 +249,7 @@ async def build_complete_export(
                         f"SAF-T {year}: {len(blocking)} blokkerende feil, "
                         f"forklart i saft/{year}/feil.txt."
                     )
-                else:
+                elif company.orgnr is not None:
                     xml_bytes = saft_export.build_xml(snapshot.audit, version)
                     xml_name = saft_export.filename(company.orgnr, moment)
                     add_bytes(f"saft/{year}/{xml_name}", xml_bytes, section="saft")
@@ -738,7 +743,7 @@ async def build_complete_export(
 
         spool.seek(0)
         return CompleteExport(
-            filename=export_filename(company.orgnr, moment),
+            filename=export_filename(company.orgnr, moment, company_id=company.id),
             spool=spool,
             file_count=len(entries) + 1,
         )
@@ -761,8 +766,12 @@ def _build_manifest(
         "KOMPLETT EKSPORT FRA MYNTOS",
         "===========================",
         "",
-        f"Selskap:      {company.name}",
-        f"Org.nr.:      {_fmt_orgnr(company.orgnr)}",
+        f"Selskap:      {company.name}" if company.orgnr else f"Navn:         {company.name}",
+        (
+            f"Org.nr.:      {_fmt_orgnr(company.orgnr)}"
+            if company.orgnr
+            else "Type:         Privatperson uten organisasjonsnummer"
+        ),
         f"Eksportert:   {local_time} ({exported_at.isoformat()})",
         f"Eksportert av:{' '}{exported_by.full_name}",
         f"Programvare:  Myntos {__version__}",
@@ -828,18 +837,17 @@ def _address_lines(company: Company) -> str:
 def _section_7_5_blocks(company: Company) -> tuple[str, list[tuple[str | None, str]]]:
     """Structured bokmål content for the § 7-5 letter, shared by text and PDF."""
     orgnr_fmt = _fmt_orgnr(company.orgnr)
+    sender_label = f"{company.name} (org.nr. {orgnr_fmt})" if orgnr_fmt else company.name
     title = "Melding om oppbevaring av elektronisk regnskapsmateriale i utlandet"
     address = _address_lines(company)
     blocks: list[tuple[str | None, str]] = [
         (
             None,
-            "Til: Skatteetaten (Skattekontoret)\n"
-            f"Fra: {company.name} (org.nr. {orgnr_fmt})\n"
-            f"Adresse: {address}",
+            f"Til: Skatteetaten (Skattekontoret)\nFra: {sender_label}\nAdresse: {address}",
         ),
         (
             "1. Bakgrunn og hjemmel",
-            f"{company.name} (org.nr. {orgnr_fmt}) melder med dette fra til skattekontoret "
+            f"{sender_label} melder med dette fra til skattekontoret "
             "i samsvar med bokføringsforskriften § 7-5 (endret ved forskrift 27. januar 2025 "
             "nr. 79) om at virksomhetens elektroniske regnskapsmateriale oppbevares i EØS.\n"
             "Etter bokføringsforskriften § 7-5 er oppbevaring av elektronisk "
@@ -921,9 +929,9 @@ def render_section_7_5_text(company: Company) -> str:
 def render_section_7_5_pdf(company: Company) -> bytes:
     """Render the ready-to-send bokmål § 7-5 notification letter as a printable PDF."""
     title, blocks = _section_7_5_blocks(company)
-    subtitle = (
-        f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}  |  Bokføringsforskriften § 7-5"
-    )
+    orgnr_fmt = _fmt_orgnr(company.orgnr)
+    orgnr_part = f"  |  Org.nr. {orgnr_fmt}" if orgnr_fmt else ""
+    subtitle = f"{company.name}{orgnr_part}  |  Bokføringsforskriften § 7-5"
     pages: list[_Page] = []
     y = 0.0
 
@@ -939,7 +947,8 @@ def render_section_7_5_pdf(company: Company) -> bytes:
             y = top - 44
         else:
             page.text(MARGIN, top, title, size=9, bold=True)
-            page.right(RIGHT_X, top, f"Org.nr. {_fmt_orgnr(company.orgnr)}", size=8.5)
+            if orgnr_fmt:
+                page.right(RIGHT_X, top, f"Org.nr. {orgnr_fmt}", size=8.5)
             page.line(MARGIN, top - 8, RIGHT_X, width=0.5, grey=0.7)
             y = top - 26
         return page
@@ -981,7 +990,8 @@ def render_section_7_5_pdf(company: Company) -> bytes:
     page.text(MARGIN, y, "Navn og rolle:", size=9.5, bold=True)
     page.line(MARGIN + 95, y - 2, MARGIN + 330, width=0.5, grey=0.35)
     y -= 14
-    page.text(MARGIN + 95, y, f"For {company.name} (org.nr. {_fmt_orgnr(company.orgnr)})", size=8.5)
+    sig_entity = f"For {company.name} (org.nr. {orgnr_fmt})" if orgnr_fmt else f"For {company.name}"
+    page.text(MARGIN + 95, y, sig_entity, size=8.5)
 
     total = len(pages)
     for idx, p in enumerate(pages, start=1):

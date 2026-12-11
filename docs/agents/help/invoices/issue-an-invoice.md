@@ -35,6 +35,11 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
   «Bekreft med ID-porten og aktiver e-faktura» if unconfirmed; untick receiving
   to choose «Aktiver kun sending av e-faktura»). Private customers are exempt
   and can be billed without EHF via «Skriv faktura uten e-faktura».
+- **Private individuals without an orgnr («Privatperson (uten org.nr.)»)** can
+  issue invoices, recurring invoices, mass invoices, reminders, and credit notes
+  with KID, PDF download, and shareable invoice links without setting up EHF.
+  VAT is strictly 0 % (`tax_code` `"0"`), and the invoice PDF omits `Org.nr.`
+  and `MVA` while showing the seller's name and address.
 - A kontonummer on the company. Without one, the page says so at the top and
   no invoice can be issued:
   [Add a bank account](https://myntos.no/llms/help/company-and-access/add-a-bank-account.md).
@@ -56,8 +61,10 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
    kjøperen selv» and fill in «Organisasjonsnummer», «Navn», «Adresse»,
    «Postnummer» and «Poststed». Untick «Kjøperen er bokføringspliktig
    (næringsdrivende)» if the buyer is a private person.
-4. Under «Levering og betaling», check «Leveringsdato» (today is filled in),
-   «Forfallsdato» (14 days ahead is filled in) and «Leveringssted» (the
+4. Under «Levering og betaling», check «Fakturadato» (today is filled in; during
+   the first 15 Norwegian business days of a month, «Bruk … (siste dag i
+   forrige måned)» lets you pick the last day of the preceding month),
+   «Leveringsdato» (today is filled in), «Forfallsdato» (14 days ahead is filled
    company's own town is filled in). Fill in «Deres referanse» if the customer
    gave one; public sector customers require it. Here you can also choose
    «Språk på faktura-PDF» («Norsk (bokmål)» or «Engelsk (English)») and add a

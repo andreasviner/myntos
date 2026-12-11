@@ -151,6 +151,7 @@ choosing a route (nothing is stored or posted):
      `tripletex_csv_file`, `tripletex_printout_pdf`, `sie4`, `gbat10`,
      `journal_csv`, `journal_xlsx`, `saldobalanse_csv`, `saldobalanse_xlsx`,
      `parties_csv`, `parties_xlsx`, `products_csv`, `products_xlsx`,
+     `invoices_csv`, `invoices_xlsx`, `expenses_csv`, `expenses_xlsx`,
      `bilag_zip`, `bank_camt053`, `ehf_invoice`, `unsupported`).
    - `program_slug` and `program_name` (when identified).
    - `years`, `orgnr`, and `orgnr_matches` (compared against the company's
@@ -162,6 +163,8 @@ choosing a route (nothing is stored or posted):
      - `saldobalanse` → `POST /api/v1/companies/{company_id}/inngaende-balanse/saldobalanse`
      - `parties` → `POST /api/v1/companies/{company_id}/utvidet/migrering/parter-csv`
      - `products` → `POST /api/v1/companies/{company_id}/utvidet/migrering/produkter-csv`
+     - `invoices_csv` → `POST /api/v1/companies/{company_id}/utvidet/migrering/fakturaer-csv`
+     - `expenses_csv` → `POST /api/v1/companies/{company_id}/utvidet/migrering/utgifter-csv`
      - `bank` / `ehf` / `unsupported` → guide the user to Bank, Innkommende,
        or ask for a supported export.
 

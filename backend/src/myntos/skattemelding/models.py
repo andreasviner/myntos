@@ -45,6 +45,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from myntos.core.field_crypto import EncryptedText
 from myntos.db.base import Base
 from myntos.domain.ledger.models import MONEY
 
@@ -93,7 +94,7 @@ class SkattemeldingFiling(Base):
     partsnummer: Mapped[int] = mapped_column(BigInteger)
     # The envelope as checked, which is what is uploaded: the skattemelding and
     # the næringsspesifikasjon inside it, base64, byte for byte.
-    request_xml: Mapped[str] = mapped_column(Text)
+    request_xml: Mapped[str] = mapped_column(EncryptedText(aad="skattemelding_filing.request_xml"))
     # SHA-256 of the næringsspesifikasjon alone. It has no timestamp or
     # reference in it, so the same books build the same bytes, and a fresh
     # build that hashes differently is books that moved.
@@ -117,7 +118,9 @@ class SkattemeldingFiling(Base):
 
     # ``validertOK`` or ``validertMedFeil``, and the whole answer.
     validation_status: Mapped[str] = mapped_column(String(64))
-    validation_xml: Mapped[str] = mapped_column(Text)
+    validation_xml: Mapped[str] = mapped_column(
+        EncryptedText(aad="skattemelding_filing.validation_xml")
+    )
     validated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -226,7 +229,9 @@ class SkattemeldingValidationJob(Base):
     status: Mapped[str] = mapped_column(String(32))
     melding_id: Mapped[str] = mapped_column(String(64))
     partsnummer: Mapped[int] = mapped_column(BigInteger)
-    request_xml: Mapped[str] = mapped_column(Text)
+    request_xml: Mapped[str] = mapped_column(
+        EncryptedText(aad="skattemelding_validation_job.request_xml")
+    )
     content_hash: Mapped[str] = mapped_column(String(64))
     answers: Mapped[dict[str, Any]] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
     has_auditor: Mapped[bool] = mapped_column(Boolean)

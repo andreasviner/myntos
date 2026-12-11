@@ -363,17 +363,104 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </section>
     </div>
 
-    {/* --- Fane 4: Open Banking / PSD2 --- */}
+    {/* --- Fane 4: Open Banking / PSD2 (ZTL Payment V2) --- */}
     <div id="panel-bankkobling" role="tabpanel" aria-labelledby="tab-btn-bankkobling" hidden>
+      <p class="status" id="psd2-callback-notice" hidden></p>
+      <p class="status" data-tone="warn" id="psd2-plan-notice" hidden></p>
+
       <section class="card" id="open-banking-card">
-        <h2 class="card-title">Automatisk bankkobling (Open Banking / PSD2)</h2>
-        <p class="muted section-sub">
-          Myntos er klargjort for norske PSD2-leverandører (ZTL Payment, Aritma og Neonomics) med
-          90- og 180-dagers fornyelsespåminnelse. Når API-nøkler er lagt inn i miljøet, hentes
-          transaksjoner direkte inn i bankavstemmingen.
-        </p>
+        <div class="card-head-row">
+          <div>
+            <h2 class="card-title">Automatisk bankkobling (Open Banking / PSD2)</h2>
+            <p class="muted section-sub">
+              Koble selskapets bankkontoer direkte via ZTL Payment for sanntidssaldo, automatisk
+              transaksjonssynkronisering til bankavstemming og direkte betalinger med BankID.
+            </p>
+          </div>
+          <span class="pill pill-neutral" id="psd2-env-badge" hidden></span>
+        </div>
         <p class="status" id="open-banking-status" hidden></p>
         <div id="providers-grid" class="providers-grid"></div>
+      </section>
+
+      {/* Steg 1: Selskapsgodkjenning (ZTL Onboarding) */}
+      <section class="card" id="psd2-onboarding-card" hidden>
+        <div class="card-head-row">
+          <div>
+            <h2 class="card-title">Selskapsgodkjenning hos ZTL</h2>
+            <p class="muted section-sub">
+              Før første bankkobling må selskapet godkjennes og signere kundeavtale hos ZTL.
+              Gjenopptar du en påbegynt godkjenning, hentes en ny lenke fra der du stoppet.
+            </p>
+          </div>
+          <span class="pill pill-neutral" id="psd2-onboarding-badge">Ikke startet</span>
+        </div>
+
+        <p class="muted small-note" id="psd2-onboarding-meta" hidden></p>
+        <ul class="staged-list" id="psd2-signers-list" hidden></ul>
+
+        <details class="inner-details" id="psd2-sandbox-opts" hidden>
+          <summary>Sandbox-testvalg (kun i testmiljø)</summary>
+          <p class="muted small-note">
+            Bruk reserverte testnumre for forutsigbart utfall (111111111 = Accepted, 222222222 =
+            ManualHandling, 333333333 = Rejected) eller et gyldig Tenor-organisasjonsnummer.
+          </p>
+          <div class="form-grid">
+            <label class="field">
+              <span>Test-land</span>
+              <select id="psd2-onboarding-country">
+                <option value="NO">Norge (NO)</option>
+                <option value="DK">Danmark (DK)</option>
+                <option value="SE">Sverige (SE)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Overstyr organisasjonsnummer i sandbox (valgfritt)</span>
+              <input
+                type="text"
+                id="psd2-onboarding-orgnr"
+                maxlength="12"
+                inputmode="numeric"
+                placeholder="F.eks. 111111111 eller Tenor-orgnr"
+              />
+            </label>
+          </div>
+        </details>
+
+        <div class="form-actions" id="psd2-onboarding-actions">
+          <button type="button" class="btn btn-primary btn-small" id="psd2-onboarding-start">
+            Start selskapsgodkjenning
+          </button>
+          <a
+            class="btn btn-ghost btn-small"
+            id="psd2-onboarding-link"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            hidden
+          >
+            Åpne ZTL-signering
+          </a>
+          <button type="button" class="btn btn-ghost btn-small" id="psd2-onboarding-refresh">
+            Oppdater status
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="psd2-onboarding-cancel" hidden>
+            Avbryt onboarding
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="psd2-onboarding-intl" hidden>
+            Aktiver utenlandsbetalinger
+          </button>
+        </div>
+        <p class="status" id="psd2-onboarding-status" hidden></p>
+      </section>
+
+      {/* Steg 2: Banksamtykke (BankID) */}
+      <section class="card" id="psd2-consent-card">
+        <h2 class="card-title">Banksamtykke (BankID)</h2>
+        <p class="muted section-sub">
+          Samtykket er personlig, gjelder per bank og organisasjonsnummer, og varer normalt i 180
+          dager. Når samtykket er gyldig, hentes autoriserte kontoer automatisk.
+        </p>
 
         <form id="consent-form" class="consent-form" hidden novalidate>
           <h3 class="sub-heading">Nytt PSD2-samtykke</h3>
@@ -386,8 +473,42 @@ import BaseLayout from '../layouts/BaseLayout.astro';
                 <option value="neonomics">Neonomics</option>
               </select>
             </label>
+            <label class="field" id="consent-country-field">
+              <span>Bankland</span>
+              <select id="consent-country">
+                <option value="NO">Norge (NO)</option>
+                <option value="DK">Danmark (DK)</option>
+                <option value="SE">Sverige (SE)</option>
+              </select>
+            </label>
+            <label class="field" id="consent-bank-field">
+              <span>Bank</span>
+              <select id="consent-bank">
+                <option value="">Henter støttede banker …</option>
+              </select>
+            </label>
+            <label class="field" id="consent-branch-field" hidden>
+              <span>Bankgren</span>
+              <select id="consent-branch"></select>
+            </label>
+            <label class="field" id="consent-userid-field">
+              <span>Bruker-ID i banken</span>
+              <input
+                type="text"
+                id="consent-bank-user-id"
+                maxlength="64"
+                placeholder="F.eks. TX99999 (DNB sandbox) eller fødselsnummer"
+              />
+            </label>
+            <label class="field" id="consent-usage-field">
+              <span>Kontotype</span>
+              <select id="consent-usage">
+                <option value="BUSINESS">Bedriftskonto (BUSINESS)</option>
+                <option value="PRIVATE">Privatkonto for ENK (PRIVATE)</option>
+              </select>
+            </label>
             <label class="field">
-              <span>Bankkonto (valgfritt)</span>
+              <span>Knytt til registrert bankkonto (valgfritt)</span>
               <select id="consent-bank-account">
                 <option value="">Alle registrerte kontoer</option>
               </select>
@@ -400,17 +521,319 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               </select>
             </label>
           </div>
-          <button type="submit" class="btn btn-primary btn-small" id="consent-submit">
-            Start bankkobling
-          </button>
+          <p class="muted small-note" id="consent-bank-constraints" hidden></p>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-small" id="consent-submit">
+              Start bankkobling
+            </button>
+          </div>
           <p class="status" id="consent-status" hidden></p>
         </form>
+
+        <div id="psd2-sca-qr-box" class="sca-qr-box" hidden>
+          <p class="small-note"><strong>Skann QR-koden med bankappen for å fullføre godkjenning:</strong></p>
+          <div id="psd2-sca-qr-slot"></div>
+        </div>
 
         <h3 class="sub-heading">Registrerte samtykker</h3>
         <div id="consents-list" class="stack-list"></div>
         <p class="muted small-note" id="consents-empty" hidden>
           Ingen aktive bankkoblinger ennå. I mellomtiden kan du importere{' '}
           <a href="/bank/">camt.053-kontoutskrifter</a> og OCR/camt.054-filer manuelt.
+        </p>
+      </section>
+
+      {/* Steg 3: Tilkoblede bankkontoer, sanntidssaldo og AIS-synkronisering */}
+      <section class="card" id="psd2-accounts-card">
+        <div class="card-head-row">
+          <div>
+            <h2 class="card-title">Tilkoblede bankkontoer og transaksjonssynk</h2>
+            <p class="muted section-sub">
+              Hent sanntidssaldo (bokført og disponibel) og synkroniser bokførte bevegelser rett inn
+              i <a href="/bank/">Bankavstemming</a> uten duplikater.
+            </p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-small" id="psd2-accounts-refresh">
+            Hent kontoer fra bank
+          </button>
+        </div>
+
+        <div class="form-grid" id="psd2-sync-range-row">
+          <label class="field">
+            <span>Synkroniser fra dato (valgfritt)</span>
+            <input type="date" id="psd2-sync-from" />
+          </label>
+          <label class="field">
+            <span>Synkroniser til dato (valgfritt)</span>
+            <input type="date" id="psd2-sync-to" />
+          </label>
+        </div>
+        <p class="status" id="psd2-accounts-status" hidden></p>
+        <div id="psd2-accounts-list" class="stack-list"></div>
+        <p class="muted small-note" id="psd2-accounts-empty" hidden>
+          Ingen tilkoblede kontoer funnet ennå. Fullfør banksamtykke over og trykk «Oppdater status»
+          på samtykket for å hente kontoene.
+        </p>
+      </section>
+
+      {/* Steg 4: Direkte PSD2-betalinger, kurv, lønn og utland/valuta */}
+      <section class="card" id="psd2-payments-card">
+        <h2 class="card-title">Direkte bankbetaling (PSD2)</h2>
+        <p class="muted section-sub">
+          Opprett innenlandsbetalinger, betalingskurver, utenlandsbetalinger med valutakurs eller
+          lønnsutbetalinger direkte mot banken. Opprettelse og BankID-godkjenning er to separate
+          steg, slik at avbrutt signering eller to-personers godkjenning alltid kan gjenopptas her.
+        </p>
+
+        <div id="psd2-pay-creator" hidden>
+          <div class="form-grid">
+            <label class="field">
+              <span>Betal fra tilkoblet bankkonto</span>
+              <select id="psd2-pay-source-account">
+                <option value="">Ingen aktiv konto ennå</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="psd2-mode-bar" role="tablist" aria-label="Betalingstype for PSD2">
+            <button
+              type="button"
+              class="btn btn-ghost btn-small psd2-mode-btn"
+              data-pay-mode="domestic"
+              aria-pressed="true"
+            >
+              Innenlands / kurv
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-small psd2-mode-btn"
+              data-pay-mode="cross_border"
+              aria-pressed="false"
+            >
+              Utland / valuta
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-small psd2-mode-btn"
+              data-pay-mode="payroll"
+              aria-pressed="false"
+            >
+              Lønnsutbetaling
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-small psd2-mode-btn"
+              data-pay-mode="batch"
+              aria-pressed="false"
+            >
+              Send godkjent bunt
+            </button>
+          </div>
+
+          {/* Innenlands / blandet betalingskurv */}
+          <form id="psd2-domestic-form" class="psd2-subform" novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>Mottakers navn</span>
+                <input type="text" id="psd2-dom-name" maxlength="140" placeholder="F.eks. Leverandør AS" />
+              </label>
+              <label class="field">
+                <span>Kontonummer (11 sifre eller IBAN)</span>
+                <input type="text" id="psd2-dom-account" maxlength="34" placeholder="1234.56.78903" />
+              </label>
+              <label class="field">
+                <span>Beløp</span>
+                <input type="text" id="psd2-dom-amount" inputmode="decimal" placeholder="0,00" />
+              </label>
+              <label class="field">
+                <span>Forfallsdato</span>
+                <input type="date" id="psd2-dom-due" />
+              </label>
+              <label class="field">
+                <span>KID (valgfritt)</span>
+                <input type="text" id="psd2-dom-kid" maxlength="25" inputmode="numeric" placeholder="Brukes i stedet for melding" />
+              </label>
+              <label class="field">
+                <span>Melding (hvis uten KID)</span>
+                <input type="text" id="psd2-dom-msg" maxlength="140" placeholder="Faktura 1042" />
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost btn-small" id="psd2-dom-add-basket">
+                Legg til i kurv
+              </button>
+              <button type="submit" class="btn btn-primary btn-small" id="psd2-dom-submit">
+                Opprett betaling i bank
+              </button>
+            </div>
+            <ul class="staged-list" id="psd2-basket-list" hidden></ul>
+          </form>
+
+          {/* Utenlandsbetaling / valuta (SPOT / FWD) */}
+          <form id="psd2-intl-form" class="psd2-subform" hidden novalidate>
+            <p class="muted small-note">
+              Internasjonal betalingstjeneste er stengt fredag kl. 23:00 til mandag kl. 08:00.
+              SPOT-betalinger etter fredag kl. 16:00 utføres mandag. Ved valutaveksling inngås
+              bindende valutakursavtale med tidsbegrenset kurs og kanselleringsgebyr ved avbrudd.
+            </p>
+            <div class="form-grid">
+              <label class="field">
+                <span>Mottakers navn</span>
+                <input type="text" id="psd2-intl-name" maxlength="140" placeholder="F.eks. Example GmbH" />
+              </label>
+              <label class="field">
+                <span>Mottakerland (ISO-2)</span>
+                <select id="psd2-intl-country">
+                  <option value="SE">Sverige (SE)</option>
+                  <option value="DK">Danmark (DK)</option>
+                  <option value="DE">Tyskland (DE)</option>
+                  <option value="GB">Storbritannia (GB)</option>
+                  <option value="US">USA (US)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Valuta</span>
+                <select id="psd2-intl-currency">
+                  <option value="EUR">EUR</option>
+                  <option value="SEK">SEK</option>
+                  <option value="DKK">DKK</option>
+                  <option value="USD">USD</option>
+                  <option value="GBP">GBP</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>IBAN eller kontonummer</span>
+                <input type="text" id="psd2-intl-account" maxlength="34" placeholder="DE89370400440532013000" />
+              </label>
+              <label class="field">
+                <span>BIC/SWIFT</span>
+                <input type="text" id="psd2-intl-bic" maxlength="11" placeholder="COBADEFFXXX" />
+              </label>
+              <label class="field">
+                <span>Beløp i mottakervaluta</span>
+                <input type="text" id="psd2-intl-amount" inputmode="decimal" placeholder="0,00" />
+              </label>
+              <label class="field">
+                <span>Forfallsdato (SPOT eller termin FWD)</span>
+                <input type="date" id="psd2-intl-due" />
+              </label>
+              <label class="field">
+                <span>Melding til mottaker</span>
+                <input type="text" id="psd2-intl-msg" maxlength="140" placeholder="Invoice 2026-88" />
+              </label>
+              <label class="field">
+                <span>Mottakers gateadresse</span>
+                <input type="text" id="psd2-intl-street" maxlength="70" placeholder="Hauptstrasse" />
+              </label>
+              <label class="field">
+                <span>Postnummer og by</span>
+                <input type="text" id="psd2-intl-city" maxlength="50" placeholder="10115 Berlin" />
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost btn-small" id="psd2-intl-add-basket">
+                Legg til i kurv
+              </button>
+              <button type="submit" class="btn btn-primary btn-small" id="psd2-intl-submit">
+                Hent kurs og opprett utenlandsbetaling
+              </button>
+            </div>
+          </form>
+
+          {/* Lønnsutbetaling (norsk lønn + automatisk utenlandssplitt) */}
+          <form id="psd2-payroll-form" class="psd2-subform" hidden novalidate>
+            <p class="muted small-note">
+              Lønn med utbetaling i dag må opprettes før kl. 11:00 (krediteres ca. kl. 15:30).
+              Lønn opprettet før kl. 23:59 med forfall i morgen krediteres normalt kl. 09:30–10:00.
+              Norske og utenlandske lønnsutbetalinger splittes automatisk i to separate BankID-signeringer.
+            </p>
+            <div class="form-grid">
+              <label class="field">
+                <span>Utbetalingsdato</span>
+                <input type="date" id="psd2-pay-sal-due" />
+              </label>
+              <label class="field">
+                <span>Ansatt navn</span>
+                <input type="text" id="psd2-pay-sal-name" maxlength="140" placeholder="Kari Nordmann" />
+              </label>
+              <label class="field">
+                <span>Kontonummer / IBAN</span>
+                <input type="text" id="psd2-pay-sal-acct" maxlength="34" placeholder="1234.56.78903" />
+              </label>
+              <label class="field">
+                <span>Beløp</span>
+                <input type="text" id="psd2-pay-sal-amount" inputmode="decimal" placeholder="0,00" />
+              </label>
+              <label class="field">
+                <span>Land</span>
+                <select id="psd2-pay-sal-country">
+                  <option value="NO">Norge (NO)</option>
+                  <option value="SE">Sverige (SE)</option>
+                  <option value="DK">Danmark (DK)</option>
+                  <option value="DE">Tyskland (DE)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Valuta</span>
+                <select id="psd2-pay-sal-currency">
+                  <option value="NOK">NOK</option>
+                  <option value="EUR">EUR</option>
+                  <option value="SEK">SEK</option>
+                  <option value="DKK">DKK</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="btn btn-ghost btn-small" id="psd2-sal-add-recipient">
+                Legg til ansatt
+              </button>
+              <button type="submit" class="btn btn-primary btn-small" id="psd2-sal-submit">
+                Opprett lønnsutbetaling
+              </button>
+            </div>
+            <ul class="staged-list" id="psd2-sal-list" hidden></ul>
+          </form>
+
+          {/* Send godkjent pain.001-betalingsbunt direkte via PSD2 */}
+          <form id="psd2-batch-form" class="psd2-subform" hidden novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>Velg godkjent betalingsbunt</span>
+                <select id="psd2-batch-select">
+                  <option value="">Ingen godkjente betalingsbunter</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-small" id="psd2-batch-submit">
+                Send betalingsbunt til bank (PSD2)
+              </button>
+            </div>
+          </form>
+
+          <p class="status" id="psd2-pay-create-status" hidden></p>
+          <ul class="psd2-warnings" id="psd2-pay-warnings" hidden></ul>
+        </div>
+
+        <h3 class="sub-heading">Opprettede PSD2-betalinger</h3>
+        <div id="psd2-approve-bar" class="psd2-approve-bar" hidden>
+          <label class="check-field" id="psd2-fx-terms-wrap" hidden>
+            <input type="checkbox" id="psd2-fx-terms-check" />
+            <span>
+              Jeg bekrefter at jeg inngår en bindende valutakursavtale og er kjent med at
+              kansellering kan medføre kanselleringsgebyr.
+            </span>
+          </label>
+          <div class="form-actions">
+            <button type="button" class="btn btn-primary btn-small" id="psd2-approve-selected-btn">
+              Godkjenn valgte i bank (BankID)
+            </button>
+          </div>
+        </div>
+        <p class="status" id="psd2-payments-status" hidden></p>
+        <div id="psd2-payments-list" class="stack-list"></div>
+        <p class="muted small-note" id="psd2-payments-empty" hidden>
+          Ingen direkte PSD2-betalinger opprettet ennå.
         </p>
       </section>
     </div>
@@ -435,25 +858,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import {
     approvePaymentBatch,
+    approvePsd2Payments,
+    cancelOpenBankingOnboarding,
+    cancelPsd2Payment,
     createPaymentBatch,
     downloadPain001Xml,
+    enableInternationalPayments,
+    fetchConnectedAccountBalance,
     getBankAccountReconciliation,
+    getCrossBorderRequirements,
+    getOpenBankingConsent,
+    getOpenBankingOnboarding,
     getOpenBankingStatus,
+    getPsd2PaymentStatus,
     importOcrFile,
     initiateOpenBankingConsent,
+    initiatePsd2Payments,
+    initiatePsd2Payroll,
+    listConnectedBankAccounts,
     listOcrImports,
     listPaymentBatches,
+    listSupportedBanks,
+    refreshPsd2FxQuote,
+    revokeOpenBankingConsent,
     settleOcrImport,
     splitVoucherAcrossBankLines,
+    startOpenBankingOnboarding,
+    syncConnectedAccountTransactions,
     updateBankAccountGlMapping,
     uploadPain002Report,
     type BankAccountBalanceComparison,
+    type BankOnboarding,
+    type ConnectedBankAccount,
     type ManualPaymentItemInput,
     type OcrImportFile,
     type OpenBankingProviderCode,
     type OpenBankingStatusResponse,
     type PaymentBatch,
+    type Psd2PaymentInstruction,
+    type Psd2PaymentLinePayload,
+    type Psd2PayrollRecipientPayload,
+    type ScaChallenge,
     type SupplierPaymentItemInput,
+    type SupportedBank,
   } from '../lib/api_bank_payments';
   import {
     SUPPORTED_PAYMENT_CURRENCIES,
@@ -464,6 +911,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     canUploadPain002,
     consentStatusBadge,
     evaluateBatchApproval,
+    formatCountdownMmSs,
+    isPsd2Approvable,
+    isPsd2Cancellable,
     isValidBic,
     isValidIban,
     isValidKid,
@@ -471,13 +921,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     itemKindLabel,
     ocrFormatLabel,
     ocrMatchBadge,
+    onboardingStatusBadge,
+    psd2PaymentKindLabel,
+    psd2PaymentStatusBadge,
+    psd2StatusReasonLabel,
     reconciliationBadge,
+    remainingQuoteSeconds,
     sumDecimalStrings,
   } from '../lib/bank_payments';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { populateCountrySelect } from '../lib/countries';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kontonummer, kroner, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   type TabKey = 'remittering' | 'ocr' | 'kontoavstemming' | 'bankkobling';
@@ -1479,9 +1935,561 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   });
 
-  // --- Open Banking / PSD2 -----------------------------------------------------
+  // --- Open Banking / PSD2 (ZTL Payment V2) ------------------------------------
+
+  let loadedBanks: SupportedBank[] = [];
+  let cachedBatches: PaymentBatch[] = [];
+  let stagedPsd2Basket: Psd2PaymentLinePayload[] = [];
+  let stagedPsd2Payroll: Psd2PayrollRecipientPayload[] = [];
+  let quoteCountdownTimer: number | null = null;
+  let fxMetaLoaded = false;
+
+  function showScaChallenge(sca: ScaChallenge | null, statusNode: HTMLElement, okPrefix: string): void {
+    const qrBox = el<HTMLElement>('#psd2-sca-qr-box');
+    const qrSlot = el<HTMLElement>('#psd2-sca-qr-slot');
+    if (sca?.sca_type === 'qr' && sca.qr_image) {
+      const qrImg = document.createElement('img');
+      qrImg.alt = 'BankID QR-kode for godkjenning';
+      qrImg.width = 200;
+      qrImg.height = 200;
+      qrImg.src = sca.qr_image.startsWith('data:')
+        ? sca.qr_image
+        : `data:image/png;base64,${sca.qr_image}`;
+      qrSlot.replaceChildren(qrImg);
+      show(qrBox, true);
+      setStatus(statusNode, `${okPrefix} Skann QR-koden under med bankappen.`, 'ok');
+      return;
+    }
+    qrSlot.replaceChildren();
+    show(qrBox, false);
+    if (sca?.url) {
+      setStatus(statusNode, `${okPrefix} Åpner bankens godkjenningsside …`, 'ok');
+      window.open(sca.url, '_blank', 'noopener,noreferrer');
+    } else {
+      setStatus(statusNode, okPrefix, 'ok');
+    }
+  }
+
+  function renderOnboardingSection(ob: BankOnboarding | null, ztlEnv: string, ztlConfigured: boolean): void {
+    const card = el<HTMLElement>('#psd2-onboarding-card');
+    show(card, ztlConfigured);
+    if (!ztlConfigured) return;
+
+    const badgeEl = el<HTMLElement>('#psd2-onboarding-badge');
+    const badge = onboardingStatusBadge(ob?.status);
+    badgeEl.textContent = badge.label;
+    badgeEl.className = `pill pill-${badge.tone}`;
+
+    const meta = el<HTMLElement>('#psd2-onboarding-meta');
+    if (ob) {
+      const parts = [
+        `Org.nr ${ob.organization_number} (${ob.country_code})`,
+        ob.signing_status ? `Signering: ${ob.signing_status}` : null,
+        ob.international_payments_status ? `Utland: ${ob.international_payments_status}` : null,
+      ].filter(Boolean);
+      meta.textContent = parts.join(' · ');
+      show(meta, true);
+    } else {
+      show(meta, false);
+    }
+
+    const signersList = el<HTMLElement>('#psd2-signers-list');
+    signersList.replaceChildren();
+    if (ob && ob.signers.length > 0) {
+      for (const signer of ob.signers) {
+        const li = document.createElement('li');
+        li.className = 'staged-item';
+        const left = document.createElement('span');
+        left.textContent = `${signer.name} · ${signer.status === 'Signed' ? 'Signert' : 'Venter på signering'}`;
+        li.append(left);
+        if (signer.signing_url && signer.status !== 'Signed') {
+          const a = document.createElement('a');
+          a.className = 'btn btn-ghost btn-small';
+          a.href = signer.signing_url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = 'Signer avtale';
+          li.append(a);
+        }
+        signersList.append(li);
+      }
+      show(signersList, true);
+    } else {
+      show(signersList, false);
+    }
+
+    show(el<HTMLElement>('#psd2-sandbox-opts'), ztlEnv === 'sandbox' && mayManage());
+
+    const startBtn = el<HTMLButtonElement>('#psd2-onboarding-start');
+    const linkEl = el<HTMLAnchorElement>('#psd2-onboarding-link');
+    const cancelBtn = el<HTMLButtonElement>('#psd2-onboarding-cancel');
+    const intlBtn = el<HTMLButtonElement>('#psd2-onboarding-intl');
+
+    const isActive = Boolean(ob && ob.status !== 'Accepted' && ob.status !== 'Rejected');
+    const isAccepted = ob?.status === 'Accepted';
+
+    startBtn.textContent = isActive
+      ? 'Fortsett selskapsgodkjenning'
+      : isAccepted
+        ? 'Godkjent hos ZTL'
+        : 'Start selskapsgodkjenning';
+    show(startBtn, mayManage() && !isAccepted);
+
+    if (ob?.onboarding_url && isActive) {
+      linkEl.href = ob.onboarding_url;
+      show(linkEl, true);
+    } else {
+      show(linkEl, false);
+    }
+    show(cancelBtn, mayManage() && isActive);
+    const crossBorderEnabled = ob?.international_payments_status === 'ENABLED';
+    show(intlBtn, mayManage() && isAccepted && !crossBorderEnabled);
+  }
+
+  function renderBankDropdown(): void {
+    const bankSel = el<HTMLSelectElement>('#consent-bank');
+    const branchField = el<HTMLElement>('#consent-branch-field');
+    const constraintsEl = el<HTMLElement>('#consent-bank-constraints');
+    const prevVal = bankSel.value;
+
+    bankSel.replaceChildren();
+    if (loadedBanks.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Ingen banker lastet ennå';
+      bankSel.append(opt);
+      show(branchField, false);
+      show(constraintsEl, false);
+      return;
+    }
+    for (const bank of loadedBanks) {
+      const opt = document.createElement('option');
+      opt.value = bank.bic;
+      opt.textContent = `${bank.name} (${bank.bic})`;
+      bankSel.append(opt);
+    }
+    if (prevVal && loadedBanks.some((b) => b.bic === prevVal)) {
+      bankSel.value = prevVal;
+    } else {
+      const dnb = loadedBanks.find((b) => b.bic === 'DNBANOKK');
+      if (dnb) bankSel.value = dnb.bic;
+    }
+    syncSelectedBankDetails();
+  }
+
+  function syncSelectedBankDetails(): void {
+    const bankSel = el<HTMLSelectElement>('#consent-bank');
+    const branchField = el<HTMLElement>('#consent-branch-field');
+    const branchSel = el<HTMLSelectElement>('#consent-branch');
+    const constraintsEl = el<HTMLElement>('#consent-bank-constraints');
+    const chosen = loadedBanks.find((b) => b.bic === bankSel.value);
+    if (!chosen) {
+      show(branchField, false);
+      show(constraintsEl, false);
+      return;
+    }
+    if (chosen.branches.length > 0) {
+      branchSel.replaceChildren();
+      for (const br of chosen.branches) {
+        const opt = document.createElement('option');
+        opt.value = br.branch;
+        opt.textContent = `${br.name} (${br.branch})`;
+        branchSel.append(opt);
+      }
+      show(branchField, true);
+    } else {
+      show(branchField, false);
+    }
+    const c = chosen.constraints;
+    if (c) {
+      const bits = [
+        `Produkter: ${chosen.supported_products.join(', ')}`,
+        c.max_basket_size > 0 ? `Maks kurv: ${c.max_basket_size}` : 'Kurv ikke støttet',
+        c.ais_max_date_range_months ? `Historikk: ${c.ais_max_date_range_months} mnd` : null,
+        c.ais_max_date_range_note ? c.ais_max_date_range_note : null,
+      ].filter(Boolean);
+      constraintsEl.textContent = bits.join(' · ');
+      show(constraintsEl, true);
+    } else {
+      show(constraintsEl, false);
+    }
+  }
+
+  async function loadBanksForConsent(country: 'NO' | 'SE' | 'DK'): Promise<void> {
+    if (company === null) return;
+    try {
+      loadedBanks = await listSupportedBanks(company.id, country);
+      renderBankDropdown();
+    } catch {
+      loadedBanks = [];
+      renderBankDropdown();
+    }
+  }
+
+  function renderConnectedAccounts(accounts: ConnectedBankAccount[]): void {
+    const list = el<HTMLElement>('#psd2-accounts-list');
+    list.replaceChildren();
+    show(el<HTMLElement>('#psd2-accounts-empty'), accounts.length === 0);
+
+    const srcSel = el<HTMLSelectElement>('#psd2-pay-source-account');
+    const prevSrc = srcSel.value;
+    srcSel.replaceChildren();
+    const activeAccounts = accounts.filter((a) => a.consent_status === 'aktiv');
+    if (activeAccounts.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Ingen aktive tilkoblede kontoer ennå';
+      srcSel.append(opt);
+    } else {
+      for (const a of activeAccounts) {
+        const opt = document.createElement('option');
+        opt.value = String(a.id);
+        const num = a.bban ? kontonummer(a.bban) : a.iban ?? a.external_account_id;
+        const avail =
+          a.available_balance !== null
+            ? ` · Disp. ${formatBatchAmount(a.available_balance, a.balance_currency || a.currency)}`
+            : '';
+        opt.textContent = `${a.name || 'Bankkonto'} (${num}, ${a.currency})${avail}`;
+        srcSel.append(opt);
+      }
+      if (prevSrc && activeAccounts.some((a) => String(a.id) === prevSrc)) {
+        srcSel.value = prevSrc;
+      }
+    }
+
+    for (const acct of accounts) {
+      const item = document.createElement('article');
+      item.className = 'item-card';
+      const head = document.createElement('div');
+      head.className = 'item-card-head';
+      const left = document.createElement('div');
+      const title = document.createElement('strong');
+      const num = acct.bban ? kontonummer(acct.bban) : acct.iban ?? acct.external_account_id;
+      title.textContent = `${acct.name || 'Bankkonto'} · ${num} (${acct.currency})`;
+      const meta = document.createElement('p');
+      meta.className = 'muted item-meta mono';
+      const balParts: string[] = [];
+      if (acct.booked_balance !== null) {
+        balParts.push(
+          `Bokført: ${formatBatchAmount(acct.booked_balance, acct.balance_currency || acct.currency)}`,
+        );
+      }
+      if (acct.available_balance !== null) {
+        balParts.push(
+          `Disponibel: ${formatBatchAmount(acct.available_balance, acct.balance_currency || acct.currency)}`,
+        );
+      }
+      if (acct.company_bank_account) {
+        balParts.push(`Koblet til bankkonto ${kontonummer(acct.company_bank_account)}`);
+      } else {
+        balParts.push('Ikke registrert under Selskapet ennå');
+      }
+      if (acct.last_synced_at) {
+        balParts.push(`Sist synkronisert ${isoDate(acct.last_synced_at)}`);
+      }
+      meta.textContent = balParts.join(' · ');
+      left.append(title, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'item-actions';
+
+      const balBtn = document.createElement('button');
+      balBtn.type = 'button';
+      balBtn.className = 'btn btn-ghost btn-small';
+      balBtn.textContent = 'Oppdater saldo';
+      balBtn.addEventListener('click', () => void handleFetchBalance(acct.id, balBtn));
+      actions.append(balBtn);
+
+      if (mayWrite()) {
+        const syncBtn = document.createElement('button');
+        syncBtn.type = 'button';
+        syncBtn.className = 'btn btn-primary btn-small';
+        syncBtn.textContent = 'Synkroniser til bankavstemming';
+        syncBtn.addEventListener('click', () => void handleSyncTransactions(acct.id, syncBtn));
+        actions.append(syncBtn);
+      }
+
+      head.append(left, actions);
+      item.append(head);
+      list.append(item);
+    }
+  }
+
+  function renderPsd2BatchOptions(): void {
+    const sel = el<HTMLSelectElement>('#psd2-batch-select');
+    sel.replaceChildren();
+    const eligible = cachedBatches.filter((b) => b.status === 'godkjent' || b.status === 'eksportert');
+    if (eligible.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Ingen godkjente betalingsbunter klare';
+      sel.append(opt);
+      return;
+    }
+    for (const b of eligible) {
+      const opt = document.createElement('option');
+      opt.value = String(b.id);
+      opt.textContent = `${b.batch_reference} · ${b.item_count} linjer · ${formatBatchAmount(b.total_amount, b.currency)} (${isoDate(b.execution_date)})`;
+      sel.append(opt);
+    }
+  }
+
+  function renderStagedPsd2Basket(): void {
+    const ul = el<HTMLElement>('#psd2-basket-list');
+    ul.replaceChildren();
+    show(ul, stagedPsd2Basket.length > 0);
+    stagedPsd2Basket.forEach((line, idx) => {
+      const li = document.createElement('li');
+      li.className = 'staged-item';
+      const txt = document.createElement('span');
+      const ref = line.kid ? `KID ${line.kid}` : line.message || '';
+      txt.textContent = `${line.creditor_name} (${line.creditor_account}, ${line.creditor_country || 'NO'}) · ${formatBatchAmount(line.amount, line.currency || 'NOK')} · Forfall ${line.due_date}${ref ? ` · ${ref}` : ''}`;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn btn-ghost btn-small';
+      rm.textContent = 'Fjern';
+      rm.addEventListener('click', () => {
+        stagedPsd2Basket.splice(idx, 1);
+        renderStagedPsd2Basket();
+      });
+      li.append(txt, rm);
+      ul.append(li);
+    });
+  }
+
+  function renderStagedPsd2Payroll(): void {
+    const ul = el<HTMLElement>('#psd2-sal-list');
+    ul.replaceChildren();
+    show(ul, stagedPsd2Payroll.length > 0);
+    stagedPsd2Payroll.forEach((rec, idx) => {
+      const li = document.createElement('li');
+      li.className = 'staged-item';
+      const txt = document.createElement('span');
+      txt.textContent = `${rec.name} (${rec.account}, ${rec.country || 'NO'}) · ${formatBatchAmount(rec.amount, rec.currency || 'NOK')}`;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn btn-ghost btn-small';
+      rm.textContent = 'Fjern';
+      rm.addEventListener('click', () => {
+        stagedPsd2Payroll.splice(idx, 1);
+        renderStagedPsd2Payroll();
+      });
+      li.append(txt, rm);
+      ul.append(li);
+    });
+  }
+
+  function updateFxQuoteCountdowns(): void {
+    const nodes = document.querySelectorAll<HTMLElement>('[data-quote-expires]');
+    let anyActive = false;
+    for (const node of nodes) {
+      const exp = node.dataset.quoteExpires;
+      const secs = remainingQuoteSeconds(exp);
+      if (secs === null) continue;
+      if (secs <= 0) {
+        node.textContent = 'Valutakurs utløpt – oppdater valutakurs før godkjenning';
+        node.classList.add('quote-expired');
+      } else {
+        anyActive = true;
+        node.textContent = `Bindende kurs utløper om ${formatCountdownMmSs(secs)}`;
+        node.classList.remove('quote-expired');
+      }
+    }
+    if (!anyActive && quoteCountdownTimer !== null) {
+      window.clearInterval(quoteCountdownTimer);
+      quoteCountdownTimer = null;
+    }
+  }
+
+  function renderPsd2Payments(payments: Psd2PaymentInstruction[]): void {
+    const list = el<HTMLElement>('#psd2-payments-list');
+    list.replaceChildren();
+    show(el<HTMLElement>('#psd2-payments-empty'), payments.length === 0);
+
+    const approvable = payments.filter((p) => isPsd2Approvable(p.status, p.status_reason));
+    show(el<HTMLElement>('#psd2-approve-bar'), mayManage() && approvable.length > 0);
+    const anyFxApprovable = approvable.some((p) => p.kind === 'cross_border');
+    show(el<HTMLElement>('#psd2-fx-terms-wrap'), anyFxApprovable);
+
+    if (quoteCountdownTimer !== null) {
+      window.clearInterval(quoteCountdownTimer);
+      quoteCountdownTimer = null;
+    }
+
+    for (const p of payments) {
+      const item = document.createElement('article');
+      item.className = 'item-card';
+
+      const head = document.createElement('div');
+      head.className = 'item-card-head';
+      const left = document.createElement('div');
+      left.className = 'psd2-pay-left';
+
+      if (mayManage() && isPsd2Approvable(p.status, p.status_reason)) {
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'psd2-approve-cb';
+        cb.value = String(p.id);
+        cb.dataset.kind = p.kind;
+        cb.ariaLabel = `Velg betaling til ${p.creditor_name} for godkjenning`;
+        left.append(cb);
+      }
+
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = `${psd2PaymentKindLabel(p.kind)} · ${p.creditor_name} · ${formatBatchAmount(p.amount, p.currency)}`;
+      const meta = document.createElement('p');
+      meta.className = 'muted item-meta mono';
+      const bits = [
+        `Til ${p.creditor_account} (${p.creditor_country})`,
+        `Forfall ${isoDate(p.due_date)}`,
+        p.kid ? `KID ${p.kid}` : p.message ? p.message : null,
+        p.basket_group_id ? `Kurv ${p.basket_group_id}` : null,
+      ].filter(Boolean);
+      meta.textContent = bits.join(' · ');
+      info.append(title, meta);
+      left.append(info);
+
+      const badge = psd2PaymentStatusBadge(p.status);
+      head.append(left, makeBadge(badge.label, badge.tone));
+      item.append(head);
+
+      if (p.kind === 'cross_border' && (p.exchange_rate || p.cost_amount)) {
+        const fxRow = document.createElement('p');
+        fxRow.className = 'small-note mono';
+        const fxParts = [
+          p.is_forward ? 'Termin (FWD)' : 'SPOT',
+          p.exchange_rate ? `Kurs: ${p.exchange_rate}` : null,
+          p.cost_amount
+            ? `Belastning: ${formatBatchAmount(p.cost_amount, p.cost_currency || p.source_currency)}`
+            : null,
+        ].filter(Boolean);
+        fxRow.textContent = fxParts.join(' · ');
+        item.append(fxRow);
+
+        if (p.quote_expires_at && p.status === 'Unsigned') {
+          const timerEl = document.createElement('p');
+          timerEl.className = 'small-note mono quote-timer';
+          timerEl.dataset.quoteExpires = p.quote_expires_at;
+          item.append(timerEl);
+        }
+      }
+
+      const reasonLabel = psd2StatusReasonLabel(p.status_reason);
+      if (reasonLabel) {
+        const rEl = document.createElement('p');
+        rEl.className = 'small-note';
+        rEl.textContent = reasonLabel;
+        item.append(rEl);
+      }
+      if (p.insufficient_balance_warned) {
+        const wEl = document.createElement('p');
+        wEl.className = 'small-note quote-expired';
+        wEl.textContent = 'Advarsel: beløpet overstiger disponibel saldo på konto.';
+        item.append(wEl);
+      }
+      if (p.error_detail) {
+        const errEl = document.createElement('p');
+        errEl.className = 'small-note quote-expired';
+        errEl.textContent = p.error_detail;
+        item.append(errEl);
+      }
+      if (p.payroll_transactions && p.payroll_transactions.length > 0) {
+        const subList = document.createElement('ul');
+        subList.className = 'staged-list';
+        for (const tx of p.payroll_transactions) {
+          const li = document.createElement('li');
+          li.className = 'staged-item';
+          const txBadge = psd2PaymentStatusBadge(tx.status || 'Unsigned');
+          const span = document.createElement('span');
+          span.textContent = `${tx.name || tx.endToEndId || 'Ansatt'} · ${tx.amount ? kroner(tx.amount) : ''}`;
+          li.append(span, makeBadge(txBadge.label, txBadge.tone));
+          subList.append(li);
+        }
+        item.append(subList);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'item-actions';
+
+      if (mayManage() && isPsd2Approvable(p.status, p.status_reason)) {
+        const secs = remainingQuoteSeconds(p.quote_expires_at);
+        if (p.kind === 'cross_border' && secs !== null && secs <= 0) {
+          const refreshQuoteBtn = document.createElement('button');
+          refreshQuoteBtn.type = 'button';
+          refreshQuoteBtn.className = 'btn btn-primary btn-small';
+          refreshQuoteBtn.textContent = 'Oppdater valutakurs';
+          refreshQuoteBtn.addEventListener('click', () =>
+            void handleRefreshFxQuote(p.id, refreshQuoteBtn),
+          );
+          actions.append(refreshQuoteBtn);
+        } else {
+          const approveBtn = document.createElement('button');
+          approveBtn.type = 'button';
+          approveBtn.className = 'btn btn-primary btn-small';
+          approveBtn.textContent =
+            p.status_reason === 'PartlySigned'
+              ? '2. godkjenning i bank (BankID)'
+              : 'Godkjenn i bank (BankID)';
+          approveBtn.addEventListener('click', () =>
+            void handleApprovePsd2([p.id], p.kind === 'cross_border', approveBtn),
+          );
+          actions.append(approveBtn);
+        }
+      }
+
+      if (p.external_payment_id) {
+        const pollBtn = document.createElement('button');
+        pollBtn.type = 'button';
+        pollBtn.className = 'btn btn-ghost btn-small';
+        pollBtn.textContent = 'Oppdater status';
+        pollBtn.addEventListener('click', () => void handlePollPsd2Payment(p.id, pollBtn));
+        actions.append(pollBtn);
+      }
+
+      if (mayManage() && p.external_payment_id && isPsd2Cancellable(p.status)) {
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn btn-ghost btn-small';
+        cancelBtn.textContent = 'Avbryt betaling';
+        cancelBtn.addEventListener('click', () => void handleCancelPsd2Payment(p, cancelBtn));
+        actions.append(cancelBtn);
+      }
+
+      if (actions.childElementCount > 0) {
+        item.append(actions);
+      }
+      list.append(item);
+    }
+
+    updateFxQuoteCountdowns();
+    if (document.querySelector('[data-quote-expires]')) {
+      quoteCountdownTimer = window.setInterval(updateFxQuoteCountdowns, 1000);
+    }
+  }
 
   function renderOpenBanking(data: OpenBankingStatusResponse): void {
+    const ztlProvider = data.providers.find((p) => p.code === 'ztl');
+    const ztlConfigured = Boolean(ztlProvider?.configured);
+
+    const envBadge = el<HTMLElement>('#psd2-env-badge');
+    if (ztlConfigured) {
+      envBadge.textContent = data.ztl_environment === 'production' ? 'Produksjon' : 'Sandbox-testmiljø';
+      envBadge.className =
+        data.ztl_environment === 'production' ? 'pill pill-ok' : 'pill pill-warn';
+      show(envBadge, true);
+    } else {
+      show(envBadge, false);
+    }
+
+    const planNotice = el<HTMLElement>('#psd2-plan-notice');
+    if (!data.plan_allowed && data.plan_message) {
+      setStatus(planNotice, data.plan_message);
+      show(planNotice, true);
+    } else {
+      show(planNotice, false);
+    }
+
     const grid = el<HTMLElement>('#providers-grid');
     grid.replaceChildren();
     for (const p of data.providers) {
@@ -1505,6 +2513,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       grid.append(card);
     }
 
+    renderOnboardingSection(data.onboarding, data.ztl_environment, ztlConfigured);
+
     const consentForm = el<HTMLFormElement>('#consent-form');
     show(consentForm, mayManage());
     if (company !== null) {
@@ -1520,6 +2530,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         opt.textContent = `${kontonummer(acct.account)}${acct.label ? ` · ${acct.label}` : ''}`;
         acctSelect.append(opt);
       }
+      if (ztlConfigured && loadedBanks.length === 0) {
+        void loadBanksForConsent(
+          (el<HTMLSelectElement>('#consent-country').value as 'NO' | 'SE' | 'DK') || 'NO',
+        );
+      }
     }
 
     const list = el<HTMLElement>('#consents-list');
@@ -1532,23 +2547,180 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       head.className = 'item-card-head';
       const left = document.createElement('div');
       const h = document.createElement('strong');
-      h.textContent = `${c.provider.toUpperCase()}${c.bank_account ? ` · ${kontonummer(c.bank_account)}` : ''}`;
+      const bankLabel = c.bank_name || c.bic || c.provider.toUpperCase();
+      h.textContent = `${bankLabel}${c.bank_branch ? ` (${c.bank_branch})` : ''}${c.bank_account ? ` · ${kontonummer(c.bank_account)}` : ''}`;
       const sub = document.createElement('p');
-      sub.className = 'muted small-note';
-      sub.textContent = `Gyldighet ${c.valid_days} dager${c.days_until_expiry !== null ? ` · ${c.days_until_expiry} dager igjen` : ''}`;
+      sub.className = 'muted small-note mono';
+      sub.textContent = `Gyldighet ${c.valid_days} dager${c.days_until_expiry !== null ? ` · ${c.days_until_expiry} dager igjen` : ''}${c.provider_status ? ` · ZTL: ${c.provider_status}` : ''}`;
       left.append(h, sub);
       const badge = consentStatusBadge(c.effective_status);
       head.append(left, makeBadge(badge.label, badge.tone));
       item.append(head);
+
       if (c.renewal_message) {
         const warn = document.createElement('p');
         warn.className = 'muted small-note';
         warn.textContent = c.renewal_message;
         item.append(warn);
       }
+
+      const actions = document.createElement('div');
+      actions.className = 'item-actions';
+      if (c.provider === 'ztl' && c.external_consent_id) {
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.className = 'btn btn-ghost btn-small';
+        refreshBtn.textContent = 'Oppdater status';
+        refreshBtn.addEventListener('click', () => void handleRefreshConsent(c.id, refreshBtn));
+        actions.append(refreshBtn);
+
+        if (c.consent_url && c.effective_status === 'venter') {
+          const contLink = document.createElement('a');
+          contLink.className = 'btn btn-primary btn-small';
+          contLink.href = c.consent_url;
+          contLink.target = '_blank';
+          contLink.rel = 'noopener noreferrer';
+          contLink.textContent = 'Fullfør BankID i banken';
+          actions.append(contLink);
+        }
+        if (mayManage() && c.effective_status !== 'tilbakekalt') {
+          const revokeBtn = document.createElement('button');
+          revokeBtn.type = 'button';
+          revokeBtn.className = 'btn btn-ghost btn-small';
+          revokeBtn.textContent = 'Tilbakekall';
+          revokeBtn.addEventListener('click', () => void handleRevokeConsent(c.id, revokeBtn));
+          actions.append(revokeBtn);
+        }
+      }
+      if (actions.childElementCount > 0) item.append(actions);
       list.append(item);
     }
+
+    renderConnectedAccounts(data.connected_accounts);
+    show(el<HTMLElement>('#psd2-pay-creator'), mayManage() && ztlConfigured && data.plan_allowed);
+    renderPsd2BatchOptions();
+    renderPsd2Payments(data.payments);
   }
+
+  async function reloadOpenBanking(): Promise<void> {
+    if (company === null) return;
+    const refreshed = await getOpenBankingStatus(company.id);
+    renderOpenBanking(refreshed);
+  }
+
+  // --- Onboarding handlers ---
+  el<HTMLButtonElement>('#psd2-onboarding-start').addEventListener('click', async () => {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-onboarding-status');
+    const btn = el<HTMLButtonElement>('#psd2-onboarding-start');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      const country =
+        (el<HTMLSelectElement>('#psd2-onboarding-country').value as 'NO' | 'SE' | 'DK') || 'NO';
+      const orgOverride = el<HTMLInputElement>('#psd2-onboarding-orgnr').value.trim() || null;
+      const ob = await startOpenBankingOnboarding(company.id, {
+        redirect_url: `${window.location.origin}/betalinger/?tab=bankkobling&ztl_flow=onboarding`,
+        country_code: country,
+        organization_number_override: orgOverride,
+      });
+      if (ob.status === 'Accepted') {
+        setStatus(statusNode, 'Selskapet er allerede godkjent hos ZTL (Accepted).', 'ok');
+      } else if (ob.onboarding_url) {
+        setStatus(statusNode, 'Onboarding startet. Åpner ZTL-signering i ny fane …', 'ok');
+        window.open(ob.onboarding_url, '_blank', 'noopener,noreferrer');
+      } else {
+        setStatus(statusNode, 'Onboarding oppdatert.', 'ok');
+      }
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke startet selskapsgodkjenning.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  el<HTMLButtonElement>('#psd2-onboarding-refresh').addEventListener('click', async () => {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-onboarding-status');
+    const btn = el<HTMLButtonElement>('#psd2-onboarding-refresh');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      const ob = await getOpenBankingOnboarding(company.id, true);
+      setStatus(
+        statusNode,
+        ob ? `Onboarding-status fra ZTL: ${ob.status}.` : 'Ingen onboarding registrert ennå.',
+        'ok',
+      );
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke oppdatert onboarding-status.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  el<HTMLButtonElement>('#psd2-onboarding-cancel').addEventListener('click', async () => {
+    if (company === null) return;
+    if (
+      !window.confirm(
+        t(
+          'Avbryte pågående onboarding hos ZTL? Du kan starte en ny onboarding etterpå.',
+          'Cancel ongoing ZTL onboarding? You can start a new onboarding afterwards.',
+        ),
+      )
+    ) {
+      return;
+    }
+    const statusNode = el<HTMLElement>('#psd2-onboarding-status');
+    const btn = el<HTMLButtonElement>('#psd2-onboarding-cancel');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      await cancelOpenBankingOnboarding(company.id);
+      setStatus(
+        statusNode,
+        'Onboarding er avbrutt (Rejected). Du kan nå starte en ny onboarding.',
+        'ok',
+      );
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke avbrutt onboarding.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  el<HTMLButtonElement>('#psd2-onboarding-intl').addEventListener('click', async () => {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-onboarding-status');
+    const btn = el<HTMLButtonElement>('#psd2-onboarding-intl');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      const ob = await enableInternationalPayments(
+        company.id,
+        `${window.location.origin}/betalinger/?tab=bankkobling&ztl_flow=onboarding`,
+      );
+      if (ob.international_payments_url) {
+        window.open(ob.international_payments_url, '_blank', 'noopener,noreferrer');
+      }
+      setStatus(statusNode, 'Aktivering av utenlandsbetalinger er startet hos ZTL.', 'ok');
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke startet aktivering av utenlandsbetalinger.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // --- Consent handlers ---
+  el<HTMLSelectElement>('#consent-country').addEventListener('change', () => {
+    const cc = el<HTMLSelectElement>('#consent-country').value as 'NO' | 'SE' | 'DK';
+    void loadBanksForConsent(cc);
+  });
+  el<HTMLSelectElement>('#consent-bank').addEventListener('change', syncSelectedBankDetails);
 
   el<HTMLFormElement>('#consent-form').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -1560,6 +2732,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const provider = el<HTMLSelectElement>('#consent-provider').value as OpenBankingProviderCode;
     const acctVal = el<HTMLSelectElement>('#consent-bank-account').value;
     const validDays = Number(el<HTMLSelectElement>('#consent-valid-days').value) as 90 | 180;
+    const bic = el<HTMLSelectElement>('#consent-bank').value || null;
+    const country = (el<HTMLSelectElement>('#consent-country').value as 'NO' | 'SE' | 'DK') || 'NO';
+    const branchField = el<HTMLElement>('#consent-branch-field');
+    const branch = branchField.hidden ? null : el<HTMLSelectElement>('#consent-branch').value || null;
+    const bankUserId = el<HTMLInputElement>('#consent-bank-user-id').value.trim() || null;
+    const usage = (el<HTMLSelectElement>('#consent-usage').value as 'BUSINESS' | 'PRIVATE') || 'BUSINESS';
+    const orgOverride = el<HTMLInputElement>('#psd2-onboarding-orgnr').value.trim() || null;
+
+    if (provider === 'ztl' && (!bic || !bankUserId)) {
+      setStatus(statusNode, 'Velg bank og fyll inn bruker-ID i banken før du starter samtykke.');
+      return;
+    }
 
     submitBtn.disabled = true;
     submitBtn.textContent = 'Starter samtykke …';
@@ -1567,18 +2751,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const created = await initiateOpenBankingConsent(company.id, {
         provider,
         bank_account_id: acctVal ? Number(acctVal) : null,
-        redirect_uri: `${window.location.origin}/betalinger/`,
+        redirect_uri: `${window.location.origin}/betalinger/?tab=bankkobling&ztl_flow=consent`,
         valid_days: validDays,
+        bic: provider === 'ztl' ? bic : null,
+        bank_user_id: provider === 'ztl' ? bankUserId : null,
+        country_code: country,
+        bank_branch: branch,
+        usage,
+        organization_number_override: orgOverride,
       });
-      setStatus(
+      showScaChallenge(
+        created.sca ?? (created.consent_url ? { sca_type: 'redirect', url: created.consent_url, qr_image: null, qr_code: null, qr_type: null } : null),
         statusNode,
-        created.consent_url
-          ? `Samtykke opprettet. Fortsett i nettbanken via ${created.consent_url}.`
-          : 'Samtykke opprettet.',
-        'ok',
+        'Banksamtykke opprettet.',
       );
-      const refreshed = await getOpenBankingStatus(company.id);
-      renderOpenBanking(refreshed);
+      await reloadOpenBanking();
     } catch (error) {
       setStatus(statusNode, errorMessage(error, 'Fikk ikke startet bankkobling.'));
     } finally {
@@ -1586,6 +2773,602 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       submitBtn.textContent = 'Start bankkobling';
     }
   });
+
+  async function handleRefreshConsent(consentId: number, btn: HTMLButtonElement): Promise<void> {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#consent-status');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      const detail = await getOpenBankingConsent(company.id, consentId, true);
+      const acctCount = detail.connected_accounts.length;
+      setStatus(
+        statusNode,
+        `Samtykkestatus: ${detail.provider_status || detail.effective_status}.${acctCount > 0 ? ` Fant ${acctCount} konto(er).` : ''}`,
+        'ok',
+      );
+      if (detail.sca?.sca_type === 'qr') {
+        showScaChallenge(detail.sca, statusNode, 'QR-kode oppdatert.');
+      }
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke oppdatert samtykkestatus.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleRevokeConsent(consentId: number, btn: HTMLButtonElement): Promise<void> {
+    if (company === null) return;
+    if (
+      !window.confirm(
+        t(
+          'Tilbakekalle banksamtykket? Automatisk synkronisering og betalinger stoppes.',
+          'Revoke bank consent? Automatic syncing and payments will stop.',
+        ),
+      )
+    ) {
+      return;
+    }
+    const statusNode = el<HTMLElement>('#consent-status');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      await revokeOpenBankingConsent(company.id, consentId);
+      setStatus(statusNode, 'Banksamtykket er tilbakekalt.', 'ok');
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke tilbakekalt samtykket.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // --- Accounts, balance & AIS sync handlers ---
+  el<HTMLButtonElement>('#psd2-accounts-refresh').addEventListener('click', async () => {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-accounts-status');
+    const btn = el<HTMLButtonElement>('#psd2-accounts-refresh');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      const accts = await listConnectedBankAccounts(company.id, true);
+      setStatus(statusNode, `Fant ${accts.length} tilkoblede konto(er).`, 'ok');
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke hentet bankkontoer fra ZTL.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function handleFetchBalance(connectedAccountId: number, btn: HTMLButtonElement): Promise<void> {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-accounts-status');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      const updated = await fetchConnectedAccountBalance(company.id, connectedAccountId);
+      const ccy = updated.balance_currency || updated.currency;
+      const booked = updated.booked_balance !== null ? formatBatchAmount(updated.booked_balance, ccy) : '–';
+      const avail = updated.available_balance !== null ? formatBatchAmount(updated.available_balance, ccy) : '–';
+      setStatus(statusNode, `Sanntidssaldo oppdatert: bokført ${booked}, disponibel ${avail}.`, 'ok');
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke hentet kontosaldo.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleSyncTransactions(connectedAccountId: number, btn: HTMLButtonElement): Promise<void> {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-accounts-status');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    btn.textContent = 'Synkroniserer …';
+    try {
+      const fromDate = el<HTMLInputElement>('#psd2-sync-from').value || null;
+      const toDate = el<HTMLInputElement>('#psd2-sync-to').value || null;
+      const res = await syncConnectedAccountTransactions(company.id, connectedAccountId, {
+        from_date: fromDate,
+        to_date: toDate,
+      });
+      setStatus(
+        statusNode,
+        `Synkronisert (${res.from_date}–${res.to_date}): ${res.lines_new} nye bevegelser lagt til i Bankavstemming, ${res.lines_known} fantes fra før${res.skipped_unbooked > 0 ? `, ${res.skipped_unbooked} ikke bokført ennå` : ''}.`,
+        'ok',
+      );
+      await Promise.all([reloadOpenBanking(), reloadGlComparison()]);
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke synkronisert transaksjoner fra banken.'));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Synkroniser til bankavstemming';
+    }
+  }
+
+  // --- Direct PSD2 payment & payroll handlers ---
+  function activatePsd2PayMode(mode: 'domestic' | 'cross_border' | 'payroll' | 'batch'): void {
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('.psd2-mode-btn')) {
+      btn.setAttribute('aria-pressed', btn.dataset.payMode === mode ? 'true' : 'false');
+    }
+    show(el<HTMLElement>('#psd2-domestic-form'), mode === 'domestic');
+    show(el<HTMLElement>('#psd2-intl-form'), mode === 'cross_border');
+    show(el<HTMLElement>('#psd2-payroll-form'), mode === 'payroll');
+    show(el<HTMLElement>('#psd2-batch-form'), mode === 'batch');
+    if (mode === 'cross_border' && !fxMetaLoaded && company !== null) {
+      fxMetaLoaded = true;
+      void getCrossBorderRequirements(company.id)
+        .then((meta) => {
+          if (meta.countries.length > 0) {
+            const cSel = el<HTMLSelectElement>('#psd2-intl-country');
+            const prevCountry = cSel.value;
+            cSel.replaceChildren();
+            for (const c of meta.countries) {
+              const opt = document.createElement('option');
+              opt.value = c.country_code;
+              opt.textContent = `${c.country_name} (${c.country_code})`;
+              cSel.append(opt);
+            }
+            if (prevCountry && meta.countries.some((c) => c.country_code === prevCountry)) {
+              cSel.value = prevCountry;
+            } else if (meta.countries.some((c) => c.country_code === 'SE')) {
+              cSel.value = 'SE';
+            } else if (meta.countries.some((c) => c.country_code === 'DE')) {
+              cSel.value = 'DE';
+            }
+          }
+          if (meta.currencies.length > 0) {
+            const curSel = el<HTMLSelectElement>('#psd2-intl-currency');
+            const prevCurrency = curSel.value;
+            curSel.replaceChildren();
+            for (const c of meta.currencies) {
+              const opt = document.createElement('option');
+              opt.value = c.code;
+              opt.textContent = `${c.code} · ${c.currency_name}`;
+              curSel.append(opt);
+            }
+            if (prevCurrency && meta.currencies.some((c) => c.code === prevCurrency)) {
+              curSel.value = prevCurrency;
+            } else if (meta.currencies.some((c) => c.code === 'EUR')) {
+              curSel.value = 'EUR';
+            }
+          }
+        })
+        .catch(() => {
+          fxMetaLoaded = false;
+        });
+    }
+  }
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.psd2-mode-btn')) {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.payMode as 'domestic' | 'cross_border' | 'payroll' | 'batch' | undefined;
+      if (m) activatePsd2PayMode(m);
+    });
+  }
+
+  function showPsd2Warnings(warnings: string[]): void {
+    const ul = el<HTMLElement>('#psd2-pay-warnings');
+    ul.replaceChildren();
+    show(ul, warnings.length > 0);
+    for (const w of warnings) {
+      const li = document.createElement('li');
+      li.textContent = w;
+      ul.append(li);
+    }
+  }
+
+  function readDomesticFormLine(): Psd2PaymentLinePayload | null {
+    const name = el<HTMLInputElement>('#psd2-dom-name').value.trim();
+    const account = el<HTMLInputElement>('#psd2-dom-account').value.trim();
+    const amountInput = el<HTMLInputElement>('#psd2-dom-amount').value.trim();
+    const amountRaw = amountInput ? normaliseAmount(amountInput) : null;
+    const dueDate = el<HTMLInputElement>('#psd2-dom-due').value || todayIso();
+    const kid = el<HTMLInputElement>('#psd2-dom-kid').value.trim() || null;
+    const msg = el<HTMLInputElement>('#psd2-dom-msg').value.trim() || null;
+    if (!name && !account && !amountInput) return null;
+    return {
+      creditor_name: name,
+      creditor_account: account,
+      amount: amountRaw || '0',
+      due_date: dueDate,
+      currency: 'NOK',
+      creditor_country: 'NO',
+      kid,
+      message: msg,
+      purpose_code: 'SUPP',
+    };
+  }
+
+  function readIntlFormLine(): Psd2PaymentLinePayload | null {
+    const name = el<HTMLInputElement>('#psd2-intl-name').value.trim();
+    const account = el<HTMLInputElement>('#psd2-intl-account').value.trim();
+    const amountInput = el<HTMLInputElement>('#psd2-intl-amount').value.trim();
+    const amountRaw = amountInput ? normaliseAmount(amountInput) : null;
+    const dueDate = el<HTMLInputElement>('#psd2-intl-due').value || todayIso();
+    const country = el<HTMLSelectElement>('#psd2-intl-country').value || 'SE';
+    const currency = el<HTMLSelectElement>('#psd2-intl-currency').value || 'EUR';
+    const bic = el<HTMLInputElement>('#psd2-intl-bic').value.trim() || null;
+    const msg = el<HTMLInputElement>('#psd2-intl-msg').value.trim() || 'Invoice';
+    const street = el<HTMLInputElement>('#psd2-intl-street').value.trim() || null;
+    const cityRaw = el<HTMLInputElement>('#psd2-intl-city').value.trim();
+    const [postCode, ...cityRest] = cityRaw.split(/\s+/);
+    if (!name && !account && !amountInput) return null;
+    return {
+      creditor_name: name,
+      creditor_account: account,
+      creditor_bic: bic,
+      amount: amountRaw || '0',
+      due_date: dueDate,
+      currency,
+      creditor_country: country,
+      message: msg,
+      creditor_street: street,
+      creditor_post_code: cityRest.length > 0 ? postCode : null,
+      creditor_city: cityRest.length > 0 ? cityRest.join(' ') : cityRaw || null,
+      purpose_code: 'SUPP',
+    };
+  }
+
+  el<HTMLButtonElement>('#psd2-dom-add-basket').addEventListener('click', () => {
+    const statusNode = el<HTMLElement>('#psd2-pay-create-status');
+    clearStatus(statusNode);
+    const line = readDomesticFormLine();
+    if (!line || !line.creditor_name || !line.creditor_account || !(Number(line.amount) > 0)) {
+      setStatus(statusNode, 'Fyll inn mottaker, kontonummer og beløp før du legger til i kurven.');
+      return;
+    }
+    stagedPsd2Basket.push(line);
+    renderStagedPsd2Basket();
+    el<HTMLInputElement>('#psd2-dom-name').value = '';
+    el<HTMLInputElement>('#psd2-dom-account').value = '';
+    el<HTMLInputElement>('#psd2-dom-amount').value = '';
+    el<HTMLInputElement>('#psd2-dom-kid').value = '';
+    el<HTMLInputElement>('#psd2-dom-msg').value = '';
+  });
+
+  el<HTMLButtonElement>('#psd2-intl-add-basket').addEventListener('click', () => {
+    const statusNode = el<HTMLElement>('#psd2-pay-create-status');
+    clearStatus(statusNode);
+    const line = readIntlFormLine();
+    if (!line || !line.creditor_name || !line.creditor_account || !(Number(line.amount) > 0)) {
+      setStatus(statusNode, 'Fyll inn mottaker, IBAN/konto og beløp før du legger til i kurven.');
+      return;
+    }
+    stagedPsd2Basket.push(line);
+    renderStagedPsd2Basket();
+    el<HTMLInputElement>('#psd2-intl-name').value = '';
+    el<HTMLInputElement>('#psd2-intl-account').value = '';
+    el<HTMLInputElement>('#psd2-intl-amount').value = '';
+    activatePsd2PayMode('domestic');
+  });
+
+  async function submitPsd2PaymentLines(items: Psd2PaymentLinePayload[], btn: HTMLButtonElement): Promise<void> {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-pay-create-status');
+    clearStatus(statusNode);
+    showPsd2Warnings([]);
+    if (items.length === 0) {
+      setStatus(statusNode, 'Legg inn minst en betaling.');
+      return;
+    }
+    const srcVal = el<HTMLSelectElement>('#psd2-pay-source-account').value;
+    btn.disabled = true;
+    try {
+      const res = await initiatePsd2Payments(company.id, {
+        connected_account_id: srcVal ? Number(srcVal) : null,
+        items,
+      });
+      stagedPsd2Basket = [];
+      renderStagedPsd2Basket();
+      showPsd2Warnings(res.warnings);
+      const summary =
+        res.failed_count > 0
+          ? `${res.succeeded_count} betaling(er) opprettet og klare for BankID-godkjenning; ${res.failed_count} feilet (se detaljer under).`
+          : `${res.succeeded_count} betaling(er) opprettet i banken og klare for BankID-godkjenning under.`;
+      setStatus(statusNode, summary, res.failed_count > 0 ? undefined : 'ok');
+      await reloadOpenBanking();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'open_banking_consent_required') {
+        setStatus(
+          statusNode,
+          `${error.message} Opprett banksamtykke i seksjonen «Banksamtykke (BankID)» over.`,
+        );
+        el<HTMLElement>('#psd2-consent-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke opprettet betalingen i banken.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  el<HTMLFormElement>('#psd2-domestic-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const cur = readDomesticFormLine();
+    const lines = cur ? [...stagedPsd2Basket, cur] : [...stagedPsd2Basket];
+    void submitPsd2PaymentLines(lines, el<HTMLButtonElement>('#psd2-dom-submit'));
+  });
+
+  el<HTMLFormElement>('#psd2-intl-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const cur = readIntlFormLine();
+    const lines = cur ? [...stagedPsd2Basket, cur] : [...stagedPsd2Basket];
+    void submitPsd2PaymentLines(lines, el<HTMLButtonElement>('#psd2-intl-submit'));
+  });
+
+  el<HTMLButtonElement>('#psd2-sal-add-recipient').addEventListener('click', () => {
+    const name = el<HTMLInputElement>('#psd2-pay-sal-name').value.trim();
+    const account = el<HTMLInputElement>('#psd2-pay-sal-acct').value.trim();
+    const amountInput = el<HTMLInputElement>('#psd2-pay-sal-amount').value.trim();
+    const amountRaw = amountInput ? normaliseAmount(amountInput) : null;
+    const country = el<HTMLSelectElement>('#psd2-pay-sal-country').value || 'NO';
+    const currency = el<HTMLSelectElement>('#psd2-pay-sal-currency').value || 'NOK';
+    const statusNode = el<HTMLElement>('#psd2-pay-create-status');
+    clearStatus(statusNode);
+    if (!name || !account || !amountRaw || !(Number(amountRaw) > 0)) {
+      setStatus(statusNode, 'Fyll inn navn, kontonummer og beløp for den ansatte.');
+      return;
+    }
+    stagedPsd2Payroll.push({ name, account, amount: amountRaw, country, currency });
+    renderStagedPsd2Payroll();
+    el<HTMLInputElement>('#psd2-pay-sal-name').value = '';
+    el<HTMLInputElement>('#psd2-pay-sal-acct').value = '';
+    el<HTMLInputElement>('#psd2-pay-sal-amount').value = '';
+  });
+
+  el<HTMLFormElement>('#psd2-payroll-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-pay-create-status');
+    const btn = el<HTMLButtonElement>('#psd2-sal-submit');
+    clearStatus(statusNode);
+    showPsd2Warnings([]);
+
+    const dueDate = el<HTMLInputElement>('#psd2-pay-sal-due').value || todayIso();
+    const inlineName = el<HTMLInputElement>('#psd2-pay-sal-name').value.trim();
+    const inlineAcct = el<HTMLInputElement>('#psd2-pay-sal-acct').value.trim();
+    const inlineAmtInput = el<HTMLInputElement>('#psd2-pay-sal-amount').value.trim();
+    const inlineAmt = inlineAmtInput ? normaliseAmount(inlineAmtInput) : null;
+    const recipients = [...stagedPsd2Payroll];
+    if (inlineName && inlineAcct && inlineAmt && Number(inlineAmt) > 0) {
+      recipients.push({
+        name: inlineName,
+        account: inlineAcct,
+        amount: inlineAmt,
+        country: el<HTMLSelectElement>('#psd2-pay-sal-country').value || 'NO',
+        currency: el<HTMLSelectElement>('#psd2-pay-sal-currency').value || 'NOK',
+      });
+    }
+    if (recipients.length === 0) {
+      setStatus(statusNode, 'Legg til minst en ansatt før du oppretter lønnsutbetaling.');
+      return;
+    }
+    const srcVal = el<HTMLSelectElement>('#psd2-pay-source-account').value;
+    btn.disabled = true;
+    try {
+      const res = await initiatePsd2Payroll(company.id, {
+        connected_account_id: srcVal ? Number(srcVal) : null,
+        due_date: dueDate,
+        recipients,
+      });
+      stagedPsd2Payroll = [];
+      renderStagedPsd2Payroll();
+      showPsd2Warnings(res.warnings);
+      setStatus(
+        statusNode,
+        res.timing_note || 'Lønnsutbetaling opprettet og klar for BankID-godkjenning under.',
+        'ok',
+      );
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke opprettet lønnsutbetaling.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  el<HTMLFormElement>('#psd2-batch-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-pay-create-status');
+    const btn = el<HTMLButtonElement>('#psd2-batch-submit');
+    clearStatus(statusNode);
+    showPsd2Warnings([]);
+    const batchVal = el<HTMLSelectElement>('#psd2-batch-select').value;
+    if (!batchVal) {
+      setStatus(statusNode, 'Velg en godkjent betalingsbunt først.');
+      return;
+    }
+    const srcVal = el<HTMLSelectElement>('#psd2-pay-source-account').value;
+    btn.disabled = true;
+    try {
+      const res = await initiatePsd2Payments(company.id, {
+        connected_account_id: srcVal ? Number(srcVal) : null,
+        payment_batch_id: Number(batchVal),
+      });
+      showPsd2Warnings(res.warnings);
+      setStatus(
+        statusNode,
+        `${res.succeeded_count} betaling(er) fra bunten sendt til banken og klare for BankID-godkjenning.`,
+        'ok',
+      );
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke sendt betalingsbunten til banken.'));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  async function handleApprovePsd2(
+    instructionIds: number[],
+    includesFx: boolean,
+    btn: HTMLButtonElement,
+  ): Promise<void> {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-payments-status');
+    clearStatus(statusNode);
+    const fxAccepted = includesFx ? el<HTMLInputElement>('#psd2-fx-terms-check').checked : false;
+    if (includesFx && !fxAccepted) {
+      setStatus(
+        statusNode,
+        'Kryss av for at du inngår en bindende valutakursavtale (med kanselleringsgebyr ved avbrudd) før godkjenning.',
+      );
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const res = await approvePsd2Payments(company.id, {
+        instruction_ids: instructionIds,
+        callback_url: `${window.location.origin}/betalinger/?tab=bankkobling&ztl_flow=approve`,
+        fx_terms_accepted: fxAccepted,
+      });
+      showScaChallenge(res.sca, statusNode, 'Godkjenning startet.');
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke startet BankID-godkjenning.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  el<HTMLButtonElement>('#psd2-approve-selected-btn').addEventListener('click', () => {
+    const checked = Array.from(
+      document.querySelectorAll<HTMLInputElement>('.psd2-approve-cb:checked'),
+    );
+    const statusNode = el<HTMLElement>('#psd2-payments-status');
+    if (checked.length === 0) {
+      setStatus(statusNode, 'Velg minst en betaling i listen over først.');
+      return;
+    }
+    const ids = checked.map((c) => Number(c.value));
+    const includesFx = checked.some((c) => c.dataset.kind === 'cross_border');
+    void handleApprovePsd2(ids, includesFx, el<HTMLButtonElement>('#psd2-approve-selected-btn'));
+  });
+
+  async function handlePollPsd2Payment(instructionId: number, btn: HTMLButtonElement): Promise<void> {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-payments-status');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      const updated = await getPsd2PaymentStatus(company.id, instructionId, true);
+      setStatus(statusNode, `Status fra banken: ${psd2PaymentStatusBadge(updated.status).label}.`, 'ok');
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke hentet betalingsstatus fra banken.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleRefreshFxQuote(instructionId: number, btn: HTMLButtonElement): Promise<void> {
+    if (company === null) return;
+    const statusNode = el<HTMLElement>('#psd2-payments-status');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      await refreshPsd2FxQuote(company.id, instructionId);
+      setStatus(statusNode, 'Ny valutakurs hentet fra ZTL. Godkjenn før nedtellingen utløper.', 'ok');
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke hentet ny valutakurs.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleCancelPsd2Payment(
+    instr: Psd2PaymentInstruction,
+    btn: HTMLButtonElement,
+  ): Promise<void> {
+    if (company === null) return;
+    const needsFeeConfirm =
+      (instr.is_forward || (instr.kind === 'cross_border' && Boolean(instr.exchange_rate))) &&
+      instr.status !== 'Unsigned';
+    const confirmMsg = needsFeeConfirm
+      ? t(
+          'Advarsel: kansellering av en igangsatt termin- eller valutabetaling (FWD/FX) vil medføre kanselleringsgebyr. Ønsker du å fortsette?',
+          'Warning: cancelling an initiated forward or FX payment (FWD/FX) will incur a cancellation fee. Do you want to continue?',
+        )
+      : t(
+          `Avbryte betalingen til ${instr.creditor_name}?`,
+          `Cancel the payment to ${instr.creditor_name}?`,
+        );
+    if (!window.confirm(confirmMsg)) return;
+
+    const statusNode = el<HTMLElement>('#psd2-payments-status');
+    clearStatus(statusNode);
+    btn.disabled = true;
+    try {
+      const res = await cancelPsd2Payment(company.id, instr.id, {
+        callback_url: `${window.location.origin}/betalinger/?tab=bankkobling&ztl_flow=cancel`,
+        confirm_fx_cancellation_fee: needsFeeConfirm,
+      });
+      if (res.cancellation_request_status === 'AUTHORIZATION_REQUIRED' && res.sca) {
+        showScaChallenge(res.sca, statusNode, 'Banken krever BankID for å bekrefte kanselleringen.');
+      } else {
+        setStatus(
+          statusNode,
+          `Kansellering behandlet (${res.cancellation_request_status}). Status: ${psd2PaymentStatusBadge(res.instruction.status).label}.`,
+          'ok',
+        );
+      }
+      await reloadOpenBanking();
+    } catch (error) {
+      setStatus(statusNode, errorMessage(error, 'Fikk ikke kansellert betalingen.'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleZtlCallbackQuery(openBankingData: OpenBankingStatusResponse): Promise<void> {
+    if (company === null) return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab');
+    const flow = params.get('ztl_flow');
+    const cbStatus = params.get('status');
+    if (tabParam === 'bankkobling' || flow) {
+      activateTab('bankkobling');
+    }
+    if (!flow) return;
+
+    const notice = el<HTMLElement>('#psd2-callback-notice');
+    if (cbStatus === 'cancelled' || cbStatus === 'rejected') {
+      setStatus(
+        notice,
+        'BankID-steget ble avbrutt eller avvist. Eventuelle ugodkjente betalinger eller påbegynte steg ligger fortsatt klare her i Myntos.',
+      );
+      show(notice, true);
+    }
+    try {
+      if (flow === 'onboarding') {
+        await getOpenBankingOnboarding(company.id, true);
+      } else if (flow === 'consent') {
+        const pending = openBankingData.consents.find((c) => c.provider === 'ztl' && c.external_consent_id);
+        if (pending) await getOpenBankingConsent(company.id, pending.id, true);
+      } else if (flow === 'approve' || flow === 'cancel') {
+        const activePays = openBankingData.payments.filter(
+          (p) => p.external_payment_id && p.status !== 'Completed' && p.status !== 'Cancelled' && p.status !== 'Rejected',
+        );
+        await Promise.all(
+          activePays.slice(0, 10).map((p) => getPsd2PaymentStatus(company!.id, p.id, true).catch(() => null)),
+        );
+      }
+      await reloadOpenBanking();
+      if (!cbStatus || cbStatus === 'success') {
+        setStatus(notice, 'Tilbake fra banken – status er oppdatert fra ZTL.', 'ok');
+        show(notice, true);
+      }
+    } catch {
+      // Non-fatal: user can press «Oppdater status» manually.
+    }
+    // Strip transient callback query parameters without reloading.
+    window.history.replaceState({}, '', `${window.location.pathname}#bankkobling`);
+  }
 
   // --- Oppstart ----------------------------------------------------------------
 
@@ -1605,7 +3388,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       company = active;
-      orgnrEl.textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      orgnrEl.textContent = companyOrgnrLabel(company.orgnr);
 
       show(el<HTMLElement>('#batch-create-card'), mayWrite());
       show(el<HTMLElement>('#ocr-upload-card'), mayWrite());
@@ -1629,6 +3412,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       chartAccounts = kontoplanRes?.accounts ?? [];
       unmatchedVouchers = vRes;
       unmatchedBankLines = lRes;
+      cachedBatches = batches;
+
+      el<HTMLInputElement>('#psd2-dom-due').value = todayIso();
+      el<HTMLInputElement>('#psd2-intl-due').value = todayIso();
+      el<HTMLInputElement>('#psd2-pay-sal-due').value = todayIso();
 
       populateBatchSelectors();
       renderBatches(batches);
@@ -1639,6 +3427,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
       show(loadingBox, false);
       show(workspace, true);
+
+      if (window.location.hash === '#bankkobling') {
+        activateTab('bankkobling');
+      }
+      await handleZtlCallbackQuery(openBankingData);
     } catch (error) {
       show(loadingBox, false);
       if (error instanceof ApiError && error.isUnauthenticated) {
@@ -1952,5 +3745,70 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-weight: 600;
     color: var(--accent);
     padding: 0.25rem 0;
+  }
+
+  .psd2-mode-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0.75rem 0 1rem;
+  }
+
+  .psd2-mode-btn[aria-pressed='true'] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  .psd2-subform {
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    margin-bottom: 1rem;
+  }
+
+  .psd2-approve-bar {
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    margin-bottom: 0.85rem;
+  }
+
+  .psd2-warnings {
+    margin: 0.6rem 0 0;
+    padding: 0.65rem 1rem 0.65rem 1.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--gold);
+    font-size: 0.88rem;
+  }
+
+  .sca-qr-box {
+    margin: 1rem 0;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    text-align: center;
+  }
+
+  #betalinger-workspace :global(.psd2-pay-left) {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+  }
+
+  #betalinger-workspace :global(.quote-timer) {
+    font-weight: 600;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  #betalinger-workspace :global(.quote-expired) {
+    color: var(--danger);
+    font-weight: 600;
   }
 </style>

@@ -1139,7 +1139,13 @@ const EXACT: Record<string, string> = {
   // --- Help article titles already authored in clean English (explicit identity entries) ---
   'Change language between Norwegian and English':
     'Change language between Norwegian and English',
+  'Change the date of an issued invoice': 'Change the date of an issued invoice',
   'Change the first financial year': 'Change the first financial year',
+  'Copy an existing invoice as a template': 'Copy an existing invoice as a template',
+  'Fetch or enter an employee tax card (skattekort) and voluntary extra withholding':
+    'Fetch or enter an employee tax card (skattekort) and voluntary extra withholding',
+  'Import payments from Excel': 'Import payments from Excel',
+  'View and download an invoice': 'View and download an invoice',
   'Move VAT between termins and report pre-registration turnover on code 6':
     'Move VAT between termins and report pre-registration turnover on code 6',
   'Read or archive the data processing agreement (GDPR Art. 28)':

@@ -526,7 +526,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/anlegg';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -872,7 +873,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function removeAsset(asset: FixedAsset): void {
     // Å slette en registrering kan gjøres om ved å registrere på nytt; ingen
     // bilag røres. Derfor holder et vanlig spørsmål.
-    if (!window.confirm(`Slette «${asset.description}» fra anleggsregisteret? Bruk «Registrer avgang» hvis det er solgt eller kassert.`)) return;
+    if (
+      !window.confirm(
+        t(
+          `Slette «${asset.description}» fra anleggsregisteret? Bruk «Registrer avgang» hvis det er solgt eller kassert.`,
+          `Delete "${asset.description}" from the fixed asset register? Use "Record disposal" if it was sold or scrapped.`,
+        ),
+      )
+    )
+      return;
     deleteFixedAsset(company.id, asset.id)
       .then(async () => {
         setStatus(pageStatus, `«${asset.description}» er slettet fra registeret.`, 'ok');
@@ -1096,7 +1105,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#reverse').addEventListener('click', () => {
     // En reversering er et nytt bilag som står i regnskapet; den kan ikke
     // fjernes, men avskrivningene kan føres på nytt etterpå.
-    if (!window.confirm(`Reversere avskrivningene for ${year}? Bilaget blir stående, med en reversering ved siden av.`)) return;
+    if (
+      !window.confirm(
+        t(
+          `Reversere avskrivningene for ${year}? Bilaget blir stående, med en reversering ved siden av.`,
+          `Reverse depreciation for ${year}? The voucher remains in the ledger alongside a reversal entry.`,
+        ),
+      )
+    )
+      return;
     const reverse = el<HTMLButtonElement>('#reverse');
     reverse.disabled = true;
     reverseDepreciation(company.id, year)
@@ -1178,7 +1195,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           row.append(
             button('Reverser', () => {
               const reason = window.prompt(
-                `Reversere månedlig avskrivning (bilag ${ev.voucher_no})? Oppgi gjerne årsak:`,
+                t(
+                  `Reversere månedlig avskrivning (bilag ${ev.voucher_no})? Oppgi gjerne årsak:`,
+                  `Reverse monthly depreciation (voucher ${ev.voucher_no})? Optionally enter a reason:`,
+                ),
                 '',
               );
               if (reason === null) return;
@@ -1327,7 +1347,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           row.append(
             button('Reverser nedskrivning', () => {
               const reason = window.prompt(
-                `Oppgi begrunnelse for å reversere nedskrivningen (bilag ${ev.voucher_no}):`,
+                t(
+                  `Oppgi begrunnelse for å reversere nedskrivningen (bilag ${ev.voucher_no}):`,
+                  `Enter a reason for reversing the write-down (voucher ${ev.voucher_no}):`,
+                ),
                 '',
               );
               if (reason === null) return;
@@ -1411,7 +1434,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       const years = await listFinancialYears(company.id);
       firstYear = years[0]?.year ?? null;
       // Det første åpne året som er over, er det som står for tur.

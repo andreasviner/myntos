@@ -5,6 +5,7 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../types';
+import { LEDGER_CATALOG_EXACT, LEDGER_CATALOG_PATTERNS } from './ledger_catalog';
 
 const NB_MONTHS_SHORT: Record<string, string> = {
   'jan.': 'Jan',
@@ -92,6 +93,38 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(\d+) FILER$/,
     replace: '$1 FILES',
+  },
+  // Shared KiInput level hints
+  {
+    pattern: /^Bruker din egen Løynd-nøkkel for (.+)\.$/,
+    replace: 'Using your own Løynd key for $1.',
+  },
+  {
+    pattern: /^Bruker egen KI-backend for (.+)\.$/,
+    replace: 'Using custom AI backend for $1.',
+  },
+  {
+    pattern: /^Ukekvoten i (.+) er brukt opp \(0 % igjen\)\. Nullstilles mandag (.+)\.$/,
+    replace: (_m, plan, resetDay) =>
+      `Weekly quota in ${plan} is used up (0% left). Resets Monday ${translateNbDate(resetDay)}.`,
+  },
+  {
+    pattern: /^(.+): (\d+) % igjen denne uken\.$/,
+    replace: '$1: $2% left this week.',
+  },
+  {
+    pattern: /^Kvoten i (.+) er brukt opp\. Neste måned starter (.+)\.$/,
+    replace: (_m, plan, until) =>
+      `Quota in ${plan} is used up. Next month starts ${translateNbDate(until)}.`,
+  },
+  {
+    pattern: /^Kvoten i (.+) er brukt opp til (.+)\.$/,
+    replace: (_m, plan, until) =>
+      `Quota in ${plan} is used up until ${translateNbDate(until)}.`,
+  },
+  {
+    pattern: /^(.+): (\d+) % igjen, til (.+)\.$/,
+    replace: (_m, plan, pct, until) => `${plan}: ${pct}% left, until ${translateNbDate(until)}.`,
   },
   {
     pattern: /^(\d+) filer$/,
@@ -218,6 +251,95 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Bytt til (lyst|mørkt) tema$/,
     replace: (_m, mode) => `Switch to ${mode === 'lyst' ? 'light' : 'dark'} theme`,
+  },
+  // Help drawer dynamic labels & prompts (`lib/helpdrawer.ts`)
+  {
+    pattern: /^Kopier kontonummer (\d+) \((.+)\)$/,
+    replace: 'Copy account number $1 ($2)',
+  },
+  {
+    pattern: /^Kopier konto (\d+)$/,
+    replace: 'Copy account $1',
+  },
+  {
+    pattern: /^(.+) · Egen konto$/,
+    replace: '$1 · Custom account',
+  },
+  {
+    pattern: /^Vis alle \((\d+)\)$/,
+    replace: 'Show all ($1)',
+  },
+  {
+    pattern: /^Ingen treff for «(.+)»\. Prøv et kortere søkeord eller et kontonummer\.$/,
+    replace: 'No matches for "$1". Try a shorter keyword or an account number.',
+  },
+  {
+    pattern: /^KI er slått av for (.+?)\. Spørsmål søker i Kontohjelp og hjelpeartikler\.$/,
+    replace: 'AI is turned off for $1. Questions search Account Help and help articles.',
+  },
+  // Shared Peppol / EHF dynamic messages (`lib/peppol.ts`)
+  {
+    pattern:
+      /^EHF-en kom ikke fram til kunden\.(?: Tilgangspunktet sa: «(.+)»\.)? Du kan sende den på nytt, eller sende PDF-en selv\.$/,
+    replace: (_m, msg) =>
+      `The EHF invoice did not reach the customer.${msg ? ` The access point said: "${msg}".` : ''} You can resend it, or send the PDF yourself.`,
+  },
+  {
+    pattern:
+      /^Når den er utstedt, sendes den som e-faktura \(EHF\) til (.+?) \(([^)]*)\), rett inn i kundens regnskapssystem\. En faktura som er sendt, kan ikke kalles tilbake\.$/,
+    replace:
+      'Once issued, it is sent as an e-invoice (EHF) to $1 ($2), straight into the customer\'s accounting system. A sent invoice cannot be recalled.',
+  },
+  {
+    pattern:
+      /^(.+?) kan ikke ta imot e-faktura \(EHF\), så fakturaen sendes ikke herfra\. Last ned PDF-en når den er utstedt, og send den selv\.$/,
+    replace:
+      '$1 cannot receive e-invoices (EHF), so the invoice is not sent from here. Download the PDF once issued and send it yourself.',
+  },
+  // Shared custom AI backend & mail (`lib/kibackend.ts`, `lib/kimail.ts`)
+  {
+    pattern: /^(.+?) er ikke gyldig JSON\. Sjekk anførselstegn og komma\.$/,
+    replace: '$1 is not valid JSON. Check quotation marks and commas.',
+  },
+  {
+    pattern: /^(.+?) må være et JSON-objekt som starter med \{ og slutter med \}\.$/,
+    replace: '$1 must be a JSON object starting with { and ending with }.',
+  },
+  {
+    pattern: /^ · passord (.+)$/,
+    replace: ' · password $1',
+  },
+  // Shared AI questions (`lib/questions.ts`)
+  {
+    pattern: /^Spørsmål (\d+) av (\d+)$/,
+    replace: 'Question $1 of $2',
+  },
+  // Shared chart accessibility summaries (`lib/charts.ts`)
+  {
+    pattern: /^Alle er (.+)\.$/,
+    replace: 'All are $1.',
+  },
+  {
+    pattern: /^Høyest (.+?): (.+)\.$/,
+    replace: 'Highest $1: $2.',
+  },
+  {
+    pattern: /^(.+?)\. Størst: (.+?)(?:, og (\d+) til)?\.$/,
+    replace: (_m, title, top, more) =>
+      `${title}. Largest: ${top}${more ? `, and ${more} more` : ''}.`,
+  },
+  // Shared KiInput OCR partial-miss notice (`lib/kiinput.ts`)
+  {
+    pattern:
+      /^Teksten fra bildene er lagt inn, men ett bilde hadde ingen lesbar tekst\. Se over før du sender\.$/,
+    replace:
+      'Text from the images has been inserted, but one image had no readable text. Review before sending.',
+  },
+  {
+    pattern:
+      /^Teksten fra bildene er lagt inn, men (\d+) bilder hadde ingen lesbar tekst\. Se over før du sender\.$/,
+    replace:
+      'Text from the images has been inserted, but $1 images had no readable text. Review before sending.',
   },
   // Fiscal year headings
   {
@@ -400,12 +522,20 @@ const EXACT: Record<string, string> = {
     'You switched companies in another tab. This page still shows',
   'Last siden på nytt': 'Reload page',
 
+  // --- Connection-unavailable banner ---
+  'Fikk ikke kontakt med serveren akkurat nå. Du er ikke logget ut.':
+    'Could not reach the server right now. You have not been signed out.',
+  'Prøv igjen om et øyeblikk.': 'Please try again in a moment.',
+  'Prøv igjen': 'Try again',
+
   // --- Footer ---
   'Regnskap for norske regler, med kildekoden i åpent lende.':
     'Accounting built for Norwegian rules, with public source code.',
   Produkt: 'Product',
   'API og utviklere': 'API & developers',
   Ressurser: 'Resources',
+  Driftsstatus: 'System status',
+  'Sikkerhet og kryptering': 'Security & encryption',
   'Bankpriser for bedrift': 'Business bank pricing',
   'Offentlig kildekode': 'Public source code',
   'Selvhosting av Myntos': 'Self-hosting Myntos',
@@ -1046,9 +1176,73 @@ const EXACT: Record<string, string> = {
     'Would you rather use an accounting program completely without AI?',
   Kontonavn: 'Account name',
   'Norge (NO)': 'Norway (NO)',
+  Privatperson: 'Private individual',
+  'Privatperson (uten org.nr.)': 'Private individual (no org. no.)',
+  'Privatperson uten org.nr.': 'Private individual without org. no.',
+  'Privatperson. ': 'Private individual. ',
+
+  // --- Shared KiInput hints & links ---
+  'Medium, Smart og Ultra krever en KI-plan.': 'Medium, Smart, and Ultra require an AI plan.',
+  'Se KI-planene': 'See AI plans',
+  'Om KI-nivåene': 'About AI levels',
+  'Bytt plan': 'Change plan',
+  'Velg en ny plan': 'Choose a new plan',
+
+  // --- Shared tab, heading, action, and placeholder labels ---
+  Innstillinger: 'Settings',
+  Ansatte: 'Employees',
+  'Legg til ansatt': 'Add employee',
+  'Kari Nordmann': 'Jane Doe',
+  Norge: 'Norway',
+  EØS: 'EEA',
+  'Myntos: norsk regnskapsprogram med offentlig kildekode':
+    'Myntos: Norwegian accounting program with public source code',
+
+  // --- Shared runtime strings across lib/*.ts ---
+  'Vi stoppet en forespørsel som gjaldt et annet selskap enn det du ser på. Last siden på nytt.':
+    'We blocked a request for a different company than the one you are viewing. Please reload the page.',
+  'Fikk ikke lest svaret fra serveren.': 'Could not read the response from the server.',
+  'Lesingen ble avbrutt før forslaget var ferdig.':
+    'Reading was interrupted before the suggestion finished.',
+  'Svaret ble avbrutt før det ble ferdig. Prøv igjen.':
+    'The response was interrupted before it finished. Please try again.',
+  'Ingen selskaper ennå.': 'No companies yet.',
+  'Send svar': 'Send answer',
+  'ukjent tjener': 'unknown server',
+  'Kunne ikke koble til e-postboksen. Prøv igjen fra denne siden.':
+    'Could not connect the mailbox. Please try again from this page.',
+  'I din kontoplan': 'In your chart of accounts',
+  'Ikke opprettet i kontoplanen': 'Not added to your chart of accounts',
+  'Vis færre': 'Show fewer',
+  'Kunne ikke laste artikkelen akkurat nå.': 'Could not load the article right now.',
+  'Kontoer (NS 4102)': 'Accounts (NS 4102)',
+  'Søker …': 'Searching …',
+  'Fikk ikke lastet svarvisningen akkurat nå. Prøv igjen.':
+    'Could not load the answer view right now. Please try again.',
+  'Ingen tall å vise for perioden.': 'No figures to show for this period.',
+  'Ingen bilag i perioden.': 'No vouchers in this period.',
+  'Vis tallene': 'Show numbers',
+  Salg: 'Sales',
+  Kjøp: 'Purchases',
+  Østerrike: 'Austria',
+  Lør: 'Sat',
+  Søn: 'Sun',
+  Laster: 'Loading',
+  'Myntos-maskoten holder et godkjent bilag': 'The Myntos mascot holding an approved voucher',
+  'Myntos-maskoten sender en EHF-faktura': 'The Myntos mascot sending an EHF invoice',
+  'Myntos-maskoten holder en kalkulator': 'The Myntos mascot holding a calculator',
+  'Myntos-maskoten sjekker detaljer med forstørrelsesglass':
+    'The Myntos mascot checking details with a magnifying glass',
+  'Myntos-maskoten bærer en SAF-T-flytteeske': 'The Myntos mascot carrying a SAF-T moving box',
+  'Myntos-maskoten nyter en kaffepause': 'The Myntos mascot enjoying a coffee break',
+  'Myntos-maskoten tenker på et svar': 'The Myntos mascot thinking of an answer',
+  'Myntos-maskoten er klar for første bilag': 'The Myntos mascot ready for the first voucher',
+  'Myntos-maskoten feirer at oppgaven er levert': 'The Myntos mascot celebrating a completed filing',
+  'Myntos-maskoten lurer på hvor siden ble av': 'The Myntos mascot wondering where the page went',
+  'Myntos-maskoten holder et personvernskjold': 'The Myntos mascot holding a privacy shield',
 };
 
 export const EN_COMMON: TranslationBundle = {
-  exact: EXACT,
-  patterns: PATTERNS,
+  exact: { ...LEDGER_CATALOG_EXACT, ...EXACT },
+  patterns: [...PATTERNS, ...LEDGER_CATALOG_PATTERNS],
 };

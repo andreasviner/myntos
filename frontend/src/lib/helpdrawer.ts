@@ -244,15 +244,22 @@ function buildArticleChip(
   return btn;
 }
 
-async function fetchKontohjelp(query: string, route: string): Promise<KontohjelpResponse | null> {
-  const companyId = activeCompanyId();
+export async function fetchKontohjelp(
+  query: string,
+  route: string,
+): Promise<KontohjelpResponse | null> {
+  const companyId =
+    document.documentElement.dataset.auth === 'inn' ? activeCompanyId() : null;
   try {
-    if (companyId !== null && document.documentElement.dataset.auth === 'inn') {
+    if (companyId !== null) {
       return await getCompanyKontohjelp(companyId, { q: query, side: route });
     }
     return await getPublicKontohjelp({ q: query, side: route });
   } catch (error) {
     reportUnexpectedError(error);
+    if (companyId === null) {
+      return null;
+    }
     try {
       return await getPublicKontohjelp({ q: query, side: route });
     } catch (fallbackError) {

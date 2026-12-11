@@ -37,6 +37,11 @@ from myntos.domain.ledger.models import Account, AccountType
 
 router = APIRouter(tags=["kontohjelp"])
 
+# Matches the 4 000-character limit on the web help/question inputs so long
+# natural-language questions (including from already-open tabs) search cleanly
+# instead of failing with HTTP 422; ``search_kontohjelp`` bounds scoring work.
+MAX_QUERY_PARAM_LENGTH = 4000
+
 
 class AccountOptionResponse(BaseModel):
     """A concise NS 4102 account reference shown beside a scenario."""
@@ -240,7 +245,7 @@ async def get_public_kontohjelp(
     q: Annotated[
         str,
         Query(
-            max_length=120,
+            max_length=MAX_QUERY_PARAM_LENGTH,
             description=(
                 "Search phrase in Norwegian bokmål or an NS 4102 account number (for example "
                 "«overtidsmat», «programvare utland», «hjemmekontor», «7770»). Handles æ/ø/å and "
@@ -312,7 +317,7 @@ async def get_company_kontohjelp(
     q: Annotated[
         str,
         Query(
-            max_length=120,
+            max_length=MAX_QUERY_PARAM_LENGTH,
             description=(
                 "Search phrase in Norwegian bokmål or a 4-digit account number (for example "
                 "«overtidsmat», «programvare utland», «kjorebok», «6810»). Matches both the "

@@ -35,6 +35,7 @@ from myntos.domain.identity.account_mail import (
     switched_to_bankid_mail,
     verification_mail,
 )
+from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import PASSWORD, TEST_ORIGIN, RecordingMailer, register, write
 
 NEW_PASSWORD = "et-helt-annet-langt-passord"
@@ -291,6 +292,38 @@ def test_the_reset_request_does_not_say_whether_an_address_has_an_account(
     assert set(known.headers) == set(unknown.headers)
     # Only the real address got anything.
     assert [message.to for message in outbox.sent] == ["kari@example.no"]
+
+
+def test_forgot_password_rejects_invalid_email_without_server_error(
+    client: TestClient, outbox: RecordingMailer
+) -> None:
+    """User email typos on /auth/password/forgot return localized 422s, not ERROR logs."""
+    RECORDER.take()
+
+    bad_nb = _forgot(client, "ikke-en-epost")
+    assert bad_nb.status_code == 422
+    assert bad_nb.json()["code"] == "invalid_email"
+    assert "e-post" in bad_nb.json()["detail"].lower()
+
+    bad_en = client.post(
+        "/api/v1/auth/password/forgot",
+        json={"email": "kari@invalid"},
+        headers={"Origin": TEST_ORIGIN, "Accept-Language": "en"},
+    )
+    assert bad_en.status_code == 422
+    assert bad_en.json()["code"] == "invalid_email"
+    assert bad_en.json()["detail"] == "Enter a valid email address."
+
+    assert outbox.sent == []
+    # User form typos must not pollute /drift/.
+    assert RECORDER.take() == []
+
+    # True contract mismatches (missing JSON keys) still hit RequestValidationError -> /drift/.
+    broken_contract = write(client, "POST", "/api/v1/auth/password/forgot", json={})
+    assert broken_contract.status_code == 422
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].exception == "fastapi.exceptions.RequestValidationError"
 
 
 def test_the_reset_mail_is_sent_after_the_response(
@@ -553,6 +586,7 @@ async def test_a_suppressed_recipient_is_not_a_send(monkeypatch: pytest.MonkeyPa
             smtp_host=None,
             cloudflare_account_id="acc123",
             cloudflare_email_token="tok-secret",
+            mail_guard_enabled=False,
         )
     )
 

@@ -63,7 +63,7 @@ class ClientOverviewRow:
 
     company_id: int
     name: str
-    orgnr: str
+    orgnr: str | None
     organisation_form: str | None
     role: OrganizationRole
     verified: bool
@@ -115,7 +115,7 @@ def _matches_search(company: Company, search: str) -> bool:
     digits_needle = needle.replace(" ", "")
     if needle in company.name.casefold():
         return True
-    if digits_needle and digits_needle in company.orgnr:
+    if digits_needle and company.orgnr is not None and digits_needle in company.orgnr:
         return True
     return company.organisation_form is not None and needle in company.organisation_form.casefold()
 
@@ -469,7 +469,9 @@ async def overview_for_user(
         company_count=len(rows),
         overdue_deadlines_total=sum(row.overdue_deadlines_count for row in rows),
         unbooked_incoming_total=sum(row.unbooked_incoming_count for row in rows),
-        unverified_companies_count=sum(1 for row in rows if not row.verified),
+        unverified_companies_count=sum(
+            1 for row in rows if row.orgnr is not None and not row.verified
+        ),
         open_receivables_total=sum(row.open_receivables_count for row in rows),
         overdue_receivables_total=sum(row.overdue_receivables_count for row in rows),
         open_payables_total=sum(row.open_payables_count for row in rows),

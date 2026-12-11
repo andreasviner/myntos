@@ -3,8 +3,8 @@
  * and which one the page picks before they say.
  *
  * Every program's books come over through the same atomic review and posting
- * flow — via SAF-T Financial, Tripletex Årsregnskap CSV dumps, Nordic SIE4,
- * Norwegian GBAT10, or Hovedbok CSV/Excel — so choosing a program only adds
+ * flow (via SAF-T Financial, Tripletex Årsregnskap CSV dumps, Nordic SIE4,
+ * Norwegian GBAT10, or Hovedbok CSV/Excel), so choosing a program only adds
  * tailored guidance: the export path for that program, its move guide link,
  * and for Tripletex the card for its PDF printout of vouchers with attachments.
  */

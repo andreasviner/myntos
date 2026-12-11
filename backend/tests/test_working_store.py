@@ -188,10 +188,10 @@ async def test_a_range_answered_with_the_whole_object_is_refused() -> None:
         return httpx.Response(200, content=b"0123456789")
 
     store = r2_with(httpx.MockTransport(handle), httpx.MockTransport(handle))
-    with store.open_seekable(KEY) as raw:
-        raw.seek(4)
-        with pytest.raises(StorageError):
-            raw.read(2)
+    # Opening reads the first bytes to tell an encrypted copy from a plain one,
+    # so that first range is the one that has to be refused.
+    with pytest.raises(StorageError, match="bitene det ble bedt om"):
+        store.open_seekable(KEY)
 
 
 async def test_the_listing_follows_every_page() -> None:

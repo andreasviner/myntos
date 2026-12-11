@@ -2,7 +2,7 @@
 
 Same shape as :mod:`myntos.domain.identity.errors`: meaning here, status codes
 in :mod:`myntos.api.errors`. Messages are Norwegian because they are shown to
-the user — the bookkeeper is the one who has to act on them.
+the user; the bookkeeper is the one who has to act on them.
 
 :class:`~myntos.domain.ledger.posting.PostingError` stays separate and is not
 part of this hierarchy. It marks a violated ledger invariant, which by the time
@@ -44,6 +44,20 @@ class CompanyOrgnrLockedError(LedgerError):
     belongs to the number rather than to the row. Letting it move would carry
     the confirmation across to a company nobody has shown any right to.
     """
+
+
+class CompanyOrgnrRequiredError(LedgerError):
+    """This feature legally or technically requires a 9-digit organisasjonsnummer.
+
+    Private individuals without an orgnr can invoice (without VAT), match
+    payments, send reminders, and keep simple books, but VAT registration,
+    Peppol/EHF, Altinn/Skatteetaten/Brønnøysund integrations, payroll/A-melding,
+    and corporate statutory filings require a 9-digit organisasjonsnummer.
+    """
+
+
+class PrivateAddressRequiredError(LedgerError):
+    """A private individual without an orgnr must supply a postal address."""
 
 
 class InvalidFirstFinancialYearError(LedgerError):
@@ -101,8 +115,8 @@ class InvalidBankAccountError(LedgerError):
     """The bank account number is not eleven digits with a valid check digit.
 
     Refused rather than stored as typed because the number reaches the outside
-    world on every invoice, and an issued invoice cannot be corrected — see
-    :mod:`myntos.domain.ledger.bankkonto`.
+    world on every invoice, and an issued invoice cannot be corrected (see
+    :mod:`myntos.domain.ledger.bankkonto`).
     """
 
 
@@ -118,7 +132,7 @@ class BankAccountNotFoundError(LedgerError):
 class DuplicateBankAccountError(LedgerError):
     """The company already has that kontonummer.
 
-    Per company, not globally — two sets of books may name the same account, and
+    Per company, not globally: two sets of books may name the same account, and
     the ENK that became an AS is the ordinary case. What is refused here is the
     same number twice on one company, which is never a second account: it is a
     second row that makes «which one is this» unanswerable.
@@ -277,3 +291,7 @@ class SegmentNotEnabledError(LedgerError):
 
 class InvalidReportPeriodError(LedgerError):
     """The requested report date range is malformed (for instance fra > til or half-specified)."""
+
+
+class InvalidCashFlowImportError(LedgerError):
+    """The uploaded cash-flow spreadsheet is empty, unreadable, oversized, or missing columns."""

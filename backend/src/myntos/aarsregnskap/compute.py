@@ -205,7 +205,7 @@ LEAF_ORID_MAP: dict[str, tuple[int, int]] = {
     "disp_konsernbidrag_avgitt": (36636, 36637),
     "disp_udekket_tap": (185, 7070),
     "disp_annen_egenkapital": (7065, 7066),
-    # Balanse — eiendeler
+    # Balanse: eiendeler
     "utvikling": (7073, 7074),
     "konsesjoner_rettigheter": (205, 7075),
     "utsatt_skattefordel": (202, 7076),
@@ -229,7 +229,7 @@ LEAF_ORID_MAP: dict[str, tuple[int, int]] = {
     "markedsbaserte_aksjer": (7117, 7118),
     "andre_fin_instrumenter": (6429, 7123),
     "bankinnskudd_kontanter": (786, 8019),
-    # Balanse — egenkapital og gjeld
+    # Balanse: egenkapital og gjeld
     "selskapskapital": (20488, 20489),
     "egne_aksjer": (7131, 7132),
     "overkurs": (2585, 7135),

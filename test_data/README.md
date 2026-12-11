@@ -4,7 +4,7 @@ Exports from [Tenor Testdatasøk](https://www.skatteetaten.no/skjema/testdata/),
 Skatteetaten's search over the synthetic registers behind the test environment.
 Everything here is **synthetic**: the people and companies do not exist, and the
 numbers cannot collide with real ones. That is what makes it safe to commit, and
-it is also the only kind of data that may ever be sent to `*.sits.no` or TT02 —
+it is also the only kind of data that may ever be sent to `*.sits.no` or TT02:
 anything submitted to test becomes searchable in Tenor by anyone.
 
 A synthetic fødselsnummer carries **+80 on the month digits** (born in November
@@ -24,7 +24,7 @@ synthetic; every organisasjonsnummer verified against
 
 ## The records worth using
 
-Tax data is **rare** — 4 of 800 people, 1 of 799 entities — and cannot be
+Tax data is **rare** (4 of 800 people, 1 of 799 entities) and cannot be
 filtered on in Tenor's UI, so these were found by mining the export. Existing in
 a register is not the same as having a skattemelding: a person picked at random
 answers empty, which looks exactly like a broken integration.
@@ -33,17 +33,17 @@ answers empty, which looks exactly like a broken integration.
 
 | fødselsnummer | Skattemelding | Næringsspesifikasjon | Notes |
 | --- | --- | --- | --- |
-| `14884296650` | 2022–2025 | **2023, 2024** | **The best record we have.** Innehaver of ENK `312854465` — the personlig næringsdrivende case, filed on the *fødselsnummer* |
+| `14884296650` | 2022–2025 | **2023, 2024** | **The best record we have.** Innehaver of ENK `312854465`: the personlig næringsdrivende case, filed on the *fødselsnummer* |
 | `04829097694` | 2023–2025 | 2024 | Næringsspesifikasjon but no company in the register |
-| `12869599229` | 2023–2025 | — | Plain lønnstaker; has arbeidsforhold |
-| `18899099067` | 2022 only | — | Thin; the year is old enough to be awkward |
+| `12869599229` | 2023–2025 | - | Plain lønnstaker; has arbeidsforhold |
+| `18899099067` | 2022 only | - | Thin; the year is old enough to be awkward |
 
 ### Entities
 
 | orgnr | Form | Year | What it has |
 | --- | --- | --- | --- |
-| `314067630` | AS | **2025** | `harSkattemeldingUtkast` — the only entity in 799 with one. Daglig leder `08866995401`, in Foretaksregisteret, **not** MVA-registered, has both revisor and regnskapsfører |
-| `312854465` | ENK | — | Innehaver `14884296650` (above). In Foretaksregisteret, not MVA-registered |
+| `314067630` | AS | **2025** | `harSkattemeldingUtkast`: the only entity in 799 with one. Daglig leder `08866995401`, in Foretaksregisteret, **not** MVA-registered, has both revisor and regnskapsfører |
+| `312854465` | ENK | - | Innehaver `14884296650` (above). In Foretaksregisteret, not MVA-registered |
 
 Note the income years differ: the people have 2024, the AS only 2025. A check
 run against the wrong year returns nothing and reads like a failure, which is

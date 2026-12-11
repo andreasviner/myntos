@@ -1,4 +1,4 @@
-"""Cash-flow categories — the "type" the user picks when money moves.
+"""Cash-flow categories: the "type" the user picks when money moves.
 
 A payment is not self-describing. The same 12 500 kroner leaving the bank
 account is a deductible cost, a private withdrawal or a VAT settlement
@@ -8,7 +8,7 @@ for one thing the bank statement cannot tell it: the type.
 
 Each type is a triple of decisions that would otherwise fall on the user:
 
-1. **Which account** the amount is booked to — and through that account, which
+1. **Which account** the amount is booked to, and through that account, which
    næringsspesifikasjon post it lands in (see :mod:`.chart` on the per-year
    ``GroupingCategory``/``GroupingCode`` mapping).
 2. **Which VAT code** applies by default, which is what the MVA-melding
@@ -20,7 +20,7 @@ The default VAT code is a default, not a verdict. Rented premises may or may
 not carry VAT depending on whether the landlord is voluntarily registered; a
 car expense is deductible for a van and not for a passenger car; a purchase
 abroad is reverse-charged. Every type therefore states its assumption in
-``note`` and the caller may override the code — the UI shows the note next to
+``note`` and the caller may override the code; the UI shows the note next to
 the choice. Guessing silently is what turns a bookkeeping tool into a liability.
 
 This module is pure data and pure functions. The posting itself lives in
@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 from myntos.domain.ledger.chart import (
     ACCOUNTS_BY_NUMBER,
+    CREDIT_CARD_ACCOUNT,
     KNOWN_ACCOUNTS,
     NO_VAT_CODE,
     TAX_CODES_BY_CODE,
@@ -469,6 +470,20 @@ _BASE: tuple[CashFlowType, ...] = (
             "Nedbetaling av selve lånet. Dette er ikke en kostnad og gir ikke fradrag: "
             "gjelden går ned og resultatet er uberørt. Rentedelen av terminbeløpet føres "
             "for seg som «Renter og lånekostnad»."
+        ),
+    ),
+    CashFlowType(
+        code="kredittkort_oppgjor",
+        label="Betaling av kredittkort",
+        direction=CashFlowDirection.UT,
+        # Clears 2385 Kredittkortgjeld built up by credit card purchases without
+        # double-counting expenses or VAT. Shares 2385 with /firmakort/.
+        account_number=CREDIT_CARD_ACCOUNT,
+        default_tax_code=NO_VAT_CODE,
+        note=(
+            "Betaling av kredittkortregningen fra bankkonto. Kjøpene og eventuell mva er "
+            "allerede ført da de ble betalt med kredittkort, så dette gjør bare opp "
+            "kredittkortgjelden på konto 2385 uten mva."
         ),
     ),
     CashFlowType(
@@ -1100,7 +1115,7 @@ _FARM: tuple[CashFlowType, ...] = (
 #: ``privatuttak`` is equity and already has its own money-in twin
 #: (``egenkapitalinnskudd``): an owner putting money back in is a deposit, not a
 #: refund of a withdrawal. ``avdrag_lan``, ``mva_oppgjor`` and ``valutatap`` are
-#: out for the same reason — ``laneopptak``, ``mva_tilgode`` and
+#: out for the same reason: ``laneopptak``, ``mva_tilgode`` and
 #: ``valutagevinst`` are the other side of each of them, written out by hand
 #: because none of the three is a *reversal*: money borrowed is not a refund of
 #: an instalment, and a krone gained on the exchange rate is not a krone given
@@ -1127,6 +1142,7 @@ _NO_REFUND = frozenset(
         "arbeidsgiveravgift",
         "forskuddstrekk",
         "avdrag_lan",
+        "kredittkort_oppgjor",
         "mva_oppgjor",
         "valutatap",
         "landbruk_trekk_avgift",
@@ -1139,8 +1155,8 @@ _NO_REFUND = frozenset(
 #: Money-in categories that get no kreditnota counterpart, and why.
 #:
 #: A kreditnota reverses a *sale*, so only the sales rows have one. The rest of
-#: the money-in catalogue is either not a sale at all — ``renteinntekt``,
-#: ``valutagevinst``, ``egenkapitalinnskudd``, ``laneopptak``, ``mva_tilgode`` —
+#: the money-in catalogue is either not a sale at all (``renteinntekt``,
+#: ``valutagevinst``, ``egenkapitalinnskudd``, ``laneopptak``, ``mva_tilgode``)
 #: or is one whose reversal already exists under another name:
 #: ``salg_driftsmiddel`` cancelled is the asset coming back, which is
 #: ``refusjon_driftsmiddel``, and pointing a second category at 1250 would let
@@ -1214,7 +1230,7 @@ def _credit_note_of(sale: CashFlowType) -> CashFlowType:
     forbids editing a posted sales document, so a cancelled sale is a kreditnota
     that reverses it (see :mod:`myntos.domain.faktura`). Paying the customer back
     had to be recorded here as *something*, and every money-out category on offer
-    was a cost — filing a returned sale under "Annen driftskostnad" leaves the
+    was a cost: filing a returned sale under "Annen driftskostnad" leaves the
     turnover standing and the output VAT owed on it with it.
     """
     reverses_vat = sale.default_tax_code != NO_VAT_CODE
@@ -1289,7 +1305,7 @@ def _validate_catalogue() -> None:
     """Fail at import if a type points at an account, a code or a twin we lack.
 
     A typo here would otherwise surface as a 500 the first time a user picks
-    that particular category — long after the deployment that introduced it.
+    that particular category, long after the deployment that introduced it.
 
     The reversal checks are the part worth having. Both families are derived, so
     they hold today by construction; what these refuse is the shortcut of
@@ -1349,6 +1365,7 @@ NO_DOCUMENT_ALLOWED_TYPES: frozenset[str] = frozenset(
         "valutatap",
         "laneopptak",
         "avdrag_lan",
+        "kredittkort_oppgjor",
         "mva_oppgjor",
         "mva_tilgode",
         "forskuddstrekk",

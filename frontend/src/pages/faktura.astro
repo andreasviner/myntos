@@ -97,7 +97,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         aria-selected="false"
         data-faktura-tab="logo"
       >
-        Firmalogo
+        Innstillinger
       </button>
     </div>
 
@@ -122,20 +122,237 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           </button>
         </div>
       </div>
-      <div class="table-scroll">
-        <table class="data">
+      <div class="list-toolbar" id="list-toolbar" hidden>
+        <div class="list-status-pills" role="group" aria-label="Filtrer fakturaer etter status">
+          <button type="button" class="filter-pill" data-list-status="alle" aria-pressed="true">
+            <span>Alle</span>
+            <span class="filter-pill-count" data-status-count="alle"></span>
+          </button>
+          <button type="button" class="filter-pill" data-list-status="utkast" aria-pressed="false">
+            <span>Utkast</span>
+            <span class="filter-pill-count" data-status-count="utkast"></span>
+          </button>
+          <button type="button" class="filter-pill" data-list-status="ubetalt" aria-pressed="false">
+            <span>Ubetalt</span>
+            <span class="filter-pill-count" data-status-count="ubetalt"></span>
+          </button>
+          <button type="button" class="filter-pill" data-list-status="forfalt" aria-pressed="false">
+            <span>Forfalt</span>
+            <span class="filter-pill-count" data-status-count="forfalt"></span>
+          </button>
+          <button type="button" class="filter-pill" data-list-status="betalt" aria-pressed="false">
+            <span>Betalt</span>
+            <span class="filter-pill-count" data-status-count="betalt"></span>
+          </button>
+          <button
+            type="button"
+            class="filter-pill"
+            data-list-status="kreditert"
+            aria-pressed="false"
+          >
+            <span>Kreditert</span>
+            <span class="filter-pill-count" data-status-count="kreditert"></span>
+          </button>
+        </div>
+        <div class="list-filter-controls">
+          <input
+            type="search"
+            id="list-search"
+            class="list-search-input"
+            aria-label="Søk i fakturaer"
+            placeholder="Søk på nr., kunde, org.nr., KID eller referanse …"
+            autocomplete="off"
+          />
+          <select id="list-type-filter" aria-label="Filtrer etter dokumenttype" hidden>
+            <option value="alle">Alle typer</option>
+            <option value="faktura">Faktura</option>
+            <option value="kreditnota">Kreditnota</option>
+          </select>
+          <select id="list-year-filter" aria-label="Filtrer etter år" hidden>
+            <option value="">Alle år</option>
+          </select>
+          <label class="list-filter-toggle" id="list-hide-credited-wrap" hidden>
+            <input type="checkbox" id="list-hide-credited" />
+            <span>Skjul krediterte</span>
+          </label>
+          <button type="button" class="btn btn-ghost btn-small" id="list-filter-reset" hidden>
+            Nullstill filter
+          </button>
+        </div>
+        <p class="list-filter-summary" id="list-filter-summary" aria-live="polite" hidden></p>
+      </div>
+      <p class="sr-only" id="list-sort-status" aria-live="polite"></p>
+      <div
+        class="table-scroll faktura-list-scroll"
+        id="list-table-wrap"
+        role="region"
+        aria-label="Utstedte fakturaer og utkast"
+        tabindex="0"
+      >
+        <table class="data faktura-list-table">
           <thead>
             <tr>
-              <th>Nr.</th>
-              <th>Dato</th>
-              <th>Kjøper</th>
-              <th class="num">Beløp</th>
-              <th>Status</th>
-              <th></th>
+              <th scope="col" data-sort-th="number">
+                <button type="button" class="th-sort-btn" data-sort-col="number">
+                  <span>Nr.</span>
+                  <svg
+                    class="sort-icon"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      class="sort-up"
+                      d="M3.25 4.75L6 2l2.75 2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                    <path
+                      class="sort-down"
+                      d="M3.25 7.25L6 10l2.75-2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" data-sort-th="date">
+                <button type="button" class="th-sort-btn" data-sort-col="date">
+                  <span>Dato</span>
+                  <svg
+                    class="sort-icon"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      class="sort-up"
+                      d="M3.25 4.75L6 2l2.75 2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                    <path
+                      class="sort-down"
+                      d="M3.25 7.25L6 10l2.75-2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" data-sort-th="buyer">
+                <button type="button" class="th-sort-btn" data-sort-col="buyer">
+                  <span>Kjøper</span>
+                  <svg
+                    class="sort-icon"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      class="sort-up"
+                      d="M3.25 4.75L6 2l2.75 2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                    <path
+                      class="sort-down"
+                      d="M3.25 7.25L6 10l2.75-2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" class="num" data-sort-th="amount">
+                <button type="button" class="th-sort-btn th-sort-btn--num" data-sort-col="amount">
+                  <span>Beløp</span>
+                  <svg
+                    class="sort-icon"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      class="sort-up"
+                      d="M3.25 4.75L6 2l2.75 2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                    <path
+                      class="sort-down"
+                      d="M3.25 7.25L6 10l2.75-2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" data-sort-th="status">
+                <button type="button" class="th-sort-btn" data-sort-col="status">
+                  <span>Status</span>
+                  <svg
+                    class="sort-icon"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      class="sort-up"
+                      d="M3.25 4.75L6 2l2.75 2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                    <path
+                      class="sort-down"
+                      d="M3.25 7.25L6 10l2.75-2.75"
+                      stroke="currentColor"
+                      stroke-width="1.45"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ></path>
+                  </svg>
+                </button>
+              </th>
+              <th scope="col" class="num"><span class="sr-only">Handlinger</span></th>
             </tr>
           </thead>
           <tbody id="faktura-list"></tbody>
         </table>
+      </div>
+      <div class="empty-box empty-box-compact" id="list-filter-empty" hidden>
+        <p>Ingen fakturaer passer med valgt filter.</p>
+        <button type="button" class="btn btn-ghost btn-small" id="list-filter-empty-reset">
+          Vis alle fakturaer
+        </button>
       </div>
       <div class="empty-box empty-box-compact" id="list-empty" hidden>
         <Mascot pose="faktura" width={108} />
@@ -143,10 +360,86 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </div>
 
+    {/* Detaljvisning for en utstedt faktura eller kreditnota (og utkast for
+        lesere). Viser varelinjer, summer, kjøper, betalingsopplysninger,
+        innbetalinger, vedlegg og valgfri PDF-forhåndsvisning rett på siden,
+        uten at brukeren må laste ned en fil for å se innholdet. */}
+    <div class="card detail-card" id="detail-card" hidden>
+      <div class="detail-head">
+        <div class="detail-title-group">
+          <h2 class="card-title" id="detail-title"></h2>
+          <span class="detail-status-badge" id="detail-status-badge"></span>
+          <span class="detail-ehf-note" id="detail-ehf-note" hidden></span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-small" id="detail-close">Lukk</button>
+      </div>
+
+      <div class="detail-actions" id="detail-actions"></div>
+      <p class="status" id="detail-status" hidden></p>
+
+      <div class="pdf-pane detail-pdf-pane" id="detail-preview" hidden>
+        <p class="pdf-text" id="detail-preview-text"></p>
+        <iframe class="pdf-frame" id="detail-preview-frame" title="Fakturaen som PDF" hidden
+        ></iframe>
+      </div>
+
+      <div class="detail-meta-grid">
+        <div class="detail-meta-col">
+          <h3 class="findings-title">Kjøper</h3>
+          <dl class="summary detail-dl" id="detail-buyer"></dl>
+        </div>
+        <div class="detail-meta-col">
+          <h3 class="findings-title">Dokument og betaling</h3>
+          <dl class="summary detail-dl" id="detail-meta"></dl>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h3 class="findings-title">Varelinjer</h3>
+        <div class="table-scroll" id="detail-lines-wrap">
+          <table class="data detail-lines-table" id="detail-lines-table">
+            <thead>
+              <tr>
+                <th>Beskrivelse</th>
+                <th class="num">Antall</th>
+                <th>Enhet</th>
+                <th class="num">Pris eks. mva</th>
+                <th class="num" id="detail-col-discount" hidden>Rabatt %</th>
+                <th class="num">Mva</th>
+                <th class="num">Beløp eks. mva</th>
+              </tr>
+            </thead>
+            <tbody id="detail-lines-body"></tbody>
+          </table>
+        </div>
+        <p class="card-hint" id="detail-lines-empty" hidden>Ingen linjer ennå.</p>
+
+        <div class="detail-totals-wrap">
+          <dl class="detail-totals" id="detail-totals"></dl>
+        </div>
+      </div>
+
+      <div class="detail-section" id="detail-notes-section" hidden>
+        <h3 class="findings-title">Merknad og merking</h3>
+        <p class="detail-note-text" id="detail-note-text" data-no-translate hidden></p>
+        <p class="card-hint detail-markings" id="detail-markings" hidden></p>
+      </div>
+
+      <div class="detail-section" id="detail-payments-section" hidden>
+        <h3 class="findings-title" id="detail-payments-title">Innbetalinger</h3>
+        <ul class="detail-payments-list" id="detail-payments-list"></ul>
+      </div>
+
+      <div class="detail-section" id="detail-attachments-section" hidden>
+        <h3 class="findings-title">Vedlegg på fakturaen</h3>
+        <ul class="attachments-list" id="detail-attachments-list"></ul>
+      </div>
+    </div>
+
     {/* Fra 1. januar 2027 er e-faktura (EHF over Peppol) lovpålagt ved salg til
         andre bokføringspliktige, og e-faktura er standard i Myntos. Når
         installasjonen har tilgangspunkt og selskapet ikke har aktivert sending
-        ennå, møter brukeren dette oppsettet før første faktura — med sending og
+        ennå, møter brukeren dette oppsettet før første faktura, med sending og
         mottak slått på som standard (brukeren kan velge bort mottak). Privatkunder
         (B2C) er unntatt fra kravet og kan faktureres uten EHF via lenken under. */}
     <div class="card efaktura-setup" id="efaktura-setup-card" hidden>
@@ -294,6 +587,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <legend>Levering og betaling</legend>
             <div class="field-row">
               <label class="field">
+                <span>Fakturadato</span>
+                <input type="date" name="issue_date" />
+                <span class="field-hint" id="issue-date-hint">
+                  Vanligvis dagens dato.
+                  <button
+                    type="button"
+                    class="btn-link issue-date-shortcut"
+                    id="issue-date-prev-month"
+                    hidden
+                  ></button>
+                </span>
+              </label>
+              <label class="field">
                 <span>Leveringsdato</span>
                 <input type="date" name="delivery_date" />
                 <span class="field-hint">§ 5-1-1 nr. 4</span>
@@ -437,7 +743,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </div>
             <label class="field">
               <span>Fritekst på fakturaen</span>
-              <input type="text" name="note" maxlength="1000" />
+              <textarea
+                name="note"
+                rows="4"
+                maxlength="20000"
+                placeholder="Valgfri melding, dagslogg for måneden eller spesifikasjon til kunden. Lim gjerne inn flere linjer."
+              ></textarea>
+              <span class="field-hint">
+                Støtter flere linjer. Hvis teksten ikke får plass på side 1, fortsetter den
+                automatisk på side 2 av PDF-en.
+              </span>
             </label>
           </fieldset>
         </div>
@@ -922,7 +1237,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <label class="field">
           <span>Merknad på kreditnotaen <span class="muted">(valgfritt)</span></span>
-          <input type="text" name="credit_note" id="credit-note" maxlength="1000" />
+          <textarea name="credit_note" id="credit-note" rows="2" maxlength="20000"></textarea>
         </label>
         <p class="notice" id="credit-ehf-notice" hidden></p>
 
@@ -931,6 +1246,88 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             Utsted kreditnota
           </button>
           <button class="btn btn-ghost" type="button" data-credit-close>Avbryt</button>
+        </div>
+      </form>
+    </div>
+
+    {/* Endre fakturadato på en utstedt faktura: ordner hele regnskapsføringen i
+        bakgrunnen (kreditnota datert i dag etter bokføringsforskriften § 5-2-7
+        og GBS 1, ny faktura med valgt dato, og automatisk overføring av
+        eventuelle innbetalinger via konto 1500 uten å røre bankkonto 1920). */}
+    <div class="card" id="redate-card" hidden>
+      <h2 class="card-title" id="redate-title">Endre fakturadato</h2>
+      <p class="card-hint">
+        En utstedt faktura kan ikke endres direkte etter norsk bokføringslov. Myntos krediterer
+        denne fakturaen automatisk i bakgrunnen og oppretter en ny faktura med nytt fakturanummer,
+        ny KID og den nye datoen.
+      </p>
+      <p class="status" id="redate-status" hidden></p>
+      <dl class="summary" id="redate-summary"></dl>
+
+      <form id="redate-form" novalidate>
+        <label class="field">
+          <span>Ny fakturadato</span>
+          <input type="date" name="redate_issue_date" id="redate-issue-date" required />
+          <span class="field-hint" id="redate-issue-date-hint">
+            Forfallsdato justeres automatisk etter opprinnelig betalingsfrist.
+            <button
+              type="button"
+              class="btn-link issue-date-shortcut"
+              id="redate-prev-month"
+              hidden
+            ></button>
+          </span>
+        </label>
+
+        <p class="field-hint redate-consequence" id="redate-consequence" hidden></p>
+
+        <div class="redate-findings-wrap" id="redate-findings-wrap" hidden>
+          <ul class="redate-findings" id="redate-blocking" hidden></ul>
+          <ul class="redate-findings" id="redate-warnings" hidden></ul>
+        </div>
+
+        <details class="redate-advanced" id="redate-advanced">
+          <summary>Avansert og regnskapsdetaljer</summary>
+          <div class="redate-advanced-body">
+            <div class="field-row">
+              <label class="field">
+                <span>Forfallsdato</span>
+                <input type="date" name="redate_due_date" id="redate-due-date" />
+                <span class="field-hint">Justert automatisk etter opprinnelig betalingsfrist.</span>
+              </label>
+              <label class="field">
+                <span>Leveringsdato</span>
+                <input type="date" name="redate_delivery_date" id="redate-delivery-date" />
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Merknad på kreditnotaen <span class="muted">(valgfritt)</span></span>
+              <input
+                type="text"
+                name="redate_note"
+                id="redate-note"
+                maxlength="500"
+                placeholder="For eksempel: Rettet fakturadato"
+              />
+            </label>
+
+            <div class="redate-preview" id="redate-preview-box" hidden>
+              <h3 class="findings-title">Regnskapsføring i bakgrunnen</h3>
+              <dl class="summary" id="redate-preview-summary"></dl>
+              <p class="field-hint redate-legal-note">
+                Etter bokføringsforskriften § 5-2-7 og GBS 1 reverseres den opprinnelige fakturaen
+                med en kreditnota datert i dag, før den nye fakturaen utstedes på valgt dato.
+              </p>
+            </div>
+          </div>
+        </details>
+
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit" id="redate-submit" disabled>
+            Endre fakturadato
+          </button>
+          <button class="btn btn-ghost" type="button" data-redate-close>Avbryt</button>
         </div>
       </form>
     </div>
@@ -1142,11 +1539,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span>Deres referanse <span class="muted">(valgfritt)</span></span>
               <input type="text" name="buyer_reference" maxlength="128" />
             </label>
-            <label class="field">
-              <span>Fritekst <span class="muted">(valgfritt)</span></span>
-              <input type="text" name="note" maxlength="1000" />
-            </label>
           </div>
+          <label class="field">
+            <span>Fritekst <span class="muted">(valgfritt)</span></span>
+            <textarea
+              name="note"
+              rows="3"
+              maxlength="20000"
+              placeholder="Valgfri melding eller fast spesifikasjon som kopieres til hvert fakturautkast."
+            ></textarea>
+          </label>
 
           <div class="recurring-lines-wrap">
             <h3 class="findings-title">Linjer i malen</h3>
@@ -1191,8 +1593,107 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       </div>
     </section>
 
-    {/* Firmalogo som vises øverst til venstre på faktura-PDF og i selskapsvelgeren. */}
+    {/* Fakturainnstillinger: nummerserie og firmalogo på faktura-PDF og i selskapsvelgeren. */}
     <section id="logo-section" class="workspace-stack" hidden>
+      <div class="card" id="nummerserie">
+        <div class="list-head logo-card-head">
+          <h2 class="card-title">Fakturanummerering</h2>
+        </div>
+        <p class="card-hint logo-card-hint">
+          Velg format for faktura- og kreditnotanummer. Allerede utstedte dokumenter endres ikke,
+          og løpenummeret kan bare flyttes fremover (bokføringsforskriften § 5-1-3).
+        </p>
+        <p class="status" id="series-status" role="status" hidden></p>
+
+        <div class="series-preview" id="series-preview" hidden>
+          <div class="series-preview-item">
+            <span class="series-preview-label">Neste fakturanummer</span>
+            <strong class="series-mono" id="series-preview-number"></strong>
+          </div>
+          <div class="series-preview-item">
+            <span class="series-preview-label">Forventet KID i dag</span>
+            <span class="series-mono" id="series-preview-kid"></span>
+          </div>
+        </div>
+
+        <form id="series-form" novalidate>
+          <fieldset class="series-fieldset">
+            <legend class="series-legend">Nummerformat</legend>
+            <div class="series-format-grid">
+              <label class="series-option">
+                <input
+                  type="radio"
+                  name="number_format"
+                  value="year_sequence"
+                  id="series-fmt-year"
+                />
+                <span class="series-option-body">
+                  <span class="series-option-head">
+                    <strong>Årstall og løpenummer</strong>
+                    <code class="series-example" id="series-example-year">2026-0001</code>
+                  </span>
+                  <span class="series-option-hint">
+                    Nullstilles ved hvert årsskifte med årstall først.
+                  </span>
+                </span>
+              </label>
+              <label class="series-option">
+                <input
+                  type="radio"
+                  name="number_format"
+                  value="sequential"
+                  id="series-fmt-seq"
+                />
+                <span class="series-option-body">
+                  <span class="series-option-head">
+                    <strong>Fortløpende nummer</strong>
+                    <code class="series-example" id="series-example-seq">1, 2, 3 …</code>
+                  </span>
+                  <span class="series-option-hint">
+                    Løper videre uten å nullstilles ved årsskifte.
+                  </span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="series-options-row">
+            <label class="field series-option-field">
+              <span>Antall sifre</span>
+              <select id="series-digits-select"></select>
+            </label>
+            <label class="field series-option-field" id="series-separator-field">
+              <span>Skilletegn</span>
+              <select id="series-separator-select">
+                <option value="-">Bindestrek (2026-0001)</option>
+                <option value="">Ingen skilletegn (20260001)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="series-next-row">
+            <label class="field series-next-field">
+              <span id="series-next-label">Neste løpenummer</span>
+              <input
+                type="number"
+                id="series-next-input"
+                min="1"
+                max="999999999"
+                step="1"
+                inputmode="numeric"
+              />
+            </label>
+            <p class="card-hint series-next-hint" id="series-next-hint"></p>
+          </div>
+
+          <div class="actions" id="series-actions" hidden>
+            <button type="submit" class="btn btn-primary" id="series-submit">
+              Lagre fakturanummerering
+            </button>
+          </div>
+        </form>
+      </div>
+
       <div class="card">
         <div class="list-head logo-card-head">
           <h2 class="card-title">Firmalogo på faktura-PDF og i selskapsvelgeren</h2>
@@ -1412,6 +1913,143 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #logo-section .status {
     margin: 0 0 0.65rem;
+  }
+  .series-preview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.75rem;
+    padding: 0.75rem 0.95rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .series-preview-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .series-preview-label {
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .series-mono {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.98rem;
+  }
+  .series-fieldset {
+    border: 0;
+    margin: 0 0 1rem;
+    padding: 0;
+  }
+  .series-legend {
+    font-size: 0.88rem;
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+    padding: 0;
+  }
+  .series-format-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  @media (max-width: 44rem) {
+    .series-format-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .series-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    min-height: 2.75rem;
+    padding: 0.75rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .series-option:hover {
+    border-color: var(--border-strong);
+  }
+  .series-option:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .series-option:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .series-option:has(input:disabled) {
+    cursor: default;
+    opacity: 0.85;
+  }
+  .series-option input[type='radio'] {
+    margin-top: 0.2rem;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+  }
+  .series-option-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+    flex: 1;
+  }
+  .series-option-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 0.65rem;
+  }
+  .series-example {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.84rem;
+    color: var(--muted);
+    background: transparent;
+    padding: 0;
+  }
+  .series-option-hint {
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .series-options-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 18rem));
+    gap: 0.75rem 1.25rem;
+    margin-bottom: 0.9rem;
+  }
+  .series-option-field {
+    margin: 0;
+  }
+  .series-option-field select {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  .series-next-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem 1.25rem;
+    margin-bottom: 1rem;
+  }
+  .series-next-field {
+    max-width: 15rem;
+    margin: 0;
+  }
+  .series-next-field input {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  .series-next-hint {
+    margin: 0;
+    padding-bottom: 0.45rem;
   }
   .logo-preview-wrap {
     display: flex;
@@ -2086,6 +2724,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .summary :global(dd) {
     margin: 0;
   }
+  .summary :global(dd.note-value) {
+    white-space: pre-wrap;
+    max-height: 12rem;
+    overflow-y: auto;
+    line-height: 1.45;
+  }
   .summary :global(dd.grand) {
     font-weight: 700;
   }
@@ -2107,10 +2751,6 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .payments :global(.amount) {
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-  }
-  #faktura-list :global(td[data-tone='warn']) {
-    color: var(--danger);
-    font-weight: 600;
   }
   .summary :global(dd[data-tone='warn']) {
     color: var(--danger);
@@ -2175,23 +2815,645 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .num {
     text-align: right;
   }
-  #faktura-list :global(.num) {
-    text-align: right;
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .list-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    margin-bottom: 0.9rem;
+  }
+  .list-status-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.15rem;
+    padding: 0.3rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .filter-pill:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  .filter-pill[aria-pressed='true'] {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .filter-pill:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .filter-pill-count {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+  .filter-pill-count:empty {
+    display: none;
+  }
+  .filter-pill[aria-pressed='true'] .filter-pill-count {
+    color: var(--accent);
+  }
+  .list-filter-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .list-search-input {
+    flex: 1 1 16rem;
+    min-width: 12rem;
+    max-width: 24rem;
+    padding: 0.46rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.88rem;
+  }
+  .list-search-input:focus-visible,
+  .list-filter-controls select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: var(--accent);
+  }
+  .list-filter-controls select {
+    width: auto;
+    padding: 0.46rem 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.88rem;
+  }
+  .list-filter-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.46rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 500;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .list-filter-toggle:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  .list-filter-toggle:has(input:checked),
+  .list-filter-toggle[data-active='true'] {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .list-filter-toggle:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: var(--accent);
+  }
+  .list-filter-toggle input {
+    width: auto;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .list-filter-toggle input:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+  .list-filter-summary {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
+  @media (max-width: 46rem) {
+    .filter-pill {
+      min-height: 2.75rem;
+      padding: 0.45rem 0.85rem;
+    }
+    .list-search-input {
+      max-width: none;
+    }
+    .list-filter-toggle {
+      min-height: 2.75rem;
+      padding: 0.5rem 0.85rem;
+    }
+  }
+  /* Begrenset høyde med rullefelt og låst tabellhode slik at listen ikke skyver
+     detaljvisning og fakturaskjema langt ned på siden når bedriften får mange fakturaer.
+     Når en faktura er valgt under listen, krympes høyden ytterligere til noen få
+     rader og utvides tilbake når detaljvisningen lukkes. */
+  .faktura-list-scroll {
+    overflow: auto;
+    max-height: min(65vh, 37.5rem);
+    overscroll-behavior-x: contain;
+    scroll-padding-top: 2.85rem;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    transition: max-height 180ms ease;
+  }
+  .faktura-list-scroll[data-compact='true'] {
+    max-height: min(65vh, 14rem);
+  }
+  .faktura-list-scroll:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  /* border-collapse: separate holder bunnlinjen under det låste tabellhodet skarpt
+     på tvers av nettlesere når radene ruller under hodet. min-width hindrer at
+     handlingskolonnen presses sammen til høye flerlinjers rader på smale skjermer. */
+  .faktura-list-table {
+    min-width: 46rem;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .faktura-list-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border-strong);
+    white-space: nowrap;
+  }
+  .faktura-list-table thead th[data-sort-th] {
+    padding: 0;
+  }
+  .th-sort-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    width: 100%;
+    padding: 0.72rem 0.9rem;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    cursor: pointer;
+    text-align: left;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease;
+  }
+  .th-sort-btn--num {
+    flex-direction: row-reverse;
+    justify-content: flex-start;
+    text-align: right;
+  }
+  .th-sort-btn:hover {
+    background: var(--surface-3);
+    color: var(--fg);
+  }
+  .th-sort-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .faktura-list-table thead th[aria-sort='ascending'] .th-sort-btn,
+  .faktura-list-table thead th[aria-sort='descending'] .th-sort-btn {
+    color: var(--accent);
+  }
+  .sort-icon {
+    flex: none;
+    display: block;
+  }
+  .sort-icon .sort-up,
+  .sort-icon .sort-down {
+    opacity: 0.4;
+    transition: opacity 140ms ease;
+  }
+  .th-sort-btn:hover .sort-icon .sort-up,
+  .th-sort-btn:hover .sort-icon .sort-down {
+    opacity: 0.78;
+  }
+  .faktura-list-table thead th[aria-sort='ascending'] .sort-icon .sort-up,
+  .faktura-list-table thead th[aria-sort='descending'] .sort-icon .sort-down {
+    opacity: 1;
+  }
+  .faktura-list-table thead th[aria-sort='ascending'] .sort-icon .sort-down,
+  .faktura-list-table thead th[aria-sort='descending'] .sort-icon .sort-up {
+    opacity: 0.2;
+  }
+  @media (max-width: 46rem) {
+    .th-sort-btn {
+      min-height: 2.75rem;
+    }
+  }
+  #faktura-list :global(td) {
+    vertical-align: middle;
+  }
+  #faktura-list :global(.col-num),
+  #faktura-list :global(.col-date) {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  #faktura-list :global(.col-buyer) {
+    min-width: 11rem;
+  }
+  #faktura-list :global(.num) {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  #faktura-list :global(.col-status) {
+    white-space: nowrap;
+  }
+  #faktura-list :global(.status-cell-stack) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+  }
+  #faktura-list :global(.invoice-status-pill) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.16rem 0.62rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  #faktura-list :global(.invoice-status-pill[data-tone='ok']) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  #faktura-list :global(.invoice-status-pill[data-tone='info']) {
+    border-color: var(--ultra-line);
+    background: var(--ultra-soft);
+    color: var(--ultra-ink);
+  }
+  #faktura-list :global(.invoice-status-pill[data-tone='warn']) {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  #faktura-list :global(.invoice-status-pill[data-tone='danger']) {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  #faktura-list :global(.invoice-ehf-meta) {
+    font-size: 0.76rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  #faktura-list :global(.invoice-ehf-meta[data-ehf-state='failed']) {
+    color: var(--danger);
+    font-weight: 600;
+  }
+  /* Hold <td> som table-cell slik at radhøyde, bunnlinje og hover-bakgrunn alltid
+     flukter med resten av raden når kjøpernavn eller status går over to linjer. */
+  #faktura-list :global(.row-actions-cell) {
+    text-align: right;
+    vertical-align: middle;
+  }
   #faktura-list :global(.row-actions) {
-    display: flex;
-    gap: 0.5rem;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
+    gap: 0.35rem 0.75rem;
+  }
+  #faktura-list :global(.row-actions .btn-link) {
+    white-space: nowrap;
+    font-size: 0.86rem;
+  }
+  #faktura-list :global(.row-actions .btn-link[data-action-tone='primary']) {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  #faktura-list :global(.row-actions .btn-link[data-action-tone='muted']) {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  #faktura-list :global(.row-actions .btn-link[data-action-tone='muted']:hover) {
+    color: var(--fg-strong);
+  }
+  #faktura-list :global(.row-actions .btn-link[data-action-tone='danger']) {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  #faktura-list :global(.row-actions .btn-link[data-action-tone='danger']:hover) {
+    color: var(--danger);
   }
   #faktura-list :global(tr[data-credited='true'] td) {
     opacity: 0.55;
+  }
+  #faktura-list :global(tr[data-clickable='true']) {
+    cursor: pointer;
+  }
+  #faktura-list :global(tr[data-clickable='true']:hover td) {
+    background: var(--bg);
+    background: color-mix(in srgb, var(--fg) 2.5%, var(--surface));
+  }
+  /* Valgt rad markeres med nøytral lys grå (ikke grønn aksentflate) slik at
+     statuspillene og hovedhandlingen får bære fargen alene. */
+  #faktura-list :global(tr[data-open='true'] td),
+  #faktura-list :global(tr[data-open='true']:hover td) {
+    background: var(--bg);
+    background: color-mix(in srgb, var(--fg) 5.5%, var(--surface));
+    box-shadow:
+      inset 0 1px 0 var(--border),
+      inset 0 -1px 0 var(--border-strong);
+  }
+  #faktura-list :global(.invoice-open-btn) {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: none;
+    border: 0;
+    padding: 0.2rem 0.1rem;
+    margin: -0.2rem -0.1rem;
+    font-family: var(--font-numeric);
+    font-size: inherit;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-strong);
+    cursor: pointer;
+    text-align: left;
+    border-radius: 4px;
+    text-underline-offset: 0.18em;
+    transition: color 120ms ease;
+  }
+  #faktura-list :global(.invoice-open-chevron) {
+    flex: none;
+    color: var(--faint);
+    transition:
+      transform 150ms ease,
+      color 120ms ease;
+  }
+  #faktura-list :global(tr[data-clickable='true']:hover .invoice-open-btn),
+  #faktura-list :global(.invoice-open-btn:hover) {
+    color: var(--accent);
+  }
+  #faktura-list :global(.invoice-open-btn:hover) {
+    text-decoration: underline;
+  }
+  #faktura-list :global(tr[data-clickable='true']:hover .invoice-open-chevron),
+  #faktura-list :global(.invoice-open-btn:hover .invoice-open-chevron),
+  #faktura-list :global(.invoice-open-btn[aria-expanded='true'] .invoice-open-chevron) {
+    color: var(--accent);
+  }
+  #faktura-list :global(.invoice-open-btn[aria-expanded='true'] .invoice-open-chevron) {
+    transform: rotate(90deg);
+  }
+  #faktura-list :global(.invoice-open-btn:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  @media (max-width: 46rem) {
+    #faktura-list :global(.invoice-open-btn),
+    #faktura-list :global(.row-actions .btn-link) {
+      min-height: 2.75rem;
+      display: inline-flex;
+      align-items: center;
+    }
+    #faktura-list :global(.row-actions .btn-link) {
+      padding: 0 0.2rem;
+    }
   }
   #faktura-list :global(tr[data-focused='true']) {
     scroll-margin-top: 5.5rem;
   }
   #faktura-list :global(tr[data-focused='true'] td) {
+    background: var(--bg);
+    background: color-mix(in srgb, var(--fg) 5.5%, var(--surface));
+  }
+  .detail-card {
+    scroll-margin-top: 5.5rem;
+  }
+  .detail-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .detail-title-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.65rem;
+    min-width: 0;
+  }
+  .detail-head > .btn {
+    flex: none;
+  }
+  .detail-title-group .card-title {
+    margin: 0;
+  }
+  .detail-status-badge {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.2rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .detail-status-badge[data-tone='ok'] {
+    border-color: var(--accent-line);
     background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .detail-status-badge[data-tone='info'] {
+    border-color: var(--ultra-line);
+    background: var(--ultra-soft);
+    color: var(--ultra-ink);
+  }
+  .detail-status-badge[data-tone='warn'] {
+    border-color: var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  .detail-status-badge[data-tone='danger'] {
+    border-color: var(--danger-line);
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  .detail-ehf-note {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .detail-ehf-note[data-ehf-state='failed'] {
+    color: var(--danger);
+    font-weight: 600;
+  }
+  .detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding-bottom: 1rem;
+    margin-bottom: 1.1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .detail-pdf-pane {
+    margin: 0 0 1.25rem;
+  }
+  .detail-meta-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem 2rem;
+    margin-bottom: 1.1rem;
+  }
+  @media (min-width: 48rem) {
+    .detail-meta-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .detail-dl {
+    margin-bottom: 0;
+  }
+  .detail-dl :global(dd.mono) {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  .detail-dl :global(.detail-ref-list) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  .detail-section {
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+    margin-top: 1rem;
+  }
+  #detail-lines-table :global(td.num) {
+    text-align: right;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #detail-lines-table :global(td.line-desc) {
+    min-width: 12rem;
+  }
+  .detail-totals-wrap {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 1rem;
+  }
+  .detail-totals {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(7rem, auto);
+    gap: 0.35rem 0;
+    margin: 0;
+    font-size: 0.92rem;
+  }
+  .detail-totals :global(dt) {
+    color: var(--muted);
+    text-align: right;
+    padding-right: 1.5rem;
+  }
+  .detail-totals :global(dd) {
+    margin: 0;
+    text-align: right;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .detail-totals :global(dt.grand),
+  .detail-totals :global(dd.grand) {
+    border-top: 1px solid var(--border-strong);
+    padding-top: 0.5rem;
+    margin-top: 0.25rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+    font-size: 1rem;
+  }
+  .detail-totals :global(dt.sep),
+  .detail-totals :global(dd.sep) {
+    border-top: 1px solid var(--border);
+    padding-top: 0.45rem;
+    margin-top: 0.2rem;
+  }
+  .detail-totals :global(dd[data-tone='warn']) {
+    color: var(--danger);
+    font-weight: 600;
+  }
+  .detail-note-text {
+    margin: 0 0 0.5rem;
+    white-space: pre-wrap;
+    max-width: 65ch;
+    font-size: 0.94rem;
+  }
+  .detail-markings {
+    margin: 0;
+  }
+  .detail-payments-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+  #detail-payments-list :global(li) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.8rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.9rem;
+  }
+  #detail-payments-list :global(.amount) {
+    font-weight: 600;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
   }
   .btn-small {
     padding: 0.35rem 0.7rem;
@@ -2222,7 +3484,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #vedlegg-list :global(li),
   #done-attachments-list :global(li),
-  #invoice-vedlegg-list :global(li) {
+  #invoice-vedlegg-list :global(li),
+  #detail-attachments-list :global(li) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2236,20 +3499,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #vedlegg-list :global(.att-name),
   #done-attachments-list :global(.att-name),
-  #invoice-vedlegg-list :global(.att-name) {
+  #invoice-vedlegg-list :global(.att-name),
+  #detail-attachments-list :global(.att-name) {
     font-weight: 500;
     word-break: break-word;
   }
   #vedlegg-list :global(.att-meta),
   #done-attachments-list :global(.att-meta),
-  #invoice-vedlegg-list :global(.att-meta) {
+  #invoice-vedlegg-list :global(.att-meta),
+  #detail-attachments-list :global(.att-meta) {
     font-size: 0.82rem;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
   #vedlegg-list :global(.att-badge),
   #done-attachments-list :global(.att-badge),
-  #invoice-vedlegg-list :global(.att-badge) {
+  #invoice-vedlegg-list :global(.att-badge),
+  #detail-attachments-list :global(.att-badge) {
     font-size: 0.75rem;
     font-weight: 600;
     padding: 0.12rem 0.45rem;
@@ -2260,32 +3526,131 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
   #vedlegg-list :global(.att-badge[data-tone='warn']),
   #done-attachments-list :global(.att-badge[data-tone='warn']),
-  #invoice-vedlegg-list :global(.att-badge[data-tone='warn']) {
+  #invoice-vedlegg-list :global(.att-badge[data-tone='warn']),
+  #detail-attachments-list :global(.att-badge[data-tone='warn']) {
     border-color: var(--gold-line);
     background: var(--gold-soft);
     color: var(--gold-ink);
   }
   #vedlegg-list :global(.att-badge[data-tone='muted']),
   #done-attachments-list :global(.att-badge[data-tone='muted']),
-  #invoice-vedlegg-list :global(.att-badge[data-tone='muted']) {
+  #invoice-vedlegg-list :global(.att-badge[data-tone='muted']),
+  #detail-attachments-list :global(.att-badge[data-tone='muted']) {
     border-color: var(--border);
     background: var(--surface);
     color: var(--muted);
   }
   #vedlegg-list :global(.att-actions),
   #done-attachments-list :global(.att-actions),
-  #invoice-vedlegg-list :global(.att-actions) {
+  #invoice-vedlegg-list :global(.att-actions),
+  #detail-attachments-list :global(.att-actions) {
     margin-left: auto;
     display: flex;
     gap: 0.6rem;
     align-items: center;
+  }
+  .issue-date-shortcut {
+    display: inline;
+    margin-left: 0.35rem;
+    font-size: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  #detail-meta :global(.detail-date-inline) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.55rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #detail-meta :global(.detail-inline-action) {
+    font-size: 0.84rem;
+    font-weight: 500;
+  }
+  .redate-findings-wrap {
+    margin: 0.85rem 0 0;
+  }
+  .redate-advanced {
+    margin: 1rem 0 1.05rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .redate-advanced > summary {
+    padding: 0.7rem 0.9rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--fg);
+    cursor: pointer;
+    border-radius: var(--radius-small);
+  }
+  .redate-advanced > summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .redate-advanced-body {
+    padding: 0.9rem 0.95rem 0.95rem;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .redate-preview {
+    border-top: 1px solid var(--border);
+    padding-top: 0.85rem;
+    margin-top: 0.15rem;
+  }
+  .redate-legal-note {
+    margin: 0.55rem 0 0;
+  }
+  .redate-consequence {
+    margin: -0.25rem 0 0.75rem;
+    color: var(--fg);
+  }
+  .redate-findings {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+  .redate-findings + .redate-findings {
+    margin-top: 0.55rem;
+  }
+  #redate-warnings :global(li) {
+    background: var(--gold-soft);
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    color: var(--gold-ink);
+    padding: 0.6rem 0.8rem;
+    font-size: 0.88rem;
+    line-height: 1.45;
+  }
+  #redate-blocking :global(li) {
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-line);
+    border-radius: var(--radius-small);
+    color: var(--danger);
+    padding: 0.6rem 0.8rem;
+    font-size: 0.88rem;
+    line-height: 1.45;
+  }
+  #redate-warnings :global(.rule),
+  #redate-blocking :global(.rule) {
+    display: block;
+    font-size: 0.76rem;
+    font-weight: 600;
+    margin-bottom: 0.15rem;
+    opacity: 0.9;
   }
 </style>
 
 <script>
   import {
     ApiError,
+    changeFakturaDate,
     checkFaktura,
+    copyFaktura,
     createFaktura,
     createInvoiceReminder,
     createParty,
@@ -2306,6 +3671,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     getFaktura,
     getFakturaCatalogue,
     getForsendelse,
+    getInvoiceNumberSeries,
     getInvoiceReminders,
     getNextFakturaNumber,
     getPeppol,
@@ -2316,6 +3682,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listProducts,
     listRecurringInvoices,
     lookupUnit,
+    previewChangeFakturaDate,
     previewInvoiceReminder,
     registerCreditNoteRefund,
     registerInvoicePayment,
@@ -2323,15 +3690,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reverseCashFlow,
     sendFaktura,
     updateFaktura,
+    updateInvoiceNumberSeries,
     updateRecurringInvoice,
     uploadFakturaLogo,
     writeOffInvoice,
+    type ChangeInvoiceDatePreview,
     type Company,
     type EhfSending,
     type Faktura,
     type FakturaCatalogue,
     type InvoiceAttachmentSummary,
     type InvoiceLanguage,
+    type InvoiceNumberFormat,
+    type InvoiceNumberSeries,
+    type InvoiceYearSeparator,
     type KiLevel,
     type LinePayload,
     type Party,
@@ -2377,6 +3749,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     uploadInvoiceExtraAttachment,
   } from '../lib/api_portal';
   import { fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import {
+    DEFAULT_FAKTURA_FILTER,
+    DEFAULT_FAKTURA_SORT,
+    applyHideCredited,
+    applyStatusFilter,
+    applyTypeFilter,
+    availableInvoiceYears,
+    buildServerListQuery,
+    countByStatus,
+    filterInvoices,
+    hasActiveFilters,
+    nextSortState,
+    sortInvoices,
+    type FakturaFilterState,
+    type FakturaSortColumn,
+    type FakturaSortState,
+    type FakturaStatusFilter,
+    type FakturaTypeFilter,
+  } from '../lib/faktura-filter';
+  import {
+    SEQUENTIAL_DIGIT_OPTIONS,
+    YEAR_DIGIT_OPTIONS,
+    formatInvoicePreview,
+    modeBounds,
+    validateSeriesInput,
+  } from '../lib/faktura-series';
+  import { t } from '../lib/i18n';
   import { mountKiInputs } from '../lib/kiinput';
   import { consumeKiHandoff } from '../lib/kirouter';
   import {
@@ -2423,6 +3822,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     summarizeReminderPosting,
   } from '../lib/purring';
   import { parseActionHashId } from '../lib/autopost';
+  import {
+    canOpenInvoiceDetail,
+    detailHeading,
+    detailStatusTone,
+    findRelatedDocuments,
+    formatBuyerAddress,
+    formatPercent,
+    formatQuantity,
+    hasLineDiscount,
+    hasNonZeroDecimal,
+    hasPositiveDecimal,
+    invoiceBilagHref,
+    listRowShortcuts,
+    unitLabel,
+  } from '../lib/faktura-detail';
   import { canInCompany, loadSession, redirectToLogin, setActiveCompany } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -2444,6 +3858,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const vedleggCard = el<HTMLDivElement>('#vedlegg-card');
   const invoiceVedleggStatus = el<HTMLParagraphElement>('#invoice-vedlegg-status');
   const invoiceVedleggInput = el<HTMLInputElement>('#invoice-vedlegg-input');
+  const detailCard = el<HTMLDivElement>('#detail-card');
+  const detailStatus = el<HTMLParagraphElement>('#detail-status');
 
   const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
   const MAX_EHF_TOTAL_BYTES = 15 * 1024 * 1024;
@@ -2452,6 +3868,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let draftAttachments: InvoiceAttachmentSummary[] = [];
   let pendingAttachments: File[] = [];
   let viewingAttachments: Faktura | null = null;
+  /** Dokumentet som er åpent i detaljvisningen under fakturalisten, eller null. */
+  let viewing: Faktura | null = null;
+  /** Om brukeren har slått på innebygd PDF-forhåndsvisning i detaljvisningen. */
+  let detailPdfOpen = false;
 
   const ORGNR_HINT = 'Skriv nummeret, så henter vi navn og adresse fra Enhetsregisteret.';
   /** The review's main button when nothing is sent with it, as the markup has it. */
@@ -2659,9 +4079,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return span;
   }
 
-  /** Whether VAT registration applies on the invoice's delivery date (or today). */
+  /** Whether VAT registration applies on the invoice's delivery date, issue date, or today. */
   function invoiceVatActive(): boolean {
-    const onDate = blank('delivery_date') ?? todayIso();
+    const onDate = blank('delivery_date') ?? blank('issue_date') ?? todayIso();
     return isVatActiveOn(company, onDate);
   }
 
@@ -2749,14 +4169,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function value(root: ParentNode, name: string): string {
-    const node = root.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
+    const node = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      `[name="${name}"]`,
+    );
     return (node?.value ?? '').trim();
   }
 
   function formatMoney(amount: string, currency = 'NOK'): string {
     const code = (currency || 'NOK').toUpperCase();
     if (code === 'NOK') return kroner(amount);
-    const digits = kroner(amount).replace(/\s*kr$/, '');
+    const digits = kroner(amount)
+      .replace(/^NOK\s*/i, '')
+      .replace(/\s*kr$/, '');
     return `${code} ${digits}`;
   }
 
@@ -2835,7 +4259,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (currency === 'NOK') return;
     const btn = el<HTMLButtonElement>('#fx-fetch-rate');
     const hint = el('#fx-rate-hint');
-    const lookupDate = blank('delivery_date') ?? todayIso();
+    const lookupDate = blank('issue_date') ?? blank('delivery_date') ?? todayIso();
     btn.disabled = true;
     hint.textContent = `Henter kurs for ${currency} fra Norges Bank …`;
     try {
@@ -3041,6 +4465,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         buyer_country: partyId === null ? (blank('buyer_country') ?? 'NO') : null,
         buyer_is_business:
           form.querySelector<HTMLInputElement>('[name="buyer_is_business"]')?.checked ?? true,
+        issue_date: blank('issue_date'),
         delivery_date: blank('delivery_date'),
         delivery_place: blank('delivery_place'),
         due_date: blank('due_date'),
@@ -3050,7 +4475,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ...fx.value,
         ...discount.value,
         language,
-        note: blank('note'),
+        note: editing !== null ? value(form, 'note') : blank('note'),
         reverse_charge:
           form.querySelector<HTMLInputElement>('[name="reverse_charge"]')?.checked ?? false,
         lines: parsedLines.lines,
@@ -3103,14 +4528,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * requirement, and an empty field that refuses the issue is a worse default than
    * the company's own town, which is where a small business delivers from.
    */
+  function addIsoDays(iso: string, days: number): string {
+    const [y, m, d] = iso.split('-').map(Number);
+    if (!y || !m || !d) return iso;
+    const dt = new Date(Date.UTC(y, m - 1, d + days));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  function diffIsoDays(startIso: string, endIso: string): number | null {
+    const [sy, sm, sd] = startIso.split('-').map(Number);
+    const [ey, em, ed] = endIso.split('-').map(Number);
+    if (!sy || !sm || !sd || !ey || !em || !ed) return null;
+    const ms = Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd);
+    return Math.round(ms / 86_400_000);
+  }
+
+  function syncPrevMonthShortcut(btn: HTMLButtonElement, onClick: (iso: string) => void): void {
+    const lawful = catalogue.previous_month_end_lawful_date ?? null;
+    show(btn, lawful !== null);
+    if (lawful !== null) {
+      btn.textContent = `Bruk ${isoDate(lawful)} (siste dag i forrige måned)`;
+      btn.title = 'Lovlig tilbakedatering innen 15 virkedager etter bokføringsforskriften § 5-1-3';
+      btn.onclick = () => onClick(lawful);
+    }
+  }
+
   function setDefaults(): void {
+    const issueInput = form.querySelector<HTMLInputElement>('[name="issue_date"]');
     const delivery = form.querySelector<HTMLInputElement>('[name="delivery_date"]');
     const due = form.querySelector<HTMLInputElement>('[name="due_date"]');
-    if (delivery !== null) delivery.value = todayIso();
+    const today = todayIso();
+    if (issueInput !== null) issueInput.value = today;
+    if (delivery !== null) delivery.value = today;
     if (due !== null) {
-      const date = new Date();
-      date.setDate(date.getDate() + catalogue.default_payment_term_days);
-      due.value = date.toISOString().slice(0, 10);
+      due.value = addIsoDays(today, catalogue.default_payment_term_days);
     }
     if (company.city !== null && company.city !== '') setField('delivery_place', company.city);
     // Standardverdier og ikke svar, så en dato eller et sted den innlimte
@@ -3162,15 +4613,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     // Utstedelsesdato (ÅÅÅÅMMDD), fakturanummeret og et kontrollsiffer (fra
     // 2026-11-25): minst 10 siffer uten ledende nuller å telle feil på.
+    const chosenDate = blank('issue_date');
+    const whenText =
+      chosenDate !== null && chosenDate !== todayIso()
+        ? `med fakturadato ${isoDate(chosenDate)}`
+        : 'i dag';
     hint.textContent =
-      `Settes når fakturaen utstedes. Blir ${nextKid} hvis den utstedes i dag ` +
+      `Settes når fakturaen utstedes. Blir ${nextKid} hvis den utstedes ${whenText} ` +
       'før en annen faktura: dato, fakturanummer og et kontrollsiffer.';
   }
 
   /** Refresh the preview. Quiet on failure: the field explains itself in words. */
   async function refreshKidPreview(): Promise<void> {
+    const onDate = blank('issue_date') ?? undefined;
     try {
-      nextKid = (await getNextFakturaNumber(company.id)).payment_reference;
+      nextKid = (await getNextFakturaNumber(company.id, onDate)).payment_reference;
     } catch {
       nextKid = '';
     }
@@ -3182,7 +4639,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    *
    * Nothing is sent when the company has one account or none: omitting the key
    * leaves the draft following the company's primary, which is the same answer
-   * and the honest one — the form asked nobody anything.
+   * and the honest one: the form asked nobody anything.
    */
   function kontoPayload(): { bank_account_id?: number } {
     if (company.bank_accounts.length < 2) return {};
@@ -3578,6 +5035,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function loadIntoForm(document_: Faktura): void {
+    closeDetail();
+    closeRedate();
     editing = document_;
     registered = null;
     // Det et lagret utkast sier, er utkastets, og boksen øverst fyller bare
@@ -3597,6 +5056,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       el<HTMLSelectElement>('#buyer-country'),
       document_.buyer_country || 'NO',
     );
+    setField('issue_date', document_.issue_date ?? todayIso());
     setField('delivery_date', document_.delivery_date ?? '');
     setField('delivery_place', document_.delivery_place ?? '');
     setField('due_date', document_.due_date ?? '');
@@ -3758,7 +5218,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function setField(name: string, text: string): void {
-    const node = form.querySelector<HTMLInputElement>(`[name="${name}"]`);
+    const node = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      `[name="${name}"]`,
+    );
     if (node !== null) node.value = text;
   }
 
@@ -3783,7 +5245,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderReview(saved: Faktura, violations: Violation[]): void {
     renderSummary(saved);
     el<HTMLAnchorElement>('#review-pdf').href = fakturaPdfUrl(company.id, saved.id);
-    previewReview(saved.id, 'Utkastet som PDF');
+    previewReview.load(saved.id, 'Utkastet som PDF');
 
     const list = el<HTMLUListElement>('#violations');
     list.replaceChildren();
@@ -3886,23 +5348,40 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    */
   const pdfInline = navigator.pdfViewerEnabled !== false;
 
+  interface PdfPreviewHandle {
+    load: (documentId: number, title: string) => void;
+    clear: () => void;
+  }
+
   /**
-   * Show a document's PDF in one of the two panes, the review's or the issued
-   * invoice's.
+   * Show a document's PDF in one of the preview panes (review, issued receipt, or detail view).
    *
    * Each pane keeps a ticket, because pressing «Se over fakturaen» twice leaves
    * two renders in flight and the slower one must not paint over the newer. The
-   * old object URL is released when a new one replaces it, or the tab would hold
-   * every draft rendered on this visit.
+   * old object URL is released when a new one replaces it or when cleared, or
+   * the tab would hold every rendered PDF on this visit.
    */
-  function pdfPreview(name: 'review' | 'done'): (documentId: number, title: string) => void {
+  function pdfPreview(name: 'review' | 'done' | 'detail'): PdfPreviewHandle {
     const pane = el<HTMLDivElement>(`#${name}-preview`);
     const frame = el<HTMLIFrameElement>(`#${name}-preview-frame`);
     const text = el<HTMLParagraphElement>(`#${name}-preview-text`);
     let ticket = 0;
     let url: string | null = null;
 
-    return (documentId, title) => {
+    const clear = (): void => {
+      ticket += 1;
+      if (url !== null) {
+        URL.revokeObjectURL(url);
+        url = null;
+      }
+      frame.removeAttribute('src');
+      show(frame, false);
+      text.textContent = '';
+      show(text, false);
+      show(pane, false);
+    };
+
+    const load = (documentId: number, title: string): void => {
       show(pane, pdfInline);
       if (!pdfInline) return;
       const mine = ++ticket;
@@ -3935,10 +5414,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           fail(error instanceof ApiError ? error.message : 'Vi fikk ikke vist PDF-en her.');
         });
     };
+
+    return { load, clear };
   }
 
   const previewReview = pdfPreview('review');
   const previewDone = pdfPreview('done');
+  const previewDetail = pdfPreview('detail');
 
   /** What the buyer is about to receive, as the fields it will carry. */
   function renderSummary(saved: Faktura): void {
@@ -3964,6 +5446,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           ? 'warn'
           : undefined,
       ],
+      ['Fakturadato', isoDate(saved.issue_date ?? todayIso())],
       ['Levert', saved.delivery_date === null ? '-' : isoDate(saved.delivery_date)],
       ['Leveringssted', saved.delivery_place ?? '-'],
       ['Forfall', saved.due_date === null ? '-' : isoDate(saved.due_date)],
@@ -4042,7 +5525,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       rows.push(['Vedlegg', parts.join(' · ')]);
     }
-    if (saved.note !== null && saved.note !== '') rows.push(['Fritekst', saved.note]);
+    if (saved.note !== null && saved.note !== '') rows.push(['Fritekst', saved.note, 'note']);
 
     const box = el<HTMLDListElement>('#review-summary');
     box.replaceChildren();
@@ -4053,6 +5536,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       dd.textContent = value;
       if (tone === 'warn') dd.dataset.tone = 'warn';
       if (tone === 'grand') dd.className = 'grand';
+      if (tone === 'note') dd.className = 'note-value';
       box.append(dt, dd);
     }
   }
@@ -4065,6 +5549,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * status under the hint, which change after it is drawn.
    */
   function renderDone(issued: Faktura, how: Delivery, sending: boolean): void {
+    closeDetail();
     el('#done-title').textContent = `Faktura ${issued.document_number ?? ''} er utstedt`;
     el('#done-hint').textContent =
       `${formatMoney(issued.gross_total, issued.currency_code)} til ${issued.buyer_name}, forfall ` +
@@ -4090,17 +5575,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // A reversal keeps its lines' text, so a credit note in the same year turns
     // up in the same search, which is the other thing worth seeing there.
     const bilag = el<HTMLAnchorElement>('#done-bilag');
-    const posted =
-      issued.voucher_id !== null && issued.issue_date !== null && issued.document_number !== null;
-    if (posted) {
-      const query = new URLSearchParams({
-        aar: issued.issue_date?.slice(0, 4) ?? '',
-        sok: `Faktura ${issued.document_number}`,
-      });
-      bilag.href = `/bilag/?${query.toString()}`;
-    }
-    show(bilag, posted);
-    previewDone(issued.id, `Faktura ${issued.document_number ?? ''} som PDF`);
+    const bilagHref = invoiceBilagHref(issued);
+    if (bilagHref !== null) bilag.href = bilagHref;
+    show(bilag, bilagHref !== null);
+    previewDone.load(issued.id, `Faktura ${issued.document_number ?? ''} som PDF`);
     showStep('done');
     el('#done-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -4171,84 +5649,485 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- The list ---------------------------------------------------------------------
 
-  function render(documents: Faktura[]): void {
+  const LIST_PAGE_LIMIT = 500;
+  const listTableWrap = el<HTMLDivElement>('#list-table-wrap');
+  const listSortStatus = el<HTMLParagraphElement>('#list-sort-status');
+  const listSearchInput = el<HTMLInputElement>('#list-search');
+  const listTypeFilter = el<HTMLSelectElement>('#list-type-filter');
+  const listYearFilter = el<HTMLSelectElement>('#list-year-filter');
+  const listHideCreditedWrap = el<HTMLLabelElement>('#list-hide-credited-wrap');
+  const listHideCreditedInput = el<HTMLInputElement>('#list-hide-credited');
+  const listFilterReset = el<HTMLButtonElement>('#list-filter-reset');
+  const listFilterEmptyReset = el<HTMLButtonElement>('#list-filter-empty-reset');
+  const listFilterSummary = el<HTMLParagraphElement>('#list-filter-summary');
+  const listStatusPills = [...document.querySelectorAll<HTMLButtonElement>('[data-list-status]')];
+  const listSortHeaders = [...document.querySelectorAll<HTMLTableCellElement>('[data-sort-th]')];
+  const listSortButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-sort-col]')];
+  const SORT_COLUMN_LABELS: Record<FakturaSortColumn, string> = {
+    number: 'Nr.',
+    date: 'Dato',
+    buyer: 'Kjøper',
+    amount: 'Beløp',
+    status: 'Status',
+  };
+  let listFilter: FakturaFilterState = { ...DEFAULT_FAKTURA_FILTER };
+  let listSort: FakturaSortState = { ...DEFAULT_FAKTURA_SORT };
+  let serverSearchDocs: Faktura[] | null = null;
+  let serverSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let serverSearchSeq = 0;
+
+  function syncSortHeaders(): void {
+    for (const th of listSortHeaders) {
+      const col = th.dataset.sortTh as FakturaSortColumn | undefined;
+      if (col !== undefined && listSort.column === col) {
+        th.setAttribute('aria-sort', listSort.direction === 'asc' ? 'ascending' : 'descending');
+      } else {
+        th.removeAttribute('aria-sort');
+      }
+    }
+  }
+
+  function announceSort(): void {
+    if (listSort.column === null) {
+      listSortStatus.textContent = 'Sortert etter standard rekkefølge';
+      return;
+    }
+    const label = SORT_COLUMN_LABELS[listSort.column];
+    const dirLabel = listSort.direction === 'asc' ? 'stigende' : 'synkende';
+    listSortStatus.textContent = `Sortert etter ${label}, ${dirLabel}`;
+  }
+
+  function resetListFilters(): void {
+    listFilter = { ...DEFAULT_FAKTURA_FILTER };
+    serverSearchDocs = null;
+    listSearchInput.value = '';
+    listTypeFilter.value = 'alle';
+    listYearFilter.value = '';
+    listHideCreditedInput.checked = false;
+    listTableWrap.scrollTop = 0;
+    render(documents);
+  }
+
+  function syncFilterControls(allDocs: Faktura[]): void {
+    const counts = countByStatus(allDocs);
+    for (const pill of listStatusPills) {
+      const key = pill.dataset.listStatus as FakturaStatusFilter;
+      pill.setAttribute('aria-pressed', String(listFilter.status === key));
+      const badge = pill.querySelector<HTMLSpanElement>('[data-status-count]');
+      if (badge !== null) {
+        const count = counts[key];
+        badge.textContent = count > 0 ? String(count) : '';
+      }
+    }
+
+    const hasCreditNotes = allDocs.some((doc) => doc.document_type === 'kreditnota');
+    show(listTypeFilter, hasCreditNotes || listFilter.type !== 'alle');
+    if (listTypeFilter.value !== listFilter.type) {
+      listTypeFilter.value = listFilter.type;
+    }
+
+    const hasCreditedDocs = counts.kreditert > 0;
+    show(listHideCreditedWrap, hasCreditedDocs || listFilter.hideCredited);
+    listHideCreditedInput.checked = listFilter.hideCredited;
+    listHideCreditedWrap.dataset.active = String(listFilter.hideCredited);
+
+    const years = availableInvoiceYears(allDocs);
+    const existingYears = [...listYearFilter.options].slice(1).map((opt) => opt.value);
+    if (existingYears.join(',') !== years.join(',')) {
+      listYearFilter.replaceChildren();
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'Alle år';
+      listYearFilter.append(allOpt);
+      for (const year of years) {
+        const opt = document.createElement('option');
+        opt.value = year;
+        opt.textContent = year;
+        listYearFilter.append(opt);
+      }
+    }
+    if (listFilter.year !== '' && !years.includes(listFilter.year)) {
+      listFilter = { ...listFilter, year: '' };
+    }
+    listYearFilter.value = listFilter.year;
+    show(listYearFilter, years.length > 1 || listFilter.year !== '');
+
+    show(listFilterReset, hasActiveFilters(listFilter));
+  }
+
+  function scheduleServerListFilterIfNeeded(): void {
+    if (serverSearchTimer !== null) {
+      clearTimeout(serverSearchTimer);
+      serverSearchTimer = null;
+    }
+    listTableWrap.scrollTop = 0;
+    if (documents.length < LIST_PAGE_LIMIT || !hasActiveFilters(listFilter)) {
+      serverSearchDocs = null;
+      render(documents);
+      return;
+    }
+    render(documents);
+    const seq = ++serverSearchSeq;
+    serverSearchTimer = setTimeout(() => {
+      void listFaktura(company.id, buildServerListQuery(listFilter, LIST_PAGE_LIMIT))
+        .then((fetched) => {
+          if (seq !== serverSearchSeq) return;
+          serverSearchDocs = fetched;
+          render(documents);
+        })
+        .catch(() => {
+          // Keep the locally filtered slice if the network search fails.
+        });
+    }, 220);
+  }
+
+  for (const pill of listStatusPills) {
+    pill.addEventListener('click', () => {
+      const next = (pill.dataset.listStatus ?? 'alle') as FakturaStatusFilter;
+      listFilter = applyStatusFilter(listFilter, next);
+      scheduleServerListFilterIfNeeded();
+    });
+  }
+  listSearchInput.addEventListener('input', () => {
+    listFilter = { ...listFilter, search: listSearchInput.value };
+    scheduleServerListFilterIfNeeded();
+  });
+  listTypeFilter.addEventListener('change', () => {
+    listFilter = applyTypeFilter(listFilter, listTypeFilter.value as FakturaTypeFilter);
+    scheduleServerListFilterIfNeeded();
+  });
+  listHideCreditedInput.addEventListener('change', () => {
+    listFilter = applyHideCredited(listFilter, listHideCreditedInput.checked);
+    scheduleServerListFilterIfNeeded();
+  });
+  listYearFilter.addEventListener('change', () => {
+    listFilter = { ...listFilter, year: listYearFilter.value };
+    scheduleServerListFilterIfNeeded();
+  });
+  listFilterReset.addEventListener('click', resetListFilters);
+  listFilterEmptyReset.addEventListener('click', resetListFilters);
+  for (const sortBtn of listSortButtons) {
+    sortBtn.addEventListener('click', () => {
+      const col = sortBtn.dataset.sortCol as FakturaSortColumn | undefined;
+      if (col === undefined) return;
+      listSort = nextSortState(listSort, col);
+      listTableWrap.scrollTop = 0;
+      announceSort();
+      render(documents);
+    });
+  }
+
+  async function copyFromDocument(
+    item: Faktura,
+    trigger: HTMLButtonElement,
+    statusTarget: HTMLElement,
+  ): Promise<void> {
+    if (!mayWrite) return;
+    const originalLabel = trigger.textContent ?? 'Kopier';
+    trigger.disabled = true;
+    trigger.textContent = 'Kopierer …';
+    setStatus(statusTarget, '');
+    try {
+      const copied = await copyFaktura(company.id, item.id);
+      await refresh();
+      loadIntoForm(copied);
+      const sourceLabel =
+        item.document_number !== null
+          ? `${item.document_type === 'kreditnota' ? 'kreditnota' : 'faktura'} ${item.document_number}`
+          : 'utkastet';
+      setStatus(
+        formStatus,
+        `Kopi opprettet som nytt utkast fra ${sourceLabel}. Kontroller datoer, linjer og beløp før du utsteder.`,
+        'ok',
+      );
+    } catch (error: unknown) {
+      setStatus(
+        statusTarget,
+        error instanceof ApiError ? error.message : 'Vi fikk ikke kopiert fakturaen.',
+      );
+    } finally {
+      trigger.textContent = originalLabel;
+      trigger.disabled = false;
+    }
+  }
+
+  function rowOpenAriaLabel(item: Faktura, isOpen: boolean): string {
+    const verb = isOpen ? 'Lukk' : 'Åpne';
+    if (item.status === 'utkast' || item.document_number === null) return `${verb} utkast`;
+    const kind = item.document_type === 'kreditnota' ? 'kreditnota' : 'faktura';
+    return `${verb} ${kind} ${item.document_number}`;
+  }
+
+  /** ID på dokumentet som for øyeblikket er åpent i detalj- eller handlingskort under listen. */
+  function activePanelInvoiceId(): number | null {
+    return (
+      viewing?.id ??
+      paying?.id ??
+      reminding?.id ??
+      writingOff?.id ??
+      crediting?.id ??
+      redating?.id ??
+      refunding?.id ??
+      viewingAttachments?.id ??
+      null
+    );
+  }
+
+  /**
+   * Hold valgt rad synlig inne i den kompakte tabellen uten å rulle hele siden.
+   * Kjøres etter en kort animasjonsramme når høyden krymper slik at valgt rad
+   * ikke forsvinner under kanten av rullefeltet.
+   */
+  function scrollRowIntoListView(docId: number): void {
+    const row = listBody.querySelector<HTMLTableRowElement>(`tr[data-doc-id="${docId}"]`);
+    if (row === null) return;
+    const stickyHead = listTableWrap.querySelector<HTMLElement>('thead');
+    const headHeight = stickyHead?.getBoundingClientRect().height ?? 0;
+    const wrapRect = listTableWrap.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const visibleTop = wrapRect.top + headHeight;
+    if (rowRect.top < visibleTop) {
+      listTableWrap.scrollTop -= visibleTop - rowRect.top;
+    } else if (rowRect.bottom > wrapRect.bottom) {
+      listTableWrap.scrollTop += rowRect.bottom - wrapRect.bottom;
+    }
+  }
+
+  /**
+   * Rull bare forsiktig hvis detalj- eller handlingskortet ligger utenfor
+   * synsfeltet, slik at kompakt tabell og kort står samlet på skjermen når man
+   * klikker mellom flere fakturaer.
+   */
+  function revealPanelBelowList(panel: HTMLElement): void {
+    const rect = panel.getBoundingClientRect();
+    if (rect.top < 88 || rect.top > window.innerHeight * 0.72) {
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  /**
+   * Hold valgt rad synlig inne i den kompakte tabellen og sørg for at panelet
+   * under ligger i synsfeltet etter at eventuelt høydeskifte er ferdig.
+   */
+  function focusActivePanel(docId: number, panel: HTMLElement, wasCompact: boolean): void {
+    const apply = (): void => {
+      if (activePanelInvoiceId() !== docId || panel.hidden) return;
+      scrollRowIntoListView(docId);
+      revealPanelBelowList(panel);
+    };
+    if (wasCompact) {
+      requestAnimationFrame(apply);
+      return;
+    }
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      listTableWrap.removeEventListener('transitionend', onEnd);
+      apply();
+    };
+    const onEnd = (event: TransitionEvent): void => {
+      if (event.target === listTableWrap && event.propertyName === 'max-height') finish();
+    };
+    listTableWrap.addEventListener('transitionend', onEnd);
+    window.setTimeout(finish, 220);
+  }
+
+  /** Diskret pil ved fakturanummeret som roterer når detaljvisningen er åpen. */
+  function createRowChevron(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'invoice-open-chevron');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('viewBox', '0 0 12 12');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M4.25 2.5L7.75 6l-3.5 3.5');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.6');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.append(path);
+    return svg;
+  }
+
+  /** Oppdater radmarkering, kompakt listehøyde og aria-tilstand uten å bygge om tabellen. */
+  function syncOpenRowState(): void {
+    const activeId = activePanelInvoiceId();
+    const detailId = viewing?.id ?? null;
+    if (activeId !== null) {
+      listTableWrap.dataset.compact = 'true';
+    } else {
+      delete listTableWrap.dataset.compact;
+    }
+    for (const tr of listBody.querySelectorAll<HTMLTableRowElement>('tr')) {
+      const id = Number(tr.dataset.docId ?? '');
+      const isSelected = activeId !== null && id === activeId;
+      const isDetailOpen = detailId !== null && id === detailId;
+      if (isSelected) {
+        tr.dataset.open = 'true';
+      } else {
+        delete tr.dataset.open;
+      }
+      const numBtn = tr.querySelector<HTMLButtonElement>('button[data-detail-num]');
+      if (numBtn !== null) {
+        numBtn.setAttribute('aria-expanded', String(isDetailOpen));
+        const item = documents.find((doc) => doc.id === id);
+        if (item !== undefined) numBtn.setAttribute('aria-label', rowOpenAriaLabel(item, isDetailOpen));
+      }
+    }
+  }
+
+  function render(allDocs: Faktura[]): void {
+    syncFilterControls(allDocs);
+    syncSortHeaders();
+    const activeFilter = hasActiveFilters(listFilter);
+    const sourceDocs = activeFilter && serverSearchDocs !== null ? serverSearchDocs : allDocs;
+    const visibleDocs = sortInvoices(filterInvoices(sourceDocs, listFilter), listSort);
+    if (activeFilter && allDocs.length > 0) {
+      listFilterSummary.textContent = `Viser ${visibleDocs.length} av ${allDocs.length} dokumenter`;
+      show(listFilterSummary, true);
+    } else {
+      listFilterSummary.textContent = '';
+      show(listFilterSummary, false);
+    }
+
+    const activeId = activePanelInvoiceId();
+    const detailId = viewing?.id ?? null;
+    if (activeId !== null) {
+      listTableWrap.dataset.compact = 'true';
+    } else {
+      delete listTableWrap.dataset.compact;
+    }
+
     listBody.replaceChildren();
-    for (const item of documents) {
+    for (const item of visibleDocs) {
       const row = document.createElement('tr');
       row.id = `utkast-${item.id}`;
+      row.dataset.docId = String(item.id);
       if (item.payment_state === 'kreditert') row.dataset.credited = 'true';
 
-      const actions = document.createElement('td');
-      actions.className = 'row-actions';
-      actions.append(link('PDF', fakturaPdfUrl(company.id, item.id)));
-      if (item.has_ehf) actions.append(link('EHF', fakturaEhfUrl(company.id, item.id)));
-      const attCount = item.attachments?.length ?? 0;
-      if (attCount > 0) {
-        actions.append(button(`Vedlegg (${attCount})`, () => openAttachments(item)));
-      }
-      if (mayWrite && item.status === 'utkast') {
-        actions.append(
-          button('Endre', () => loadIntoForm(item)),
-          button('Slett', () => void discard(item)),
-        );
-      }
-      if (mayWrite && owing(item)) {
-        actions.append(button('Registrer innbetaling', () => openPayment(item)));
-      } else if (item.payments.length > 0) {
-        // Betalt eller kreditert etter betaling: det som er kommet inn, skal
-        // fortsatt kunne ses, og en innbetaling ført feil, reverseres derfra.
-        actions.append(button('Innbetalinger', () => openPayment(item)));
-      }
-      const reminderLabel = reminderRowActionLabel(item);
-      if (reminderLabel !== null) {
-        actions.append(button(reminderLabel, () => void openReminder(item)));
-      }
-      if (mayWrite && canOfferWriteOff(item)) {
-        actions.append(button('Tapsfør fordring', () => openWriteOff(item)));
-      }
-      const remainingCred = Number(item.remaining_creditable ?? (item.credited_by_document_id === null ? item.gross_total : '0'));
-      if (
-        mayWrite &&
-        item.status === 'utstedt' &&
-        item.document_type === 'faktura' &&
-        remainingCred > 0 &&
-        item.payment_state !== 'kreditert' &&
-        item.payment_state !== 'tapsfort'
-      ) {
-        actions.append(button('Krediter', () => openCredit(item)));
-      }
-      if (
-        item.status === 'utstedt' &&
-        item.document_type === 'kreditnota'
-      ) {
-        const remRefund = Number(item.remaining_refundable ?? item.gross_total);
-        if (mayWrite && remRefund > 0) {
-          actions.append(button('Registrer utbetaling / refusjon', () => openRefund(item)));
-        } else if ((item.refunds?.length ?? 0) > 0) {
-          actions.append(button('Utbetalinger', () => openRefund(item)));
-        }
-      }
-      if (mayWrite && sendable(item, peppol)) {
-        const label = item.ehf_sending === null ? SEND_LABEL : SEND_AGAIN_LABEL;
-        actions.append(button(label, () => void sendEhf(item, pageStatus)));
+      const openable = canOpenInvoiceDetail(item, mayWrite);
+      const isSelected = activeId !== null && activeId === item.id;
+      const isDetailOpen = openable && detailId === item.id;
+      if (isSelected) row.dataset.open = 'true';
+      if (openable) {
+        row.dataset.clickable = 'true';
+        row.addEventListener('click', (event) => {
+          const target = event.target;
+          if (
+            target instanceof Element &&
+            target.closest('a, button, input, select, textarea, label') !== null
+          ) {
+            return;
+          }
+          if ((window.getSelection()?.toString() ?? '').trim() !== '') return;
+          if (viewing?.id === item.id) {
+            closeDetail();
+          } else {
+            openDetail(item);
+          }
+        });
       }
 
+      const numCell = document.createElement('td');
+      numCell.className = 'col-num';
+      if (openable) {
+        const numBtn = document.createElement('button');
+        numBtn.type = 'button';
+        numBtn.className = 'invoice-open-btn';
+        numBtn.dataset.detailNum = String(item.id);
+        const numLabel = document.createElement('span');
+        numLabel.className = 'invoice-open-num';
+        numLabel.textContent = item.document_number ?? 'utkast';
+        numBtn.append(createRowChevron(), numLabel);
+        numBtn.setAttribute('aria-expanded', String(isDetailOpen));
+        numBtn.setAttribute('aria-controls', 'detail-card');
+        numBtn.setAttribute('aria-label', rowOpenAriaLabel(item, isDetailOpen));
+        numBtn.addEventListener('click', () => {
+          if (viewing?.id === item.id) {
+            closeDetail();
+          } else {
+            openDetail(item);
+          }
+        });
+        numCell.append(numBtn);
+      } else if (mayWrite && item.status === 'utkast') {
+        const draftBtn = document.createElement('button');
+        draftBtn.type = 'button';
+        draftBtn.className = 'invoice-open-btn';
+        draftBtn.textContent = 'utkast';
+        draftBtn.setAttribute('aria-label', 'Endre utkast');
+        draftBtn.addEventListener('click', () => loadIntoForm(item));
+        numCell.append(draftBtn);
+      } else {
+        numCell.textContent = item.document_number ?? 'utkast';
+      }
+
+      const actionsCell = document.createElement('td');
+      actionsCell.className = 'row-actions-cell';
+      const actions = document.createElement('div');
+      actions.className = 'row-actions';
+      const shortcuts = listRowShortcuts(item, {
+        mayWrite,
+        canSendEhf: sendable(item, peppol),
+      });
+      for (const shortcut of shortcuts) {
+        let control: HTMLButtonElement | HTMLAnchorElement;
+        switch (shortcut.kind) {
+          case 'edit':
+            control = button('Endre', () => loadIntoForm(item));
+            break;
+          case 'pay':
+            control = button('Registrer innbetaling', () => openPayment(item));
+            break;
+          case 'reminder':
+            control = button('Purring', () => void openReminder(item));
+            break;
+          case 'send-ehf': {
+            const label = item.ehf_sending === null ? SEND_LABEL : SEND_AGAIN_LABEL;
+            control = button(label, () => void sendEhf(item, pageStatus));
+            break;
+          }
+          case 'refund':
+            control = button('Registrer utbetaling / refusjon', () => openRefund(item));
+            break;
+          case 'pdf':
+            control = link('PDF', fakturaPdfUrl(company.id, item.id));
+            break;
+          case 'copy': {
+            const copyBtn = button('Kopier', () => void copyFromDocument(item, copyBtn, pageStatus));
+            control = copyBtn;
+            break;
+          }
+          case 'delete':
+            control = button('Slett', () => void discard(item));
+            break;
+        }
+        control.dataset.actionTone = shortcut.tone;
+        actions.append(control);
+      }
+      actionsCell.append(actions);
+
+      const buyerCell = cell(item.buyer_name || '-', 'col-buyer');
+      if (item.buyer_name) buyerCell.setAttribute('data-no-translate', '');
+
       row.append(
-        cell(item.document_number ?? 'utkast'),
-        cell(item.issue_date === null ? '-' : isoDate(item.issue_date)),
-        cell(item.buyer_name || '-'),
+        numCell,
+        cell(item.issue_date === null ? '-' : isoDate(item.issue_date), 'col-date'),
+        buyerCell,
         cell(formatMoney(item.gross_total, item.currency_code), 'num'),
         statusCell(item),
-        actions,
+        actionsCell,
       );
       listBody.append(row);
     }
-    show(el('#list-empty'), documents.length === 0);
-  }
-
-  function statusLabel(item: Faktura): string {
-    const sending = sendingLabel(item.ehf_sending);
-    return sending === null ? documentLabel(item) : `${documentLabel(item)} · ${sending}`;
+    const hasDocs = allDocs.length > 0;
+    show(el('#list-toolbar'), hasDocs);
+    show(el('#list-table-wrap'), visibleDocs.length > 0);
+    show(el('#list-filter-empty'), hasDocs && visibleDocs.length === 0 && activeFilter);
+    show(el('#list-empty'), !hasDocs);
   }
 
   function documentLabel(item: Faktura): string {
@@ -4289,8 +6168,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function statusCell(item: Faktura): HTMLTableCellElement {
-    const td = cell(statusLabel(item));
-    if (item.overdue) td.dataset.tone = 'warn';
+    const td = document.createElement('td');
+    td.className = 'col-status';
+    const stack = document.createElement('div');
+    stack.className = 'status-cell-stack';
+
+    const pill = document.createElement('span');
+    pill.className = 'invoice-status-pill';
+    pill.dataset.tone = detailStatusTone(item);
+    pill.textContent = documentLabel(item);
+    stack.append(pill);
+
+    const sending = sendingLabel(item.ehf_sending);
+    if (sending !== null) {
+      const ehfMeta = document.createElement('span');
+      ehfMeta.className = 'invoice-ehf-meta';
+      if (item.ehf_sending !== null) ehfMeta.dataset.ehfState = item.ehf_sending.status;
+      ehfMeta.textContent = sending;
+      stack.append(ehfMeta);
+    }
+
+    td.append(stack);
     return td;
   }
 
@@ -4323,10 +6221,545 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return node;
   }
 
+  // --- Detaljvisning for faktura og kreditnota --------------------------------------
+
+  function closeDetail(): void {
+    viewing = null;
+    detailPdfOpen = false;
+    previewDetail.clear();
+    setStatus(detailStatus, '');
+    show(detailCard, false);
+    syncOpenRowState();
+  }
+
+  function appendDetailRow(
+    box: HTMLDListElement,
+    label: string,
+    val: string | Node,
+    options: { tone?: 'warn'; noTranslate?: boolean; mono?: boolean } = {},
+  ): void {
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    if (typeof val === 'string') {
+      dd.textContent = val;
+    } else {
+      dd.append(val);
+    }
+    if (options.tone !== undefined) dd.dataset.tone = options.tone;
+    if (options.noTranslate) dd.setAttribute('data-no-translate', '');
+    if (options.mono) dd.classList.add('mono');
+    box.append(dt, dd);
+  }
+
+  function appendTotalRow(
+    box: HTMLDListElement,
+    label: string,
+    amount: string,
+    options: { grand?: boolean; sep?: boolean; tone?: 'warn' } = {},
+  ): void {
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = amount;
+    if (options.grand) {
+      dt.classList.add('grand');
+      dd.classList.add('grand');
+    }
+    if (options.sep) {
+      dt.classList.add('sep');
+      dd.classList.add('sep');
+    }
+    if (options.tone !== undefined) dd.dataset.tone = options.tone;
+    box.append(dt, dd);
+  }
+
+  function toggleDetailPdf(): void {
+    if (viewing === null || !pdfInline) return;
+    if (detailPdfOpen) {
+      detailPdfOpen = false;
+      previewDetail.clear();
+    } else {
+      detailPdfOpen = true;
+      previewDetail.load(viewing.id, `${detailHeading(viewing)} som PDF`);
+    }
+    const toggleBtn = detailCard.querySelector<HTMLButtonElement>('#detail-pdf-toggle');
+    if (toggleBtn !== null) {
+      toggleBtn.textContent = detailPdfOpen ? 'Skjul PDF' : 'Vis PDF';
+      toggleBtn.setAttribute('aria-expanded', String(detailPdfOpen));
+    }
+  }
+
+  async function sendFromDetail(item: Faktura, trigger: HTMLButtonElement): Promise<void> {
+    trigger.disabled = true;
+    await sendEhf(item, detailStatus);
+    if (viewing?.id === item.id) {
+      const updated = documents.find((doc) => doc.id === item.id);
+      if (updated !== undefined) {
+        viewing = updated;
+        renderDetail(updated);
+      } else {
+        trigger.disabled = false;
+      }
+    }
+  }
+
+  function renderDetail(item: Faktura): void {
+    const isCredit = item.document_type === 'kreditnota';
+    const isForeign = item.currency_code !== 'NOK';
+
+    el('#detail-title').textContent = detailHeading(item);
+    const badge = el('#detail-status-badge');
+    badge.textContent = documentLabel(item);
+    badge.dataset.tone = detailStatusTone(item);
+    const ehfNote = el('#detail-ehf-note');
+    const sending = sendingLabel(item.ehf_sending);
+    if (sending !== null) {
+      ehfNote.textContent = sending;
+      if (item.ehf_sending !== null) ehfNote.dataset.ehfState = item.ehf_sending.status;
+      else delete ehfNote.dataset.ehfState;
+      show(ehfNote, true);
+    } else {
+      ehfNote.textContent = '';
+      delete ehfNote.dataset.ehfState;
+      show(ehfNote, false);
+    }
+
+    // Handlinger øverst: PDF-nedlasting og visning, EHF, bilag og videre oppfølging.
+    const actionsBar = el<HTMLDivElement>('#detail-actions');
+    actionsBar.replaceChildren();
+
+    const pdfDownload = document.createElement('a');
+    pdfDownload.className = 'btn btn-primary btn-small';
+    pdfDownload.href = fakturaPdfUrl(company.id, item.id);
+    pdfDownload.textContent = 'Last ned PDF';
+    actionsBar.append(pdfDownload);
+
+    if (pdfInline) {
+      const pdfToggle = document.createElement('button');
+      pdfToggle.type = 'button';
+      pdfToggle.id = 'detail-pdf-toggle';
+      pdfToggle.className = 'btn btn-soft btn-small';
+      pdfToggle.textContent = detailPdfOpen ? 'Skjul PDF' : 'Vis PDF';
+      pdfToggle.setAttribute('aria-expanded', String(detailPdfOpen));
+      pdfToggle.setAttribute('aria-controls', 'detail-preview');
+      pdfToggle.addEventListener('click', toggleDetailPdf);
+      actionsBar.append(pdfToggle);
+    }
+
+    if (item.has_ehf) {
+      const ehfLink = document.createElement('a');
+      ehfLink.className = 'btn btn-ghost btn-small';
+      ehfLink.href = fakturaEhfUrl(company.id, item.id);
+      ehfLink.textContent = 'Last ned EHF';
+      actionsBar.append(ehfLink);
+    }
+
+    const bilagHref = invoiceBilagHref(item);
+    if (bilagHref !== null) {
+      const bilagLink = document.createElement('a');
+      bilagLink.className = 'btn btn-ghost btn-small';
+      bilagLink.href = bilagHref;
+      bilagLink.textContent = 'Se bilaget i regnskapet';
+      actionsBar.append(bilagLink);
+    }
+
+    const addActionBtn = (label: string, onClick: (btn: HTMLButtonElement) => void): void => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-ghost btn-small';
+      btn.textContent = label;
+      btn.addEventListener('click', () => onClick(btn));
+      actionsBar.append(btn);
+    };
+
+    if (mayWrite && item.status === 'utkast') {
+      addActionBtn('Endre', () => loadIntoForm(item));
+    }
+    if (mayWrite) {
+      addActionBtn('Kopier som ny faktura', (btn) => void copyFromDocument(item, btn, detailStatus));
+    }
+    if (mayWrite && sendable(item, peppol)) {
+      const label = item.ehf_sending === null ? SEND_LABEL : SEND_AGAIN_LABEL;
+      addActionBtn(label, (btn) => void sendFromDetail(item, btn));
+    }
+    if (mayWrite && owing(item)) {
+      addActionBtn('Registrer innbetaling', () => openPayment(item));
+    } else if (item.payments.length > 0) {
+      addActionBtn('Innbetalinger', () => openPayment(item));
+    }
+    const reminderLabel = reminderRowActionLabel(item);
+    if (reminderLabel !== null) {
+      addActionBtn(reminderLabel, () => void openReminder(item));
+    }
+    const canRedate =
+      mayWrite &&
+      item.status === 'utstedt' &&
+      !isCredit &&
+      item.credited_by_document_id === null &&
+      (item.credited_by_document_ids?.length ?? 0) === 0 &&
+      item.payment_state !== 'kreditert' &&
+      item.payment_state !== 'tapsfort';
+    if (canRedate) {
+      addActionBtn('Endre fakturadato', () => openRedate(item));
+    }
+    const remainingCred = Number(
+      item.remaining_creditable ?? (item.credited_by_document_id === null ? item.gross_total : '0'),
+    );
+    if (
+      mayWrite &&
+      item.status === 'utstedt' &&
+      !isCredit &&
+      remainingCred > 0 &&
+      item.payment_state !== 'kreditert' &&
+      item.payment_state !== 'tapsfort'
+    ) {
+      addActionBtn('Krediter', () => openCredit(item));
+    }
+    if (mayWrite && canOfferWriteOff(item)) {
+      addActionBtn('Tapsfør fordring', () => openWriteOff(item));
+    }
+    if (item.status === 'utstedt' && isCredit) {
+      const remRefund = Number(item.remaining_refundable ?? item.gross_total);
+      if (mayWrite && remRefund > 0) {
+        addActionBtn('Registrer utbetaling / refusjon', () => openRefund(item));
+      } else if ((item.refunds?.length ?? 0) > 0) {
+        addActionBtn('Utbetalinger', () => openRefund(item));
+      }
+    }
+    const attCount = item.attachments?.length ?? 0;
+    if (mayWrite || attCount > 0) {
+      addActionBtn(attCount > 0 ? `Vedlegg (${attCount})` : 'Vedlegg', () => openAttachments(item));
+    }
+
+    // Kjøper
+    const buyerBox = el<HTMLDListElement>('#detail-buyer');
+    buyerBox.replaceChildren();
+    appendDetailRow(buyerBox, 'Navn', item.buyer_name || '-', {
+      noTranslate: Boolean(item.buyer_name),
+    });
+    if (item.buyer_orgnr !== null && item.buyer_orgnr !== '') {
+      appendDetailRow(buyerBox, 'Org.nr.', orgnummer(item.buyer_orgnr), { mono: true });
+    }
+    const address = formatBuyerAddress(item, countryDisplayName);
+    if (address !== '') {
+      appendDetailRow(buyerBox, 'Adresse', address, { noTranslate: true });
+    }
+    appendDetailRow(buyerBox, 'Type', item.buyer_is_business ? 'Næringsdrivende' : 'Privatperson');
+    if (item.buyer_reference !== null && item.buyer_reference !== '') {
+      appendDetailRow(buyerBox, 'Deres referanse', item.buyer_reference, { noTranslate: true });
+    }
+    if (item.order_reference !== null && item.order_reference !== '') {
+      appendDetailRow(buyerBox, 'Ordrenummer', item.order_reference, { noTranslate: true });
+    }
+
+    // Dokument og betaling
+    const metaBox = el<HTMLDListElement>('#detail-meta');
+    metaBox.replaceChildren();
+    const issueDateText = item.issue_date === null ? '-' : isoDate(item.issue_date);
+    if (canRedate) {
+      const dateWrap = document.createElement('span');
+      dateWrap.className = 'detail-date-inline';
+      const dateSpan = document.createElement('span');
+      dateSpan.textContent = issueDateText;
+      const changeDateBtn = document.createElement('button');
+      changeDateBtn.type = 'button';
+      changeDateBtn.className = 'btn-link detail-inline-action';
+      changeDateBtn.textContent = 'Endre dato';
+      changeDateBtn.addEventListener('click', () => openRedate(item));
+      dateWrap.append(dateSpan, changeDateBtn);
+      appendDetailRow(metaBox, 'Fakturadato', dateWrap);
+    } else {
+      appendDetailRow(metaBox, isCredit ? 'Kreditnotadato' : 'Fakturadato', issueDateText);
+    }
+    if (item.delivery_date !== null) {
+      appendDetailRow(metaBox, 'Leveringsdato', isoDate(item.delivery_date));
+    }
+    if (item.delivery_place !== null && item.delivery_place !== '') {
+      appendDetailRow(metaBox, 'Leveringssted', item.delivery_place, { noTranslate: true });
+    }
+    if (!isCredit && item.due_date !== null) {
+      appendDetailRow(metaBox, 'Forfallsdato', isoDate(item.due_date), {
+        tone: item.overdue ? 'warn' : undefined,
+      });
+    }
+    if (item.seller_bank_account !== null) {
+      appendDetailRow(metaBox, 'Betales til', kontonummer(item.seller_bank_account), {
+        mono: true,
+      });
+    }
+    if (item.seller_iban) {
+      const bicPart = item.seller_bic ? ` · BIC/SWIFT ${item.seller_bic}` : '';
+      appendDetailRow(metaBox, 'IBAN / BIC', `${formatIbanDisplay(item.seller_iban)}${bicPart}`, {
+        mono: true,
+      });
+    }
+    if (item.payment_reference !== null && item.payment_reference !== '') {
+      appendDetailRow(metaBox, 'KID', item.payment_reference, { mono: true });
+    }
+    if (isForeign) {
+      const rateText =
+        item.exchange_rate !== null && item.exchange_rate !== undefined
+          ? `${item.currency_code} · 1 ${item.currency_code} = ${item.exchange_rate.replace('.', ',')} NOK` +
+            (item.exchange_rate_date ? ` (${isoDate(item.exchange_rate_date)})` : '')
+          : item.currency_code;
+      appendDetailRow(metaBox, 'Valuta og kurs', rateText);
+    }
+    appendDetailRow(
+      metaBox,
+      'Språk på PDF',
+      LANGUAGE_LABELS[item.language ?? 'nb'] ?? 'Norsk (bokmål)',
+    );
+    if (item.ehf_sending !== null) {
+      appendDetailRow(metaBox, 'E-faktura (EHF)', sendingSentence(item.ehf_sending));
+    }
+
+    const { creditsDoc, creditedByDocs } = findRelatedDocuments(item, documents);
+    if (creditsDoc !== null) {
+      const wrap = document.createElement('span');
+      wrap.className = 'detail-ref-list';
+      wrap.append(button(detailHeading(creditsDoc), () => openDetail(creditsDoc)));
+      appendDetailRow(metaBox, 'Krediterer', wrap);
+    }
+    if (creditedByDocs.length > 0) {
+      const wrap = document.createElement('span');
+      wrap.className = 'detail-ref-list';
+      for (const cn of creditedByDocs) {
+        wrap.append(button(detailHeading(cn), () => openDetail(cn)));
+      }
+      appendDetailRow(metaBox, 'Kreditert av', wrap);
+    }
+
+    // Varelinjer
+    const showDiscount = hasLineDiscount(item.lines);
+    show(el('#detail-col-discount'), showDiscount);
+    const linesBody = el<HTMLTableSectionElement>('#detail-lines-body');
+    linesBody.replaceChildren();
+    for (const line of item.lines) {
+      const tr = document.createElement('tr');
+      const descTd = cell(line.description || '-', 'line-desc');
+      if (line.description) descTd.setAttribute('data-no-translate', '');
+      tr.append(
+        descTd,
+        cell(formatQuantity(line.quantity), 'num'),
+        cell(unitLabel(line.unit_code, catalogue.units)),
+        cell(formatMoney(line.unit_price, item.currency_code), 'num'),
+      );
+      if (showDiscount) {
+        tr.append(
+          cell(
+            hasPositiveDecimal(line.discount_percent)
+              ? formatPercent(line.discount_percent)
+              : '–',
+            'num',
+          ),
+        );
+      }
+      tr.append(
+        cell(formatPercent(line.tax_rate_percent), 'num'),
+        cell(formatMoney(line.net_amount, item.currency_code), 'num'),
+      );
+      linesBody.append(tr);
+    }
+    show(el('#detail-lines-wrap'), item.lines.length > 0);
+    show(el('#detail-lines-empty'), item.lines.length === 0);
+
+    // Summer og betalingsstatus
+    const totalsBox = el<HTMLDListElement>('#detail-totals');
+    totalsBox.replaceChildren();
+    if (hasPositiveDecimal(item.allowance_total)) {
+      appendTotalRow(
+        totalsBox,
+        'Linjesum eks. mva',
+        formatMoney(item.line_total ?? item.net_total, item.currency_code),
+      );
+      const docDiscountLabel = formatDocumentDiscount(
+        item.document_discount_percent,
+        item.document_discount_amount,
+      );
+      appendTotalRow(
+        totalsBox,
+        docDiscountLabel === null ? 'Fakturarabatt' : `Fakturarabatt (${docDiscountLabel})`,
+        `-${formatMoney(item.allowance_total ?? '0', item.currency_code)}`,
+      );
+    }
+    appendTotalRow(totalsBox, 'Sum eks. mva', formatMoney(item.net_total, item.currency_code));
+    if (item.subtotals.length > 1) {
+      for (const sub of item.subtotals) {
+        appendTotalRow(
+          totalsBox,
+          `Mva ${formatPercent(sub.rate_percent)}`,
+          formatMoney(sub.tax_amount, item.currency_code),
+        );
+      }
+    }
+    appendTotalRow(totalsBox, 'Merverdiavgift', formatMoney(item.vat_total, item.currency_code));
+    appendTotalRow(
+      totalsBox,
+      isCredit ? 'Kreditnota totalt' : 'Å betale',
+      formatMoney(item.gross_total, item.currency_code),
+      { grand: true },
+    );
+
+    let followUpStarted = false;
+    const nextSep = (): boolean => {
+      if (followUpStarted) return false;
+      followUpStarted = true;
+      return true;
+    };
+
+    if (isForeign) {
+      if (item.vat_total_nok !== null && item.vat_total_nok !== undefined) {
+        appendTotalRow(totalsBox, 'Mva i NOK (§ 5-1-1 nr. 6)', kroner(item.vat_total_nok), {
+          sep: nextSep(),
+        });
+      }
+      if (item.gross_total_nok !== null && item.gross_total_nok !== undefined) {
+        appendTotalRow(totalsBox, 'Totalt i NOK', kroner(item.gross_total_nok), {
+          sep: nextSep(),
+        });
+      }
+    }
+    if (item.status === 'utstedt' && !isCredit) {
+      if (hasPositiveDecimal(item.credited_amount)) {
+        appendTotalRow(
+          totalsBox,
+          'Kreditert',
+          formatMoney(item.credited_amount ?? '0', item.currency_code),
+          { sep: nextSep() },
+        );
+      }
+      if (
+        hasPositiveDecimal(item.paid_amount) ||
+        item.payment_state === 'betalt' ||
+        item.payment_state === 'delvis_betalt' ||
+        (item.payment_state === 'kreditert' && hasNonZeroDecimal(item.outstanding))
+      ) {
+        appendTotalRow(
+          totalsBox,
+          'Betalt',
+          formatMoney(item.paid_amount ?? '0', item.currency_code),
+          { sep: nextSep() },
+        );
+        appendTotalRow(
+          totalsBox,
+          'Står igjen',
+          formatMoney(item.outstanding ?? '0', item.currency_code),
+          { tone: item.overdue ? 'warn' : undefined },
+        );
+      }
+    }
+    if (item.status === 'utstedt' && isCredit && hasPositiveDecimal(item.refunded_amount)) {
+      appendTotalRow(
+        totalsBox,
+        'Utbetalt / refundert',
+        formatMoney(item.refunded_amount ?? '0', item.currency_code),
+        { sep: nextSep() },
+      );
+      appendTotalRow(
+        totalsBox,
+        'Gjenstår å utbetale',
+        formatMoney(item.remaining_refundable ?? '0', item.currency_code),
+      );
+    }
+
+    // Merknad og merking
+    const hasNote = item.note !== null && item.note.trim() !== '';
+    const hasMarkings = item.markings.length > 0;
+    const noteEl = el('#detail-note-text');
+    noteEl.textContent = hasNote ? (item.note ?? '') : '';
+    show(noteEl, hasNote);
+    const markingsEl = el('#detail-markings');
+    markingsEl.textContent = hasMarkings ? `Merking: ${item.markings.join(' · ')}` : '';
+    show(markingsEl, hasMarkings);
+    show(el('#detail-notes-section'), hasNote || hasMarkings);
+
+    // Innbetalinger eller utbetalinger
+    const payList = el<HTMLUListElement>('#detail-payments-list');
+    payList.replaceChildren();
+    if (isCredit && (item.refunds?.length ?? 0) > 0) {
+      el('#detail-payments-title').textContent = 'Registrerte utbetalinger';
+      for (const entry of item.refunds ?? []) {
+        const li = document.createElement('li');
+        const amt = document.createElement('span');
+        amt.className = 'amount';
+        amt.textContent = formatMoney(entry.amount, item.currency_code);
+        const where = entry.payment_account === '1900' ? 'kontant' : 'fra banken';
+        li.append(amt, `${isoDate(entry.refunded_on)}, ${where}, bilag ${entry.voucher_no}`);
+        payList.append(li);
+      }
+      show(el('#detail-payments-section'), true);
+    } else if (!isCredit && item.payments.length > 0) {
+      el('#detail-payments-title').textContent = 'Innbetalinger';
+      for (const payment of item.payments) {
+        const li = document.createElement('li');
+        const amt = document.createElement('span');
+        amt.className = 'amount';
+        amt.textContent = formatMoney(payment.amount, item.currency_code);
+        const where = payment.payment_account === '1900' ? 'kontant' : 'til banken';
+        li.append(amt, `${isoDate(payment.paid_on)}, ${where}, bilag ${payment.voucher_no}`);
+        payList.append(li);
+      }
+      show(el('#detail-payments-section'), true);
+    } else {
+      show(el('#detail-payments-section'), false);
+    }
+
+    // Vedlegg
+    const detailAtts = item.attachments ?? [];
+    renderReadOnlyAttachmentList(el<HTMLUListElement>('#detail-attachments-list'), item, detailAtts);
+    show(el('#detail-attachments-section'), detailAtts.length > 0);
+  }
+
+  function openDetail(item: Faktura): void {
+    const wasCompact = listTableWrap.dataset.compact === 'true';
+    const switched = viewing?.id !== item.id;
+    closePayment();
+    closeReminder();
+    closeWriteOff();
+    closeCredit();
+    closeRedate();
+    closeRefund();
+    closeAttachments();
+    if (!el('#done-card').hidden) {
+      composerOpen = false;
+      showStep('form');
+    }
+    if (switched) {
+      detailPdfOpen = false;
+      previewDetail.clear();
+      setStatus(detailStatus, '');
+    }
+    viewing = item;
+    renderDetail(item);
+    show(detailCard, true);
+    syncOpenRowState();
+    focusActivePanel(item.id, detailCard, wasCompact);
+  }
+
+  el('#detail-close').addEventListener('click', closeDetail);
+
   // --- Actions -----------------------------------------------------------------------
 
   async function refresh(): Promise<void> {
-    documents = await listFaktura(company.id);
+    documents = await listFaktura(company.id, { limit: LIST_PAGE_LIMIT });
+    if (documents.length >= LIST_PAGE_LIMIT && hasActiveFilters(listFilter)) {
+      serverSearchDocs = await listFaktura(
+        company.id,
+        buildServerListQuery(listFilter, LIST_PAGE_LIMIT),
+      );
+    } else {
+      serverSearchDocs = null;
+    }
+    if (viewing !== null) {
+      const updated = documents.find((doc) => doc.id === viewing?.id) ?? null;
+      if (updated !== null) {
+        viewing = updated;
+        renderDetail(updated);
+      } else {
+        closeDetail();
+      }
+    }
     render(documents);
     updateCopyPrevious();
   }
@@ -4407,7 +6840,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function discard(item: Faktura): Promise<void> {
-    if (!window.confirm(`Slette utkastet til ${item.buyer_name || 'kjøperen'}?`)) return;
+    if (
+      !window.confirm(
+        t(
+          `Slette utkastet til ${item.buyer_name || 'kjøperen'}?`,
+          `Delete draft for ${item.buyer_name || 'the buyer'}?`,
+        ),
+      )
+    )
+      return;
     try {
       await deleteFaktura(company.id, item.id);
       const wasEditing = editing?.id === item.id;
@@ -4434,9 +6875,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let paying: Faktura | null = null;
 
   function openPayment(item: Faktura): void {
+    const wasCompact = listTableWrap.dataset.compact === 'true';
+    closeDetail();
     closeReminder();
     closeWriteOff();
     closeCredit();
+    closeRedate();
     closeRefund();
     closeAttachments();
     paying = item;
@@ -4466,12 +6910,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (overpayToggle !== null) overpayToggle.checked = false;
     updatePaymentFxPreview();
     show(paymentCard, true);
-    paymentCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    syncOpenRowState();
+    focusActivePanel(item.id, paymentCard, wasCompact);
   }
 
   function closePayment(): void {
     paying = null;
     show(paymentCard, false);
+    syncOpenRowState();
   }
 
   function updatePaymentFxPreview(): void {
@@ -4711,9 +7157,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const payment = item.payments.find((each) => each.voucher_id === voucherId);
     if (payment === undefined) return;
     const confirmed = window.confirm(
-      `Reversere innbetalingen på ${formatMoney(payment.amount, item.currency_code)} fra ${isoDate(payment.paid_on)}?\n\n` +
-        'Bilaget blir stående, og det føres et bilag som nuller det ut. Fakturaen står da ' +
-        'ubetalt med beløpet igjen, og den riktige innbetalingen registreres på nytt.',
+      t(
+        `Reversere innbetalingen på ${formatMoney(payment.amount, item.currency_code)} fra ${isoDate(payment.paid_on)}?\n\n` +
+          'Bilaget blir stående, og det føres et bilag som nuller det ut. Fakturaen står da ' +
+          'ubetalt med beløpet igjen, og den riktige innbetalingen registreres på nytt.',
+        `Reverse the incoming payment of ${formatMoney(payment.amount, item.currency_code)} from ${isoDate(payment.paid_on)}?\n\n` +
+          'The original voucher remains in the ledger, and an offsetting voucher will be posted to zero it out. The invoice will then ' +
+          'remain unpaid for that amount, and you can record the correct payment again.',
+      ),
     );
     if (!confirmed) return;
     try {
@@ -4759,6 +7210,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function closeRefund(): void {
     refunding = null;
     show(refundCard, false);
+    syncOpenRowState();
   }
 
   function updateRefundFxPreview(): void {
@@ -4858,10 +7310,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function openRefund(item: Faktura): void {
+    const wasCompact = listTableWrap.dataset.compact === 'true';
+    closeDetail();
     closePayment();
     closeReminder();
     closeWriteOff();
     closeCredit();
+    closeRedate();
     closeAttachments();
     refunding = item;
     show(refundStatus, false);
@@ -4887,7 +7342,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     updateRefundFxPreview();
     show(refundCard, true);
-    refundCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    syncOpenRowState();
+    focusActivePanel(item.id, refundCard, wasCompact);
   }
 
   async function submitRefund(): Promise<void> {
@@ -4962,8 +7418,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const entry = (item.refunds ?? []).find((each) => each.voucher_id === voucherId);
     if (entry === undefined) return;
     const confirmed = window.confirm(
-      `Reversere utbetalingen på ${formatMoney(entry.amount, item.currency_code)} fra ${isoDate(entry.refunded_on)}?\n\n` +
-        'Bilaget blir stående, og det føres et bilag som nuller det ut slik at kreditnotaen kan utbetales på nytt.',
+      t(
+        `Reversere utbetalingen på ${formatMoney(entry.amount, item.currency_code)} fra ${isoDate(entry.refunded_on)}?\n\n` +
+          'Bilaget blir stående, og det føres et bilag som nuller det ut slik at kreditnotaen kan utbetales på nytt.',
+        `Reverse the payout of ${formatMoney(entry.amount, item.currency_code)} from ${isoDate(entry.refunded_on)}?\n\n` +
+          'The original voucher remains in the ledger, and an offsetting voucher will be posted to zero it out so the credit note can be paid out again.',
+      ),
     );
     if (!confirmed) return;
     try {
@@ -5208,6 +7668,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function closeAttachments(): void {
     viewingAttachments = null;
     show(vedleggCard, false);
+    syncOpenRowState();
   }
 
   function renderInvoiceAttachmentsCard(item: Faktura): void {
@@ -5235,17 +7696,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function openAttachments(item: Faktura): void {
+    const wasCompact = listTableWrap.dataset.compact === 'true';
+    closeDetail();
     closePayment();
     closeReminder();
     closeWriteOff();
     closeCredit();
+    closeRedate();
     closeRefund();
     viewingAttachments = item;
     setStatus(invoiceVedleggStatus, '');
     invoiceVedleggInput.value = '';
     renderInvoiceAttachmentsCard(item);
     show(vedleggCard, true);
-    vedleggCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    syncOpenRowState();
+    focusActivePanel(item.id, vedleggCard, wasCompact);
   }
 
   async function removeCardAttachment(
@@ -5355,12 +7820,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     reminding = null;
     reminderOverview = null;
     show(reminderCard, false);
+    syncOpenRowState();
   }
 
   async function openReminder(item: Faktura): Promise<void> {
+    const wasCompact = listTableWrap.dataset.compact === 'true';
+    closeDetail();
     closePayment();
     closeWriteOff();
     closeCredit();
+    closeRedate();
     closeRefund();
     closeAttachments();
     reminding = item;
@@ -5372,7 +7841,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#reminder-history'), false);
     show(el('#reminder-preview-box'), false);
     show(reminderCard, true);
-    reminderCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    syncOpenRowState();
+    focusActivePanel(item.id, reminderCard, wasCompact);
 
     try {
       const overview = await getInvoiceReminders(company.id, item.id);
@@ -5702,12 +8172,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function closeWriteOff(): void {
     writingOff = null;
     show(writeOffCard, false);
+    syncOpenRowState();
   }
 
   function openWriteOff(item: Faktura): void {
+    const wasCompact = listTableWrap.dataset.compact === 'true';
+    closeDetail();
     closePayment();
     closeReminder();
     closeCredit();
+    closeRedate();
     closeRefund();
     closeAttachments();
     writingOff = item;
@@ -5739,7 +8213,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     show(el('#writeoff-done'), false);
     writeOffSubmit.disabled = false;
     show(writeOffCard, true);
-    writeOffCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    syncOpenRowState();
+    focusActivePanel(item.id, writeOffCard, wasCompact);
   }
 
   async function submitWriteOff(): Promise<void> {
@@ -5796,7 +8271,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const creditPartialBox = el<HTMLDivElement>('#credit-partial-box');
   const creditLinesBody = el<HTMLTableSectionElement>('#credit-lines-body');
   const creditPartialPreview = el<HTMLParagraphElement>('#credit-partial-preview');
-  const creditNoteInput = el<HTMLInputElement>('#credit-note');
+  const creditNoteInput = el<HTMLTextAreaElement>('#credit-note');
   const creditEhfNotice = el<HTMLParagraphElement>('#credit-ehf-notice');
   const creditSubmit = el<HTMLButtonElement>('#credit-submit');
 
@@ -5805,6 +8280,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function closeCredit(): void {
     crediting = null;
     show(creditCard, false);
+    syncOpenRowState();
   }
 
   function willSendCreditEhf(item: Faktura): boolean {
@@ -5927,9 +8403,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   function openCredit(item: Faktura): void {
+    const wasCompact = listTableWrap.dataset.compact === 'true';
+    closeDetail();
     closePayment();
     closeReminder();
     closeWriteOff();
+    closeRedate();
     closeRefund();
     closeAttachments();
     crediting = item;
@@ -5966,7 +8445,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     syncCreditModeUI();
     creditSubmit.disabled = false;
     show(creditCard, true);
-    creditCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    syncOpenRowState();
+    focusActivePanel(item.id, creditCard, wasCompact);
   }
 
   creditModeFull.addEventListener('change', syncCreditModeUI);
@@ -6021,6 +8501,280 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
+  // --- Endre fakturadato (atomisk kreditnota + ny faktura + omføring av 1500) ------
+
+  const redateCard = el<HTMLDivElement>('#redate-card');
+  const redateForm = el<HTMLFormElement>('#redate-form');
+  const redateStatus = el<HTMLParagraphElement>('#redate-status');
+  const redateIssueDateInput = el<HTMLInputElement>('#redate-issue-date');
+  const redateDueDateInput = el<HTMLInputElement>('#redate-due-date');
+  const redateDeliveryDateInput = el<HTMLInputElement>('#redate-delivery-date');
+  const redateNoteInput = el<HTMLInputElement>('#redate-note');
+  const redatePrevMonthBtn = el<HTMLButtonElement>('#redate-prev-month');
+  const redateAdvanced = el<HTMLDetailsElement>('#redate-advanced');
+  const redateConsequence = el<HTMLParagraphElement>('#redate-consequence');
+  const redateFindingsWrap = el<HTMLDivElement>('#redate-findings-wrap');
+  const redatePreviewBox = el<HTMLDivElement>('#redate-preview-box');
+  const redatePreviewSummary = el<HTMLDListElement>('#redate-preview-summary');
+  const redateBlockingList = el<HTMLUListElement>('#redate-blocking');
+  const redateWarningsList = el<HTMLUListElement>('#redate-warnings');
+  const redateSubmit = el<HTMLButtonElement>('#redate-submit');
+
+  let redating: Faktura | null = null;
+  let redateTermDays = 14;
+  let redateDueManual = false;
+  let redateDeliveryManual = false;
+  let redateDeliveryFollowedIssue = false;
+  let redatePreviewSeq = 0;
+  let redatePreviewData: ChangeInvoiceDatePreview | null = null;
+
+  function closeRedate(): void {
+    redating = null;
+    redatePreviewData = null;
+    redatePreviewSeq += 1;
+    show(redateCard, false);
+    syncOpenRowState();
+  }
+
+  function renderRedateFindings(
+    list: HTMLUListElement,
+    items: { rule: string; message: string }[],
+  ): void {
+    list.replaceChildren();
+    for (const item of items) {
+      const li = document.createElement('li');
+      const rule = document.createElement('span');
+      rule.className = 'rule';
+      rule.textContent = item.rule;
+      const text = document.createElement('span');
+      text.textContent =
+        item.message.length > 0
+          ? item.message.charAt(0).toUpperCase() + item.message.slice(1)
+          : item.message;
+      li.append(rule, text);
+      list.append(li);
+    }
+    show(list, items.length > 0);
+  }
+
+  function applyRedateTargetDate(nextIssueIso: string): void {
+    redateIssueDateInput.value = nextIssueIso;
+    if (!redateDueManual && nextIssueIso !== '') {
+      redateDueDateInput.value = addIsoDays(nextIssueIso, redateTermDays);
+    }
+    if (!redateDeliveryManual && redateDeliveryFollowedIssue && nextIssueIso !== '') {
+      redateDeliveryDateInput.value = nextIssueIso;
+    }
+    void refreshRedatePreview();
+  }
+
+  async function refreshRedatePreview(): Promise<void> {
+    const item = redating;
+    if (item === null) return;
+    const issueIso = redateIssueDateInput.value.trim();
+    if (issueIso === '') {
+      redatePreviewData = null;
+      show(redatePreviewBox, false);
+      show(redateConsequence, false);
+      show(redateFindingsWrap, false);
+      redateSubmit.disabled = true;
+      return;
+    }
+    const seq = ++redatePreviewSeq;
+    redateSubmit.disabled = true;
+    setStatus(redateStatus, 'Kontrollerer ny fakturadato …', 'ok');
+    try {
+      const preview = await previewChangeFakturaDate(company.id, item.id, {
+        issue_date: issueIso,
+        due_date: redateDueDateInput.value.trim() || null,
+        delivery_date: redateDeliveryDateInput.value.trim() || null,
+      });
+      if (seq !== redatePreviewSeq || redating?.id !== item.id) return;
+      redatePreviewData = preview;
+      setStatus(redateStatus, '');
+
+      const previewRows: [string, string, 'grand' | 'warn' | null][] = [
+        [
+          'Kreditnota (bakgrunn)',
+          `${preview.next_credit_note_number} · datert ${isoDate(preview.credit_note_date)}`,
+          null,
+        ],
+        [
+          'Ny faktura',
+          `${preview.next_invoice_number} · fakturadato ${isoDate(preview.new_issue_date)}` +
+            (preview.new_due_date !== null ? `, forfall ${isoDate(preview.new_due_date)}` : ''),
+          'grand',
+        ],
+      ];
+      if (preview.payments_to_transfer_count > 0) {
+        const payLabel = formatMoney(preview.payments_to_transfer_amount, preview.currency_code);
+        previewRows.push([
+          'Innbetalinger',
+          `${payLabel} overføres automatisk til ny faktura (bankkonto 1920 røres ikke)`,
+          null,
+        ]);
+      }
+      fillDefinitionList(redatePreviewSummary, previewRows);
+      redateConsequence.textContent = preview.was_sent_to_customer
+        ? `Faktura ${preview.original_document_number} krediteres (${preview.next_credit_note_number}) og erstattes av ny faktura ${preview.next_invoice_number}.`
+        : `Faktura ${preview.original_document_number} krediteres (${preview.next_credit_note_number}) og erstattes av ny faktura ${preview.next_invoice_number}. Har du ikke sendt originalen til kunden, trenger du bare å sende den nye fakturaen.`;
+      show(redateConsequence, preview.can_proceed);
+      renderRedateFindings(redateBlockingList, preview.blocking);
+      renderRedateFindings(redateWarningsList, preview.warnings);
+      show(redateFindingsWrap, preview.blocking.length > 0 || preview.warnings.length > 0);
+      show(redatePreviewBox, true);
+      redateSubmit.disabled = !preview.can_proceed;
+    } catch (error: unknown) {
+      if (seq !== redatePreviewSeq || redating?.id !== item.id) return;
+      redatePreviewData = null;
+      show(redatePreviewBox, false);
+      show(redateConsequence, false);
+      show(redateFindingsWrap, false);
+      redateSubmit.disabled = true;
+      setStatus(
+        redateStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke kontrollere ny fakturadato.',
+      );
+    }
+  }
+
+  function openRedate(item: Faktura): void {
+    const wasCompact = listTableWrap.dataset.compact === 'true';
+    closeDetail();
+    closePayment();
+    closeReminder();
+    closeWriteOff();
+    closeCredit();
+    closeRefund();
+    closeAttachments();
+    redating = item;
+    redatePreviewData = null;
+    redateDueManual = false;
+    redateDeliveryManual = false;
+    setStatus(redateStatus, '');
+    el('#redate-title').textContent =
+      `Endre fakturadato for faktura ${item.document_number ?? ''} til ${item.buyer_name}`;
+
+    const origIssue = item.issue_date ?? todayIso();
+    const rawTerm =
+      item.due_date !== null && item.issue_date !== null
+        ? diffIsoDays(item.issue_date, item.due_date)
+        : null;
+    redateTermDays =
+      rawTerm !== null && rawTerm >= 0 && rawTerm <= 365
+        ? rawTerm
+        : catalogue.default_payment_term_days;
+    redateDeliveryFollowedIssue =
+      item.delivery_date !== null && item.issue_date !== null && item.delivery_date === item.issue_date;
+
+    const payText =
+      item.payment_state === 'betalt'
+        ? `Betalt (${formatMoney(item.paid_amount ?? item.gross_total, item.currency_code)})`
+        : item.payment_state === 'delvis_betalt'
+          ? `Delvis betalt (${formatMoney(item.paid_amount ?? '0.00', item.currency_code)})`
+          : 'Ubetalt';
+    fillDefinitionList(el<HTMLDListElement>('#redate-summary'), [
+      ['Gjeldende fakturadato', isoDate(origIssue), null],
+      ['Beløp inkl. mva', formatMoney(item.gross_total, item.currency_code), null],
+      ['Betalingsstatus', payText, null],
+    ]);
+
+    // Pre-fill target issue date with delivery_date when the invoice was issued
+    // later than delivery (the most common case when correcting a date), else
+    // fall back to lawful § 5-1-3 previous month-end or original issue date.
+    const suggestedDate =
+      item.delivery_date !== null && item.delivery_date !== origIssue
+        ? item.delivery_date
+        : (catalogue.previous_month_end_lawful_date ?? origIssue);
+    redateIssueDateInput.value = suggestedDate;
+    redateDueDateInput.value = addIsoDays(suggestedDate, redateTermDays);
+    redateDeliveryDateInput.value =
+      redateDeliveryFollowedIssue ? suggestedDate : (item.delivery_date ?? '');
+    redateNoteInput.value = '';
+    redateAdvanced.open = false;
+    syncPrevMonthShortcut(redatePrevMonthBtn, (iso) => applyRedateTargetDate(iso));
+
+    show(redatePreviewBox, false);
+    show(redateConsequence, false);
+    show(redateFindingsWrap, false);
+    redateSubmit.disabled = true;
+    show(redateCard, true);
+    syncOpenRowState();
+    focusActivePanel(item.id, redateCard, wasCompact);
+    void refreshRedatePreview();
+  }
+
+  redateIssueDateInput.addEventListener('change', () => {
+    applyRedateTargetDate(redateIssueDateInput.value.trim());
+  });
+  redateDueDateInput.addEventListener('change', () => {
+    redateDueManual = true;
+    void refreshRedatePreview();
+  });
+  redateDeliveryDateInput.addEventListener('change', () => {
+    redateDeliveryManual = true;
+    void refreshRedatePreview();
+  });
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-redate-close]')) {
+    btn.addEventListener('click', closeRedate);
+  }
+
+  redateForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (redating === null) return;
+    const item = redating;
+    const issueIso = redateIssueDateInput.value.trim();
+    if (issueIso === '') {
+      setStatus(redateStatus, 'Velg en ny fakturadato.');
+      return;
+    }
+    if (redatePreviewData !== null && !redatePreviewData.can_proceed) {
+      setStatus(redateStatus, 'Løs blokkerende forhold før du endrer fakturadato.');
+      return;
+    }
+    redateSubmit.disabled = true;
+    redateSubmit.textContent = 'Endrer fakturadato …';
+    setStatus(redateStatus, 'Oppretter kreditnota og ny faktura i bakgrunnen …', 'ok');
+    void changeFakturaDate(company.id, item.id, {
+      issue_date: issueIso,
+      due_date: redateDueDateInput.value.trim() || null,
+      delivery_date: redateDeliveryDateInput.value.trim() || null,
+      note: redateNoteInput.value.trim() || null,
+    })
+      .then(async (res) => {
+        closeRedate();
+        await refresh();
+        const freshRepl =
+          documents.find((doc) => doc.id === res.replacement.id) ?? res.replacement;
+        openDetail(freshRepl);
+        const parts: string[] = [
+          `Fakturadato endret til ${isoDate(res.replacement.issue_date ?? issueIso)}.`,
+          `Ny faktura ${res.replacement.document_number ?? ''} er klar, og tidligere faktura er kreditert i bakgrunnen.`,
+        ];
+        if (res.payment_transfer_voucher_no !== null) {
+          parts.push(
+            `Innbetaling på ${formatMoney(res.transferred_payment_amount, res.replacement.currency_code)} er overført automatisk.`,
+          );
+        }
+        if (res.was_sent_to_customer) {
+          parts.push(
+            'Husk å sende både kreditnotaen og den nye fakturaen til kunden siden originalfakturaen allerede var sendt.',
+          );
+        }
+        setStatus(detailStatus, parts.join(' '), 'ok');
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          redateStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke endre fakturadato.',
+        );
+        redateSubmit.disabled = false;
+      })
+      .finally(() => {
+        redateSubmit.textContent = 'Endre fakturadato';
+      });
+  });
+
   // --- Tabs, produktvelger, firmalogo og faste fakturaer ---------------------------
 
   let activeProducts: Product[] = [];
@@ -6054,6 +8808,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const logoFileInput = el<HTMLInputElement>('#logo-file');
   const logoUploadBtn = el<HTMLButtonElement>('#logo-upload-btn');
   const logoDeleteBtn = el<HTMLButtonElement>('#logo-delete-btn');
+  const seriesStatus = el<HTMLParagraphElement>('#series-status');
+  const seriesPreview = el<HTMLDivElement>('#series-preview');
+  const seriesPreviewNumber = el<HTMLElement>('#series-preview-number');
+  const seriesPreviewKid = el<HTMLElement>('#series-preview-kid');
+  const seriesForm = el<HTMLFormElement>('#series-form');
+  const seriesFmtYear = el<HTMLInputElement>('#series-fmt-year');
+  const seriesFmtSeq = el<HTMLInputElement>('#series-fmt-seq');
+  const seriesExampleYear = el<HTMLElement>('#series-example-year');
+  const seriesExampleSeq = el<HTMLElement>('#series-example-seq');
+  const seriesDigitsSelect = el<HTMLSelectElement>('#series-digits-select');
+  const seriesSeparatorField = el<HTMLLabelElement>('#series-separator-field');
+  const seriesSeparatorSelect = el<HTMLSelectElement>('#series-separator-select');
+  const seriesNextLabel = el<HTMLElement>('#series-next-label');
+  const seriesNextInput = el<HTMLInputElement>('#series-next-input');
+  const seriesNextHint = el<HTMLParagraphElement>('#series-next-hint');
+  const seriesActions = el<HTMLDivElement>('#series-actions');
+  const seriesSubmit = el<HTMLButtonElement>('#series-submit');
+  let currentSeries: InvoiceNumberSeries | null = null;
 
   function activateTab(tab: 'fakturaer' | 'faste' | 'logo'): void {
     for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-faktura-tab]')) {
@@ -6101,6 +8873,223 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     addLine(preset);
   });
 
+  // --- Fakturanummerering ----------------------------------------------------------
+
+  function selectedSeriesFormat(): InvoiceNumberFormat {
+    return seriesFmtSeq.checked ? 'sequential' : 'year_sequence';
+  }
+
+  function selectedSeriesSeparator(): InvoiceYearSeparator {
+    return seriesSeparatorSelect.value === '' ? '' : '-';
+  }
+
+  function populateSeriesDigitsOptions(
+    fmt: InvoiceNumberFormat,
+    year: number,
+    sep: InvoiceYearSeparator,
+    desiredDigits: number,
+  ): void {
+    const allowed = fmt === 'year_sequence' ? YEAR_DIGIT_OPTIONS : SEQUENTIAL_DIGIT_OPTIONS;
+    seriesDigitsSelect.replaceChildren();
+    for (const count of allowed) {
+      const opt = document.createElement('option');
+      opt.value = String(count);
+      if (fmt === 'sequential' && count === 1) {
+        opt.textContent = 'Ingen nullutfylling (1, 2, 3 …)';
+      } else {
+        const example = formatInvoicePreview(fmt, 1, year, { digits: count, separator: sep });
+        opt.textContent = `${count} sifre (${example})`;
+      }
+      seriesDigitsSelect.append(opt);
+    }
+    const valid = allowed.includes(desiredDigits as never)
+      ? desiredDigits
+      : fmt === 'year_sequence'
+        ? 4
+        : 1;
+    seriesDigitsSelect.value = String(valid);
+  }
+
+  function syncSeparatorLabels(year: number, digits: number): void {
+    const hyphenOpt = seriesSeparatorSelect.querySelector<HTMLOptionElement>('option[value="-"]');
+    const noneOpt = seriesSeparatorSelect.querySelector<HTMLOptionElement>('option[value=""]');
+    if (hyphenOpt !== null) {
+      hyphenOpt.textContent = `Bindestrek (${formatInvoicePreview('year_sequence', 1, year, { digits, separator: '-' })})`;
+    }
+    if (noneOpt !== null) {
+      noneOpt.textContent = `Ingen skilletegn (${formatInvoicePreview('year_sequence', 1, year, { digits, separator: '' })})`;
+    }
+  }
+
+  function renderSeriesPreviewAndBounds(syncControlsFromServer: boolean): void {
+    if (currentSeries === null) {
+      show(seriesPreview, false);
+      return;
+    }
+    const fmt = selectedSeriesFormat();
+    const year = currentSeries.current_year;
+    const bounds = modeBounds(currentSeries, fmt);
+
+    if (syncControlsFromServer) {
+      seriesSeparatorSelect.value = currentSeries.year_separator === '' ? '' : '-';
+      populateSeriesDigitsOptions(fmt, year, selectedSeriesSeparator(), bounds.digits);
+      seriesNextInput.value = String(bounds.nextNumber);
+    } else {
+      const currentDigits = Number(seriesDigitsSelect.value) || bounds.digits;
+      populateSeriesDigitsOptions(fmt, year, selectedSeriesSeparator(), currentDigits);
+    }
+
+    const activeDigits = Number(seriesDigitsSelect.value) || bounds.digits;
+    const activeSep = selectedSeriesSeparator();
+    syncSeparatorLabels(year, fmt === 'year_sequence' ? activeDigits : currentSeries.year_digits);
+
+    seriesExampleYear.textContent = formatInvoicePreview('year_sequence', 1, year, {
+      digits: fmt === 'year_sequence' ? activeDigits : currentSeries.year_digits,
+      separator: fmt === 'year_sequence' ? activeSep : currentSeries.year_separator,
+    });
+    const seqPreviewDigits =
+      fmt === 'sequential' ? activeDigits : currentSeries.sequential_digits;
+    seriesExampleSeq.textContent =
+      seqPreviewDigits > 1
+        ? `${formatInvoicePreview('sequential', 1, year, { digits: seqPreviewDigits })}, ${formatInvoicePreview('sequential', 2, year, { digits: seqPreviewDigits })} …`
+        : '1, 2, 3 …';
+
+    show(seriesSeparatorField, fmt === 'year_sequence');
+    seriesNextLabel.textContent =
+      fmt === 'year_sequence' ? `Neste løpenummer i ${year}` : 'Neste fakturanummer';
+    seriesNextInput.min = String(bounds.minimumNextNumber);
+    seriesNextInput.disabled = !mayWrite;
+    seriesFmtYear.disabled = !mayWrite;
+    seriesFmtSeq.disabled = !mayWrite;
+    seriesDigitsSelect.disabled = !mayWrite;
+    seriesSeparatorSelect.disabled = !mayWrite;
+    show(seriesActions, mayWrite);
+
+    const formatOpts = { digits: activeDigits, separator: activeSep };
+    const parsed = Number(seriesNextInput.value.trim());
+    const previewSeq =
+      Number.isInteger(parsed) && parsed >= bounds.minimumNextNumber ? parsed : bounds.nextNumber;
+    const formattedNext = formatInvoicePreview(fmt, previewSeq, year, formatOpts);
+    seriesPreviewNumber.textContent = formattedNext;
+    const unchanged =
+      fmt === currentSeries.number_format &&
+      previewSeq === currentSeries.next_number &&
+      activeDigits === currentSeries.sequence_digits &&
+      (fmt === 'sequential' || activeSep === currentSeries.year_separator);
+    seriesPreviewKid.textContent = unchanged
+      ? currentSeries.next_payment_reference
+      : 'Beregnes ved lagring';
+    show(seriesPreview, true);
+
+    if (bounds.highestIssued !== null) {
+      const highestText = formatInvoicePreview(fmt, bounds.highestIssued, year, formatOpts);
+      seriesNextHint.textContent =
+        fmt === 'year_sequence'
+          ? `Høyeste utstedte i ${year} er ${highestText}. Minste tillatte løpenummer er ${bounds.minimumNextNumber}.`
+          : `Høyeste utstedte nummer er ${highestText}. Minste tillatte nummer er ${bounds.minimumNextNumber}.`;
+    } else {
+      seriesNextHint.textContent =
+        fmt === 'year_sequence'
+          ? `Ingen dokumenter utstedt i ${year}-serien ennå. Minste tillatte løpenummer er ${bounds.minimumNextNumber}.`
+          : `Ingen dokumenter utstedt i fortløpende serie ennå. Minste tillatte nummer er ${bounds.minimumNextNumber}.`;
+    }
+  }
+
+  async function refreshNumberSeries(): Promise<void> {
+    try {
+      currentSeries = await getInvoiceNumberSeries(company.id);
+      seriesFmtYear.checked = currentSeries.number_format === 'year_sequence';
+      seriesFmtSeq.checked = currentSeries.number_format === 'sequential';
+      renderSeriesPreviewAndBounds(true);
+    } catch {
+      currentSeries = null;
+      show(seriesPreview, false);
+    }
+  }
+
+  seriesFmtYear.addEventListener('change', () => {
+    setStatus(seriesStatus, '');
+    renderSeriesPreviewAndBounds(true);
+  });
+  seriesFmtSeq.addEventListener('change', () => {
+    setStatus(seriesStatus, '');
+    renderSeriesPreviewAndBounds(true);
+  });
+  seriesDigitsSelect.addEventListener('change', () => {
+    setStatus(seriesStatus, '');
+    renderSeriesPreviewAndBounds(false);
+  });
+  seriesSeparatorSelect.addEventListener('change', () => {
+    setStatus(seriesStatus, '');
+    renderSeriesPreviewAndBounds(false);
+  });
+  seriesNextInput.addEventListener('input', () => {
+    renderSeriesPreviewAndBounds(false);
+  });
+
+  seriesForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!mayWrite || currentSeries === null) return;
+    setStatus(seriesStatus, '');
+    const fmt = selectedSeriesFormat();
+    const bounds = modeBounds(currentSeries, fmt);
+    const activeDigits = Number(seriesDigitsSelect.value) || bounds.digits;
+    const activeSep = selectedSeriesSeparator();
+    const checked = validateSeriesInput(
+      seriesNextInput.value,
+      bounds.minimumNextNumber,
+      fmt,
+      currentSeries.current_year,
+      { digits: activeDigits, separator: activeSep },
+    );
+    if (!checked.ok) {
+      setStatus(seriesStatus, checked.message);
+      seriesNextInput.focus();
+      return;
+    }
+    const defaultLabel = seriesSubmit.textContent ?? 'Lagre fakturanummerering';
+    seriesSubmit.disabled = true;
+    seriesSubmit.textContent = 'Lagrer …';
+    const payload =
+      fmt === 'year_sequence'
+        ? {
+            number_format: fmt,
+            next_number: checked.value,
+            sequence_digits: activeDigits,
+            year_separator: activeSep,
+          }
+        : {
+            number_format: fmt,
+            next_number: checked.value,
+            sequence_digits: activeDigits,
+          };
+    void updateInvoiceNumberSeries(company.id, payload)
+      .then(async (updated) => {
+        currentSeries = updated;
+        seriesFmtYear.checked = updated.number_format === 'year_sequence';
+        seriesFmtSeq.checked = updated.number_format === 'sequential';
+        renderSeriesPreviewAndBounds(true);
+        await refreshKidPreview();
+        setStatus(
+          seriesStatus,
+          `Fakturanummereringen er oppdatert. Neste dokument får nummer ${updated.next_document_number}.`,
+          'ok',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          seriesStatus,
+          error instanceof ApiError
+            ? error.message
+            : 'Kunne ikke oppdatere fakturanummereringen.',
+        );
+      })
+      .finally(() => {
+        seriesSubmit.textContent = defaultLabel;
+        seriesSubmit.disabled = false;
+      });
+  });
+
   // --- Firmalogo -------------------------------------------------------------------
 
   function setLogoPreviewData(dataUrl: string | null): void {
@@ -6110,7 +9099,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     show(logoActions, mayWrite);
     logoSelectorName.textContent = company.name;
-    logoSelectorOrgnr.textContent = orgnummer(company.orgnr);
+    logoSelectorOrgnr.textContent = company.orgnr ? orgnummer(company.orgnr) : 'Privatperson';
     if (dataUrl === null) {
       logoPreviewBox.replaceChildren();
       show(logoPreviewWrap, false);
@@ -6223,7 +9212,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   logoDeleteBtn.addEventListener('click', () => {
     if (
-      !window.confirm('Fjerne firmalogoen fra fremtidige faktura-PDF-er og selskapsvelgeren?')
+      !window.confirm(
+        t(
+          'Fjerne firmalogoen fra fremtidige faktura-PDF-er og selskapsvelgeren?',
+          'Remove the company logo from future invoice PDFs and the company switcher?',
+        ),
+      )
     ) {
       return;
     }
@@ -6374,7 +9368,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     recurringSubmitBtn.textContent = 'Oppdater fast faktura';
     recurringCancelBtn.hidden = false;
     const setRec = (name: string, val: string): void => {
-      const node = recurringForm.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
+      const node = recurringForm.querySelector<
+        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+      >(`[name="${name}"]`);
       if (node) node.value = val;
     };
     setRec('title', tpl.title);
@@ -6491,7 +9487,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function removeRecurring(tpl: RecurringInvoice): Promise<void> {
-    if (!window.confirm(`Slette den faste fakturaen «${tpl.title}»?`)) return;
+    if (
+      !window.confirm(
+        t(`Slette den faste fakturaen «${tpl.title}»?`, `Delete recurring invoice "${tpl.title}"?`),
+      )
+    )
+      return;
     try {
       await deleteRecurringInvoice(company.id, tpl.id);
       if (editingRecurringId === tpl.id) resetRecurringForm();
@@ -6641,9 +9642,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    */
   async function sendEhf(item: Faktura, status: HTMLElement): Promise<EhfSending | null> {
     const confirmed = window.confirm(
-      `Sende ${item.document_type === 'kreditnota' ? 'kreditnota' : 'faktura'} ` +
-        `${item.document_number} som EHF til ${item.buyer_name} (${item.buyer_orgnr})?\n\n` +
-        'Den går rett inn i kundens regnskapssystem og kan ikke kalles tilbake.',
+      t(
+        `Sende ${item.document_type === 'kreditnota' ? 'kreditnota' : 'faktura'} ` +
+          `${item.document_number} som EHF til ${item.buyer_name} (${item.buyer_orgnr})?\n\n` +
+          'Den går rett inn i kundens regnskapssystem og kan ikke kalles tilbake.',
+        `Send ${item.document_type === 'kreditnota' ? 'credit note' : 'invoice'} ` +
+          `${item.document_number} as EHF to ${item.buyer_name} (${item.buyer_orgnr})?\n\n` +
+          "It goes straight into the customer's accounting system and cannot be recalled.",
+      ),
     );
     if (!confirmed) return null;
     return transmit(item, status);
@@ -6723,6 +9729,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     );
     if (!changed) return;
     render(documents);
+    if (viewing !== null) {
+      const currentDetail = documents.find((item) => item.id === viewing?.id);
+      if (currentDetail !== undefined) {
+        viewing = currentDetail;
+        renderDetail(currentDetail);
+      }
+    }
     const current = shown === null ? undefined : documents.find((item) => item.id === shown?.id);
     if (current !== undefined) {
       shown = current;
@@ -6815,6 +9828,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       showStep('form');
       return;
     }
+    closeDetail();
     composerOpen = true;
     resetForm();
     const target = !el('#efaktura-setup-card').hidden
@@ -6846,7 +9860,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         // again; and resetForm() resets state while renderDone() shows the result.
         composerOpen = false;
         resetForm();
-        await refreshKidPreview();
+        await Promise.all([refreshKidPreview(), refreshNumberSeries()]);
         renderDone(issued, how, send);
         // A second request, after the issue has committed: issuing and booking
         // is one transaction in our database, and handing a file to an access
@@ -7203,7 +10217,38 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // both name the place they are acted on. The VAT one is no longer only a
       // warning: the line editor selects «Ikke mva-registrert» and offers
       // nothing else, so this says what has already happened.
+      if (company.orgnr === null) {
+        el('#vat-note').textContent =
+          'Privatperson uten organisasjonsnummer kan ikke kreve inn merverdiavgift. Alle fakturalinjer settes til 0 % mva.';
+      }
       show(el('#vat-note'), mayWrite && !invoiceVatActive());
+      form
+        .querySelector<HTMLInputElement>('[name="issue_date"]')
+        ?.addEventListener('change', () => {
+          const chosen = blank('issue_date');
+          const due = form.querySelector<HTMLInputElement>('[name="due_date"]');
+          if (chosen !== null && due !== null && untouched.due_date === due.value) {
+            due.value = addIsoDays(chosen, catalogue.default_payment_term_days);
+            untouched.due_date = due.value;
+          }
+          syncInvoiceVatState();
+          void refreshKidPreview();
+        });
+      syncPrevMonthShortcut(el<HTMLButtonElement>('#issue-date-prev-month'), (iso) => {
+        setField('issue_date', iso);
+        const delivery = form.querySelector<HTMLInputElement>('[name="delivery_date"]');
+        if (delivery !== null && untouched.delivery_date === delivery.value) {
+          delivery.value = iso;
+          untouched.delivery_date = iso;
+        }
+        const due = form.querySelector<HTMLInputElement>('[name="due_date"]');
+        if (due !== null && untouched.due_date === due.value) {
+          due.value = addIsoDays(iso, catalogue.default_payment_term_days);
+          untouched.due_date = due.value;
+        }
+        syncInvoiceVatState();
+        void refreshKidPreview();
+      });
       form
         .querySelector<HTMLInputElement>('[name="delivery_date"]')
         ?.addEventListener('change', () => syncInvoiceVatState());
@@ -7224,7 +10269,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       activeProducts = await listProducts(company.id, { activeOnly: true }).catch(() => []);
       renderProductPickers();
       populateRecurringParties();
-      await Promise.all([refresh(), refreshRecurring(), refreshLogo()]);
+      await Promise.all([refresh(), refreshRecurring(), refreshLogo(), refreshNumberSeries()]);
       void refreshPending();
       const params = new URLSearchParams(window.location.search);
       const handoff = consumeKiHandoff('faktura_fyll', company.id);
@@ -7241,17 +10286,30 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       el('#loading').hidden = true;
       el('#content').hidden = false;
-      if (window.location.hash === '#logo') {
+      if (
+        window.location.hash === '#logo' ||
+        window.location.hash === '#innstillinger' ||
+        window.location.hash === '#nummerserie'
+      ) {
         activateTab('logo');
+        if (window.location.hash === '#nummerserie') {
+          el('#nummerserie').scrollIntoView({ behavior: 'auto', block: 'start' });
+        }
       }
       async function focusHashDraft(): Promise<void> {
-        const targetId = parseActionHashId(window.location.hash, 'utkast');
+        const draftId = parseActionHashId(window.location.hash, 'utkast');
+        const fakturaId = parseActionHashId(window.location.hash, 'faktura');
+        const targetId = draftId ?? fakturaId;
         if (targetId === null) return;
         const found =
           documents.find((item) => item.id === targetId) ??
           (await getFaktura(company.id, targetId).catch(() => null));
-        if (found !== null && mayWrite && found.status === 'utkast') {
-          loadIntoForm(found);
+        if (found !== null) {
+          if (mayWrite && found.status === 'utkast') {
+            loadIntoForm(found);
+            return;
+          }
+          openDetail(found);
           return;
         }
         for (const prev of listBody.querySelectorAll<HTMLTableRowElement>(
@@ -7272,7 +10330,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         fillText.value = handoff.text.slice(0, limit);
         el('#form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
         if (kiOffered) void requestProposal(handoff.level);
-      } else if (parseActionHashId(window.location.hash, 'utkast') !== null) {
+      } else if (
+        parseActionHashId(window.location.hash, 'utkast') !== null ||
+        parseActionHashId(window.location.hash, 'faktura') !== null
+      ) {
         await focusHashDraft();
       } else if (wantsNew && composerOpen) {
         const target = !el('#efaktura-setup-card').hidden

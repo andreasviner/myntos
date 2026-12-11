@@ -6,7 +6,7 @@ database connection (tests and tooling stay DB-free until needed).
 Every setting below is about one fact: the database is not on this machine. It
 is Neon in eu-central-1 and the round trip is roughly 33 ms, so a request costs
 however many times it talks to Frankfurt, and that is the number worth keeping
-down — not the SQL.
+down, not the SQL.
 """
 
 from collections.abc import AsyncIterator
@@ -38,7 +38,7 @@ def get_engine() -> AsyncEngine:
 
     ``pool_recycle`` rather than ``pool_pre_ping``, and the difference is
     visible to the user. Pre-ping proves a pooled connection is alive by using
-    it — a rollback and a ``SELECT 1`` before the request's own work — which is
+    it (a rollback and a ``SELECT 1`` before the request's own work), which is
     three extra round trips to Frankfurt on *every* request. Measured from this
     machine: 200 ms to check out a connection and run one query with pre-ping,
     96 ms without. The front page makes four requests, so it was paying about
@@ -48,7 +48,7 @@ def get_engine() -> AsyncEngine:
     suspends the compute, which it does after five minutes idle; a connection
     older than four minutes is discarded and replaced without asking anybody, so
     the dead one is never handed out in the first place. Replacing costs about
-    240 ms — but only to whoever arrives after four idle minutes, and that
+    240 ms, but only to whoever arrives after four idle minutes, and that
     request was going to be slow regardless, because a compute that has been
     idle that long is about to be woken up too. What matters is that somebody
     working in the app, request after request, now pays nothing for either.
@@ -94,8 +94,8 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency yielding a database session.
 
     One transaction per request: committed when the handler returns, rolled back
-    when it raises. That is what lets a multi-step operation — create the user,
-    create their organization, make them its owner — be all-or-nothing without
+    when it raises. That is what lets a multi-step operation (create the user,
+    create their organization, make them its owner) be all-or-nothing without
     any endpoint managing the transaction itself.
 
     A handler that must persist something *while still failing* (recording a

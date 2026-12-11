@@ -5,7 +5,7 @@ Same shape as :mod:`myntos.domain.ledger.errors`: meaning here, status codes in
 on them is the one issuing the invoice.
 
 The split worth noticing is between :class:`InvoiceNotCompliantError` and the
-rest. The others are ordinary refusals — wrong id, wrong state, bad amount. That
+rest. The others are ordinary refusals: wrong id, wrong state, bad amount. That
 one carries the list of :class:`~myntos.domain.faktura.compliance.Violation` the
 document failed on, because "this invoice is not legal yet" is only useful to a
 user together with *which requirement* is unmet.
@@ -35,7 +35,7 @@ class EhfNotAvailableError(FakturaError):
     """The document has no e-invoice, because it has not been issued.
 
     Distinct from :class:`InvoiceNotFoundError` even though both answer 404: the
-    invoice exists and the caller may see it — it is the XML that does not exist
+    invoice exists and the caller may see it; it is the XML that does not exist
     yet, and a client that got ``invoice_not_found`` here would reasonably
     conclude the id was wrong.
     """
@@ -55,7 +55,7 @@ class AlreadyCreditedError(FakturaError):
 
 
 class NotCreditableError(FakturaError):
-    """Only an issued faktura can be credited — not a draft, not a kreditnota."""
+    """Only an issued faktura can be credited, not a draft, not a kreditnota."""
 
 
 class InvoiceNotCompliantError(FakturaError):
@@ -193,3 +193,19 @@ class RecurringInvoiceNotFoundError(FakturaError):
 
 class InvalidRecurringInvoiceError(FakturaError):
     """The recurring invoice template data failed validation."""
+
+
+class InvalidNumberSeriesError(FakturaError):
+    """The requested invoice number series configuration is invalid."""
+
+
+class NumberSeriesConflictError(FakturaError):
+    """Updating the invoice number series would move backwards or collide (§ 5-1-3)."""
+
+
+class InvalidInvoiceDateError(FakturaError):
+    """The supplied invoice date is outside the valid range or matches the existing date."""
+
+
+class InvoiceDateChangeNotAllowedError(FakturaError):
+    """The invoice cannot have its date changed in its current state."""

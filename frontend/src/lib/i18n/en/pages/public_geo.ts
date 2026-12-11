@@ -11,7 +11,7 @@ const EXACT: Record<string, string> = {
   ...GLOSSARY_SHARED_EXACT,
 
   // ===========================================================================
-  // /gratis-regnskapsprogram/ — Overview of free accounting programs in Norway
+  // /gratis-regnskapsprogram/: Overview of free accounting programs in Norway
   // ===========================================================================
   'Gratis regnskapsprogram i Norge (2026): oversikt | Myntos':
     'Free accounting software in Norway (2026): overview | Myntos',
@@ -199,7 +199,7 @@ const EXACT: Record<string, string> = {
     'Create an account in a minute, import any earlier years via SAF-T, and export everything back out whenever you want.',
 
   // ===========================================================================
-  // /regnskapsprogram/* — Legal-form landing pages (AS, ENK, Holding)
+  // /regnskapsprogram/*: Legal-form landing pages (AS, ENK, Holding)
   // ===========================================================================
   Regnskapsprogram: 'Accounting software',
   'Aksjeselskap (AS)': 'Limited company (AS)',
@@ -431,7 +431,7 @@ const EXACT: Record<string, string> = {
     'Download the SAF-T files for each year from your current program (e.g. Fiken, Tripletex, or Conta) and upload them under Import from previous program. Accounts, opening balance, and vouchers come over in minutes.',
 
   // ===========================================================================
-  // /ordbok/* — Accounting glossary UI chrome
+  // /ordbok/*: Accounting glossary UI chrome
   // ===========================================================================
   'Regnskapsordbok: 41 norske regnskapsbegreper | Myntos':
     'Accounting glossary: 41 Norwegian accounting terms | Myntos',
@@ -472,7 +472,7 @@ const EXACT: Record<string, string> = {
     'NOK 0 forever for both AS and ENK, no card and no lock-in.',
 
   // ===========================================================================
-  // /sammenlign/* — Expanded comparisons (Conta, PowerOffice Go, eAccounting, Gratisregnskap.no)
+  // /sammenlign/*: Expanded comparisons (Conta, PowerOffice Go, eAccounting, Gratisregnskap.no)
   // ===========================================================================
   'Sammenlign Myntos med andre regnskapsprogrammer | Myntos':
     'Compare Myntos with other accounting programs | Myntos',

@@ -9,13 +9,13 @@ spreadsheet formula injection (cells beginning with ``=``, ``+``, ``-``,
 
 Sheets (in order):
 
-1. ``Oversikt`` — company metadata, year totals and key figures.
-2. ``Saldobalanse`` — trial balance per GL account (opening, movements, closing).
-3. ``Resultatregnskap`` — profit & loss accounts (NS 4102 classes 3 to 8).
-4. ``Balanse`` — balance sheet accounts (NS 4102 classes 1 to 2).
-5. ``Hovedbok`` — chronological posted general-ledger lines.
-6. ``Kunder`` — customer sub-ledger balances.
-7. ``Leverandoerer`` — supplier sub-ledger balances.
+1. ``Oversikt``: company metadata, year totals and key figures.
+2. ``Saldobalanse``: trial balance per GL account (opening, movements, closing).
+3. ``Resultatregnskap``: profit & loss accounts (NS 4102 classes 3 to 8).
+4. ``Balanse``: balance sheet accounts (NS 4102 classes 1 to 2).
+5. ``Hovedbok``: chronological posted general-ledger lines.
+6. ``Kunder``: customer sub-ledger balances.
+7. ``Leverandoerer``: supplier sub-ledger balances.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from decimal import Decimal
 from myntos.core.clock import OSLO as _OSLO
 from myntos.core.clock import as_utc
 from myntos.core.clock import zip_datetime as _zip_datetime
+from myntos.core.formatting import filename_orgnr
 from myntos.saft.export import ZERO, AuditFile, PartyKind
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -365,9 +366,9 @@ def _header_row(titles: Sequence[str]) -> list[_Cell]:
     return [_Cell(title, _STYLE_HEADER) for title in titles]
 
 
-def workbook_filename(orgnr: str, year: int) -> str:
+def workbook_filename(orgnr: str | None, year: int, *, company_id: int | None = None) -> str:
     """Download filename for the single-year Excel workbook."""
-    digits = "".join(ch for ch in orgnr if ch.isdigit()) or orgnr
+    digits = filename_orgnr(orgnr, company_id=company_id)
     return f"regnskap_{digits}_{year}.xlsx"
 
 
@@ -677,8 +678,15 @@ def build_workbook(audit: AuditFile) -> bytes:
 
     oversikt_rows: list[list[_Cell]] = [
         _header_row(("Felt", "Verdi")),
-        [_Cell("Selskap", _STYLE_TEXT_BOLD), _Cell(audit.company.name)],
-        [_Cell("Organisasjonsnummer", _STYLE_TEXT_BOLD), _Cell(audit.company.orgnr)],
+        [
+            _Cell("Selskap" if audit.company.orgnr else "Navn", _STYLE_TEXT_BOLD),
+            _Cell(audit.company.name),
+        ],
+        *(
+            [[_Cell("Organisasjonsnummer", _STYLE_TEXT_BOLD), _Cell(audit.company.orgnr)]]
+            if audit.company.orgnr
+            else [[_Cell("Type", _STYLE_TEXT_BOLD), _Cell("Privatperson uten org.nr.")]]
+        ),
         [_Cell("Regnskapsår", _STYLE_TEXT_BOLD), _Cell(audit.year, _STYLE_INT)],
         [_Cell("Periode fra", _STYLE_TEXT_BOLD), _Cell(audit.start.isoformat())],
         [_Cell("Periode til", _STYLE_TEXT_BOLD), _Cell(audit.end.isoformat())],

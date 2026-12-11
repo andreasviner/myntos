@@ -1,7 +1,7 @@
 """Dedicated EEA outbound document email client (docs/FEATURES.md #69).
 
-Accounting documents — invoices, quotes, reminders, payslips, and deadline
-notices — contain personal data and statutory bookkeeping records that must stay
+Accounting documents (invoices, quotes, reminders, payslips, and deadline
+notices) contain personal data and statutory bookkeeping records that must stay
 inside the EEA. Myntos therefore **never** routes document mail through
 Cloudflare Email Sending (:mod:`myntos.core.mail`), which carries no EEA-only
 processing guarantee and is reserved strictly for account lifecycle messages.
@@ -48,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings
+from myntos.core.mail_guard import non_deliverable_reason
 from myntos.domain.faktura.portal_errors import InvalidPortalRequestError
 from myntos.domain.faktura.portal_models import (
     DocumentEmailKind,
@@ -284,6 +285,10 @@ def _deliver_smtp(message: EmailMessage, settings: EeaDocMailSettings) -> None:
     host = settings.eea_doc_mail_smtp_host
     if not host:  # pragma: no cover - guarded by smtp_configured
         raise DocumentMailNotConfiguredError
+    to_header = str(message.get("To") or "")
+    problem = non_deliverable_reason(to_header)
+    if problem is not None:
+        raise RuntimeError(problem)
 
     port = settings.eea_doc_mail_smtp_port
     timeout = settings.eea_doc_mail_smtp_timeout_seconds
@@ -335,6 +340,9 @@ async def _deliver_http(
     api_key = settings.effective_http_api_key
     if not url or not api_key:  # pragma: no cover - guarded by http_configured
         raise DocumentMailNotConfiguredError
+    problem = non_deliverable_reason(recipient_email)
+    if problem is not None:
+        raise RuntimeError(problem)
 
     payload: dict[str, object] = {
         "from": sender_email,
@@ -383,7 +391,7 @@ async def send_document_email(
     """Send an accounting document via the dedicated EEA mail transport and log it.
 
     Raises :class:`DocumentMailNotConfiguredError` (HTTP 503) immediately when
-    no EEA mail provider is configured — never silently falls back to Cloudflare.
+    no EEA mail provider is configured, and never silently falls back to Cloudflare.
     Transport failures (SMTP timeout, refused relay, HTTP 4xx/5xx) are recorded
     as ``status = feilet`` in :class:`DocumentEmailLog` and returned cleanly so
     the audit trail is preserved.

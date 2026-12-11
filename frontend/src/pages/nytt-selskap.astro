@@ -14,7 +14,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     Her er det én ting. Stegene er ikke pynt: de deler et skjema med sju felter
     i tre spørsmål man kan svare på uten å lese noe annet først, og det siste
-    steget er det som pleide å mangle helt — at regnskapet er satt opp, og at
+    steget er det som pleide å mangle helt: at regnskapet er satt opp, og at
     det neste man som regel vil gjøre er å slippe noen andre inn i det. */}
 
 <BaseLayout
@@ -59,8 +59,27 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         det eneste som kan oppstå nå, siden ingen blir invitert inn i en konto.
         Se docs/company-isolation.md. */}
 
-    {/* --- Steg 1: hvilket selskap ---------------------------------------- */}
+    {/* --- Steg 1: hvilket selskap eller privatperson --------------------- */}
     <section class="oppsett-steg" id="steg-selskap" hidden>
+      <div class="oppsett-modus" role="group" aria-label="Type regnskap">
+        <button
+          type="button"
+          class="oppsett-modus-knapp"
+          id="modus-selskap"
+          aria-pressed="true"
+        >
+          Selskap (med org.nr.)
+        </button>
+        <button
+          type="button"
+          class="oppsett-modus-knapp"
+          id="modus-privat"
+          aria-pressed="false"
+        >
+          Privatperson (uten org.nr.)
+        </button>
+      </div>
+
       <div class="card" id="altinn" hidden>
         <h2>Selskapene dine i Altinn</h2>
         <p class="card-hint" id="altinn-intro">
@@ -72,7 +91,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <ul class="oppsett-parter" id="altinn-parter" hidden></ul>
       </div>
 
-      <div class="card">
+      <div class="card" id="manuelt-kort">
         <h2 id="manuelt-tittel">Skriv inn organisasjonsnummeret</h2>
         <form id="selskap-form" class="oppsett-form">
           <div class="oppsett-par">
@@ -94,6 +113,49 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               <span class="field-hint">
                 Navnet som står registrert. Det er dette som må stå på fakturaene.
               </span>
+            </label>
+          </div>
+          <div class="oppsett-knapper">
+            <button class="btn btn-primary" type="submit">Neste</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card" id="privat-kort" hidden>
+        <h2>Privatperson uten organisasjonsnummer</h2>
+        <p class="card-hint">
+          For deg som fakturerer grunnleie, festeavgift, privat utleie eller enkeltstående oppdrag
+          uten enkeltpersonforetak eller selskap. MVA, EHF og offentlige innleveringer er slått av,
+          og du kan legge til organisasjonsnummer senere hvis du registrerer foretak.
+        </p>
+        <p class="status" id="privat-status" hidden></p>
+        <form id="privat-form" class="oppsett-form">
+          <div class="oppsett-par">
+            <label class="field">
+              <span>Fullt navn</span>
+              <input type="text" name="private_name" required placeholder="Ola Nordmann" />
+              <span class="field-hint">Navnet som skal stå som selger på fakturaene.</span>
+            </label>
+            <label class="field">
+              <span>Gateadresse</span>
+              <input type="text" name="private_address" required placeholder="Storgata 12" />
+              <span class="field-hint">Postadressen din, som vises på fakturaene.</span>
+            </label>
+          </div>
+          <div class="oppsett-par">
+            <label class="field">
+              <span>Postnummer</span>
+              <input
+                type="text"
+                name="private_postal_code"
+                inputmode="numeric"
+                maxlength="16"
+                placeholder="0150"
+              />
+            </label>
+            <label class="field">
+              <span>Poststed</span>
+              <input type="text" name="private_city" placeholder="Oslo" />
             </label>
           </div>
           <div class="oppsett-knapper">
@@ -374,6 +436,41 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .oppsett-steg {
     display: grid;
     gap: 1rem;
+  }
+  .oppsett-modus {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    justify-self: start;
+  }
+  .oppsett-modus-knapp {
+    appearance: none;
+    border: 1px solid transparent;
+    border-radius: calc(var(--radius-small) - 2px);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 550;
+    padding: 0.45rem 0.85rem;
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease,
+      border-color 120ms ease;
+  }
+  .oppsett-modus-knapp:hover {
+    color: var(--fg-strong);
+  }
+  .oppsett-modus-knapp[aria-pressed='true'] {
+    background: var(--surface);
+    border-color: var(--border-strong);
+    color: var(--fg-strong);
+    font-weight: 650;
   }
   .oppsett .card h2 {
     margin: 0 0 0.5rem;
@@ -762,6 +859,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   let membership: Membership;
   /** Every company already on the account, so Altinn can say which are set up. */
   let companies: Company[] = [];
+  /** Whether the user is setting up a private-person profile without an orgnr. */
+  let privateMode = false;
+  /** Whether the Altinn block was offered by the deployment (restored when switching back). */
+  let altinnAvailable = false;
   /** The orgnr Altinn vouched for, when it was Altinn that filled the form in. */
   let fromAltinn: string | null = null;
   /** The orgnr when the Altinn entry picked is marked deleted (`is_deleted`). */
@@ -828,7 +929,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     form: HTMLFormElement,
     // Called whenever the register has answered, or failed to. Step 2 shows
     // what the register said about the chosen company, and picking one out of
-    // the Altinn list moves there immediately — before the lookup it starts has
+    // the Altinn list moves there immediately, before the lookup it starts has
     // come back. Without this the confirmation card would sit there with a
     // blank line under the name for good.
     settled: () => void,
@@ -991,7 +1092,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       name.textContent = party.name;
 
       // The orgnr always, because two companies in a group share a name more
-      // often than not — but on its own line and in groups of three, rather
+      // often than not, but on its own line and in groups of three, rather
       // than welded to the end of the name.
       const meta = document.createElement('span');
       meta.className = 'oppsett-part-meta';
@@ -1126,6 +1227,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const ownByOrgnr = new Map<string, Company>();
       const otherByOrgnr = new Map<string, Company>();
       for (const company of companies) {
+        if (company.orgnr === null) continue;
         if (company.organization_id === membership.organization_id) {
           ownByOrgnr.set(company.orgnr, company);
         } else if (!otherByOrgnr.has(company.orgnr)) {
@@ -1181,7 +1283,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void getGovernmentLoginStatus()
       .then((state) => {
         if (!state.available) return;
-        show(block, true);
+        altinnAvailable = true;
+        show(block, !privateMode);
         loginLink.href = governmentLoginStartUrl('/nytt-selskap/');
         show(loginLink, !state.logged_in);
         if (!state.logged_in) return;
@@ -1201,6 +1304,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // --- Step 2: the books ----------------------------------------------------------
 
   const selskapForm = el<HTMLFormElement>('#selskap-form');
+  const privatForm = el<HTMLFormElement>('#privat-form');
+  const privatStatus = el<HTMLParagraphElement>('#privat-status');
+  const modusSelskapBtn = el<HTMLButtonElement>('#modus-selskap');
+  const modusPrivatBtn = el<HTMLButtonElement>('#modus-privat');
+
+  function setModus(isPrivate: boolean): void {
+    privateMode = isPrivate;
+    modusSelskapBtn.setAttribute('aria-pressed', String(!isPrivate));
+    modusPrivatBtn.setAttribute('aria-pressed', String(isPrivate));
+    show(el('#altinn'), !isPrivate && altinnAvailable);
+    show(el('#manuelt-kort'), !isPrivate);
+    show(el('#privat-kort'), isPrivate);
+    setStatus(privatStatus, '');
+  }
+
+  modusSelskapBtn.addEventListener('click', () => setModus(false));
+  modusPrivatBtn.addEventListener('click', () => setModus(true));
+
   const { registered, choose } = wireOrgnrLookup(selskapForm, () => {
     // Only when it is on screen: redrawing a hidden card is work nobody sees,
     // and it would overwrite the name the user is still typing in step 1.
@@ -1308,6 +1429,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   function visValgt(): void {
+    if (privateMode) {
+      const pdata = new FormData(privatForm);
+      const pname = String(pdata.get('private_name') ?? '').trim();
+      const addr = String(pdata.get('private_address') ?? '').trim();
+      const postnr = String(pdata.get('private_postal_code') ?? '').trim();
+      const poststed = String(pdata.get('private_city') ?? '').trim();
+      const postLine = [postnr, poststed].filter(Boolean).join(' ');
+      const detailParts = [addr, postLine, 'ikke mva-registrert'].filter(Boolean);
+      el('#valgt-navn').textContent = pname;
+      el('#valgt-orgnr').textContent = 'Privatperson (uten org.nr.)';
+      el('#valgt-detaljer').textContent = detailParts.join(' · ');
+      el('#bytt-selskap').textContent = 'Endre opplysninger';
+      show(el('#valgt-slettet'), false);
+      show(ehfBlock, false);
+      return;
+    }
+    el('#bytt-selskap').textContent = 'Bytt selskap';
     const data = new FormData(selskapForm);
     const orgnr = digitsOf(String(data.get('orgnr') ?? ''));
     el('#valgt-navn').textContent = String(data.get('name') ?? '').trim();
@@ -1326,6 +1464,23 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     checkStep2Ehf(orgnr, isDeleted);
   }
+
+  privatForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const pdata = new FormData(privatForm);
+    const pname = String(pdata.get('private_name') ?? '').trim();
+    const addr = String(pdata.get('private_address') ?? '').trim();
+    if (pname === '' || addr === '') {
+      setStatus(privatStatus, 'Fyll inn navn og gateadresse for å fortsette.');
+      return;
+    }
+    setStatus(privatStatus, '');
+    fromAltinn = null;
+    fromAltinnDeleted = null;
+    agreedAnyway = null;
+    visSteg('regnskap');
+    visValgt();
+  });
 
   selskapForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -1585,10 +1740,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * any differently from answering them with the defaults.
    */
   function settOpp(firstYear: number, bankAccount: string | null): void {
+    const isPrivate = privateMode;
     const selskap = new FormData(selskapForm);
-    const orgnr = digitsOf(String(selskap.get('orgnr') ?? ''));
-    const name = String(selskap.get('name') ?? '').trim();
-    const wantEhf = !ehfBlock.hidden && ehfSendCheck.checked;
+    const privat = new FormData(privatForm);
+    const orgnr = isPrivate ? null : digitsOf(String(selskap.get('orgnr') ?? ''));
+    const name = isPrivate
+      ? String(privat.get('private_name') ?? '').trim()
+      : String(selskap.get('name') ?? '').trim();
+    const wantEhf = !isPrivate && !ehfBlock.hidden && ehfSendCheck.checked;
     const chosenMode: EhfSetupMode = ehfReceiveCheck.checked ? 'send_and_receive' : 'send_only';
     const knownElma = step2ElmaState;
     setStatus(regnskapStatus, '');
@@ -1598,32 +1757,46 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // What the register said rides along only when it belongs to the number
     // actually being submitted, since the orgnr may have been edited after the
     // lookup, and then none of it describes this company.
-    const unit = registered();
-    const fromRegister = unit?.orgnr === orgnr ? unit : null;
+    const unit = isPrivate ? null : registered();
+    const fromRegister = orgnr !== null && unit?.orgnr === orgnr ? unit : null;
     // Same guard, for the same reason: Altinn said nothing about a number that
     // was typed over afterwards.
-    const provenInAltinn = fromAltinn === orgnr;
+    const provenInAltinn = !isPrivate && orgnr !== null && fromAltinn === orgnr;
+
+    const payload = isPrivate
+      ? {
+          organization_id: membership.organization_id,
+          orgnr: null,
+          is_private: true,
+          name,
+          first_financial_year: firstYear,
+          address_line: String(privat.get('private_address') ?? '').trim() || null,
+          postal_code: String(privat.get('private_postal_code') ?? '').trim() || null,
+          city: String(privat.get('private_city') ?? '').trim() || null,
+          vat_registered: false,
+          in_foretaksregisteret: false,
+          organisation_form: 'PRIVAT',
+          bank_account: bankAccount,
+        }
+      : {
+          organization_id: membership.organization_id,
+          orgnr,
+          name,
+          first_financial_year: firstYear,
+          address_line: fromRegister?.address_line ?? null,
+          postal_code: fromRegister?.postal_code ?? null,
+          city: fromRegister?.city ?? null,
+          vat_registered: fromRegister?.registered_in_vat_register ?? false,
+          in_foretaksregisteret: fromRegister?.registered_in_foretaksregisteret ?? false,
+          organisation_form: fromRegister?.organisation_form ?? null,
+          bank_account: bankAccount,
+        };
 
     // The registration flags come from Enhetsregisteret and nowhere else. They
     // decide what every future salgsdokument may claim: whether it may show
     // merverdiavgift at all (§ 15-14), and whether it must carry the word
     // "Foretaksregisteret" (§ 5-1-2), so a guess is not good enough.
-    void Promise.all([
-      createCompany({
-        organization_id: membership.organization_id,
-        orgnr,
-        name,
-        first_financial_year: firstYear,
-        address_line: fromRegister?.address_line ?? null,
-        postal_code: fromRegister?.postal_code ?? null,
-        city: fromRegister?.city ?? null,
-        vat_registered: fromRegister?.registered_in_vat_register ?? false,
-        in_foretaksregisteret: fromRegister?.registered_in_foretaksregisteret ?? false,
-        organisation_form: fromRegister?.organisation_form ?? null,
-        bank_account: bankAccount,
-      }),
-      pause,
-    ])
+    void Promise.all([createCompany(payload), pause])
       .then(async ([company]) => {
         const isFirstCompany = companies.length === 0;
         companies = [...companies, company];
@@ -1650,10 +1823,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
 
         el('#ferdig-tittel').textContent = `Regnskapet for ${company.name} er satt opp`;
-        el('#ferdig-tekst').textContent =
-          'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en gang.';
+        el('#ferdig-tekst').textContent = isPrivate
+          ? 'Kontoplanen og regnskapsåret er på plass. Du kan opprette fakturaer uten mva med en gang.'
+          : 'Kontoplanen, mva-kodene og regnskapsåret er på plass. Du kan begynne å føre med en gang.';
         showStep3EhfCard('hidden');
         visSteg('ferdig');
+
+        if (isPrivate) {
+          el<HTMLInputElement>('#invitasjon-form input[name="email"]').focus();
+          return;
+        }
 
         if (!provenInAltinn) {
           if (wantEhf) {

@@ -8,7 +8,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     For mange er dette det aller første de ser av Myntos. Den gamle siden møtte
     dem med «Sjekker invitasjonen …» og deretter en beskjed om å logge inn, uten
-    å si hvem som spurte eller hva de ble sluppet inn i — altså en påloggingsside
+    å si hvem som spurte eller hva de ble sluppet inn i, altså en påloggingsside
     for en tjeneste de aldri har hørt om, som er nøyaktig slik svindel ser ut.
 
     Nå spør vi først: /auth/invitations/lookup svarer uten innlogging, fordi alt
@@ -224,7 +224,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { el, setStatus, show } from '../lib/dom';
   import { isoDate } from '../lib/format';
   import { ROLE_DESCRIPTIONS } from '../lib/klienter';
-  import { loadSession } from '../lib/session';
+  import {
+    isSessionUnreachable,
+    loadSession,
+    showSessionUnreachableNotice,
+  } from '../lib/session';
 
   /** What each role means, in the same words the invitation email used. */
   const ROLES: Readonly<Record<string, string>> = ROLE_DESCRIPTIONS;
@@ -333,6 +337,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         beskriv(invitation);
 
         if (session === null) {
+          if (isSessionUnreachable()) {
+            showSessionUnreachableNotice();
+            return;
+          }
           // Not signed in: stash invitation metadata in sessionStorage so the
           // secret token, email, and name never travel in query strings or
           // OAuth redirect_to server logs (SEC-24).

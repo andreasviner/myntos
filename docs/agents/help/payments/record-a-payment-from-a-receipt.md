@@ -120,9 +120,13 @@ counts.
 - The uploaded files are not stored until «Registrer betaling» (or «Registrer
   inntekt») is pressed.
   Removing a file with «Fjern», or leaving the page, leaves nothing behind.
-- When Myntos's AI reads the bilag, it is Løynd, the KI service Myntos uses,
-  inside the EEA. Pictures are always read on Løynd's own machines in Norway;
-  nothing is stored there or sent to any other AI provider.
+- When Myntos's built-in AI reads the bilag, pictures are always transcribed on
+  Løynd's own machines in Norway, and text classification runs inside the EEA
+  with zero model training and no disk retention (Løynd in Norway/France for
+  «Lite», «Medium» and «Smart», or Google Cloud Vertex AI in the EU with
+  ephemeral RAM-only caching when «Ultra» is chosen on KI Pro/Ekspert), unless
+  an owner or administrator explicitly configures a custom AI backend under
+  `/utvikler/`.
 - Picking a different «Penger inn» / «Penger ut» reads the bilag again, and
   editing the description or answering a question fills the form in again
   with it. Fields the person changed by hand are left alone.

@@ -31,6 +31,7 @@ from pydantic import BaseModel
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession
 from myntos.core.clock import oslo_today as _today
 from myntos.core.config import get_settings
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.frister import calendar_feed, service
 from myntos.domain.identity.access import Permission, require_permission
 
@@ -313,11 +314,12 @@ async def public_calendar_feed(token: str, db: DbSession) -> Response:
     today = _today()
     found = await service.for_company(db, company, today)
     ics = calendar_feed.render_ics(company, found)
+    slug = filename_orgnr(company.orgnr, company_id=company.id)
     return Response(
         content=ics.encode("utf-8"),
         media_type="text/calendar; charset=utf-8",
         headers={
             "Cache-Control": "private, no-store",
-            "Content-Disposition": f'inline; filename="frister-{company.orgnr}.ics"',
+            "Content-Disposition": f'inline; filename="frister-{slug}.ics"',
         },
     )

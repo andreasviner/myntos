@@ -3,7 +3,7 @@
 Two halves. The composition is pure and tested directly, because the wording is
 the product here: a message that reaches an inbox and does not say who is asking
 has failed even though it was delivered. The endpoint half is about the promise
-the interface makes — an invitation is created whether or not the mail goes out,
+the interface makes: an invitation is created whether or not the mail goes out,
 and the response says honestly which happened.
 """
 
@@ -314,6 +314,9 @@ def _cloudflare_settings(**overrides: Any) -> Settings:
         "smtp_host": None,
         "cloudflare_account_id": "acc123",
         "cloudflare_email_token": "tok-secret",
+        # Transport wire-format tests intentionally address ola@example.no against
+        # a mock HTTP transport; reputation guard rules are tested in test_mail_guard.py.
+        "mail_guard_enabled": False,
     }
     fields.update(overrides)
     return Settings(**fields)

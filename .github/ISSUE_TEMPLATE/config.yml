@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security issue (private)
+    url: https://github.com/andreasviner/myntos/security/advisories/new
+    about: Do not open a public issue. Email kontakt@myntos.no or submit a private vulnerability report here.
+  - name: Email Myntos (bugs, strange behavior, or questions)
+    url: https://github.com/andreasviner/myntos/blob/main/SECURITY.md
+    about: Prefer email? Send a message to kontakt@myntos.no if you spot anything strange, a bug, or a security issue.

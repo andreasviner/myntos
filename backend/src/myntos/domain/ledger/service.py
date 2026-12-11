@@ -2,7 +2,7 @@
 
 Everything that reads or writes the accounting tables lives here; the API layer
 maps HTTP onto these functions and their errors. Like the identity service,
-nothing here commits — the request owns the transaction, so "create the
+nothing here commits: the request owns the transaction, so "create the
 company, seed its kontoplan, open its first financial year" cannot half-happen.
 
 The register is deliberately thin over the double-entry core rather than beside
@@ -10,7 +10,7 @@ it. A payment recorded here is an ordinary posted voucher: two or three lines,
 balanced, immutable, carrying its VAT code on the basis line. It shows up in
 the SAF-T export and the MVA-melding with no special-casing, and a correction
 is a reversal like any other. The only thing the register adds is the
-*question* — what was this payment for — and the mapping from that answer to an
+*question* (what was this payment for) and the mapping from that answer to an
 account and a VAT code (:mod:`.cashflow`).
 """
 
@@ -62,6 +62,7 @@ from myntos.domain.ledger.chart import (
     CASH_JOURNAL_TYPE,
     CLOSING_JOURNAL_ID,
     COUNT_JOURNAL_ID,
+    CREDIT_CARD_ACCOUNT,
     CREDIT_NOTE_REFUND_VOUCHER_TYPE,
     CUSTOMER_ADVANCE_ACCOUNT,
     DEPRECIATION_JOURNAL_ID,
@@ -75,11 +76,13 @@ from myntos.domain.ledger.chart import (
     LAAN_JOURNAL_ID,
     LANDBRUK_ACCOUNTS_BY_NUMBER,
     MANUAL_JOURNAL_ID,
+    NO_VAT_CODE,
     OPENING_JOURNAL_ID,
     OPPGJOR_JOURNAL_ID,
     OUTPUT_VAT_ACCOUNT,
     PAYABLES_ACCOUNT,
     PAYMENT_CLEARING_ACCOUNT,
+    PAYMENT_REALLOCATION_VOUCHER_TYPE,
     PAYMENT_SETTLEMENT_VOUCHER_TYPE,
     PAYROLL_JOURNAL_ID,
     PURCHASE_JOURNAL_DESCRIPTION,
@@ -97,6 +100,7 @@ from myntos.domain.ledger.chart import (
     VAT_SETTLEMENT_ACCOUNT,
     WITHDRAWAL_JOURNAL_ID,
     Z_REPORT_VOUCHER_TYPE,
+    SeedTaxCode,
 )
 from myntos.domain.ledger.errors import (
     AccountNotFoundError,
@@ -108,6 +112,7 @@ from myntos.domain.ledger.errors import (
     CompanyAlreadyClaimedError,
     CompanyNotFoundError,
     CompanyOrgnrLockedError,
+    CompanyOrgnrRequiredError,
     DuplicateBankAccountError,
     DuplicateCompanyError,
     FirstFinancialYearChangeBlockedError,
@@ -119,15 +124,18 @@ from myntos.domain.ledger.errors import (
     InvalidAmountError,
     InvalidCompositeEntryError,
     InvalidFirstFinancialYearError,
+    InvalidOrgnrError,
     InvalidVatPeriodError,
     NotAuthorizedForPartyError,
     PeriodOutsideBooksError,
     PrimaryBankAccountRequiredError,
+    PrivateAddressRequiredError,
     TaxCodeNotAllowedError,
     UnknownTaxCodeError,
     VoucherNotFoundError,
 )
 from myntos.domain.ledger.models import (
+    PRIVATE_ORG_FORM,
     Account,
     AccountGrouping,
     AccountOpeningBalance,
@@ -147,7 +155,7 @@ from myntos.domain.ledger.models import (
     TransactionLine,
     TransactionLineAnalysis,
 )
-from myntos.domain.ledger.orgnr import validate_orgnr
+from myntos.domain.ledger.orgnr import require_company_orgnr, validate_orgnr
 from myntos.domain.mottak.allocation import ensure_inbox_address
 from myntos.integrations.brreg import RegisteredUnit
 from myntos.saft import codes as saft_codes
@@ -201,10 +209,15 @@ class PaymentMethod(enum.StrEnum):
 
     BANK = "bank"
     KONTANT = "kontant"
+    KREDITTKORT = "kredittkort"
 
     @property
     def account_number(self) -> str:
-        return BANK_ACCOUNT if self is PaymentMethod.BANK else CASH_ACCOUNT
+        if self is PaymentMethod.BANK:
+            return BANK_ACCOUNT
+        if self is PaymentMethod.KREDITTKORT:
+            return CREDIT_CARD_ACCOUNT
+        return CASH_ACCOUNT
 
 
 # --- Companies ------------------------------------------------------------------
@@ -215,7 +228,7 @@ async def create_company(
     *,
     organization: Organization,
     created_by_user_id: int,
-    orgnr: str,
+    orgnr: str | None = None,
     name: str,
     first_financial_year: int,
     address_line: str | None = None,
@@ -225,21 +238,22 @@ async def create_company(
     in_foretaksregisteret: bool = False,
     organisation_form: str | None = None,
     bank_account: str | None = None,
+    is_private: bool = False,
 ) -> Company:
-    """Create a company under ``organization`` and make it ready to book into.
+    """Create a company or private-person profile under ``organization``.
 
     Seeding the kontoplan, the VAT codes and the first financial year here
-    rather than on first use is what lets a new user record a payment as their
-    first action. An empty company would otherwise be a dead end: the register
-    needs an account to post to, and asking someone to build a chart of
-    accounts before their first receipt is how bookkeeping software loses them.
+    rather than on first use is what lets a new user record a payment or issue
+    an invoice as their first action. An empty set of books would otherwise be
+    a dead end: the register needs an account to post to, and asking someone to
+    build a chart of accounts before their first receipt is how bookkeeping
+    software loses them.
 
-    The registration flags default to False rather than being guessed from the
-    orgnr. They decide what a salgsdokument is allowed to claim — whether "MVA"
-    follows the orgnr, and whether output VAT may be charged at all — and the
-    safe default for both is "not registered": an unregistered business that
-    invoices VAT by accident still owes it to Skatteetaten. The signup flow fills
-    them in from Enhetsregisteret, which is evidence rather than a guess.
+    **Private individuals without an organisasjonsnummer:** pass ``orgnr=None``
+    (or ``is_private=True`` / ``organisation_form="PRIVAT"``) together with a
+    name and address. VAT registration and Foretaksregisteret are strictly
+    disallowed because Norwegian law restricts both to registered businesses
+    with a 9-digit orgnr.
 
     **Only the creator gets access**, as its owner. Nobody else on the account
     is added, not even another account owner: a new set of books is private
@@ -248,7 +262,38 @@ async def create_company(
     it is why colleagues are invited to *this* company rather than to the
     account.
     """
-    normalised = validate_orgnr(orgnr)
+    cleaned_orgnr = orgnr.strip() if isinstance(orgnr, str) else None
+    form_upper = (organisation_form or "").strip().upper()
+    wants_private = is_private or form_upper == PRIVATE_ORG_FORM or orgnr is None
+
+    normalised: str | None
+    resolved_form: str | None
+    if wants_private:
+        if cleaned_orgnr:
+            raise InvalidOrgnrError(
+                "privatperson uten organisasjonsnummer skal ikke ha organisasjonsnummer. "
+                "La feltet være tomt, eller opprett et vanlig foretak"
+            )
+        if not (address_line and address_line.strip()):
+            raise PrivateAddressRequiredError(
+                "privatperson uten organisasjonsnummer må oppgi gateadresse"
+            )
+        if vat_registered:
+            raise CompanyOrgnrRequiredError(
+                "privatperson uten organisasjonsnummer kan ikke være registrert i "
+                "Merverdiavgiftsregisteret (mva)"
+            )
+        if in_foretaksregisteret:
+            raise CompanyOrgnrRequiredError(
+                "privatperson uten organisasjonsnummer kan ikke være registrert "
+                "i Foretaksregisteret"
+            )
+        normalised = None
+        resolved_form = PRIVATE_ORG_FORM
+    else:
+        normalised = validate_orgnr(cleaned_orgnr or "")
+        resolved_form = organisation_form
+
     # Checked here rather than after the insert, so a transposed pair is a 422
     # about the account number and not a company that half exists. The signup
     # form asks for one account; the rest are added afterwards through
@@ -259,17 +304,17 @@ async def create_company(
         organization_id=organization.id,
         orgnr=normalised,
         name=name.strip(),
-        address_line=address_line,
-        postal_code=postal_code,
-        city=city,
+        address_line=address_line.strip() if address_line else None,
+        postal_code=postal_code.strip() if postal_code else None,
+        city=city.strip() if city else None,
         vat_registered=vat_registered,
         in_foretaksregisteret=in_foretaksregisteret,
-        organisation_form=organisation_form,
+        organisation_form=resolved_form,
         # Through the relationship and before the flush, unlike the kontoplan
         # below, which is added row by row. Setting a collection on an object
         # that is still transient is what marks it *loaded*: the caller reads
         # ``company.bank_accounts`` to build its response, and on a persistent
-        # object an unloaded collection is a lazy load — which under asyncio is
+        # object an unloaded collection is a lazy load, which under asyncio is
         # not a slow query, it is a MissingGreenlet.
         bank_accounts=(
             []
@@ -374,7 +419,7 @@ async def update_company_profile(
 
     The orgnr is editable exactly as long as nobody has confirmed the company.
     It is nine digits somebody typed, and one of them being wrong is both easy
-    to do and, once the books are set up, expensive to discover — the whole set
+    to do and, once the books are set up, expensive to discover: the whole set
     would have to be built again. Correcting it before anything rests on it is
     the cheap moment.
 
@@ -384,20 +429,21 @@ async def update_company_profile(
     entity nobody has shown any right to. A different orgnr is then a different
     company, and the way to it is a new set of books.
 
-    Everything else here can legitimately change — a business moves or crosses
+    Everything else here can legitimately change: a business moves or crosses
     the VAT registration threshold. Note that the flags only affect documents
     issued **after** the change: an issued salgsdokument carries its own snapshot
     of all of this, on purpose (see :mod:`myntos.domain.faktura.models`).
 
-    Bank accounts are **not** here. They are a collection rather than a field —
-    see :class:`~myntos.domain.ledger.models.CompanyBankAccount` — and a PATCH
+    Bank accounts are **not** here. They are a collection rather than a field
+    (see :class:`~myntos.domain.ledger.models.CompanyBankAccount`), and a PATCH
     that took one number would only ever be able to describe the first of them.
     :func:`add_bank_account` and its neighbours below own that.
     """
     # Held in a local, because the message below is built after a failed flush,
     # and reading it off the instance there would send SQLAlchemy to a
     # connection the IntegrityError has already broken.
-    number = company.orgnr
+    number: str | None = company.orgnr
+    upgraded_from_private = False
     if orgnr is not None:
         number = validate_orgnr(orgnr)
         # Only a real change is refused. Sending the orgnr back unchanged is what
@@ -409,15 +455,21 @@ async def update_company_profile(
                     "organisasjonsnummeret kan ikke endres etter at eierskapet er bekreftet "
                     "i Altinn. Et annet nummer er et annet selskap, og trenger sitt eget regnskap"
                 )
+            upgraded_from_private = company.orgnr is None
             company.orgnr = number
     if name is not None:
         company.name = name.strip()
     if address_line is not None:
-        company.address_line = address_line or None
+        cleaned_address = address_line.strip() or None
+        if company.orgnr is None and cleaned_address is None:
+            raise PrivateAddressRequiredError(
+                "privatperson uten organisasjonsnummer må ha en gateadresse registrert"
+            )
+        company.address_line = cleaned_address
     if postal_code is not None:
-        company.postal_code = postal_code or None
+        company.postal_code = postal_code.strip() or None
     if city is not None:
-        company.city = city or None
+        company.city = city.strip() or None
     next_from = (
         None
         if clear_vat_registered_from
@@ -434,6 +486,16 @@ async def update_company_profile(
             else company.vat_registered_until
         )
     )
+    if company.orgnr is None:
+        if vat_registered or next_from is not None or next_until is not None:
+            raise CompanyOrgnrRequiredError(
+                "privatperson uten organisasjonsnummer kan ikke være mva-registrert"
+            )
+        if in_foretaksregisteret:
+            raise CompanyOrgnrRequiredError(
+                "privatperson uten organisasjonsnummer kan ikke være registrert "
+                "i Foretaksregisteret"
+            )
     if next_from is not None and next_until is not None and next_until < next_from:
         raise InvalidVatPeriodError(
             "sluttdato for mva-registrering (registrert til) kan ikke være før "
@@ -451,7 +513,16 @@ async def update_company_profile(
     if ki_enabled is not None:
         company.ki_enabled = ki_enabled
     if organisation_form is not None:
-        company.organisation_form = organisation_form or None
+        cleaned_form = organisation_form.strip() or None
+        if company.orgnr is None and cleaned_form and cleaned_form.upper() != PRIVATE_ORG_FORM:
+            raise CompanyOrgnrRequiredError(
+                f"organisasjonsformen {cleaned_form} krever et 9-sifret organisasjonsnummer"
+            )
+        company.organisation_form = PRIVATE_ORG_FORM if company.orgnr is None else cleaned_form
+    elif upgraded_from_private and (company.organisation_form or "").upper() == PRIVATE_ORG_FORM:
+        # Upgrading a private profile to a registered business clears the
+        # PRIVAT marker so Enhetsregisteret refresh can populate ENK/AS/etc.
+        company.organisation_form = None
     try:
         await db.flush()
     except IntegrityError as error:
@@ -498,13 +569,13 @@ def _held_by(company: Company, number: str, *, except_pk: int | None = None) -> 
 
 
 async def _make_primary(db: AsyncSession, company: Company, account: CompanyBankAccount) -> None:
-    """Promote one account and demote the rest — demotion first, in its own flush.
+    """Promote one account and demote the rest: demotion first, in its own flush.
 
     Two flushes and not one, and that is the whole point. The partial unique
     index is checked statement by statement, so an instant where two rows carry
     the flag is a violation even though the same flush would have cleared it a
     statement later. The unit of work orders UPDATEs by primary key, so a single
-    flush is free to write the promotion before the demotion — which is exactly
+    flush is free to write the promotion before the demotion, which is exactly
     what happens when the marking moves *back* to an older account, and it is
     what this used to do.
 
@@ -625,7 +696,7 @@ async def delete_bank_account(db: AsyncSession, *, company: Company, bank_accoun
     the primary the next time it is saved rather than breaking.
 
     Deleting the primary promotes the oldest account that is left. A company can
-    end up with no accounts at all — that is the state it was created in — but it
+    end up with no accounts at all (that is the state it was created in), but it
     must never end up with several and no default.
     """
     held = await get_bank_account(db, company=company, bank_account_pk=bank_account_pk)
@@ -651,13 +722,13 @@ async def delete_bank_account(db: AsyncSession, *, company: Company, bank_accoun
 # - ``bank_account``, which the register does not hold at all.
 # - ``ki_enabled`` and the confirmation columns, which are ours.
 # - ``name``, which is the one field a person may reasonably keep their own
-#   version of — a sole trader whose registered name is "OLA NORDMANN" in block
+#   version of: a sole trader whose registered name is "OLA NORDMANN" in block
 #   capitals should not have it shouted back at them on every invoice. It is
 #   taken over only when it is still what we last wrote, the same rule
 #   ``adopt_name_if_placeholder`` follows for organizations.
 # Company attribute → the attribute on RegisteredUnit it is copied from. Two of
 # them are spelled differently on each side, and a plain list of names would
-# have silently skipped exactly those two — the VAT and Foretaksregisteret
+# have silently skipped exactly those two: the VAT and Foretaksregisteret
 # markings, which are the pair that decides what an invoice may claim.
 REGISTER_FIELDS: dict[str, str] = {
     "address_line": "address_line",
@@ -689,8 +760,8 @@ async def refresh_company_from_register(
     invoice claims, made without anybody being told; the caller shows the list.
 
     The **name is never overwritten**, which is why it is not in the set above.
-    Two things are indistinguishable from here — a name somebody edited on
-    purpose and a name that has simply gone stale — and one of those is a
+    Two things are indistinguishable from here (a name somebody edited on
+    purpose and a name that has simply gone stale), and one of those is a
     deliberate choice a refresh has no business undoing. A sole trader whose
     registered name is "OLA NORDMANN" in block capitals is the ordinary case,
     and having it shouted back onto every invoice by a background refresh is not
@@ -746,7 +817,7 @@ async def store_register_snapshot(
     """Keep the register's whole answer, not just the fields we read by name.
 
     The columns on :class:`Company` are what the system uses; this is everything
-    else it said — styre, revisor, kapital, formål, tidligere navn — so that
+    else it said (styre, revisor, kapital, formål, tidligere navn), so that
     wanting one of them later is a question to the database rather than a second
     round trip to Brønnøysund.
 
@@ -758,18 +829,19 @@ async def store_register_snapshot(
     Replaced, never appended. This is the current picture of a business, and a
     superseded register answer describes our fetching rather than the company.
 
-    ``roles`` of ``None`` means the role lookup did not answer — a separate
-    request from the unit's, and one that fails on its own. The roles already
+    ``roles`` of ``None`` means the role lookup did not answer (a separate
+    request from the unit's, and one that fails on its own). The roles already
     stored are kept then, because an old board is a better answer than no board,
     and the ``fetched_at`` beside it says how old.
     """
+    orgnr = require_company_orgnr(company, feature="Oppslag mot Enhetsregisteret")
     snapshot = await db.scalar(
         select(CompanyRegisterSnapshot).where(CompanyRegisterSnapshot.company_id == company.id)
     )
     if snapshot is None:
-        snapshot = CompanyRegisterSnapshot(company_id=company.id, orgnr=company.orgnr, roles=[])
+        snapshot = CompanyRegisterSnapshot(company_id=company.id, orgnr=orgnr, roles=[])
         db.add(snapshot)
-    snapshot.orgnr = company.orgnr
+    snapshot.orgnr = orgnr
     snapshot.unit = unit
     if roles is not None:
         snapshot.roles = roles
@@ -785,9 +857,11 @@ async def get_register_snapshot(
 
     Returns nothing for a snapshot taken under a different orgnr. An unconfirmed
     company's number can still be corrected, and the board of the company that
-    was there before is not a stale answer about this one — it is an answer
+    was there before is not a stale answer about this one; it is an answer
     about somebody else.
     """
+    if company.orgnr is None:
+        return None
     snapshot = await db.scalar(
         select(CompanyRegisterSnapshot).where(CompanyRegisterSnapshot.company_id == company.id)
     )
@@ -832,6 +906,7 @@ async def claimed_elsewhere(db: AsyncSession, orgnrs: Sequence[str], *, user_id:
     )
     rows = await db.scalars(
         select(Company.orgnr).where(
+            Company.orgnr.is_not(None),
             Company.orgnr.in_(list(orgnrs)),
             Company.verified_at.is_not(None),
             # Books deleted from Myntos give the claim up with everything else.
@@ -839,7 +914,7 @@ async def claimed_elsewhere(db: AsyncSession, orgnrs: Sequence[str], *, user_id:
             Company.id.not_in(mine),
         )
     )
-    return set(rows)
+    return {row for row in rows if row is not None}
 
 
 async def confirm_company_ownership(
@@ -854,7 +929,7 @@ async def confirm_company_ownership(
 
     ``authorized_parties`` maps orgnr to Altinn's party id, straight from the
     person's own authorized-parties list. Passed in rather than fetched here
-    because the fetch needs a government token, which is an API-layer concern —
+    because the fetch needs a government token, which is an API-layer concern;
     the rule this function owns is what may be done with the answer.
 
     Re-confirming a company that is already confirmed is allowed and is a no-op
@@ -867,7 +942,8 @@ async def confirm_company_ownership(
     other. Altinn is asked either way: the yes covers the other books, never
     the rights.
     """
-    party_id = authorized_parties.get(company.orgnr)
+    orgnr = require_company_orgnr(company, feature="Eierskapsbekreftelse i Altinn")
+    party_id = authorized_parties.get(orgnr)
     if party_id is None:
         raise NotAuthorizedForPartyError(
             "Altinn viser ikke at du kan opptre for dette selskapet. "
@@ -883,7 +959,7 @@ async def confirm_company_ownership(
     if not even_if_claimed:
         holder = await db.scalar(
             select(Company.id).where(
-                Company.orgnr == company.orgnr,
+                Company.orgnr == orgnr,
                 Company.verified_at.is_not(None),
                 Company.closed_at.is_(None),
                 Company.id != company.id,
@@ -1558,18 +1634,18 @@ async def change_first_financial_year(
     - **Bounds & no-op:** ``2000 <= new_year <= 2100``; returning cleanly when
       ``new_year`` already equals the current first year. Refuses moving past
       ``company.wound_up_on.year`` or while a SAF-T import is running.
-    - **Case A — Completely empty books** (moving earlier or later): replaces
+    - **Case A, completely empty books** (moving earlier or later): replaces
       the empty year set cleanly with ``new_year``, rebuilds ``AccountGrouping``
       rows for ``new_year`` (preserving user choices when valid), and moves
       seeded ``Account.created_date`` and seeded ``TaxRate.valid_from`` (clamping
       positive seeded VAT rates to 2022-01-01).
-    - **Case B — Moving earlier when books have entries:** allowed only when no
+    - **Case B, moving earlier when books have entries:** allowed only when no
       financial year is closed, no standing opening balance exists (the user
       must withdraw it explicitly first), and no fixed asset opening values sit
       on the old start year. Opens missing years ``new_year .. old_first - 1``
       with groupings, and moves seeded accounts and rates backwards (with
       positive seeded VAT rates clamped to 2022-01-01).
-    - **Case C — Moving later when books have entries:** refused if any year
+    - **Case C, moving later when books have entries:** refused if any year
       ``< new_year`` is closed or holds any accounting or year-bound record.
       Allowed when trimming leading completely empty open years ``< new_year``,
       ensuring ``new_year`` exists and advancing seeded accounts and rates.
@@ -1970,12 +2046,95 @@ def _check_gross(amount: Decimal) -> Decimal:
     return amount
 
 
+def resolve_explicit_vat(
+    gross: Decimal,
+    rate: Decimal,
+    *,
+    tax_code: str,
+    seed: SeedTaxCode | None,
+    vat_amount: Decimal,
+) -> tuple[Decimal, Decimal, Decimal]:
+    """Validate an explicit VAT override and derive ``(taxable_net, vat, vat_free)``.
+
+    For mixed-VAT bills (such as a mobile phone bill where only part of the
+    total carries 25 % VAT), the person enters the total gross amount, the VAT
+    code (e.g. ``1``), and the exact VAT amount printed on the bill. Keeping a
+    mismatched ``tax_base * rate != tax_amount`` on one SAF-T line is wrong, so
+    when ``vat_amount`` is below full calculated VAT we split the bill cleanly
+    into:
+
+    - a taxable line with exact ``taxable_net = vat / rate`` and ``vat``, plus
+    - a VAT-free remainder line (code ``0``) for ``gross - (taxable_net + vat)``.
+
+    Always satisfies ``taxable_net + vat + vat_free == gross`` for domestic
+    codes (and ``taxable_net == gross``, ``vat_free == 0`` for reverse-charge
+    and vat-only codes).
+    """
+    if not isinstance(vat_amount, Decimal) or not vat_amount.is_finite():
+        raise InvalidAmountError("mva-beløpet må være et gyldig desimaltall")
+    exponent = vat_amount.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent < -2:
+        raise InvalidAmountError("mva-beløpet kan ikke ha brøkdeler av et øre")
+    if vat_amount < ZERO:
+        raise InvalidAmountError("mva-beløpet kan ikke være negativt")
+    vat = posting.quantize_money(vat_amount)
+
+    if seed is not None and seed.vat_only:
+        if vat != gross:
+            raise InvalidAmountError(
+                f"for mva-kode {tax_code} er hele beløpet mva, så mva-beløpet må være lik "
+                f"totalbeløpet ({gross:.2f} kr)"
+            )
+        return gross, gross, ZERO
+
+    if seed is not None and seed.reverse_charge:
+        expected = posting.compute_tax(gross, rate)
+        if vat != expected:
+            raise InvalidAmountError(
+                f"mva-beløp kan ikke overstyres for omvendt avgiftsplikt "
+                f"(kode {tax_code} gir alltid {expected:.2f} kr)"
+            )
+        return gross, expected, ZERO
+
+    if rate == ZERO:
+        if vat > ZERO:
+            raise InvalidAmountError(
+                f"mva-kode {tax_code} har 0 % sats og kan ikke ha mva-beløp større enn 0"
+            )
+        return gross, ZERO, ZERO
+
+    if vat == ZERO:
+        raise InvalidAmountError(
+            f"mva-beløp 0,00 passer ikke med mva-kode {tax_code}. "
+            "Velg mva-kode 0 hvis hele beløpet er uten mva"
+        )
+
+    _full_net, full_vat = posting.split_gross(gross, rate)
+    # Allow up to 2 øre invoice rounding above mathematical split_gross on a
+    # fully taxed bill, while refusing impossible VAT claims.
+    if vat >= gross or vat > full_vat + Decimal("0.02"):
+        raise InvalidAmountError(
+            f"mva-beløpet ({vat:.2f} kr) er høyere enn maks mulig mva for kode {tax_code} "
+            f"({full_vat:.2f} kr av {gross:.2f} kr)"
+        )
+    if vat >= full_vat:
+        return gross - vat, vat, ZERO
+
+    taxable_net = posting.quantize_money(vat / rate)
+    if taxable_net <= ZERO or taxable_net + vat >= gross:
+        return gross - vat, vat, ZERO
+    vat_free = gross - (taxable_net + vat)
+    return taxable_net, vat, vat_free
+
+
 async def _accounts_for(
     db: AsyncSession,
     company: Company,
     wanted: Sequence[tuple[cashflow.CashFlowType, str | None]],
+    *,
+    payment_method: PaymentMethod = PaymentMethod.BANK,
 ) -> dict[str, Account]:
-    """The kontoplan by number, with any add-on account these categories need.
+    """The kontoplan by number, with any add-on or on-demand account these entries need.
 
     A farm category books to a NIBIO account the add-on adds to the kontoplan.
     Books that have the add-on through their næringskode, and that nobody has
@@ -1983,10 +2142,19 @@ async def _accounts_for(
     first time a category needs it, from the same table the switch adds from,
     rather than refusing a farm's first milk settlement with a missing account.
     The same holds for the account a person moved the category to, when that is
-    one of the add-on's (the levy moved from milk to slaughter). Every other
-    missing account stays the person's to create.
+    one of the add-on's (the levy moved from milk to slaughter), and for
+    ``2385 Kredittkortgjeld`` on companies created before it joined the starter
+    chart. Every other missing account stays the person's to create.
     """
     accounts = await _accounts_by_number(db, company)
+    needs_credit_card = payment_method is PaymentMethod.KREDITTKORT or any(
+        entry_type.account_number == CREDIT_CARD_ACCOUNT or chosen == CREDIT_CARD_ACCOUNT
+        for entry_type, chosen in wanted
+    )
+    if needs_credit_card and CREDIT_CARD_ACCOUNT not in accounts:
+        accounts[CREDIT_CARD_ACCOUNT] = await kontoplan.ensure_seeded_account(
+            db, company=company, number=CREDIT_CARD_ACCOUNT
+        )
     for entry_type, chosen in wanted:
         if entry_type.segment is None:
             continue
@@ -2005,11 +2173,14 @@ class _Trade:
 
     ``lines`` are the basis line and its VAT lines, in posting order and without
     record ids, which the voucher assigns once every trade is in. ``cash`` is
-    signed: what this trade adds to the bank (positive) or takes from it.
+    signed: what this trade adds to the payment account (positive) or takes
+    from it. ``split_vat`` is True when an explicit partial VAT override split
+    one payment into a taxable basis line and a VAT-free remainder line.
     """
 
     lines: list[TransactionLine]
     cash: Decimal
+    split_vat: bool = False
 
 
 async def _trade(
@@ -2024,6 +2195,7 @@ async def _trade(
     account_number: str | None,
     party: Party | None,
     accounts: dict[str, Account],
+    vat_amount: Decimal | None = None,
 ) -> _Trade:
     """The basis and VAT lines for one category, as both kinds of entry book them.
 
@@ -2059,7 +2231,16 @@ async def _trade(
     seed = TAX_CODES_BY_CODE.get(code)
     reverse_charge = seed is not None and seed.reverse_charge
     vat_only = seed is not None and seed.vat_only
-    if vat_only:
+    vat_free = ZERO
+    if vat_amount is not None:
+        net, vat, vat_free = resolve_explicit_vat(
+            gross,
+            rate,
+            tax_code=code,
+            seed=seed,
+            vat_amount=vat_amount,
+        )
+    elif vat_only:
         # Codes 14 and 15: the bill is the tax and nothing else. The basis it
         # was calculated on is the customs value of goods paid for elsewhere,
         # so it is derived back from the amount rather than asked for: SAF-T
@@ -2079,7 +2260,7 @@ async def _trade(
         net, vat = posting.split_gross(gross, rate)
         if net == ZERO:
             # Only reachable with an absurd rate, but a zero-amount line does
-            # not post at all — booking the whole amount as basis is the safe
+            # not post at all; booking the whole amount as basis is the safe
             # reading.
             net, vat = gross, ZERO
 
@@ -2100,7 +2281,7 @@ async def _trade(
         # by line (see TransactionLine.entry_type).
         entry_type=entry_type.code,
     )
-    # On the basis line, never on the VAT line — see posting.set_tax_information.
+    # On the basis line, never on the VAT line (see posting.set_tax_information).
     # The one exception is a vat-only code, where the two are the same line.
     basis = posting.quantize_money(gross / rate) if vat_only and rate > ZERO else net
     posting.set_tax_information(basis_line, tax_code=tax, rate=rate, basis=basis, amount=vat)
@@ -2112,7 +2293,7 @@ async def _trade(
         # Both sides, because the buyer is both parties to this VAT. 2700 is
         # what is owed on the import; 2710 is the deduction, present only when
         # the purchase carries the right to one. Deductible, they cancel and the
-        # entry costs nothing extra — but both still have to be posted, because
+        # entry costs nothing extra, but both still have to be posted, because
         # the MVA-melding reports the amount twice and a single net-zero line
         # would report it nowhere.
         #
@@ -2159,7 +2340,7 @@ async def _trade(
         # differ. A refund is money in on a purchase: its VAT is the deduction
         # going back the way it came, so credited to 2710 it reduces the input
         # VAT for the period, while credited to 2700 it would report tax owed on
-        # a sale that never happened — for the eBay refund, 5 253 kroner of tax
+        # a sale that never happened: for the eBay refund, 5 253 kroner of tax
         # on a cancelled purchase. A kreditnota is money out on a sale, and it
         # is the same mistake in the other direction: debited to 2710 it claims
         # a deduction on goods the company sold, when what it should do is give
@@ -2175,7 +2356,21 @@ async def _trade(
                 credit=vat if is_incoming else ZERO,
             )
         )
-    return _Trade(lines=lines, cash=gross if is_incoming else -gross)
+    if vat_free > ZERO:
+        no_vat_tax = await _resolve_tax_code(db, company, NO_VAT_CODE)
+        no_vat_line = TransactionLine(
+            account=basis_account,
+            party=party,
+            description=f"{description} (del uten mva)"[:255],
+            debit=ZERO if is_incoming else vat_free,
+            credit=vat_free if is_incoming else ZERO,
+            entry_type=entry_type.code,
+        )
+        posting.set_tax_information(
+            no_vat_line, tax_code=no_vat_tax, rate=ZERO, basis=vat_free, amount=ZERO
+        )
+        lines.append(no_vat_line)
+    return _Trade(lines=lines, cash=gross if is_incoming else -gross, split_vat=vat_free > ZERO)
 
 
 def _numbered(lines: list[TransactionLine]) -> list[TransactionLine]:
@@ -2210,6 +2405,7 @@ async def record_cash_flow(
     gross_amount: Decimal,
     description: str,
     tax_code: str | None = None,
+    vat_amount: Decimal | None = None,
     payment_method: PaymentMethod = PaymentMethod.BANK,
     party_pk: int | None = None,
     corrects_pk: int | None = None,
@@ -2219,7 +2415,7 @@ async def record_cash_flow(
 ) -> Transaction:
     """Record one payment in or out as a posted voucher.
 
-    ``gross_amount`` is what actually moved — VAT included — because that is
+    ``gross_amount`` is what actually moved, VAT included, because that is
     the number on the bank statement and the only one the user can read off
     without doing arithmetic. The split into net and VAT is derived, and
     derived in the one way that keeps the voucher balanced
@@ -2227,7 +2423,7 @@ async def record_cash_flow(
 
     ``party_pk`` names the customer or supplier, and is optional: plenty of
     payments have no counterparty worth registering, and demanding one would
-    make people invent placeholder suppliers — which is worse than the field
+    make people invent placeholder suppliers, which is worse than the field
     being empty.
 
     The entry is posted immediately rather than left as a draft. The money has
@@ -2243,8 +2439,8 @@ async def record_cash_flow(
     ``created_by_user_id`` is the person doing the entering, and every caller
     with a session should pass it: on books with two people on them it is the
     only thing that says which of them booked this. It defaults to ``None``
-    rather than being required because the column is honestly nullable — see
-    :class:`~myntos.domain.ledger.models.Transaction` — and a required argument
+    rather than being required because the column is honestly nullable (see
+    :class:`~myntos.domain.ledger.models.Transaction`), and a required argument
     would tempt a caller without a user into passing a placeholder id, which is
     worse than an empty field.
 
@@ -2262,7 +2458,25 @@ async def record_cash_flow(
     gross = _check_gross(gross_amount)
     financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
     journal = await _cash_journal(db, company)
-    accounts = await _accounts_for(db, company, [(entry_type, account_number)])
+    accounts = await _accounts_for(
+        db,
+        company,
+        [(entry_type, account_number)],
+        payment_method=payment_method,
+    )
+    payment_account = accounts.get(payment_method.account_number)
+    if payment_account is None:
+        raise ChartIncompleteError(f"kontoplanen mangler konto {payment_method.account_number}")
+    if not payment_account.is_active:
+        raise InactiveAccountError(
+            f"konto {payment_account.account_number} er deaktivert. Aktiver den i kontoplanen, "
+            "eller velg en annen betalingsmåte"
+        )
+    effective_basis_no = account_number or entry_type.account_number
+    if payment_method is PaymentMethod.KREDITTKORT and effective_basis_no == CREDIT_CARD_ACCOUNT:
+        raise InvalidAccountNumberError(
+            "betaling av kredittkort må føres via bankkonto eller kontant, ikke kredittkort"
+        )
     # Resolved through the company, so a party id belonging to another tenant
     # is not found rather than quietly attached.
     party = (
@@ -2282,11 +2496,12 @@ async def record_cash_flow(
         account_number=account_number,
         party=party,
         accounts=accounts,
+        vat_amount=vat_amount,
     )
     _allocate(trade, chosen)
     is_incoming = trade.cash > ZERO
     payment_line = TransactionLine(
-        account=accounts[payment_method.account_number],
+        account=payment_account,
         description=description,
         debit=gross if is_incoming else ZERO,
         credit=ZERO if is_incoming else gross,
@@ -2310,8 +2525,10 @@ async def record_cash_flow(
         description=description.strip(),
         # SAF-T TransactionType. Storing the catalogue code here is what lets a
         # voucher be read back as the category the user chose, without a
-        # parallel table that could disagree with the postings.
-        voucher_type=entry_type.code,
+        # parallel table that could disagree with the postings. A partial-VAT
+        # override produces two basis lines (taxable + VAT-free remainder), so
+        # it is stored as COMPOSITE_TYPE and reads back line by line.
+        voucher_type=COMPOSITE_TYPE if trade.split_vat else entry_type.code,
         corrects_transaction_pk=corrects_pk,
         created_by_user_id=created_by_user_id,
     )
@@ -2354,6 +2571,10 @@ async def record_invoice_payment(
     demand) with the customer's ``party_id``.
     """
     paid_nok = _check_gross(amount)
+    if payment_method is PaymentMethod.KREDITTKORT:
+        raise InvalidAccountNumberError(
+            "innbetaling av kundefaktura må føres mot bankkonto eller kontant, ikke kredittkort"
+        )
     settled_nok = (
         paid_nok if settled_receivable_nok is None else _check_gross(settled_receivable_nok)
     )
@@ -2488,6 +2709,10 @@ async def record_credit_note_refund(
     foreign-currency credit note.
     """
     outflow_nok = _check_gross(paid_nok)
+    if payment_method is PaymentMethod.KREDITTKORT:
+        raise InvalidAccountNumberError(
+            "refusjon av kreditnota må føres mot bankkonto eller kontant, ikke kredittkort"
+        )
     settled_nok = outflow_nok if settled_credit_nok is None else _check_gross(settled_credit_nok)
     fx_diff = posting.quantize_money(fx_gain_loss_nok)
 
@@ -2615,6 +2840,8 @@ async def record_supplier_invoice_payment(
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_GAIN_ACCOUNT)
     elif fx_diff < ZERO:
         await kontoplan.ensure_seeded_account(db, company=company, number=FX_LOSS_ACCOUNT)
+    if payment_method is PaymentMethod.KREDITTKORT:
+        await kontoplan.ensure_seeded_account(db, company=company, number=CREDIT_CARD_ACCOUNT)
 
     accounts = await _accounts_by_number(db, company)
     required = [payment_method.account_number, PAYABLES_ACCOUNT]
@@ -2625,6 +2852,11 @@ async def record_supplier_invoice_payment(
     for number in required:
         if number not in accounts:
             raise ChartIncompleteError(f"kontoplanen mangler konto {number}")
+    if not accounts[payment_method.account_number].is_active:
+        raise InactiveAccountError(
+            f"konto {payment_method.account_number} er deaktivert. Aktiver den i kontoplanen, "
+            "eller velg en annen betalingsmåte"
+        )
     party = await parties.get_party(db, company=company, party_pk=party_pk)
     text = description.strip()
     is_foreign = currency_code != "NOK" and currency_amount is not None
@@ -2787,8 +3019,26 @@ async def record_composite(
     financial_year = await ensure_financial_year(db, company, occurred_on.year, on=occurred_on)
     journal = await _cash_journal(db, company)
     accounts = await _accounts_for(
-        db, company, [(t, part.account_number) for t, part in zip(types, parts, strict=True)]
+        db,
+        company,
+        [(t, part.account_number) for t, part in zip(types, parts, strict=True)],
+        payment_method=payment_method,
     )
+    payment_account = accounts.get(payment_method.account_number)
+    if payment_account is None:
+        raise ChartIncompleteError(f"kontoplanen mangler konto {payment_method.account_number}")
+    if not payment_account.is_active:
+        raise InactiveAccountError(
+            f"konto {payment_account.account_number} er deaktivert. Aktiver den i kontoplanen, "
+            "eller velg en annen betalingsmåte"
+        )
+    if payment_method is PaymentMethod.KREDITTKORT and any(
+        (part.account_number or entry_type.account_number) == CREDIT_CARD_ACCOUNT
+        for entry_type, part in zip(types, parts, strict=True)
+    ):
+        raise InvalidAccountNumberError(
+            "betaling av kredittkort må føres via bankkonto eller kontant, ikke kredittkort"
+        )
     party = (
         None
         if party_pk is None
@@ -2832,7 +3082,7 @@ async def record_composite(
             "betaling å vise. Sjekk beløpene mot det som kom inn eller gikk ut på kontoen"
         )
     payment_line = TransactionLine(
-        account=accounts[payment_method.account_number],
+        account=payment_account,
         description=description,
         debit=max(ZERO, net),
         credit=-net if net < ZERO else ZERO,
@@ -2911,8 +3161,8 @@ async def reverse_cash_flow(
 
     ``created_by_user_id`` is whoever is undoing the entry, not whoever made it.
     The reversal is a voucher of its own and the two are frequently different
-    people — the entry a colleague got wrong is exactly the one somebody else
-    reverses — so copying the original's author would name the wrong person for
+    people (the entry a colleague got wrong is exactly the one somebody else
+    reverses), so copying the original's author would name the wrong person for
     the one action a reader most wants attributed.
 
     ``replacing`` is set by the register's corrections, which post one of its
@@ -2937,10 +3187,14 @@ async def reverse_cash_flow(
             "en betaling av en leverandørfaktura rettes ikke i registeret: reverser den, og "
             "registrer den riktige betalingen på leverandørfakturaen"
         )
-    if replacing and original.voucher_type in {REMINDER_VOUCHER_TYPE, BAD_DEBT_VOUCHER_TYPE}:
+    if replacing and original.voucher_type in {
+        REMINDER_VOUCHER_TYPE,
+        BAD_DEBT_VOUCHER_TYPE,
+        PAYMENT_REALLOCATION_VOUCHER_TYPE,
+    }:
         raise CannotReverseHereError(
-            "purregebyr, forsinkelsesrente og tapsføring av faktura rettes ikke i "
-            "betalingsregisteret: reverser bilaget i stedet"
+            "purregebyr, forsinkelsesrente, tapsføring og omføring av innbetaling rettes "
+            "ikke i betalingsregisteret: reverser bilaget i stedet"
         )
     if replacing and original.voucher_type in {
         Z_REPORT_VOUCHER_TYPE,
@@ -3153,9 +3407,9 @@ class CashFlowView:
     # The entry this one replaced, when it was posted as a correction. Lets the
     # register show a correction as one line instead of three.
     corrects_id: int | None
-    # Who entered it. Both are ``None`` for a voucher with no recorded author —
-    # see :class:`~myntos.domain.ledger.models.Transaction` on the three ways
-    # that happens. The id travels alongside the name so the register can group
+    # Who entered it. Both are ``None`` for a voucher with no recorded author
+    # (see :class:`~myntos.domain.ledger.models.Transaction` on the three ways
+    # that happens). The id travels alongside the name so the register can group
     # by person without matching on a string two colleagues may share.
     created_by_id: int | None
     created_by_name: str | None
@@ -3187,8 +3441,8 @@ def describe(
     ``created_by_name`` is passed in rather than read through a relationship on
     the voucher. This function is synchronous and is called on freshly flushed
     objects, so touching a lazy relationship here would raise ``MissingGreenlet``
-    inside whatever request happened to be reading — the same reason
-    ``reversed_by_id`` is a parameter. :func:`list_cash_flows` resolves the
+    inside whatever request happened to be reading (the same reason
+    ``reversed_by_id`` is a parameter). :func:`list_cash_flows` resolves the
     whole page's names in one query; a caller that just posted the voucher
     already knows the name, because it is the caller's own.
     """
@@ -3208,10 +3462,23 @@ def describe(
         None,
     )
     if payment is None:
+        payment = next(
+            (
+                line
+                for line in transaction.lines
+                if line.account.account_number == CREDIT_CARD_ACCOUNT
+            ),
+            None,
+        )
+    if payment is None:
         # Reminder fee/interest vouchers and bad-debt write-offs settle against
         # 1500 Kundefordringer rather than a bank/cash account; allow describe()
         # to summarise them when POST /cashflow/{voucher_id}/reversal reverses one.
-        if transaction.voucher_type in {REMINDER_VOUCHER_TYPE, BAD_DEBT_VOUCHER_TYPE}:
+        if transaction.voucher_type in {
+            REMINDER_VOUCHER_TYPE,
+            BAD_DEBT_VOUCHER_TYPE,
+            PAYMENT_REALLOCATION_VOUCHER_TYPE,
+        }:
             return _describe_receivable_adjustment(
                 transaction,
                 reversed_by_id=reversed_by_id,
@@ -3245,6 +3512,7 @@ def describe(
                 line
                 for line in transaction.lines
                 if line.account.account_number not in PAYMENT_ACCOUNTS
+                and line.account.account_number != payment.account.account_number
                 and line.account.account_number not in VAT_ACCOUNTS
             ),
             None,
@@ -3572,6 +3840,10 @@ async def list_cash_flows(
                 PAYROLL_JOURNAL_ID,
                 LAAN_JOURNAL_ID,
                 OPPGJOR_JOURNAL_ID,
+                # Corporate card vouchers booked under /firmakort/ live on that
+                # page and are reversed there with a written reason; cash-flow
+                # credit-card entries live in KASSE and stay visible here.
+                "KORT",
             )
         ),
     )
@@ -3657,7 +3929,7 @@ async def _author_names(db: AsyncSession, user_ids: Sequence[int | None]) -> dic
 
     Not filtered by company, and it does not need to be. The ids come off this
     company's own vouchers, so the only names this can return are of people who
-    were entering them — including somebody since removed from the books, which
+    were entering them, including somebody since removed from the books, which
     is the answer that is true: they did make the entry. Nothing here reaches a
     user the caller could not already name, so it is not a way around the
     company wall (docs/company-isolation.md).
@@ -3716,6 +3988,7 @@ class CashFlowSummary:
     vat_position: Decimal
     vat_settled: Decimal
     cash_position: Decimal
+    credit_card_balance: Decimal
     books_through: date | None
     by_type: list[TypeTotal]
 
@@ -3734,8 +4007,8 @@ def _still_stands() -> ColumnElement[bool]:
     lands in "ut i år" twice. The net stays right, because the pair genuinely
     cancels; every figure either side of it is wrong.
 
-    The VAT and cash figures do not need this — the pair mirrors line for line,
-    so it nets to zero there on its own — but they use it anyway, so that one
+    The VAT and cash figures do not need this (the pair mirrors line for line,
+    so it nets to zero there on its own), but they use it anyway, so that one
     rule covers the whole summary instead of three that agree by coincidence.
     """
     reversal = aliased(Transaction, name="cancelling_voucher")
@@ -3770,7 +4043,7 @@ def _movement_query(
 ) -> Select[tuple[str | None, Decimal, Decimal, int]]:
     """Debit and credit totals on the accounts ``accounts`` picks, grouped by voucher type.
 
-    SQLAlchemy types ``SUM`` as non-optional here. It is not — an empty group
+    SQLAlchemy types ``SUM`` as non-optional here. It is not: an empty group
     cannot occur, but the rows are still read defensively below, because the
     difference between ``NULL`` and ``0.00`` in a total is the difference
     between "nothing happened" and a crash.
@@ -3904,6 +4177,11 @@ async def summarise(db: AsyncSession, *, company: Company, financial_year: int) 
     # Across every year, not just this one: the bank balance is a position, not
     # a movement, and resetting it each January would be nonsense.
     cash_debit, cash_credit = await _balance(db, company, bank)
+    # Current open credit card liability on 2385 (positive = owed to card issuer),
+    # shared seamlessly between In and out and /firmakort/.
+    card_debit, card_credit = await _balance(
+        db, company, Account.account_number == CREDIT_CARD_ACCOUNT
+    )
 
     # What is owed now, which is what «anslått å betale» under the card reads
     # as. It used to be the year's output less input VAT above, settlements
@@ -3945,6 +4223,7 @@ async def summarise(db: AsyncSession, *, company: Company, financial_year: int) 
         vat_position=(vat_credit or ZERO) - (vat_debit or ZERO),
         vat_settled=(settled_credit or ZERO) - (settled_debit or ZERO),
         cash_position=(cash_debit or ZERO) - (cash_credit or ZERO),
+        credit_card_balance=(card_credit or ZERO) - (card_debit or ZERO),
         books_through=books_through,
         by_type=sorted(by_type, key=lambda t: t.total, reverse=True),
     )

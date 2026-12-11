@@ -3,10 +3,18 @@
 // `wrangler.jsonc` stays dedicated to `@astrojs/cloudflare` during `astro build`
 // / `astro dev` (which emits a static build into `dist/client/`). On deploy
 // (`pnpm run deploy`), Wrangler publishes `dist/client/` together with
-// `src/worker.ts`, which strips the static `<head>` Google tag at Cloudflare's
-// edge whenever a request carries the `myntos_session` cookie or sensitive
-// query parameters (SEC-31), while static assets (`/_astro/*`, icons, sitemaps)
-// bypass the Worker completely.
+// `src/worker.ts`, which:
+// 1. Strips the static `<head>` Google tag at Cloudflare's edge whenever a
+//    request carries the `myntos_session` cookie or sensitive query parameters
+//    (SEC-31).
+// 2. Serves `/_astro/*` through the Worker so `Cache-Control: immutable` is
+//    attached ONLY to successful (2xx/304) hashed assets and NEVER to 404s.
+//    Cloudflare Workers Static Assets applies `_headers` rules by URL path even
+//    on 404 responses, which previously caused browsers to cache a transient
+//    404 on a hashed JS chunk for a full year as `immutable`.
+// 3. Handles missing pages (`not_found_handling: "none"`) by serving `/404`
+//    with status 404 and `Cache-Control: no-store`, while missing `/_astro/*`
+//    files return a plain-text 404 with `Cache-Control: no-store`.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "myntos-frontend",
@@ -16,10 +24,9 @@
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
-    "not_found_handling": "404-page",
+    "not_found_handling": "none",
     "run_worker_first": [
       "/*",
-      "!/_astro/*",
       "!/favicon*",
       "!/og-image.png",
       "!/robots.txt",

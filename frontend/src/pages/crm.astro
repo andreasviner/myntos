@@ -674,6 +674,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     isActivityOverdue,
   } from '../lib/erp';
   import { isoDate, kroner, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -900,7 +901,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           delBtn.className = 'btn-link btn-link-danger';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
-            if (!window.confirm(`Slette salgsmuligheten «${deal.title}»?`)) return;
+            if (
+              !window.confirm(
+                t(`Slette salgsmuligheten «${deal.title}»?`, `Delete sales opportunity "${deal.title}"?`),
+              )
+            )
+              return;
             void deleteCrmDeal(company.id, deal.id)
               .then(() => refreshAll())
               .catch((err: unknown) =>
@@ -961,7 +967,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         delBtn.className = 'btn-link btn-link-danger';
         delBtn.textContent = 'Slett';
         delBtn.addEventListener('click', () => {
-          if (!window.confirm(`Slette kontaktpersonen «${contact.full_name}»?`)) return;
+          if (
+            !window.confirm(
+              t(`Slette kontaktpersonen «${contact.full_name}»?`, `Delete contact "${contact.full_name}"?`),
+            )
+          )
+            return;
           void deleteCrmContact(company.id, contact.id)
             .then(() => refreshAll())
             .catch((err: unknown) =>
@@ -1034,7 +1045,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         delBtn.className = 'btn-link btn-link-danger';
         delBtn.textContent = 'Slett';
         delBtn.addEventListener('click', () => {
-          if (!window.confirm(`Slette aktiviteten «${act.subject}»?`)) return;
+          if (
+            !window.confirm(
+              t(`Slette aktiviteten «${act.subject}»?`, `Delete activity "${act.subject}"?`),
+            )
+          )
+            return;
           void deleteCrmActivity(company.id, act.id)
             .then(() => refreshAll())
             .catch((err: unknown) =>

@@ -44,6 +44,8 @@ export const PUBLIC_PAGES: readonly string[] = [
   '/sammenlign/',
   '/personvern/',
   '/databehandleravtale/',
+  '/sikkerhet/',
+  '/status/',
   '/vilkar/',
   '/ansvar/',
   '/tilbakemelding/',

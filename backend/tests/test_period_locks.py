@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -255,9 +255,42 @@ def test_locked_month_blocks_every_posting_and_reversal_path(client: TestClient)
     )
     assert_locked(rev_resp, "2026-03")
 
-    # 3. Issuing sales invoice stamps today's Oslo date: lock today's month and verify 409.
+    # 3a. Issuing a sales invoice whose draft issue_date is in a locked month (2026-03-18) -> 409.
+    issue_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura/{invoice_id}/utsted",
+    )
+    assert_locked(issue_resp, "2026-03")
+
+    # 3b. Issuing a draft without an explicit issue_date stamps today's Oslo date:
+    # lock today's month and verify 409 naming today's period.
     today = utc_now().astimezone(ZoneInfo("Europe/Oslo")).date()
     today_period = f"{today.year:04d}-{today.month:02d}"
+    draft_today = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura",
+        json={
+            "buyer_name": "Kunde AS",
+            "buyer_orgnr": COUNTERPARTY_ORGNR,
+            "buyer_address_line": "Torget 2",
+            "buyer_postal_code": "0150",
+            "buyer_city": "Oslo",
+            "delivery_date": today.isoformat(),
+            "delivery_place": "Oslo",
+            "due_date": (today + timedelta(days=14)).isoformat(),
+            "lines": [
+                {
+                    "description": "Rådgivning",
+                    "quantity": "1",
+                    "unit_price": "1000.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    )
+    assert draft_today.status_code == 201, draft_today.text
     if today.month > 3:
         lock_today = write(
             client,
@@ -266,12 +299,12 @@ def test_locked_month_blocks_every_posting_and_reversal_path(client: TestClient)
             json={"aar": today.year, "maaned": today.month},
         )
         assert lock_today.status_code == 200, lock_today.text
-    issue_resp = write(
+    issue_today_resp = write(
         client,
         "POST",
-        f"/api/v1/companies/{cid}/faktura/{invoice_id}/utsted",
+        f"/api/v1/companies/{cid}/faktura/{draft_today.json()['id']}/utsted",
     )
-    assert_locked(issue_resp, today_period)
+    assert_locked(issue_today_resp, today_period)
 
     # 4. Supplier invoice dated in locked month -> 409 period_locked.
     supp_resp = write(

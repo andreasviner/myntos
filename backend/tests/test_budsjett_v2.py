@@ -2,7 +2,7 @@
 
 Covers:
 1. Multiple scenarios per (company, financial_year): Hovedbudsjett, Optimistisk,
-   Konservativt — unique scope_key across SQLite/PostgreSQL, side-by-side
+   Konservativt; unique scope_key across SQLite/PostgreSQL, side-by-side
    GET .../budsjett/{aar}/scenarier comparison.
 2. Per-dimension (department/project) budgets with dimension-filtered actuals
    variance (matching TransactionLineAnalysis) and cross-company 404 isolation

@@ -3,15 +3,15 @@ and Developer Sandbox Companies.
 
 Routes:
 
-- ``GET /api/v1/oauth/metadata`` — RFC 8414 OAuth 2.1 Authorization Server Metadata
+- ``GET /api/v1/oauth/metadata``: RFC 8414 OAuth 2.1 Authorization Server Metadata
 - ``GET /api/v1/oauth/clients``, ``POST /api/v1/oauth/clients``,
-  ``DELETE /api/v1/oauth/clients/{client_id}`` — OAuth client management (browser human-only)
-- ``POST /api/v1/oauth/authorize`` — OAuth 2.1 consent authorization (browser human-only)
-- ``POST /api/v1/oauth/token`` — PKCE S256 code exchange & refresh rotation
-- ``POST /api/v1/mcp`` — Streamable HTTP Remote MCP JSON-RPC 2.0 endpoint (Bearer ``myntos_at_…``)
+  ``DELETE /api/v1/oauth/clients/{client_id}``: OAuth client management (browser human-only)
+- ``POST /api/v1/oauth/authorize``: OAuth 2.1 consent authorization (browser human-only)
+- ``POST /api/v1/oauth/token``: PKCE S256 code exchange & refresh rotation
+- ``POST /api/v1/mcp``: Streamable HTTP Remote MCP JSON-RPC 2.0 endpoint (Bearer ``myntos_at_…``)
 - ``GET /api/v1/sandbox``, ``POST /api/v1/sandbox``,
   ``POST /api/v1/sandbox/{company_id}/nullstill``,
-  ``DELETE /api/v1/sandbox/{company_id}`` — Developer sandbox companies (browser human-only)
+  ``DELETE /api/v1/sandbox/{company_id}``: Developer sandbox companies (browser human-only)
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from myntos.auth import agent_keys, oauth_mcp, passkeys
 from myntos.auth.oauth_mcp import InvalidOAuthRequestError
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
+from myntos.core.i18n import normalize_language
 from myntos.core.mail import Mail, Mailer
 from myntos.domain.identity.agent_key_mail import key_first_used_mail, key_stopped_mail
 from myntos.domain.identity.models import AgentKeyStop
@@ -185,7 +186,7 @@ class SandboxCompanyResponse(BaseModel):
 
     company_id: int
     name: str
-    orgnr: str
+    orgnr: str | None
     template: str
     agent_access_enabled: bool
     created_at: datetime
@@ -418,6 +419,7 @@ async def oauth_token(
                     company_name=pair.company.name,
                     client=agent_keys.client_name(ua or pair.key.last_used_client),
                     url=_tilgang_url(),
+                    language=normalize_language(pair.person.preferred_language),
                 ),
             )
     else:
@@ -440,6 +442,7 @@ async def oauth_token(
                         company_name=outcome.company.name,
                         reason=AgentKeyStop.REUSE,
                         url=_tilgang_url(),
+                        language=normalize_language(outcome.person.preferred_language),
                     )
                 )
             raise agent_keys.reused_error()
@@ -585,6 +588,7 @@ async def mcp_endpoint(request: Request, db: DbSession, post: OutgoingMail) -> R
                     company_name=access.company_name,
                     reason=AgentKeyStop.REFUSALS,
                     url=_tilgang_url(),
+                    language=normalize_language(access.user.preferred_language),
                 ),
             )
     return JSONResponse(status_code=status.HTTP_200_OK, content=reply)

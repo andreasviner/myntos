@@ -9,6 +9,9 @@ import {
   consentStatusBadge,
   countRenewableConsents,
   evaluateBatchApproval,
+  formatCountdownMmSs,
+  isPsd2Approvable,
+  isPsd2Cancellable,
   isValidBic,
   isValidIban,
   isValidKid,
@@ -16,7 +19,12 @@ import {
   itemKindLabel,
   ocrFormatLabel,
   ocrMatchBadge,
+  onboardingStatusBadge,
+  psd2PaymentKindLabel,
+  psd2PaymentStatusBadge,
+  psd2StatusReasonLabel,
   reconciliationBadge,
+  remainingQuoteSeconds,
   sumDecimalStrings,
 } from './bank_payments';
 
@@ -122,13 +130,21 @@ describe('labels and Open Banking renewal reminders', () => {
       provider: 'ztl',
       bank_account_id: 1,
       bank_account: '15062033158',
+      bic: 'DNBANOKK',
+      bank_name: 'DNB',
+      bank_branch: null,
+      usage: 'BUSINESS',
+      provider_status: 'VALID',
+      sca_type: 'redirect',
       external_consent_id: 'c1',
       status: 'aktiv',
       effective_status: 'aktiv',
       consent_url: null,
+      sca: null,
       valid_days: 180,
       granted_at: null,
       expires_at: null,
+      revoked_at: null,
       last_synced_at: null,
       days_until_expiry: 120,
       needs_renewal_reminder: false,
@@ -141,5 +157,67 @@ describe('labels and Open Banking renewal reminders', () => {
         { ...base, id: 2, needs_renewal_reminder: true, effective_status: 'utlop_snart' },
       ]),
     ).toBe(1);
+  });
+});
+
+describe('PSD2 ZTL V2 status badges, FX countdowns, and action gates', () => {
+  it('maps onboarding, payment, reason, and kind labels cleanly to bokmål', () => {
+    expect(onboardingStatusBadge('Accepted')).toEqual({ label: 'Godkjent', tone: 'ok' });
+    expect(onboardingStatusBadge('ManualHandling')).toEqual({
+      label: 'Manuell gjennomgang',
+      tone: 'warn',
+    });
+    expect(onboardingStatusBadge('Rejected')).toEqual({ label: 'Avvist / avbrutt', tone: 'error' });
+
+    expect(psd2PaymentStatusBadge('Unsigned')).toEqual({
+      label: 'Klar for godkjenning',
+      tone: 'warn',
+    });
+    expect(psd2PaymentStatusBadge('PartlySigned')).toEqual({
+      label: 'Venter på 2. godkjenner',
+      tone: 'warn',
+    });
+    expect(psd2PaymentStatusBadge('Completed')).toEqual({ label: 'Betalt', tone: 'ok' });
+    expect(psd2PaymentStatusBadge('Failed')).toEqual({
+      label: 'Feilet ved opprettelse',
+      tone: 'error',
+    });
+
+    expect(psd2StatusReasonLabel('InsufficientFunds')).toContain('dekning');
+    expect(psd2StatusReasonLabel('CancelledByUser')).toContain('Kansellert');
+    expect(psd2StatusReasonLabel(null)).toBeNull();
+
+    expect(psd2PaymentKindLabel('domestic')).toBe('Innenlandsbetaling');
+    expect(psd2PaymentKindLabel('cross_border')).toBe('Utland / valuta');
+    expect(psd2PaymentKindLabel('payroll')).toBe('Lønnsutbetaling');
+  });
+
+  it('computes live FX quote countdown and mm:ss formatting', () => {
+    const now = Date.parse('2026-12-11T10:00:00Z');
+    expect(remainingQuoteSeconds(null, now)).toBeNull();
+    expect(remainingQuoteSeconds('not-a-date', now)).toBeNull();
+    expect(remainingQuoteSeconds('2026-12-11T10:03:05Z', now)).toBe(185);
+    expect(remainingQuoteSeconds('2026-12-11T09:59:50Z', now)).toBe(0);
+
+    expect(formatCountdownMmSs(185)).toBe('03:05');
+    expect(formatCountdownMmSs(0)).toBe('00:00');
+    expect(formatCountdownMmSs(-10)).toBe('00:00');
+  });
+
+  it('gates BankID approval and cancellation strictly by ZTL lifecycle state', () => {
+    expect(isPsd2Approvable('Unsigned', null)).toBe(true);
+    expect(isPsd2Approvable('PartlySigned', null)).toBe(true);
+    expect(isPsd2Approvable('CustomerActionRequired', 'PartlySigned')).toBe(true);
+    expect(isPsd2Approvable('CustomerActionRequired', 'SmsConfirmationRequired')).toBe(false);
+    expect(isPsd2Approvable('Authorized', null)).toBe(false);
+    expect(isPsd2Approvable('Completed', null)).toBe(false);
+    expect(isPsd2Approvable('Failed', null)).toBe(false);
+
+    expect(isPsd2Cancellable('Unsigned')).toBe(true);
+    expect(isPsd2Cancellable('Scheduled')).toBe(true);
+    expect(isPsd2Cancellable('Authorized')).toBe(true);
+    expect(isPsd2Cancellable('Completed')).toBe(false);
+    expect(isPsd2Cancellable('Cancelled')).toBe(false);
+    expect(isPsd2Cancellable('Rejected')).toBe(false);
   });
 });

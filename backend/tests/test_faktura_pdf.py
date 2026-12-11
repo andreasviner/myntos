@@ -3,7 +3,7 @@
 Two classes of thing are worth testing on a PDF nobody parses semantically.
 
 **Structural validity.** The cross-reference table is a list of byte offsets, and
-a wrong one produces a file that some readers repair silently and others refuse —
+a wrong one produces a file that some readers repair silently and others refuse:
 a failure mode that would never show up in a browser preview during development
 and would show up in an auditor's reader in 2031. So the tests parse the xref
 back out and check every offset points at the object it claims.
@@ -176,8 +176,8 @@ def test_many_lines_spill_onto_further_pages() -> None:
     assert len(re.findall(rb"/Type /Page[^s]", raw)) == count
     streams = content_streams(raw)
     # Every line made it, and the page numbering says how many there are. The
-    # label and the value are separate Tj operations — the header draws every
-    # meta row as a right-aligned pair — so they are asserted separately.
+    # label and the value are separate Tj operations (the header draws every
+    # meta row as a right-aligned pair), so they are asserted separately.
     assert b"Linje 60" in streams
     assert b"(Side)" in streams
     for page_no in range(1, count + 1):
@@ -225,7 +225,7 @@ def test_wrap_breaks_oversized_tokens_without_dropping_characters() -> None:
 
 
 def test_wrapped_header_details_stay_between_dates_and_line_table() -> None:
-    """Wrapped details grow downwards — never into the dates above or the table below."""
+    """Wrapped details grow downwards, never into the dates above or the table below."""
     document = issued(
         buyer_address_line=None,
         buyer_postal_code=None,
@@ -460,3 +460,151 @@ def test_attachment_filenames_rendered_in_norwegian_and_english_pdf_footer() -> 
     credit.document_type = DocumentType.KREDITNOTA
     credit_streams = content_streams(pdf.render(credit, attachment_names=("grunnlag.pdf",)))
     assert b"Vedlegg: grunnlag.pdf" in credit_streams
+
+
+def test_pdf_renders_human_readable_unit_labels_instead_of_unece_codes() -> None:
+    """UN/ECE codes belong in EHF XML; the PDF must show readable units in nb and en."""
+    lines_nb = [
+        make_line(1, description="Konsulentarbeid", unit_code="HUR"),
+        make_line(2, description="Utstyr", unit_code="EA"),
+        make_line(3, description="Areal", unit_code="MTK"),
+        make_line(4, description="Kjøring", unit_code="KMT"),
+        make_line(5, description="Abonnement", unit_code="MON"),
+    ]
+    nb_streams = content_streams(pdf.render(issued(language="nb", lines=lines_nb)))
+    assert b"(time)" in nb_streams
+    assert b"(stk)" in nb_streams
+    assert "(m²)".encode("cp1252") in nb_streams
+    assert b"(km)" in nb_streams
+    assert "(måned)".encode("cp1252") in nb_streams
+    assert b"(HUR)" not in nb_streams
+    assert b"(EA)" not in nb_streams
+    assert b"(MTK)" not in nb_streams
+
+    lines_en = [
+        make_line(1, description="Consulting", unit_code="HUR"),
+        make_line(2, description="Equipment", unit_code="EA"),
+        make_line(3, description="Subscription", unit_code="MON"),
+    ]
+    en_streams = content_streams(pdf.render(issued(language="en", lines=lines_en)))
+    assert b"(hour)" in en_streams
+    assert b"(pcs)" in en_streams
+    assert b"(month)" in en_streams
+    assert b"(HUR)" not in en_streams
+    assert b"(EA)" not in en_streams
+
+
+def _assert_valid_pdf_structure(raw: bytes) -> None:
+    """Assert exact xref byte offsets and stream lengths for a rendered PDF."""
+    assert raw.startswith(b"%PDF-1.4")
+    assert raw.rstrip().endswith(b"%%EOF")
+    startxref = int(raw.rsplit(b"startxref", maxsplit=1)[1].split(b"%%EOF")[0].strip())
+    assert raw[startxref : startxref + 4] == b"xref"
+    entries = XREF_ENTRY.findall(raw[startxref:])
+    assert entries[0][2] == b"f"
+    for number, (offset, _generation, kind) in enumerate(entries[1:], start=1):
+        assert kind == b"n"
+        assert raw[int(offset) :].startswith(b"%d 0 obj" % number), f"object {number}"
+    for declared, stream in re.findall(
+        rb"/Length (\d+)[^\n]*>>\nstream\n(.*?)\nendstream", raw, re.DOTALL
+    ):
+        assert len(stream) == int(declared)
+
+
+def test_monthly_multiline_note_overflows_to_page_2_keeping_payment_on_page_1() -> None:
+    """A 30+ line monthly work log flows onto page 2 while totals and payment stay on page 1."""
+    daily_lines = [
+        f"{day:02d}.03.2026: Utført rådgivning, oppfølging og leveranse for arbeidsdag {day}."
+        for day in range(1, 31)
+    ]
+    # Include blank lines between weeks and enough detail to exceed page 1 cleanly.
+    daily_lines.insert(7, "")
+    daily_lines.insert(15, "")
+    daily_lines.insert(23, "")
+    monthly_note = "\n".join(daily_lines)
+    assert len(monthly_note) > 2000
+
+    # With 12 invoice lines + 30 daily note lines, totals + payment fit on page 1
+    # while the full note moves cleanly onto page 2.
+    document = issued(
+        note=monthly_note,
+        lines=[make_line(i, description=f"Konsulentarbeid uke {i}") for i in range(1, 13)],
+    )
+    raw = pdf.render(document)
+    _assert_valid_pdf_structure(raw)
+
+    page_streams = re.findall(rb"stream\n(.*?)\nendstream", raw, re.DOTALL)
+    assert len(page_streams) == 2
+
+    # Page 1 keeps lines, totals, payment info, and a clear 'see page 2' pointer.
+    p1 = page_streams[0]
+    assert b"(1 av 2)" in p1
+    assert "Å betale".encode("cp1252") in p1
+    assert b"Kontonummer " in p1
+    assert b"(Merknad: se side 2)" in p1
+    assert b"01.03.2026:" not in p1
+
+    # Page 2 holds the dedicated Merknad section with every day's entry intact.
+    p2 = page_streams[1]
+    assert b"(2 av 2)" in p2
+    assert b"(Merknad)" in p2
+    assert b"01.03.2026:" in p2
+    assert b"30.03.2026:" in p2
+    assert "…".encode("cp1252") not in p2
+
+
+def test_very_long_note_paginates_across_multiple_continuation_pages_in_english() -> None:
+    """90+ daily/detail lines span page 2 and page 3 with proper English labels."""
+    note_lines = [
+        f"Day {i:02d}: Completed sprint work, customer review, and QA documentation."
+        for i in range(1, 91)
+    ]
+    document = issued(language="en", note="\n".join(note_lines))
+    raw = pdf.render(document)
+    _assert_valid_pdf_structure(raw)
+
+    page_streams = re.findall(rb"stream\n(.*?)\nendstream", raw, re.DOTALL)
+    assert len(page_streams) == 3
+
+    # Page 1 keeps totals and payment details and points to page 2.
+    assert b"(1 of 3)" in page_streams[0]
+    assert b"(Total due)" in page_streams[0]
+    assert b"Account number " in page_streams[0]
+    assert b"(Notes: see page 2)" in page_streams[0]
+
+    # Page 2 starts with Notes; Page 3 continues with Notes (continued).
+    assert b"(2 of 3)" in page_streams[1]
+    assert b"(Notes)" in page_streams[1]
+    assert b"Day 01:" in page_streams[1]
+
+    assert b"(3 of 3)" in page_streams[2]
+    assert b"(Notes \\(continued\\))" in page_streams[2]
+    assert b"Day 90:" in page_streams[2]
+
+
+def test_short_multiline_note_stays_on_page_1_and_preserves_blank_paragraph_gap() -> None:
+    """Short notes with intentional blank lines stay inline on page 1."""
+    note = "Uke 1: Oppstart og kartlegging.\n\nUke 2: Leveranse og overlevering."
+    raw = pdf.render(issued(note=note))
+    _assert_valid_pdf_structure(raw)
+
+    page_streams = re.findall(rb"stream\n(.*?)\nendstream", raw, re.DOTALL)
+    assert len(page_streams) == 1
+    p1 = page_streams[0]
+    assert b"se side" not in p1
+    assert b"Uke 1: Oppstart og kartlegging." in p1
+    assert b"Uke 2: Leveranse og overlevering." in p1
+
+    placed = [
+        (float(x), float(y), text.decode("cp1252"))
+        for x, y, text in re.findall(
+            rb"1 0 0 1 ([0-9.]+) ([0-9.]+) Tm \(([^)]*)\) Tj",
+            p1,
+        )
+    ]
+    by_text = {text: y for _x, y, text in placed}
+    # A blank line between the two paragraphs leaves a 22pt drop (2 * 11pt) rather than 11pt.
+    assert (
+        by_text["Uke 1: Oppstart og kartlegging."] - by_text["Uke 2: Leveranse og overlevering."]
+        == 22.0
+    )

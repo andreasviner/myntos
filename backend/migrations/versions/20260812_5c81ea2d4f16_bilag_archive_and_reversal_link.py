@@ -3,7 +3,7 @@
 Two additions, both driven by the cash-flow register.
 
 ``bilag_attachment`` holds the metadata for a stored document; the bytes live
-in ``myntos.storage``. Nothing above this table deletes from it —
+in ``myntos.storage``. Nothing above this table deletes from it:
 bokføringsloven § 13 requires primary documentation to stay available for five
 years after the financial year ends.
 

@@ -69,15 +69,33 @@ you post all matched `innbetaling_faktura` vouchers in a single atomic click.
    «Fordel ett bilag på flere banklinjer», pick the voucher and matching bank
    lines, and press «Avstem valgte linjer».
 
-## Steps: Check Open Banking (PSD2) bank connection
+## Steps: Connect your bank with Open Banking (PSD2 / ZTL Payment)
 
 1. Select the tab «Bankkobling (PSD2)» on «Betalinger».
-2. Under «Automatisk bankkobling (Open Banking / PSD2)», see whether ZTL
-   Payment, Aritma or Neonomics is configured on this server.
-3. When a provider is configured and you are «Administrator» or «Eier», choose
-   «Leverandør», optional «Bankkonto (valgfritt)», and «Gyldighetstid» (180 or
-   90 days), then press «Start bankkobling». Active and historical consents
-   appear under «Registrerte samtykker» with renewal reminders before expiry.
+2. Under «Automatisk bankkobling (Open Banking / PSD2)», verify that ZTL Payment
+   is configured (and that the company has an active paid plan in production;
+   sandbox testing is unlocked).
+3. Under «Selskapsgodkjenning hos ZTL», an «Administrator» or «Eier» presses
+   «Start selskapsgodkjenning» (or «Åpne ZTL-signering» to open a fresh
+   onboarding link) and completes KYC/AML signing with BankID. If you need
+   foreign-currency payments, press «Aktiver utenlandsbetalinger» once
+   onboarding is approved.
+4. Under «Banksamtykke (BankID)», choose «Leverandør» («ZTL Payment»), «Bank»
+   (plus «Bankgren» where applicable, such as Danske Bank), optional «Bruker-ID i
+   banken», «Kontotype», and «Gyldighetstid» (180 or 90 days), then press «Start
+   bankkobling» and complete BankID authentication. Active consents appear under
+   «Registrerte samtykker» with renewal reminders before expiry.
+5. Under «Tilkoblede bankkontoer og transaksjonssynk», press «Hent kontoer fra
+   bank» to discover accounts, «Oppdater saldo» for real-time booked and
+   available balances, or «Synkroniser transaksjoner» to pull booked entries
+   straight into «Bankavstemming» (also available directly on `/bank/` under
+   «Hent direkte fra bank (PSD2)»).
+6. Under «Direkte bankbetaling (PSD2)», «Administrator» or «Eier» can initiate
+   single or basket domestic payments («Innenlands / kurv»), international FX
+   payments («Utland / valuta», with live quote countdown and binding FX terms
+   checkbox), Norwegian payroll («Lønn», before 11:00 for same-day execution),
+   or send an approved «Send godkjent bunt», and then approve selected items
+   with BankID («Godkjenn valgte i bank (BankID)») or cancel scheduled payments.
 
 ## If something stops them
 

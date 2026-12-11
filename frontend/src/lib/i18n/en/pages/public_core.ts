@@ -253,6 +253,7 @@ const EXACT: Record<string, string> = {
   'Se hele kontantstrømmen →': 'View full cash flow →',
   'Se alle bilag →': 'View all vouchers →',
   'Største poster i år': 'Largest items this year',
+  Antall: 'Count',
   'Ingen tall å vise for i år.': 'No figures to show for this year.',
   'Flere sider som mva, lønn, bank og årsoppgjør finner du under':
     'More pages such as VAT, payroll, bank, and year-end can be found under',
@@ -1334,6 +1335,37 @@ const EXACT: Record<string, string> = {
   'Sammenlign Myntos og Kronel →': 'Compare Myntos and Kronel →',
   'Myntos bruker KI der det sparer deg tid, men det passer ikke for alle. Ønsker du et rolig og 100 % gratis regnskapsprogram som er helt manuelt og uten kunstig intelligens, kan du prøve søsterprogrammet vårt,':
     'Myntos uses AI where it saves you time, but that is not for everyone. If you want a calm, 100% free accounting program that is completely manual and free of artificial intelligence, try our sister program,',
+
+  // --- /sikkerhet/ and /status/ dynamic strings ---
+  'Kunne ikke nå api.myntos.no akkurat nå for å lese live-flagg.':
+    'Could not reach api.myntos.no right now to read live flags.',
+  'Ikke aktivert': 'Not enabled',
+  'Automatiske målinger lagres hvert 5. minutt': 'Automatic checks are recorded every 5 minutes',
+  'Myntos API svarer ikke akkurat nå': 'The Myntos API is not responding right now',
+  'Oppdater nå': 'Refresh now',
+  'Kjerne-API for bokføring, faktura, lønn og regnskap (Norge)':
+    'Core API for bookkeeping, invoicing, payroll, and accounting (Norway)',
+  'PostgreSQL i Frankfurt (EØS) med løpende sikkerhetskopi':
+    'PostgreSQL in Frankfurt (EEA) with continuous backups',
+  'Kryptert arkiv for bilag, vedlegg og arbeidskopier (EØS)':
+    'Encrypted archive for receipts, attachments, and working copies (EEA)',
+  'Innlogging og økter': 'Sign-in and sessions',
+  'E-post, Google, Microsoft, BankID og totrinnsbekreftelse (TOTP)':
+    'Email, Google, Microsoft, BankID, and two-factor authentication (TOTP)',
+  'Sending og mottak av elektroniske fakturaer gjennom EØS-aksesspunkt':
+    'Sending and receiving electronic invoices through an EEA access point',
+  'ID-porten, Maskinporten, MVA-melding, a-melding, skattemelding og årsregnskap':
+    'ID-porten, Maskinporten, VAT return, A-melding, tax return, and annual accounts',
+  'Innebygd KI (EØS)': 'Built-in AI (EEA)',
+  'Bilagslesing, fakturautkast og regnskapshjelp i Norge og EØS':
+    'Receipt reading, invoice drafting, and accounting assistance in Norway and the EEA',
+  'Nettside og portaler': 'Website and portals',
+  'Ingen måling ennå': 'No checks yet',
+  'Alle systemer fungerer normalt': 'All systems operational',
+  'Redusert ytelse på deler av tjenesten': 'Degraded performance on parts of the service',
+  'Pågående driftsavbrudd': 'Ongoing service outage',
+  'Planlagt vedlikehold pågår': 'Scheduled maintenance in progress',
+  'Måling pågår': 'Check in progress',
 };
 
 const PATTERNS: readonly PatternRule[] = [
@@ -1348,12 +1380,12 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^ikke kjent: regnskapet slutter (.+)$/,
-    replace: 'unknown: books end $1',
+    replace: (_m, day) => `unknown: books end ${enDay(day)}`,
   },
   {
     pattern: /^(anslått å betale|anslått til gode), herav (.+) levert og ikke ført betalt$/,
     replace: (_m, kind, amount) =>
-      `${kind === 'anslått å betale' ? 'estimated payable' : 'estimated refund'}, of which ${amount} filed and not recorded as paid`,
+      `${kind === 'anslått å betale' ? 'estimated payable' : 'estimated refund'}, of which ${enKr(amount)} filed and not recorded as paid`,
   },
   {
     pattern: /^Ingenting er ført i (\d{4}) ennå$/,
@@ -1361,19 +1393,19 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Regnskapet er ført til (.+)$/,
-    replace: 'Books are posted through $1',
+    replace: (_m, day) => `Books are posted through ${enDay(day)}`,
   },
   {
     pattern:
       /^Regnskapet i Myntos går til (.+?), så tallene for (\d{4}) står på null\. Merverdiavgiften kan ikke regnes ut for i dag, fordi det som er levert og betalt siden ikke er ført\. Hent resten fra det gamle programmet, eller registrer betalingene og les inn kontoutskriften under Bankavstemming\.$/,
-    replace:
-      'Your books in Myntos run through $1, so figures for $2 are zero. Current VAT cannot be calculated because filings and payments since then have not been posted. Import the rest from your previous program, or record the payments and upload your bank statement under Bank reconciliation.',
+    replace: (_m, day, year) =>
+      `Your books in Myntos run through ${enDay(day)}, so figures for ${year} are zero. Current VAT cannot be calculated because filings and payments since then have not been posted. Import the rest from your previous program, or record the payments and upload your bank statement under Bank reconciliation.`,
   },
   {
     pattern:
       /^Det er ikke ført noe etter (.+?), og fristen for mva-terminen da er passert\. Merverdiavgiften kan ikke regnes ut for i dag, fordi det som er levert og betalt siden ikke er ført\. Hent resten fra det gamle programmet, eller registrer betalingene og les inn kontoutskriften under Bankavstemming\.$/,
-    replace:
-      'Nothing has been posted after $1, and the VAT deadline for that period has passed. Current VAT cannot be calculated because filings and payments since then have not been posted. Import the rest from your previous program, or record the payments and upload your bank statement under Bank reconciliation.',
+    replace: (_m, day) =>
+      `Nothing has been posted after ${enDay(day)}, and the VAT deadline for that period has passed. Current VAT cannot be calculated because filings and payments since then have not been posted. Import the rest from your previous program, or record the payments and upload your bank statement under Bank reconciliation.`,
   },
   {
     pattern: /^om (\d+) dager$/,
@@ -1389,15 +1421,36 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Fra (.+) til (.+)\.$/,
-    replace: 'From $1 to $2.',
+    replace: (_m, from, to) => `From ${enDay(from)} to ${enDay(to)}.`,
   },
   {
     pattern: /^Laveste saldo \((.+)\)$/,
-    replace: 'Lowest balance ($1)',
+    replace: (_m, day) => `Lowest balance (${enDay(day)})`,
   },
   {
     pattern: /^Ut: (.+)$/,
-    replace: 'Out: $1',
+    replace: (_m, amount) => `Out: ${enKr(amount)}`,
+  },
+  // --- /status/ dynamic patterns ---
+  {
+    pattern: /^Løst (.+)$/,
+    replace: 'Resolved $1',
+  },
+  {
+    pattern: /^(\d+) av (\d+) dager med målinger$/,
+    replace: '$1 of $2 days with checks',
+  },
+  {
+    pattern: /^(\d+)\/(\d+) målinger ok$/,
+    replace: '$1/$2 checks ok',
+  },
+  {
+    pattern: /^Sjekket (.+?)\. Prøv igjen om et øyeblikk\.$/,
+    replace: 'Checked $1. Please try again in a moment.',
+  },
+  {
+    pattern: /^Siste eksterne måling: (.+) \(uavhengig Cloudflare-overvåking\)$/,
+    replace: 'Last edge check: $1 (independent Cloudflare monitor)',
   },
   {
     pattern: /^Motpostert av bilag (.+)\. Går i null\.$/,

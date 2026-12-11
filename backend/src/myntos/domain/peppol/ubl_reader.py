@@ -1,7 +1,7 @@
 """Parsing incoming EHF / Peppol BIS Billing 3.0 UBL 2.1 documents.
 
 Incoming invoices and credit notes arrive from outside Myntos, so the parser
-drives expat directly with DTD and entity declarations refused — the same
+drives expat directly with DTD and entity declarations refused, the same
 defence :mod:`myntos.domain.bank.camt` uses for bank statements.
 
 Every amount is kept as :class:`~decimal.Decimal` (CLAUDE.md rule 4). Both

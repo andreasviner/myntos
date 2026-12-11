@@ -3,7 +3,7 @@
 What these tests are really about is the set of steps that have no error message
 of their own. Altinn answers 401 for a token that was never exchanged, 400 for a
 dataType it does not know, and nothing at all for a submission that stopped after
-the first ``process/next`` — the instance just sits there, filled and filed with
+the first ``process/next``: the instance just sits there, filled and filed with
 nobody. So the stub records the exact calls made, and the tests assert the
 sequence rather than the return value.
 
@@ -152,7 +152,7 @@ class StubAltinn:
         if method == "PUT" and path.endswith("/process/next"):
             self.process_calls += 1
             # The second call is the one that submits, and only then does the
-            # process end — which is how a filed melding is told from a filled one.
+            # process end, which is how a filed melding is told from a filled one.
             return httpx.Response(200, json=self.instance_body(ended=self.process_calls >= 2))
 
         if method == "GET" and path.endswith(f"/instances/{INSTANCE_ID}"):
@@ -506,7 +506,7 @@ async def test_a_rejected_call_reports_the_status_and_the_body(
 
 
 async def test_the_envelope_is_uploaded_as_text_xml(altinn: StubAltinn) -> None:
-    """``text/xml``, not ``application/xml`` — Skatteetaten is explicit about it."""
+    """``text/xml``, not ``application/xml``: Skatteetaten is explicit about it."""
     client = _skattemelding(StubTokenProvider())
     ref = InstanceRef.parse(INSTANCE_ID)
     await client.upload_envelope(ref, altinn_token="altinn-token", envelope=b"<envelope/>")
@@ -625,8 +625,8 @@ async def test_submitting_a_skattemelding_uses_the_person_s_token(
 ) -> None:
     """The argument is named for what Skatteetaten requires it to be.
 
-    A machine token here is not a shortcut that happens to work — Altinn refuses
-    the submission — so the signature is where the rule stays visible.
+    A machine token here is not a shortcut that happens to work (Altinn refuses
+    the submission), so the signature is where the rule stays visible.
     """
     client = _skattemelding(StubTokenProvider())
     await client.submit(InstanceRef.parse(INSTANCE_ID), id_porten_altinn_token="person-token")

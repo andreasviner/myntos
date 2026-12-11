@@ -82,6 +82,8 @@ from myntos.domain.bank.models import (
 )
 from myntos.domain.bank.payment_models import (
     BankConsent,
+    BankOnboarding,
+    BankPaymentInstruction,
     BankVoucherSplitLine,
     OcrImportFile,
     PaymentBatch,
@@ -717,6 +719,8 @@ async def erase_account(
         (PaymentBatch, PaymentBatch.second_approved_by_user_id),
         (PaymentBatch, PaymentBatch.exported_by_user_id),
         (BankConsent, BankConsent.created_by_user_id),
+        (BankOnboarding, BankOnboarding.created_by_user_id),
+        (BankPaymentInstruction, BankPaymentInstruction.created_by_user_id),
         (OcrImportFile, OcrImportFile.uploaded_by_user_id),
         (OcrImportFile, OcrImportFile.settled_by_user_id),
         (BankVoucherSplitLine, BankVoucherSplitLine.matched_by_user_id),

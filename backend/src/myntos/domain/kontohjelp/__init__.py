@@ -20,6 +20,8 @@ from myntos.domain.kontohjelp.catalogue import (
     TaxDeductible,
 )
 from myntos.domain.kontohjelp.service import (
+    MAX_QUERY_LENGTH,
+    MAX_QUERY_TOKENS,
     AccountMatch,
     CompanyKontohjelpContext,
     KontohjelpCategory,
@@ -34,6 +36,8 @@ from myntos.domain.kontohjelp.service import (
 __all__ = [
     "GLOSSARY_BY_ID",
     "GLOSSARY_TERMS",
+    "MAX_QUERY_LENGTH",
+    "MAX_QUERY_TOKENS",
     "ROUTE_HELP_BY_PATH",
     "SCENARIOS",
     "SCENARIOS_BY_ID",

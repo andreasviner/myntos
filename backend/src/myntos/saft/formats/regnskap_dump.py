@@ -363,7 +363,17 @@ def parse_regnskap_dump_zip(
         if not isinstance(vouchers_data, list):
             raise InvalidSaftFileError("data/bilag.json i regnskapsdumpen er ugyldig")
 
-        eff_orgnr = manifest.company_orgnr or clean_orgnr(company_orgnr) or company_orgnr
+        raw_org_form = (
+            str(company_data.get("org_form") or "").strip().upper()
+            if isinstance(company_data, dict)
+            else ""
+        )
+        is_private_dump = not manifest.company_orgnr and raw_org_form == "PRIVAT"
+        eff_orgnr = (
+            ""
+            if is_private_dump
+            else (manifest.company_orgnr or clean_orgnr(company_orgnr) or company_orgnr)
+        )
         eff_name = manifest.company_name or company_name
 
         # Bank accounts from selskap.json
@@ -1086,7 +1096,11 @@ async def restore_dump_artifacts(
                             unit=str(pr.get("unit") or "stk").strip()[:16] or "stk",
                             unit_price=unit_price,
                             cost_price=cost_price,
-                            tax_code=str(pr.get("vat_code") or "3").strip()[:16] or "3",
+                            tax_code=(
+                                "0"
+                                if company.is_private
+                                else (str(pr.get("vat_code") or "3").strip()[:16] or "3")
+                            ),
                             sales_account_number=(
                                 str(pr.get("sales_account") or "3000").strip()[:32] or "3000"
                             ),

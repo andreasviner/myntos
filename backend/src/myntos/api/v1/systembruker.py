@@ -34,6 +34,7 @@ from myntos.domain.altinn.errors import (
 )
 from myntos.domain.altinn.models import CompanySystemUser
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.peppol.errors import CompanyNotConfirmedError
 from myntos.integrations.altinn import systemregister, systemuser
 
@@ -131,8 +132,10 @@ def _status_response(
     company_id: int,
     row: CompanySystemUser | None,
     settings: Settings,
+    *,
+    has_orgnr: bool = True,
 ) -> SystemUserStatusResponse:
-    available = is_systemuser_available(settings)
+    available = has_orgnr and is_systemuser_available(settings)
     sys_id: str | None = None
     if available:
         try:
@@ -173,7 +176,12 @@ async def get_system_user_status(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     row = await systemuser_service.latest_for_company(db, context.company)
-    return _status_response(context.company.id, row, get_settings())
+    return _status_response(
+        context.company.id,
+        row,
+        get_settings(),
+        has_orgnr=context.company.has_orgnr,
+    )
 
 
 @router.post(
@@ -200,6 +208,7 @@ async def create_system_user_request(
     Maskinporten rejects the request. Closed to API keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    orgnr = require_company_orgnr(context.company, feature="Altinn 3 systembruker")
     settings = get_settings()
     if not is_systemuser_available(settings):
         raise SystemUserNotAvailableError(
@@ -223,7 +232,7 @@ async def create_system_user_request(
         token = await get_token_provider().get_access_token([systemuser.SCOPE_WRITE])
         created = await systemuser.request_system_user(
             token,
-            customer_orgnr=context.company.orgnr,
+            customer_orgnr=orgnr,
             external_ref=external_ref,
             resources=requested_resources,
             settings=settings,
@@ -272,6 +281,7 @@ async def refresh_system_user_status(
     to API keys.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_company_orgnr(context.company, feature="Altinn 3 systembruker")
     settings = get_settings()
     if not is_systemuser_available(settings):
         raise SystemUserNotAvailableError(

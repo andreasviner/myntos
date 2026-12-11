@@ -4,8 +4,8 @@ Every field here already existed in the register; what was missing was anywhere
 to put it, so it was being asked for, shown once during signup and thrown away.
 Somebody then typed the næringskode into a filing by hand.
 
-The set is deliberately small. Only what something in the system uses is stored
-— the næringskode a næringsspesifikasjon asks for, the contact details a
+The set is deliberately small. Only what something in the system uses is stored:
+the næringskode a næringsspesifikasjon asks for, the contact details a
 salgsdokument may carry, and the main unit a subunit belongs to. The rest of
 what the register holds (board, revisor, kapital, formål, historical names) is
 fetched live for display and never persisted: it changes without telling us, and
@@ -14,7 +14,7 @@ copy of.
 
 ``register_synced_at`` is what makes the rest a cache rather than a second
 opinion. NULL means the register has never been read for this company, which is
-true of every row that exists today — nothing is backfilled, because a
+true of every row that exists today: nothing is backfilled, because a
 backfill would be one HTTP request per company inside a migration, and the
 refresh happens on the next confirmation or on demand.
 
@@ -72,7 +72,7 @@ def _company_table(*extra: sa.Column[object]) -> sa.Table:
 
     That includes ``uq_company_verified_orgnr``. A rebuild recreates exactly
     what this object describes and nothing else, so an index left out here is an
-    index silently dropped — and this one is the only thing stopping two
+    index silently dropped, and this one is the only thing stopping two
     organizations from both confirming the same orgnr. It would have gone
     missing on SQLite while surviving on PostgreSQL, which is the worst shape a
     schema divergence can take.

@@ -3,13 +3,13 @@
 Researched and verified against official sources 2026-07-18.
 
 **The docs ARE the GitHub repo:** `github.com/Skatteetaten/skattemeldingen`
-(Apache-2.0 — XSDs and examples may be vendored here with NOTICE
+(Apache-2.0: XSDs and examples may be vendored here with NOTICE
 attribution). `docs/api-v2` is the current API description; also
 `docs/api-asynk`, `docs/informasjonsmodell`, `docs/test`, `docs/kontroller`.
 There is no github.io site for it. Beware the name collision: the
 "Skattemelding API" / "Næringsspesifikasjon API" on
 `skatteetaten.github.io/api-dokumentasjon` are **read-only data-sharing
-APIs** (require legal basis) — *not* the SBS submission APIs.
+APIs** (require legal basis), *not* the SBS submission APIs.
 
 ## Environments
 
@@ -32,7 +32,7 @@ plus PDF, avregning, eiendom, skatteplikt endpoints. An async job API
 **Altinn3-API** (submission): create instance on
 `skd/formueinntekt-skattemelding-v2` (instanceOwner + `dataValues.inntektsaar`)
 → upload the XML envelope as `dataType=skattemeldingOgNaeringsspesifikasjon`
-— **`Content-Type: text/xml`, not `application/xml`** (Altinn's own docs say
+with **`Content-Type: text/xml`, not `application/xml`** (Altinn's own docs say
 otherwise; Skatteetaten explicitly flags that as wrong) → optional PDF
 attachments (`skattemelding-vedlegg`) → `PUT …/process/next` **twice**
 (confirm, then submit; **once** for a company whose revisor confirms, see
@@ -44,7 +44,7 @@ content type: `application/xml`, and 415 for `text/xml`.
 
 XML only, per-income-year XSD sets in `src/resources/xsd` (2024:
 `skattemelding_v12` + `naeringsspesifikasjon_v5`; v13/v6 and v14/v7 exist for
-2025/2026 — the README's mapping table lags, verify in the repo). Everything
+2025/2026; the README's mapping table lags, verify in the repo). Everything
 travels in one base64 envelope (`skattemeldingognaeringsspesifikasjonrequest_v2.xsd`)
 with a required `innsendingsformål` (egenfastsetting | klage |
 endringsanmodning). Expect a new XSD major **every year** (0.9 model
@@ -55,28 +55,28 @@ endringsanmodning). Expect a new XSD major **every year** (0.9 model
 Scopes: `skatteetaten:formueinntekt/skattemelding` (+ `…/eiendom`), plus
 `altinn:instances.read` / `altinn:instances.write`. ID-porten tokens: 8 h
 access / 90-day refresh. Scope checks are not yet enforced on all tokens but
-**will be turned on** — request scopes properly from day one.
+**will be turned on**; request scopes properly from day one.
 
 **The skattemelding scope belongs on both clients**, and this is easy to get
 wrong because the two failures look nothing alike (verified 2026-08-24):
 
 - On the **Maskinporten** client it is what a systembruker fetch authenticates
-  with. Ours has it, and it works — but a fetch for a person still fails
+  with. Ours has it, and it works, but a fetch for a person still fails
   `400 SME-EKSTERN-005` ("ikke mulig å sjekke om pålogget bruker har nødvendige
   rettigheter til å representere skattepliktig"), because a machine with no
   delegation has no authority over that taxpayer.
 - On the **ID-porten** client it is what a person's own fetch needs. Without it
   the token carries only `openid`, and Skatteetaten answers **403 with an empty
-  body** — no mention of a scope anywhere. Adding it to `IDPORTEN_SCOPES` before
+  body**: no mention of a scope anywhere. Adding it to `IDPORTEN_SCOPES` before
   it is registered on the client is at least honest about the cause: ID-porten
-  refuses the authorization with `invalid_scope — Scope
+  refuses the authorization with `invalid_scope` and the description `Scope
   skatteetaten:formueinntekt/skattemelding not registered on client`.
 
 Organization-level access is granted once and covers both; registering the scope
 on each client is a separate step per client.
 
 **As of June 2026:** a systembruker (Maskinporten, no human) may fetch,
-validate, create the instance and upload — but the **final submission
+validate, create the instance and upload, but the **final submission
 requires an ID-porten-logged-in person** (Altinn resource:
 `app_skd_formueinntekt-skattemelding-v2`). The UI's review-and-submit step is
 the mandatory human checkpoint, not a nicety.
@@ -244,7 +244,7 @@ in TT02 on 2026-10-22 with `314067630` for 2026: prepared, checked
   `aaretsSkattemelding` (the year's own XSDs; what TT02 served for 2026 in
   October, in the v6 namespace) or `fjoraaretsSkattemelding` (last year's
   schema and code lists, which Skatteetaten **production** serves throughout the
-  entire calendar year N — right through December — until year N's ordinary
+  entire calendar year N, right through December, until year N's ordinary
   model opens in early year N+1). Myntos supports both: `forhaandsfastsetting.resolve_format`
   resolves `schema_year = year` for `aaretsSkattemelding` and
   `schema_year = year - 1` for `fjoraaretsSkattemelding`, keeping
@@ -392,13 +392,13 @@ and `api/v1/skattemelding.py`:
 
 All groups are supported via SBS: lønnstakere/pensjonister (P), personlig
 næringsdrivende/ENK (**always filed on fødselsnummer, never orgnr**),
-selskap med deltakerfastsetting (SDF), and upersonlige (AS etc.) — for whom
+selskap med deltakerfastsetting (SDF), and upersonlige (AS etc.), for whom
 **SBS is the only channel**. Altinn 2 shut down 2026-06-19; Altinn roles work
 in access checks only until **2026-12-01** (then tilgangspakker).
 
 ## Årsregnskap to Regnskapsregisteret ("regnskapsmelding")
 
-"Regnskapsmelding" is **not** an official live API as of July 2026 — don't
+"Regnskapsmelding" is **not** an official live API as of July 2026; don't
 scaffold against that name. The real machine channel is Brønnøysundregistrene's
 **maskinell innrapportering** of årsregnskap: Altinn 3 apps
 (`aarsregnskap-vanlig-202406` and nine siblings for other company types),
@@ -412,7 +412,7 @@ full specification, RR-0002 / RR-0002-U XSDs, Altinn 3 state machine, routes,
 and deployment notes. Support: `#annual-accounts-systeminnsending` on
 digdir-samarbeid.slack.com.
 
-## Onboarding (manual, slow — ROADMAP phase 0b)
+## Onboarding (manual, slow; ROADMAP phase 0b)
 
 1. Digdir Samarbeidsportalen account; ID-porten + Maskinporten integrations
    with the skattemelding scope + altinn:instances.read/write
@@ -421,14 +421,14 @@ digdir-samarbeid.slack.com.
    bruksvilkår. On the form:
    - *Tjenesteområder*: **Skattemeldingen** and **MVA-melding** only. The
      others are payroll (A-meldingen, Skattekort), shareholder register,
-     third-party reporting or debt collection — not in scope, and asking for
-     unused areas invites review delay. You can apply again later.
+     third-party reporting or debt collection; they are not in scope, and
+     asking for unused areas invites review delay. You can apply again later.
    - *Tjenester*: pick the **validering** and **innsending** services. Do
      **not** pick the deling/sharing read APIs ("Skattemelding API",
-     "Næringsspesifikasjon API" on api-dokumentasjon) — those consume
+     "Næringsspesifikasjon API" on api-dokumentasjon); those consume
      reported data and require a legal basis (behandlingsgrunnlag), which is
      a different application entirely.
-   - *Leverandør for hvilken virksomhet*: not industry-specific — state
+   - *Leverandør for hvilken virksomhet*: not industry-specific; state
      bookkeeping-obligated businesses generally rather than leaving it blank,
      so it doesn't come back as a clarifying question.
    - Årsregnskap is **not** on this form: that is Brønnøysundregistrene and
@@ -614,15 +614,15 @@ In the same round, outside Skatteetaten:
 
 ## Gotchas
 
-- Everything submitted to test becomes **searchable in Tenor** — never send
+- Everything submitted to test becomes **searchable in Tenor**; never send
   real data to test.
 - The shortest-lived scope in a combined token governs the whole token's
   lifetime.
 - Validation errors include myndighetsfastsatt locks
-  (`KanIkkeOverskriveMyndighetsfastsattVerdi`) — surface them in the UI;
+  (`KanIkkeOverskriveMyndighetsfastsattVerdi`). Surface them in the UI;
   UP skatteplikt info arrives in the *valider* response, not in *hent*.
 - Skatteetaten support is effectively unstaffed weeks 28–32 (Norwegian
-  summer) — plan onboarding around it.
+  summer); plan onboarding around it.
 - **Avstemmingsrapport A-melding (A07)** runs on dedicated hosts separate from
   `api.skatteetaten.no` (`https://ameldingavstemmingsrapport.api.skatteetaten.no/v1`
   in production, `https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1`

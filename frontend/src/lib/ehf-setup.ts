@@ -56,8 +56,9 @@ export interface ConfirmAndActivateResult {
  */
 export async function checkCompanyExternalReceiving(
   companyId: number,
-  orgnr: string,
+  orgnr: string | null | undefined,
 ): Promise<ExternalReceivingState> {
+  if (!orgnr) return 'unknown';
   try {
     const result = await getPeppolRecipient(companyId, orgnr, false);
     return externalReceivingState(result.can_receive);
@@ -199,7 +200,7 @@ export async function startConfirmAndActivateEhf(
     return await completeConfirmAndActivateEhf(company, mode, options);
   } catch (error: unknown) {
     // 409 without a code from POST /companies/{id}/bekreft means the short-lived
-    // ID-porten token lapsed between /skatt/status and /bekreft — start fresh.
+    // ID-porten token lapsed between /skatt/status and /bekreft, so start fresh.
     if (error instanceof ApiError && error.status === 409 && error.code === null) {
       return redirect();
     }

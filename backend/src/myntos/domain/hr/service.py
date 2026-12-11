@@ -459,7 +459,12 @@ async def render_contract_pdf(
             HrEmployeeProfile.employee_id == emp.id,
         )
     )
-    fp_rate = emp.feriepenger_rate or payroll_settings.default_feriepenger_rate
+    # ``is None``, not ``or``: a 0 % override is falsy and would fall back to the default.
+    fp_rate = (
+        emp.feriepenger_rate
+        if emp.feriepenger_rate is not None
+        else payroll_settings.default_feriepenger_rate
+    )
     pdf_bytes = contract_pdf.render_contract_pdf(
         contract_pdf.ContractPdfData(
             contract_id=contract.id,

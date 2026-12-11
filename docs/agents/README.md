@@ -278,7 +278,7 @@ features in the order a person does.
 | `company-and-access` | `/klienter/`, `/byraa/`, `/organisasjon/`, `/slett-selskap/`, `/datadeling/`, `/databehandleravtale/` | `myntos-selskap`, `myntos-byraa` |
 | `ai` | `/api/`, `/ki/`, `/ki/selvhosting/`, `/utvikler/`, `/oauth-godkjenn/`, `/godkjenning/`, `/webhooks/`, the KI part of `/organisasjon/` and «Integrasjoner» there, the «KI-nivå» under every KI box | `myntos-ki`, `myntos-godkjenning`, `myntos-connect`, `myntos-integrasjon` |
 | `your-account` | `/konto/`, `/bytt-til-epost/` | – |
-| `feedback` | `/tilbakemelding/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding` |
+| `feedback` | `/tilbakemelding/`, `/status/`, `/sikkerhet/`, and the «Si fra» link on `/funksjoner/` | `myntos-tilbakemelding`, `myntos-connect` |
 
 A new page goes into the area whose menu it sits under, or starts a new area,
 added to this table and to `llms.txt` in the same change.

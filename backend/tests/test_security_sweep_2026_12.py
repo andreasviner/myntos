@@ -463,7 +463,7 @@ def test_sec29_sec42_feedback_delete_cycle_cannot_bypass_caps_and_strips_c1_bidi
         assert "\x9b" not in fetched["text"]
         assert "\u202e" not in fetched["text"]
 
-        # Withdraw immediately — must NOT reset hourly cap or operator notification throttle!
+        # Withdraw immediately: must NOT reset hourly cap or operator notification throttle!
         assert write(client, "DELETE", f"/api/v1/tilbakemeldinger/{ref1}").status_code == 204
 
         r2 = write(
@@ -785,7 +785,7 @@ def test_sec41_sec42_sec44_parser_csv_filename_mail_and_storage_key_hardening() 
     assert _safe_text("Normal tekst") == "Normal tekst"
 
     # SEC-42: Warehouse pick-list filename is strictly ASCII (no Latin-1 header 500 crash).
-    fname = pick_list_filename("Hovedlager Ås — Øst/🚀")
+    fname = pick_list_filename("Hovedlager Ås \u2014 Øst/🚀")
     assert fname.isascii()
     assert fname.endswith(".pdf")
 

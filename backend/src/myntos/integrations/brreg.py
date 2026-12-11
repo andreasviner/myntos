@@ -1,6 +1,6 @@
 """Enhetsregisteret lookups (Brønnøysundregistrene).
 
-Open data over plain HTTPS — no credentials, no token exchange, no
+Open data over plain HTTPS: no credentials, no token exchange, no
 :mod:`myntos.auth` involvement. That makes this the odd one out in this package,
 and the reason it is a module of functions rather than a configured client.
 
@@ -13,7 +13,7 @@ one field to get right, and the mod-11 check digit already guards that
 
 A lookup is a convenience, never a gate. The register being unreachable must not
 stop anyone from setting up their books, so callers are expected to let the user
-carry on by hand — which is why this module distinguishes "no such unit" from
+carry on by hand, which is why this module distinguishes "no such unit" from
 "we could not ask" instead of collapsing both into a failure.
 """
 
@@ -75,7 +75,7 @@ class Role:
     ``group`` is the rollegruppe the register nests this under (``STYR``,
     ``DAGL``, ``REVI``…) and ``code`` the role within it (``LEDE``, ``MEDL``,
     ``VARA``…). Both are kept as the register's own codes, untranslated,
-    alongside its own descriptions — the same choice as Altinn's role codes, and
+    alongside its own descriptions, which is the same choice as Altinn's role codes, and
     for the same reason: a paraphrase here would be a second vocabulary for one
     fact.
     """
@@ -111,7 +111,7 @@ class RegisteredUnit:
 
     Deliberately wide. Everything here is open data keyed on a number the user
     already typed, and each field it does *not* carry is a field somebody has to
-    type instead — which is the one step where a mistake produces books for a
+    type instead, which is the one step where a mistake produces books for a
     subtly wrong entity. The subset that gets **stored** on a company is much
     narrower and is decided in
     :func:`myntos.domain.ledger.service.refresh_company_from_register`; the rest
@@ -126,7 +126,7 @@ class RegisteredUnit:
     postal_code: str | None
     city: str | None
     # Whether the unit is in Merverdiavgiftsregisteret. Nothing is enforced on
-    # it — it is surfaced so someone who is not VAT-registered does not start
+    # it; it is surfaced so someone who is not VAT-registered does not start
     # booking output VAT in the belief that they should be.
     registered_in_vat_register: bool
     # Whether it is in Foretaksregisteret, which decides whether every
@@ -156,8 +156,8 @@ class RegisteredUnit:
     municipality: str | None = None
     municipality_number: str | None = None
     country: str | None = None
-    # The postal address, when it differs from the one above — typically a PO
-    # box. Kept apart rather than merged: an invoice must carry the business
+    # The postal address, when it differs from the one above (typically a PO
+    # box). Kept apart rather than merged: an invoice must carry the business
     # address, and a postboks is not one.
     postal_address_line: str | None = None
     postal_address_postal_code: str | None = None
@@ -259,7 +259,7 @@ def _business_address(payload: dict[str, Any]) -> _Address:
     Three keys for one concept, and which one is present depends on what kind of
     unit answered. A main unit has ``forretningsadresse``; a **subunit** has
     ``beliggenhetsadresse`` and no forretningsadresse at all, which is why it is
-    named here rather than left to the fallback — without it every subunit came
+    named here rather than left to the fallback: without it every subunit came
     back with no address whatsoever. ``postadresse`` is last because it is
     frequently a postboks, and a postboks is not an address a salgsdokument may
     carry as the seller's.
@@ -303,7 +303,7 @@ def _capital(value: Any) -> Capital | None:
     """Share capital, with the amount kept as a string.
 
     A float here would be a rounding bug waiting for a large enough
-    aksjekapital, and nothing calculates with it — it is shown.
+    aksjekapital, and nothing calculates with it; it is shown.
     """
     if not isinstance(value, dict):
         return None
@@ -313,7 +313,7 @@ def _capital(value: Any) -> Capital | None:
     shares = value.get("antallAksjer")
     return Capital(
         # Two decimals, so a whole-krone capital does not come out as
-        # "5976872600.0" — JSON gave us a float and str() is not a currency
+        # "5976872600.0": JSON gave us a float and str() is not a currency
         # formatter.
         amount=f"{amount:.2f}",
         currency=_text(value.get("valuta")) or "NOK",
@@ -534,7 +534,7 @@ async def search_by_name(name: str) -> list[RegisteredUnit]:
 def _roles_from(payload: dict[str, Any]) -> list[Role]:
     """Flatten the register's rollegrupper into one list.
 
-    The nesting carries one fact — which group a role belongs to — and that fact
+    The nesting carries one fact (which group a role belongs to), and that fact
     is copied onto each role instead, because every consumer wants a list and
     would otherwise re-flatten it. Order is preserved: the register sorts the
     board with its chair first, and that is the order it should be read in.
@@ -599,8 +599,8 @@ def _roles_from(payload: dict[str, Any]) -> list[Role]:
 async def fetch_roles(orgnr: str, *, parent_orgnr: str | None = None) -> list[Role]:
     """Who holds a registered role in the unit: board, daglig leder, revisor…
 
-    Roles are registered on the **main unit only** — ``/underenheter/{orgnr}/roller``
-    is a 404, not an empty list — so a subunit is asked about through its
+    Roles are registered on the **main unit only** (``/underenheter/{orgnr}/roller``
+    is a 404, not an empty list), so a subunit is asked about through its
     ``overordnetEnhet``. Pass it as ``parent_orgnr``; the roles that govern a
     department are the ones registered on the company it belongs to.
 

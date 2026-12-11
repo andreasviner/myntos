@@ -229,7 +229,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { fileSize, isoDate, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, fileSize, isoDate, kroner } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   /** Kortere navn på journalene enn de lagrede, til merkelappen på raden. */
@@ -519,7 +519,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await load();
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet selskapet.');

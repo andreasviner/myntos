@@ -29,7 +29,7 @@ Step 8 is as far as this goes without test data. Given one, it goes further::
 
 which logs in as that synthetic person through TestID, exchanges the token for
 an Altinn one, lists the companies they may report for, and reads their
-skattemelding — the steps a machine token cannot do, and the only way the
+skattemelding: the steps a machine token cannot do, and the only way the
 ID-porten `kid` is ever exercised. The person
 must be synthetic (Tenor, +80 on the month digits) and have tax data for the
 income year; `test_data/README.md` records which of ours do.
@@ -86,7 +86,7 @@ TT02, as filing does; it is refused anywhere else.
 It is a diagnostic, not a test: it talks to the real services with the real
 credentials, and requesting a token is free and leaves no trace worth worrying
 about. Without ``--submit`` nothing is submitted or created anywhere, and
-nothing is written except where ``--save`` says — every call is a read, or a
+nothing is written except where ``--save`` says; every call is a read, or a
 validation, which files nothing. Tokens are never printed; a token's presence
 is reported, never its value.
 """
@@ -329,7 +329,7 @@ async def _check_idporten(settings: Settings, report: Report) -> None:
 async def _check_idporten_authorization(settings: Settings, report: Report) -> None:
     """Ask ID-porten whether it recognises the client and the redirect URI.
 
-    A login cannot be automated — it wants a browser and a Tenor test user at the
+    A login cannot be automated: it wants a browser and a Tenor test user at the
     other end. But the *start* of one can be: the authorization endpoint has to
     decide whether this ``client_id`` exists and whether the ``redirect_uri``
     matches what was registered, and it decides that before any person is
@@ -337,7 +337,7 @@ async def _check_idporten_authorization(settings: Settings, report: Report) -> N
 
     The distinction in the answer is the useful part, and it comes from OAuth's
     own rules. An unknown client or an unregistered redirect URI cannot be
-    reported *to* that URI — the server has no reason to trust it — so ID-porten
+    reported *to* that URI (the server has no reason to trust it), so ID-porten
     answers with an error of its own. Anything else (a bad scope, say) is
     reported by redirecting to the URI with ``error=`` on it. So a redirect back
     to our own URI proves the client and the URI are both right, and an error
@@ -481,7 +481,7 @@ async def _check_authorized_parties(altinn_token: str, report: Report) -> None:
     A read, and the cheapest possible proof that
     ``altinn:accessmanagement/authorizedparties`` is actually granted: the scope
     is inert until Digdir grants it, and the failure without it is a 403 that
-    names nothing. The count is reported rather than the list — a synthetic
+    names nothing. The count is reported rather than the list: a synthetic
     person can hold rights for a good many companies, and the interesting answer
     is whether the call is answered at all.
 

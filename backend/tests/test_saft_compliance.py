@@ -1294,7 +1294,7 @@ def test_full_multi_journal_company_passes_complete_saft_compliance(
     )
     assert apply_prep.status_code == 201, apply_prep.text
 
-    # 5. Manual voucher (MANUELT journal — guarantees multiple journals starting at {year}-0001)
+    # 5. Manual voucher (MANUELT journal: guarantees multiple journals starting at {year}-0001)
     man_resp = write(
         client,
         "POST",
@@ -2003,3 +2003,265 @@ def test_historical_vat_window_future_metadata_and_empty_enk_saft_compliance(
         )
         assert enk_fil.status_code == 200, enk_fil.text
         assert verify_saft_xml(enk_fil.content, ver, tmp_path=tmp_path) == []
+
+
+def test_spreadsheet_a07_and_mva_imports_pass_full_saft_v130_and_v140_compliance(
+    client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Books built via spreadsheet invoice/expense import, A07 employee bootstrap + payroll,
+    and MVA XML must pass Skatteetaten's SAF-T Financial v1.30 and v1.40 XSDs
+    (lxml + xmllint), all semantic rules, GL/subledger/VAT tie-outs, and zero-PII checks.
+    """
+    from cryptography.fernet import Fernet
+
+    from myntos.core.config import get_settings
+
+    monkeypatch.setenv("PAYROLL_PII_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    get_settings.cache_clear()
+    try:
+        _run_spreadsheet_a07_mva_saft_compliance(client, tmp_path)
+    finally:
+        get_settings.cache_clear()
+
+
+def _run_spreadsheet_a07_mva_saft_compliance(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from tests.test_faktura_api import make_company
+
+    session = register(client, email="saft-imports-e2e@example.no")
+    org_id = session["memberships"][0]["organization_id"]
+    year = THIS_YEAR
+    company_orgnr = "910000020"
+    cust_no_orgnr = "910000039"
+    supp_orgnr = "910000047"
+    # Official synthetic Tenor fnr passing mod-11 (never persisted in plaintext or exported).
+    synthetic_fnr = "26829398612"
+
+    created = make_company(
+        client,
+        org_id,
+        orgnr=company_orgnr,
+        vat_registered=True,
+        first_financial_year=year,
+    )
+    cid = created["id"]
+
+    # 1. Sales invoices CSV: issued + paid Norwegian invoice, unpaid SE & DK invoices
+    #    (testing Norwegian country-name -> ISO normalization), plus an invalid country
+    #    that must be rejected cleanly so it cannot break SAF-T ISOCountryCode.
+    inv_csv = (
+        "\ufeffFakturanr;Kunde;Orgnr;Adresse;Postnr;Poststed;Land;Fakturadato;Forfallsdato;"
+        "Beskrivelse;Antall;Enhetspris;MVA;Betalt_dato\n"
+        f"S1;Fjord Kunde AS;{cust_no_orgnr};Storgata 1;0150;Oslo;Norge;"
+        f"{year}-01-10;{year}-01-24;Rådgivning;10;1000,00;25%;{year}-01-20\n"
+        f"S1;Fjord Kunde AS;{cust_no_orgnr};Storgata 1;0150;Oslo;Norge;"
+        f"{year}-01-10;{year}-01-24;Servering mat;2;500,00;15%;{year}-01-20\n"
+        f"S2;Svensk Partner AB;;Kungsgatan 5;11143;Stockholm;Sverige;"
+        f"{year}-01-15;{year}-01-29;Eksport tjeneste;5;1200,00;0%;\n"
+        f"S3;Dansk Klient ApS;;Bredgade 12;1260;København;Danmark;"
+        f"{year}-01-18;{year}-02-01;Lisens;1;3000,00;0%;\n"
+        f"S4;Ugyldig Land AS;;Gate 9;0101;Oslo;Atlantis;"
+        f"{year}-01-19;{year}-02-02;Feil land;1;500,00;25%;\n"
+    ).encode()
+    inv_resp = write(
+        client,
+        "POST",
+        (
+            f"/api/v1/companies/{cid}/utvidet/migrering/fakturaer-csv"
+            "?mode=utstedt&register_payments=true"
+        ),
+        files={"file": ("salgsfakturaer.csv", inv_csv, "text/csv")},
+    )
+    assert inv_resp.status_code == 200, inv_resp.text
+    inv_body = inv_resp.json()
+    assert inv_body["issued_count"] == 3, inv_body
+    assert inv_body["payments_recorded_count"] == 1
+    assert inv_body["error_count"] == 1
+
+    # 2. Expenses CSV: paid bank, paid cash, unpaid 2400 supplier invoice, plus a >35-char
+    #    invoice number that must be rejected so SourceDocumentID stays SAF-T compliant.
+    overlong_inv = "INV-" + "X" * 36
+    exp_csv = (
+        "\ufeffDato;Forfallsdato;Fakturanr;Leverandør;Orgnr;Kategori;Beskrivelse;"
+        "Beløp;MVA;Status;Betalt_via\n"
+        f"{year}-01-12;;;Skyhost AS;{supp_orgnr};Programvare;Skytjeneste;1250,00;25%;Betalt;Bank\n"
+        f"{year}-01-14;;;Kontor AS;;Kontor;Papir og rekvisita;500,00;25%;Betalt;Kontant\n"
+        f"{year}-01-16;{year}-01-31;LEV-2026-42;Regnskap AS;{supp_orgnr};Regnskap;"
+        "Månedsregnskap;2500,00;25%;Ubetalt;\n"
+        f"{year}-01-17;{year}-02-01;{overlong_inv};Lang Nr AS;;Programvare;"
+        "Skal avvises;1000,00;25%;Ubetalt;\n"
+    ).encode()
+    exp_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/utvidet/migrering/utgifter-csv?dry_run=false",
+        files={"file": ("utgifter.csv", exp_csv, "text/csv")},
+    )
+    assert exp_resp.status_code == 200, exp_resp.text
+    exp_body = exp_resp.json()
+    assert exp_body["booked_paid_count"] == 2
+    assert exp_body["registered_unpaid_count"] == 1
+    assert exp_body["error_count"] == 1
+
+    # 3. Altinn A07 JSON bootstrap with historical YTD LONN payroll voucher.
+    a07_payload = {
+        "mottatt": {
+            "fomKalendermaaned": f"{year}-01",
+            "tomKalendermaaned": f"{year}-02",
+            "opplysningspliktig": {"norskIdentifikator": company_orgnr},
+            "oppgave": {
+                "virksomhet": [
+                    {
+                        "norskIdentifikator": "910000055",
+                        "inntektsmottaker": [
+                            {
+                                "norskIdentifikator": synthetic_fnr,
+                                "navn": "Kari Testesen",
+                                "arbeidsforhold": [
+                                    {
+                                        "arbeidsforholdId": "AF-2026-1",
+                                        "typeArbeidsforhold": "ordinaertArbeidsforhold",
+                                        "startdato": f"{year}-01-01",
+                                        "yrke": "2512113",
+                                        "stillingsprosent": "100.0",
+                                        "antallTimerPerUkeSomEnFullStillingTilsvarer": "37.5",
+                                    }
+                                ],
+                                "inntekt": [
+                                    {
+                                        "beloep": "100000.00",
+                                        "inngaarIGrunnlagForFeriepenger": True,
+                                        "loennsinntekt": {"beskrivelse": "fastloenn"},
+                                    }
+                                ],
+                                "forskuddstrekk": [{"beloep": "-30000.00"}],
+                            }
+                        ],
+                        "arbeidsgiveravgift": {
+                            "loennOgGodtgjoerelse": [
+                                {
+                                    "sone": "1",
+                                    "avgiftsgrunnlagBeloep": "100000.00",
+                                    "prosentsatsForAvgiftsberegning": "14.1",
+                                }
+                            ]
+                        },
+                    }
+                ],
+                "betalingsinformasjon": {
+                    "sumForskuddstrekk": "-30000.00",
+                    "sumArbeidsgiveravgift": "14100.00",
+                },
+            },
+        }
+    }
+    a07_resp = write(
+        client,
+        "POST",
+        (
+            f"/api/v1/companies/{cid}/amelding/import-a07/fil"
+            f"?year={year}&month_from=1&month_to=2&save_reconciliation=true&dry_run=false"
+        ),
+        files={"file": ("a07.json", json.dumps(a07_payload).encode(), "application/json")},
+    )
+    assert a07_resp.status_code == 200, a07_resp.text
+    a07_body = a07_resp.json()
+    assert a07_body["employees_created"] == 1
+    assert a07_body["employments_created"] == 1
+    assert a07_body["ytd_payroll_imported"] is False
+    assert a07_body["reconciliation_id"] is not None
+
+    # 3b. Run and post a real monthly payroll run for the A07-bootstrapped employee so
+    #     the LONN journal is verified in SAF-T v1.30/v1.40 with zero fnr PII leakage.
+    emp_id = a07_body["recipients"][0]["employee_id"]
+    assert emp_id is not None
+    run_draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/kjoringer",
+        json={
+            "year": year,
+            "month": 3,
+            "payday": f"{year}-03-25",
+            "overrides": [{"employee_id": emp_id, "base_salary": "50000.00"}],
+        },
+    )
+    assert run_draft.status_code == 201, run_draft.text
+    run_posted = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/kjoringer/{run_draft.json()['id']}/bokfor",
+    )
+    assert run_posted.status_code == 200, run_posted.text
+
+    # 4. Altinn MVA-melding XML import for Termin 1 (recorded as filed elsewhere).
+    mva_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<mvaMeldingDto xmlns="no:skatteetaten:fastsetting:avgift:mva:skattemeldingformerverdiavgift:v1.0">
+  <innsending><regnskapssystemsreferanse>ref-t1</regnskapssystemsreferanse></innsending>
+  <skattegrunnlagOgBeregnetSkatt>
+    <skattleggingsperiode>
+      <periode><skattleggingsperiodeToMaaneder>januar-februar</skattleggingsperiodeToMaaneder></periode>
+      <aar>{year}</aar>
+    </skattleggingsperiode>
+    <fastsattMerverdiavgift>1800</fastsattMerverdiavgift>
+    <mvaSpesifikasjonslinje>
+      <mvaKode>3</mvaKode><grunnlag>10000</grunnlag><sats>25</sats><merverdiavgift>2500</merverdiavgift>
+    </mvaSpesifikasjonslinje>
+    <mvaSpesifikasjonslinje>
+      <mvaKode>31</mvaKode><grunnlag>1000</grunnlag><sats>15</sats><merverdiavgift>150</merverdiavgift>
+    </mvaSpesifikasjonslinje>
+    <mvaSpesifikasjonslinje>
+      <mvaKode>1</mvaKode><merverdiavgift>-850</merverdiavgift>
+    </mvaSpesifikasjonslinje>
+  </skattegrunnlagOgBeregnetSkatt>
+  <meldingskategori>alminnelig</meldingskategori>
+  <skattepliktig><organisasjonsnummer>{company_orgnr}</organisasjonsnummer></skattepliktig>
+</mvaMeldingDto>""".encode()
+    mva_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/mva/importer-xml?dry_run=false&filed_on={year}-04-10",
+        files={"file": ("mva-t1.xml", mva_xml, "application/xml")},
+    )
+    assert mva_resp.status_code == 200, mva_resp.text
+    assert mva_resp.json()["marked"] is True
+
+    # 5. Pre-export SAF-T check must have ZERO blocking errors.
+    check_resp = client.get(f"/api/v1/companies/{cid}/saft/kontroll", params={"aar": year})
+    assert check_resp.status_code == 200, check_resp.text
+    check_body = check_resp.json()
+    assert check_body["exportable"] is True, check_body
+    blocking_findings = [f for f in check_body["findings"] if f["severity"] == "feil"]
+    assert blocking_findings == [], blocking_findings
+
+    # 6. Export BOTH SAF-T v1.30 and v1.40 and validate with lxml XSD + xmllint + full
+    #    Skatteetaten semantic, GL rollforward, AR/AP subledger, VAT, and zero-PII checks.
+    for ver in (SaftVersion.V1_30, SaftVersion.V1_40):
+        fil = client.get(
+            f"/api/v1/companies/{cid}/saft/fil",
+            params={"aar": year, "versjon": ver.value},
+        )
+        assert fil.status_code == 200, fil.text
+        violations = verify_saft_xml(fil.content, ver, tmp_path=tmp_path)
+        assert violations == [], f"SAF-T {ver.value} violations: {violations}"
+
+        # Zero employee PII: fødselsnummer from A07 must NEVER appear in SAF-T XML.
+        assert synthetic_fnr.encode() not in fil.content
+
+        root = etree.fromstring(fil.content)
+        journals = {
+            _text(j, "s:JournalID") for j in root.findall("s:GeneralLedgerEntries/s:Journal", NS)
+        }
+        assert {"SALG", "KONTANT", "KJOP", "LONN"} <= journals
+
+        cust_countries = {
+            _text(c, "s:Address/s:Country")
+            for c in root.findall("s:MasterFiles/s:Customers/s:Customer", NS)
+        }
+        assert cust_countries == {"NO", "SE", "DK"}

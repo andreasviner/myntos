@@ -197,14 +197,14 @@ All font subsets (`latin` + `latin-ext`, including Norwegian `æøåÆØÅ`) are
 
 ## Elevation & Depth
 
-Myntos uses **tonal layering plus whisper-quiet hairline borders** as its primary structural separator, supported by two low-opacity pine-tinted shadows for cards and floating menus.
+Myntos uses **tonal layering plus crisp contact elevation** for resting cards in light mode (borderless via `--card-border: transparent`), transitioning to whisper-quiet hairline borders (`--card-border: var(--border)`) in dark mode and on semantic status cards.
 
 ### Shadow Vocabulary
-- **Card Rest** (`0 1px 2px rgb(10 26 22 / 4%), 0 8px 24px -16px rgb(10 26 22 / 14%)`): Grounded lift for white `.card` containers on the `#f6f9f8` canvas.
+- **Card Rest** (`0 1px 1px 0 rgb(0 28 36 / 30%), 1px 1px 1px 0 rgb(0 28 36 / 15%), -1px 1px 1px 0 rgb(0 28 36 / 15%)`): Crisp, grounded paper lift for borderless white `.card` containers on the `#f6f9f8` canvas in light mode (paired with `1px solid var(--border)` in dark mode).
 - **Floating Lifted** (`0 4px 12px rgb(10 26 22 / 6%), 0 24px 48px -20px rgb(10 26 22 / 22%)`): Dropdown panels (`.nav-menu`), command palette (`dialog.quicknav-dialog`), and interactive card hover states.
 
 ### Named Rules
-- **The Quiet Border Rule.** Every card, input, and floating surface carries a crisp `1px` border (`--border` or `--border-strong`) so structure remains legible in dark mode and high-glare environments without relying on heavy drop shadows.
+- **The Quiet Border Rule.** Resting `.card` containers stay borderless in light mode (`--card-border: transparent`) while dark mode, inputs, floating menus, and semantic accent/warning/danger cards keep a crisp `1px` border (`--border`, `--border-strong`, or semantic `*-line` tokens) so structure stays legible everywhere.
 
 ## Shapes
 
@@ -226,7 +226,7 @@ Consistent `10px` rounded rectangular targets with 620 weight, subtle `1px` acti
 Capsule-shaped (`999px`) status indicators using paired `*-soft`, `*-line`, and `*-ink` tokens so every state maintains accessible contrast in both themes.
 
 ### Cards / Containers
-Surface Paper background, `1px solid var(--border)`, `16px` radius, `1.6rem 1.8rem` desktop padding (`1.25rem` on narrow mobile), and Card Rest shadow.
+Surface Paper background, `1px solid var(--card-border)` (`transparent` in light mode, `--border` in dark mode, preserving `1px` semantic `border-color` overrides on accent/warning/danger cards), `16px` radius, `1.6rem 1.8rem` desktop padding (`1.25rem` on narrow mobile), and Card Rest shadow.
 
 ### Inputs / Fields
 `10px` radius, `1px solid var(--border-strong)` stroke, `0.62rem 0.82rem` padding, and a crisp `3px` `--accent-soft` focus halo with `--accent` border on `:focus-visible`. Dark mode sinks input fills slightly (`--bg`) for tactile inset clarity.
@@ -247,7 +247,8 @@ Parametric token-driven SVGs (`frontend/src/lib/mascot.ts`) reserved for heroes,
 - **Do** pair `font-variant-numeric: tabular-nums` with every numeric KPI, date, orgnr, hour total, and currency cell.
 - **Do** keep every interactive control keyboard-focusable with a visible `:focus-visible` indicator and ≥ 44px touch targets on mobile.
 - **Do** control dynamic visibility exclusively with the `hidden` attribute and place styles for JS-built DOM nodes in global layout CSS or `:global()`.
-- **Do** keep Norwegian Bokmål copy free of em dashes (`—`), stress accents (`én`/`étt`), and «åpen kildekode».
+- **Do** keep Norwegian Bokmål copy free of em dashes (U+2014), stress accents (`én`/`étt`), and «åpen kildekode».
+- **Do** use progressive disclosure (`<details>` «Avansert» / «Regnskapsdetaljer») for technical accounting mechanics, NS 4102 account codes, statutory `§` citations, and optional overrides so everyday flows stay calm while accountants retain one-click access and real warnings stay visible.
 
 ### Don't:
 - **Don't** apply gradient text (`background-clip: text`) to headings or metrics; use solid high-contrast ink or `--accent`.
@@ -255,3 +256,4 @@ Parametric token-driven SVGs (`frontend/src/lib/mascot.ts`) reserved for heroes,
 - **Don't** use red (`--danger`) for ordinary costs, expenses, or promotional badges.
 - **Don't** ship empty `<img src="">` elements or external third-party font/CDN links on accounting surfaces.
 - **Don't** let portal topbars (`ansatt/`, `timelister/`) collapse into multi-row wrapped button piles on narrow viewports.
+- **Don't** put raw debit/credit plumbing, legal paragraph citations, or optional override fields in the default path of routine business-owner actions when sensible defaults handle them automatically.

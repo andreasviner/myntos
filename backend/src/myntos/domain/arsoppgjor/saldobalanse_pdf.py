@@ -36,8 +36,9 @@ def render_saldobalanse_pdf(
 ) -> bytes:
     """Render a posted opening-balance voucher and its source metadata as an A4 PDF."""
     title = f"Saldobalanse / Inngående balanse {year}"
+    orgnr_part = f"  |  Org.nr. {_fmt_orgnr(company.orgnr)}" if company.orgnr else ""
     subtitle = (
-        f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}  |  "
+        f"{company.name}{orgnr_part}  |  "
         f"Bilag {transaction.transaction_id} ({transaction.transaction_date:%d.%m.%Y})"
     )
     pages: list[_Page] = []

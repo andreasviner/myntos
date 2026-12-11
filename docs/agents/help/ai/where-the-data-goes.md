@@ -31,8 +31,11 @@ anybody can make a key.
   An AI with a key can read all of it.
 - The AI is told to read only what the task needs.
 - Myntos's own KI (reading receipts, filling in invoices, reading the
-  vouchers for «Analyse») is different: Løynd, inside the EEA, and nothing
-  stored there
+  vouchers for «Analyse», KI chat) is different: built-in open models («Lite»,
+  «Medium», «Smart») and all image/PDF OCR run via Løynd in Norway and France
+  (OVHcloud AI Endpoints, EEA) with nothing stored or trained, and optional
+  «Ultra» on KI Pro and KI Ekspert runs text-only on Google Cloud Vertex AI in
+  the EU (ephemeral RAM cache only, zero training, no disk retention)
   (https://myntos.no/llms/help/ai/what-myntos-ki-does.md), unless an owner or
   administrator explicitly configures a custom AI backend under
   «Utviklerinnstillinger» (`https://myntos.no/utvikler/#ki-backend`), in which

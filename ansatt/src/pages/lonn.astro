@@ -110,19 +110,33 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
       $('lonn-root').hidden = false;
 
       const skattLabel =
-        profile.skattekort_type === 'tabell'
+        profile.skattekort_type === 'tabell' || profile.skattekort_type === 'tabellkort'
           ? `Tabell ${profile.skattekort_tabell ?? ''}`
-          : profile.skattekort_type === 'prosent'
+          : profile.skattekort_type === 'prosent' || profile.skattekort_type === 'prosentkort'
             ? `Prosentkort ${profile.skattekort_prosent ?? ''}%`
             : profile.skattekort_type === 'frikort'
               ? `Frikort (${fmtNok(profile.skattekort_frikort_brukt)} brukt)`
-              : profile.skattekort_type;
+              : profile.skattekort_type === 'kildeskatt'
+                ? `Kildeskatt ${profile.skattekort_prosent ?? '25'} %`
+                : profile.skattekort_type;
+
+      const extraTaxParts: string[] = [];
+      if (profile.extra_tax_amount && Number(profile.extra_tax_amount) > 0) {
+        extraTaxParts.push(`+${fmtNok(profile.extra_tax_amount)}/mnd`);
+      }
+      if (profile.extra_tax_min_percent && Number(profile.extra_tax_min_percent) > 0) {
+        extraTaxParts.push(`Min. ${profile.extra_tax_min_percent.replace(/\.00$/, '').replace('.', ',')} %`);
+      }
+      const extraTaxNote =
+        extraTaxParts.length > 0
+          ? `<div class="muted-sm">Ekstra trekk: ${escapeHtml(extraTaxParts.join(' · '))}</div>`
+          : '';
 
       $('profile-grid').innerHTML = `
         <div><span class="muted-sm">Navn</span><div><strong data-no-translate>${escapeHtml(profile.full_name)}</strong></div></div>
         <div><span class="muted-sm">Fødselsnummer (maskert)</span><div class="num">${escapeHtml(profile.fnr_masked)}</div></div>
         <div><span class="muted-sm">Kontonummer</span><div class="num">${escapeHtml(profile.bank_account ?? 'Ikke registrert')}</div></div>
-        <div><span class="muted-sm">Skattekort (${profile.skattekort_year ?? '–'})</span><div><strong>${escapeHtml(skattLabel)}</strong></div></div>
+        <div><span class="muted-sm">Skattekort (${profile.skattekort_year ?? '–'})</span><div><strong>${escapeHtml(skattLabel)}</strong>${extraTaxNote}</div></div>
       `;
 
       const sBtns = $('sammenstilling-btns');
@@ -169,7 +183,7 @@ import AnsattLayout from '../layouts/AnsattLayout.astro';
               <td><strong class="num">${escapeHtml(s.period)}</strong>${s.halv_skatt ? ' <span class="badge">Halv skatt</span>' : ''}${s.is_june_settlement ? ' <span class="badge">Feriepenger</span>' : ''}</td>
               <td class="mono-cell">${fmtDateNo(s.payday)}</td>
               <td class="num">${fmtNok(s.gross_salary)}</td>
-              <td class="num">${fmtNok(s.forskuddstrekk)}</td>
+              <td class="num">${fmtNok(s.forskuddstrekk)}${s.extra_forskuddstrekk && Number(s.extra_forskuddstrekk) > 0 ? `<div class="muted-sm">inkl. ekstra ${fmtNok(s.extra_forskuddstrekk)}</div>` : ''}</td>
               <td class="num"><strong class="accent-text">${fmtNok(s.net_pay)}</strong></td>
               <td class="actions-col"><button class="btn btn-primary btn-sm" type="button" data-pdf="${s.run_id}" data-period="${escapeHtml(s.period)}">Last ned PDF</button></td>
             </tr>`,

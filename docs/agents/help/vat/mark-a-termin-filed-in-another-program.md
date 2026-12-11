@@ -56,6 +56,39 @@ det gamle programmet». The terms where the files carry the old program's own
 settlement are ticked already, with its amount recorded; the day recorded is
 the term's deadline. Only «Medlem» and up see the list.
 
+## Sync from Altinn or import an Altinn XML return
+
+On `https://myntos.no/mva/`, VAT-registered companies with role «Medlem» or
+higher also have the card «Hent tidligere mva-meldinger fra Altinn» below the
+term list, with two ways to reconcile and mark submitted periods:
+
+### Synkroniser fra Altinn og Skatteetaten
+
+1. Select the year at the top of `https://myntos.no/mva/`.
+2. Under «Synkroniser fra Altinn og Skatteetaten», press «Sjekk leverte
+   terminer i Altinn».
+3. Myntos checks Skatteetaten's submission status, filed returns (when enabled),
+   and Altinn Dialogporten receipts (when the company has an approved Altinn
+   system user) and shows a table comparing «Altinn-status», «Beløp i Altinn»,
+   and «Beløp i Myntos».
+4. If past submitted periods are still open in Myntos, press «Merk … terminer
+   som levert fra annet program» to mark them all in one click. Already-closed
+   periods are left untouched.
+
+### Last opp mva-melding (XML) fra Altinn
+
+Works even without Maskinporten or an Altinn system user:
+
+1. Under «Last opp mva-melding (XML) fra Altinn», choose the downloaded
+   `mvaMeldingDto` file in «Mva-melding (XML)» (and optionally enter «Sendt
+   dato (valgfritt)»).
+2. Press «Forhåndsvis XML mot regnskapet». Myntos verifies that the XML's
+   organisation number matches the company and shows a line-by-line comparison
+   per VAT code («Mva-kode», «Grunnlag i XML», «Mva i XML», «Mva i Myntos»,
+   «Avvik»).
+3. Press «Merk termin som sendt fra annet program» to record the period with
+   the exact amount from the XML file.
+
 ## Undo
 
 Press «Angre» on the term's card. The term can then be checked and sent from

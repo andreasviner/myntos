@@ -8,7 +8,7 @@ the owner post into the same journal, and "who booked this as a private
 withdrawal" had no answer anywhere in the data.
 
 Nothing is backfilled, and the column stays nullable afterwards. The existing
-rows genuinely have no recorded author — the information was never captured, so
+rows genuinely have no recorded author: the information was never captured, so
 any value written here would be a guess. Attributing them to the company's
 first member would be the obvious guess and the wrong one: on a set of books
 where a bookkeeper does the entering, it would name the owner for every entry
@@ -16,7 +16,7 @@ they never made. The register says «ukjent» instead, which is true.
 
 The column is also nullable permanently, for two reasons that outlive the
 backfill: GDPR erasure removes the person and must leave the voucher (hence
-``ondelete="SET NULL"`` rather than CASCADE — a posted entry is history and
+``ondelete="SET NULL"`` rather than CASCADE: a posted entry is history and
 bokføringsloven § 13 keeps it for five years), and a voucher posted by a future
 scheduled job has no person behind it.
 
@@ -46,7 +46,7 @@ AUTHOR_FK = "fk_gl_transaction_created_by_user_id_app_user"
 # has to be told what it looked like first: ``gl_transaction`` as of the
 # previous revision, which is the shape ``5c81ea2d4f16`` left plus the reversal
 # link and the correction link ``f3a5c81d90e4`` added. The column order matters
-# — batch mode copies the rows positionally — so the two links stay last, in the
+# (batch mode copies the rows positionally), so the two links stay last, in the
 # order the revisions that added them ran.
 
 
@@ -121,7 +121,7 @@ def downgrade() -> None:
     # No ``drop_constraint`` for the foreign key, for the reason
     # ``f3a5c81d90e4`` gives: batch mode rebuilds from ``copy_from`` and never
     # reflects the constraint, so a drop it was not handed fails with "No such
-    # constraint" — a downgrade that only breaks when somebody needs it.
+    # constraint": a downgrade that only breaks when somebody needs it.
     # Dropping the column takes the constraint with it anyway.
     with op.batch_alter_table(
         "gl_transaction",

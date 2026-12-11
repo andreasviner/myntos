@@ -17,10 +17,12 @@ from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
 from myntos.api.files import file_response
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.forening import export as forening_export
 from myntos.domain.forening import service
 from myntos.domain.forening.models import AssociationMember, DonorGift
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.statutory import today_in_norway
 
 router = APIRouter(prefix="/companies/{company_id}/forening", tags=["forening"])
@@ -478,10 +480,11 @@ async def download_gaveinnberetning_csv(
     year = aar or today_in_norway().year
     rep = await service.compute_gaveinnberetning(db, company=context.company, financial_year=year)
     csv_bytes = forening_export.render_gaveinnberetning_csv(context.company, rep)
+    slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)
     return file_response(
         csv_bytes,
         media_type=CSV_CONTENT_TYPE,
-        filename=f"gaveinnberetning_{context.company.orgnr}_{year}.csv",
+        filename=f"gaveinnberetning_{slug}_{year}.csv",
     )
 
 
@@ -499,13 +502,14 @@ async def download_gaveinnberetning_xml(
     Skatteetaten.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    orgnr = require_company_orgnr(context.company, feature="Gaveinnberetning (skatteloven § 6-50)")
     year = aar or today_in_norway().year
     rep = await service.compute_gaveinnberetning(db, company=context.company, financial_year=year)
     xml_bytes = forening_export.render_gaveinnberetning_xml(context.company, rep)
     return file_response(
         xml_bytes,
         media_type=XML_CONTENT_TYPE,
-        filename=f"gaveinnberetning_{context.company.orgnr}_{year}.xml",
+        filename=f"gaveinnberetning_{orgnr}_{year}.xml",
     )
 
 

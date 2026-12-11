@@ -149,10 +149,11 @@ def render_reminder(
             page.text(MARGIN, y, value, size=8.5)
             y -= 11
 
-    suffix = " MVA" if document.seller_vat_registered else ""
-    org_lbl = "Org. No." if en else "Org.nr."
-    page.text(MARGIN, y, f"{org_lbl} {document.seller_orgnr}{suffix}", size=8.5)
-    y -= 11
+    if document.seller_orgnr:
+        suffix = " MVA" if document.seller_vat_registered else ""
+        org_lbl = "Org. No." if en else "Org.nr."
+        page.text(MARGIN, y, f"{org_lbl} {document.seller_orgnr}{suffix}", size=8.5)
+        y -= 11
     for marking in describe_markings(document):
         if marking != "Kreditnota":
             page.text(MARGIN, y, marking, size=8.5, bold=True)

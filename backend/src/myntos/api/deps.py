@@ -7,8 +7,8 @@ Two ways to present a session token, for two kinds of client:
 
 They carry the same token and are equally valid. The difference that matters is
 CSRF: a cookie is attached by the browser automatically, so a cookie-authorised
-state-changing request must additionally prove it came from our own frontend —
-see :func:`_require_trusted_origin`. A bearer token has to be added by the
+state-changing request must additionally prove it came from our own frontend
+(see :func:`_require_trusted_origin`). A bearer token has to be added by the
 caller and is therefore immune to the same attack.
 
 And a third credential, which is not a session at all: an access token from a
@@ -276,7 +276,7 @@ def _require_trusted_origin(request: Request) -> None:
     """Reject cookie-authorised writes that did not come from our frontend.
 
     ``SameSite=Lax`` already stops a cross-site form POST from carrying the
-    cookie, so this is the second layer rather than the only one — it covers
+    cookie, so this is the second layer rather than the only one: it covers
     clients where the cookie policy is weaker than we assume, and it fails
     closed when a browser sends no ``Origin`` on a state-changing request.
 
@@ -563,7 +563,7 @@ async def get_caller(request: Request, db: DbSession, post: OutgoingMail) -> Cal
     if from_cookie and request.method not in SAFE_METHODS:
         _require_trusted_origin(request)
 
-    session = await resolve_session(db, token)
+    session = await resolve_session(db, token, user_agent=request.headers.get("User-Agent"))
     if session is None:
         raise _unauthenticated()
     user = await db.get(User, session.user_id)
@@ -696,7 +696,7 @@ async def get_current_membership(
     """The caller's membership in the path's organization.
 
     Raises :class:`~myntos.domain.identity.errors.NotAMemberError`, which the
-    error handler renders as 404 — a non-member gets the same answer whether or
+    error handler renders as 404: a non-member gets the same answer whether or
     not the organization exists.
     """
     return await service.get_membership(db, organization_id=organization_id, user_id=user.id)
@@ -736,7 +736,7 @@ async def get_company_context(
 ) -> CompanyContext:
     """Resolve the path's company through the caller's company memberships.
 
-    Raises :class:`~myntos.domain.ledger.errors.CompanyNotFoundError` — 404 —
+    Raises :class:`~myntos.domain.ledger.errors.CompanyNotFoundError` (404)
     both when the company does not exist and when the caller has no membership
     on it. The same answer for both, so the API cannot be used to find out
     which company ids are real.
@@ -816,7 +816,7 @@ def set_session_cookie(response: Response, token: str) -> None:
     """Attach a session cookie to ``response``.
 
     ``httponly`` keeps the token away from any script on the page, which is the
-    single most valuable property here — an XSS bug then cannot exfiltrate a
+    single most valuable property here: an XSS bug then cannot exfiltrate a
     login. ``secure`` is off only in development, where there is no HTTPS.
     """
     settings = get_settings()

@@ -1,4 +1,4 @@
-"""Public Peppol SML/SMP lookup — whether a Norwegian business can receive EHF.
+"""Public Peppol SML/SMP lookup: whether a Norwegian business can receive EHF.
 
 Ademico's REST API has no participant-lookup endpoint, and Peppol's Service
 Metadata Locator (SML) and Service Metadata Publishers (SMPs, including ELMA

@@ -37,8 +37,9 @@ their accounting system together with the invoice.
    to confirm that your files are listed as ready for EHF.
 6. Press **«Utsted og send som EHF»** (for business customers on Peppol). After
    issuing, the confirmation card shows **«Vedlegg på fakturaen»** marked
-   **«Inkludert i EHF»**. Later, you can download the files at any time from
-   **«Vedlegg (…)»** on the invoice row in the «Fakturaer» list.
+   **«Inkludert i EHF»**. Later, click the invoice row in «Utstedte fakturaer og
+   utkast» to view or download files under **«Vedlegg på fakturaen»**, or press
+   **«Vedlegg»** in the detail card to manage attachments.
 
 ## Good to know
 

@@ -118,7 +118,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Puts the old pairs back on exactly the rows that hold the new ones. Not
-    # quite the inverse for 2060, which shares its new pair with 2050 — but the
+    # quite the inverse for 2060, which shares its new pair with 2050, but the
     # account number is part of the match, so each row still goes back to what
     # its own account had.
     _rewrite(-1)

@@ -516,7 +516,7 @@ async def store_pending(
     else:
         taken_count = len(taken)
     # Only notify by email for genuine backend failures, never unauthenticated
-    # browser /klientfeil reports — otherwise anonymous spam could trigger
+    # browser /klientfeil reports; otherwise anonymous spam could trigger
     # alert emails and arm the 1-hour quiet window, silencing real 500s (SEC-29).
     backend_news = [item for item in news if not item.logger.startswith(CLIENT_LOGGER_PREFIX)]
     if backend_news:

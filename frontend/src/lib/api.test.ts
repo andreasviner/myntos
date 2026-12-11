@@ -185,7 +185,7 @@ describe('watching a bilag being read', () => {
   it('does not care where the network split the bytes', async () => {
     // A frame arrives in two reads, and two frames arrive in one. Both happen,
     // and a parser that assumed one frame per chunk would drop text on the
-    // floor — which on screen is a sentence missing its middle.
+    // floor, which on screen is a sentence missing its middle.
     const whole = FRAMES.join('');
     const { api } = await streaming([whole.slice(0, 90), whole.slice(90, 260), whole.slice(260)]);
     const pieces: string[] = [];
@@ -211,7 +211,7 @@ describe('watching a bilag being read', () => {
 
   it('turns a mid-stream failure into the message it carried', async () => {
     // The status line said 200 before anything went wrong, so the failure can
-    // only arrive as a frame — and it still has to reach the user as an ApiError.
+    // only arrive as a frame, and it still has to reach the user as an ApiError.
     const { api } = await streaming([
       'event: dokumenter\ndata: []\n\n',
       'event: feil\ndata: {"melding":"Vi fikk ikke lest bilaget."}\n\n',
@@ -494,7 +494,7 @@ describe('JSON request headers on Peppol and Mottatt mutations', () => {
         const window = lines.slice(Math.max(0, i - 6), i + 1).join('\n');
         expect(
           window,
-          `${filename}:${i + 1} sends body: JSON.stringify(...) without Content-Type: application/json — use json() instead`,
+          `${filename}:${i + 1} sends body: JSON.stringify(...) without Content-Type: application/json; use json() instead`,
         ).toContain('application/json');
       }
     }
@@ -1071,5 +1071,104 @@ describe('KI chat SSE streaming with charts', () => {
       .filter(([u]) => String(u).endsWith('/api/v1/klientfeil'))
       .map(([, init]) => JSON.parse(String((init as RequestInit | undefined)?.body)).kind);
     expect(reportedKinds).toContain('api_invalid_json');
+  });
+});
+
+describe('Kontohjelp query bounds and fallback behaviour', () => {
+  it('preserves multi-sentence questions up to the query cap and truncates oversized inputs', async () => {
+    const emptyReply = {
+      company_id: null,
+      query: '',
+      category: 'alle',
+      scenarios: [],
+      accounts: [],
+      glossary: [],
+      route_context: null,
+      company_context: null,
+    };
+    const { api, fetchMock } = await load({}, emptyReply);
+
+    const naturalQuestion =
+      'Hvordan bokfører jeg kjøp av programvare fra utlandet i et norsk AS når vi allerede er mva-registrert, og hvilken konto og mva-kode skal brukes?';
+    expect(naturalQuestion.length).toBeGreaterThan(120);
+    await api.getPublicKontohjelp({ q: naturalQuestion, side: '/ki/' });
+
+    const [firstInput] = fetchMock.mock.calls[0] as unknown as [RequestInfo | URL];
+    const firstUrl = new URL(String(firstInput));
+    expect(firstUrl.pathname).toBe('/api/v1/kontohjelp');
+    expect(firstUrl.searchParams.get('q')).toBe(naturalQuestion);
+    expect(firstUrl.searchParams.get('side')).toBe('/ki/');
+
+    const hugeQuestion = `${'spørsmål om mva og kontoplan '.repeat(35)}slutt`;
+    const hugeSide = `/${'a'.repeat(140)}/`;
+    await api.getPublicKontohjelp({ q: hugeQuestion, side: hugeSide });
+
+    const [secondInput] = fetchMock.mock.calls[1] as unknown as [RequestInfo | URL];
+    const secondUrl = new URL(String(secondInput));
+    const sentQ = secondUrl.searchParams.get('q') ?? '';
+    expect(sentQ.length).toBeGreaterThan(0);
+    expect(sentQ.length).toBeLessThanOrEqual(api.MAX_KONTOHJELP_QUERY_LENGTH);
+    expect(secondUrl.searchParams.get('side')).toBe('/');
+
+    // Wordless strings still clamp cleanly to MAX_KONTOHJELP_QUERY_LENGTH.
+    expect(api.truncateKontohjelpQuery('x'.repeat(700)).length).toBe(
+      api.MAX_KONTOHJELP_QUERY_LENGTH,
+    );
+  });
+
+  it('does not retry getPublicKontohjelp twice when no company is active, and falls back once when company search fails', async () => {
+    const failingPublicFetch = vi.fn(
+      async (_input: RequestInfo | URL) => new Response('fail', { status: 503 }),
+    );
+    vi.stubGlobal('window', { localStorage: fakeStorage({}) });
+    vi.stubGlobal('document', { documentElement: { dataset: { auth: 'inn' } } });
+    vi.stubGlobal('fetch', failingPublicFetch);
+    vi.resetModules();
+
+    const { fetchKontohjelp } = await import('./helpdrawer');
+    const guestRes = await fetchKontohjelp('mva-oppgjør', '/ki/');
+    expect(guestRes).toBeNull();
+    const publicCalls = failingPublicFetch.mock.calls.filter(([url]) =>
+      String(url).includes('/api/v1/kontohjelp'),
+    );
+    expect(publicCalls).toHaveLength(1);
+
+    const fallbackReply = {
+      company_id: null,
+      query: 'mva-oppgjør',
+      category: 'alle',
+      scenarios: [],
+      accounts: [],
+      glossary: [],
+      route_context: null,
+      company_context: null,
+    };
+    const companyThenPublicFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/v1/companies/12/kontohjelp')) {
+        return new Response(JSON.stringify({ detail: 'Utløpt økt' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(fallbackReply), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('window', { localStorage: fakeStorage(storedCompany(12)) });
+    vi.stubGlobal('document', { documentElement: { dataset: { auth: 'inn' } } });
+    vi.stubGlobal('fetch', companyThenPublicFetch);
+    vi.resetModules();
+
+    const { fetchKontohjelp: fetchWithCompany } = await import('./helpdrawer');
+    const recovered = await fetchWithCompany('mva-oppgjør', '/ki/');
+    expect(recovered).toEqual(fallbackReply);
+    const kontohjelpUrls = companyThenPublicFetch.mock.calls
+      .map(([url]) => String(url))
+      .filter((url) => url.includes('/kontohjelp'));
+    expect(kontohjelpUrls).toHaveLength(2);
+    expect(kontohjelpUrls[0]).toContain('/api/v1/companies/12/kontohjelp');
+    expect(kontohjelpUrls[1]).toContain('/api/v1/kontohjelp');
   });
 });

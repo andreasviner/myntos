@@ -166,10 +166,16 @@ def check(audit: AuditFile) -> list[Finding]:
             f"({audit.start:%d.%m.%Y} til {audit.end:%d.%m.%Y}).",
         )
 
-    if not audit.company.orgnr.strip() or _too_long("RegistrationNumber", audit.company.orgnr):
+    if not audit.company.orgnr or not audit.company.orgnr.strip():
         feil(
             "ugyldig_orgnr",
-            "Selskapets organisasjonsnummer mangler eller er for langt for SAF-T.",
+            "SAF-T Financial XML krever et 9-sifret organisasjonsnummer. "
+            "Bruk portabel regnskapsdump (ZIP) eller Excel-eksport (.xlsx) i stedet.",
+        )
+    elif _too_long("RegistrationNumber", audit.company.orgnr):
+        feil(
+            "ugyldig_orgnr",
+            "Selskapets organisasjonsnummer er for langt for SAF-T.",
         )
     if not audit.company.name.strip() or _too_long("Name", audit.company.name):
         feil(

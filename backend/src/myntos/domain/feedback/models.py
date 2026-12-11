@@ -9,7 +9,7 @@ can recover what was never stored. A sender who is signed in sends their
 session cookie with the request like any other, and the route never reads it
 (``myntos.api.v1.feedback``). If the sender *chooses* to enter an optional
 ``contact_email`` so the operator can reply directly, only that typed string is
-stored — never read from an account, never mailed through Cloudflare in the
+stored, never read from an account, never mailed through Cloudflare in the
 operator ping, and never published.
 
 What the sender gets instead of an identity is a **reference**: 120 random

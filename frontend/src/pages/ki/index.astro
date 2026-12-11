@@ -645,6 +645,13 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     font-weight: 600;
   }
 
+  .message-list :global(.chat-action-table td.val) {
+    text-align: right;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    max-width: 18rem;
+  }
+
   .message-list :global(.chat-action-row-sub) {
     display: block;
     font-size: 0.78rem;
@@ -899,7 +906,12 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         delBtn.addEventListener('click', (event) => {
           event.stopPropagation();
           if (sending) return;
-          if (!window.confirm(`Slette samtalen «${thread.title}»?`)) return;
+          if (
+            !window.confirm(
+              t(`Slette samtalen «${thread.title}»?`, `Delete conversation "${thread.title}"?`),
+            )
+          )
+            return;
           void removeThread(thread.id);
         });
         row.append(delBtn);
@@ -937,7 +949,11 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
     typePill.className = 'chat-action-type';
     typePill.textContent = actionTypeLabel(proposal.action_type);
     const doneStateLabel =
-      proposal.action_type === 'reverser_bilag' ? 'Reversert' : 'Opprettet';
+      proposal.action_type === 'reverser_bilag'
+        ? 'Reversert'
+        : proposal.action_type === 'api_utfor'
+          ? 'Godkjent og utført'
+          : 'Opprettet';
     const statePill = document.createElement('span');
     statePill.className = 'chat-action-state';
     statePill.dataset.done = proposal.executed ? 'true' : 'false';
@@ -980,7 +996,8 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
           tdLeft.append(sub);
         }
         const tdRight = document.createElement('td');
-        tdRight.className = 'num';
+        tdRight.className =
+          proposal.action_type === 'api_utfor' && row.amount.length > 24 ? 'val' : 'num';
         tdRight.textContent = row.amount;
         tr.append(tdLeft, tdRight);
         tbody.append(tr);
@@ -1074,7 +1091,11 @@ import { CHAT_SUGGESTIONS } from '../../lib/kichat';
         errBox.textContent = '';
         confirmBtn.disabled = true;
         confirmBtn.textContent =
-          proposal.action_type === 'reverser_bilag' ? 'Reverserer …' : 'Oppretter …';
+          proposal.action_type === 'reverser_bilag'
+            ? 'Reverserer …'
+            : proposal.action_type === 'api_utfor'
+              ? 'Utfører …'
+              : 'Oppretter …';
         try {
           const res = await executeKiChatAction(
             company.id,

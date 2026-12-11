@@ -458,6 +458,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     WEBHOOK_EVENT_OPTIONS,
@@ -853,7 +854,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   async function handleRotate(ep: WebhookEndpoint): Promise<void> {
     if (
       !window.confirm(
-        `Rotere signeringshemmeligheten for «${ep.name}»? Den gamle hemmeligheten slutter å virke umiddelbart.`,
+        t(
+          `Rotere signeringshemmeligheten for «${ep.name}»? Den gamle hemmeligheten slutter å virke umiddelbart.`,
+          `Rotate the signing secret for "${ep.name}"? The old secret will stop working immediately.`,
+        ),
       )
     ) {
       return;
@@ -885,7 +889,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   }
 
   async function handleDelete(ep: WebhookEndpoint): Promise<void> {
-    if (!window.confirm(`Slette webhook-endepunktet «${ep.name}» og leveringsloggen?`)) return;
+    if (
+      !window.confirm(
+        t(
+          `Slette webhook-endepunktet «${ep.name}» og leveringsloggen?`,
+          `Delete webhook endpoint "${ep.name}" and its delivery log?`,
+        ),
+      )
+    )
+      return;
     setStatus(pageStatus, '');
     try {
       await deleteWebhook(company.id, ep.id);

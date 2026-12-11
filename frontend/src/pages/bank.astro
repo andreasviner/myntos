@@ -18,6 +18,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="muted orgnr" id="orgnr"></p>
     </div>
     <div class="head-actions">
+      <a class="btn btn-ghost" href="/betalinger/#bankkobling">Betalinger og PSD2</a>
       <a class="btn btn-ghost" href="/leverandorfaktura/">Leverandørfakturaer</a>
       <a class="btn btn-ghost" href="/faktura/">Fakturaer</a>
     </div>
@@ -40,6 +41,21 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   <div class="loading-box" id="loading">
     <Loader variant="screen" label="Henter bankavstemming …" />
   </div>
+
+  <section class="card" id="psd2-sync-card" hidden>
+    <div class="lines-head">
+      <div>
+        <h2 class="card-title">Hent direkte fra bank (PSD2)</h2>
+        <p class="muted section-sub">
+          Synkroniser bokførte bevegelser fra tilkoblede kontoer uten å laste opp camt.053 manuelt.
+          Samme bevegelse blir aldri importert to ganger.
+        </p>
+      </div>
+      <a class="btn btn-ghost btn-small" href="/betalinger/#bankkobling">Administrer bankkobling</a>
+    </div>
+    <p class="status" id="psd2-sync-status" hidden></p>
+    <ul class="psd2-accounts" id="psd2-sync-list"></ul>
+  </section>
 
   <section class="card" id="import-card" hidden>
     <h2 class="card-title">Importer kontoutskrift</h2>
@@ -544,10 +560,33 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem 1rem;
   }
   .lines,
-  .rules-list {
+  .rules-list,
+  .psd2-accounts {
     list-style: none;
     margin: 0.75rem 0 0;
     padding: 0;
+  }
+  #psd2-sync-list :global(.psd2-acct-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+    padding: 0.7rem 0;
+    border-top: 1px solid var(--border);
+  }
+  #psd2-sync-list :global(.psd2-acct-main) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #psd2-sync-list :global(.psd2-acct-meta) {
+    font-size: 0.86rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #psd2-sync-list :global(.psd2-acct-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
   }
 
   /* Dynamiske rader laget med document.createElement må forankres med :global(). */
@@ -922,9 +961,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     toOre,
     validateRuleDraft,
   } from '../lib/bank-rules';
+  import {
+    fetchConnectedAccountBalance,
+    listConnectedBankAccounts,
+    syncConnectedAccountTransactions,
+    type ConnectedBankAccount,
+  } from '../lib/api_bank_payments';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { fileSize, isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, fileSize, isoDate, kontonummer, kroner } from '../lib/format';
+  import { t, translateText } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { fillTaxSelect, narrowTaxSelect } from '../lib/taxcodes';
 
@@ -1172,10 +1218,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       apply.type = 'button';
       apply.addEventListener('click', () => {
         const confirmed = window.confirm(
-          `Bokføre ${signed(line)} fra ${isoDate(line.booking_date)} etter regelen «${suggestion.rule_name}»?\n\n` +
-            `Kategori: ${suggestion.type_label}\n` +
-            `Beskrivelse: ${suggestion.description}\n\n` +
-            'Det føres et bilag på bankens dato og beløp, og linjen blir avstemt mot det.',
+          t(
+            `Bokføre ${signed(line)} fra ${isoDate(line.booking_date)} etter regelen «${suggestion.rule_name}»?\n\n` +
+              `Kategori: ${suggestion.type_label}\n` +
+              `Beskrivelse: ${suggestion.description}\n\n` +
+              'Det føres et bilag på bankens dato og beløp, og linjen blir avstemt mot det.',
+            `Post ${signed(line)} from ${isoDate(line.booking_date)} using rule "${suggestion.rule_name}"?\n\n` +
+              `Category: ${translateText(suggestion.type_label)}\n` +
+              `Description: ${suggestion.description}\n\n` +
+              'A voucher will be posted with the bank date and amount, and the line will be reconciled against it.',
+          ),
         );
         if (!confirmed) return;
         apply.disabled = true;
@@ -1312,10 +1364,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     settle.type = 'button';
     settle.addEventListener('click', () => {
       const confirmed = window.confirm(
-        `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som innbetaling på faktura ` +
-          `${number} til ${invoice.buyer_name}?\n\n` +
-          'Det føres et bilag på datoen og beløpet fra banken, og linjen blir avstemt mot det. ' +
-          'Er det feil, reverserer du bilaget.',
+        t(
+          `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som innbetaling på faktura ` +
+            `${number} til ${invoice.buyer_name}?\n\n` +
+            'Det føres et bilag på datoen og beløpet fra banken, og linjen blir avstemt mot det. ' +
+            'Er det feil, reverserer du bilaget.',
+          `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} as an incoming payment for invoice ` +
+            `${number} to ${invoice.buyer_name}?\n\n` +
+            'A voucher will be posted with the bank date and amount, and the line will be reconciled against it. ' +
+            'If this is wrong, you can reverse the voucher.',
+        ),
       );
       if (!confirmed) return;
       settle.disabled = true;
@@ -1353,10 +1411,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         settle.type = 'button';
         settle.addEventListener('click', () => {
           const confirmed = window.confirm(
-            `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som betaling av ` +
-              `leverandørfaktura ${suggestion.invoice_number} fra ${suggestion.supplier_name}?\n\n` +
-              'Det føres et betalingsbilag mot konto 2400 på datoen og beløpet fra banken, og ' +
-              'linjen blir avstemt mot det. Er det feil, reverserer du bilaget.',
+            t(
+              `Føre ${kroner(line.amount)} fra ${isoDate(line.booking_date)} som betaling av ` +
+                `leverandørfaktura ${suggestion.invoice_number} fra ${suggestion.supplier_name}?\n\n` +
+                'Det føres et betalingsbilag mot konto 2400 på datoen og beløpet fra banken, og ' +
+                'linjen blir avstemt mot det. Er det feil, reverserer du bilaget.',
+              `Post ${kroner(line.amount)} from ${isoDate(line.booking_date)} as payment of ` +
+                `supplier invoice ${suggestion.invoice_number} from ${suggestion.supplier_name}?\n\n` +
+                'A payment voucher will be posted against account 2400 with the bank date and amount, and ' +
+                'the line will be reconciled against it. If this is wrong, you can reverse the voucher.',
+            ),
           );
           if (!confirmed) return;
           settle.disabled = true;
@@ -1442,15 +1506,24 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       .slice(0, 8)
       .map(
         (line) =>
-          `• ${isoDate(line.booking_date)} ${signed(line)}: ${line.rule_suggestion.type_label} (${line.rule_suggestion.rule_name})`,
+          `• ${isoDate(line.booking_date)} ${signed(line)}: ${translateText(line.rule_suggestion.type_label)} (${line.rule_suggestion.rule_name})`,
       )
       .join('\n');
-    const extra = proposed.length > 8 ? `\n… og ${proposed.length - 8} flere.` : '';
+    const extra =
+      proposed.length > 8
+        ? t(`\n… og ${proposed.length - 8} flere.`, `\n… and ${proposed.length - 8} more.`)
+        : '';
     const confirmed = window.confirm(
-      `Bokføre ${proposed.length} banklinjer etter regelforslagene?\n\n` +
-        `${preview}${extra}\n\n` +
-        'Hver linje føres som eget bilag på bankens dato og beløp, og avstemmes automatisk. ' +
-        'Hvis en linje feiler, avbrytes hele gruppen.',
+      t(
+        `Bokføre ${proposed.length} banklinjer etter regelforslagene?\n\n` +
+          `${preview}${extra}\n\n` +
+          'Hver linje føres som eget bilag på bankens dato og beløp, og avstemmes automatisk. ' +
+          'Hvis en linje feiler, avbrytes hele gruppen.',
+        `Post ${proposed.length} bank lines using the suggested rules?\n\n` +
+          `${preview}${extra}\n\n` +
+          'Each line will be posted as its own voucher with the bank date and amount, and reconciled automatically. ' +
+          'If any line fails, the entire batch is cancelled.',
+      ),
     );
     if (!confirmed) return;
     const btn = el<HTMLButtonElement>('#batch-rules-submit');
@@ -1710,8 +1783,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       del.type = 'button';
       del.addEventListener('click', () => {
         const confirmed = window.confirm(
-          `Slette bankregelen «${rule.name}»?\n\n` +
-            'Bilag som allerede er ført fra denne regelen, blir ikke påvirket.',
+          t(
+            `Slette bankregelen «${rule.name}»?\n\n` +
+              'Bilag som allerede er ført fra denne regelen, blir ikke påvirket.',
+            `Delete bank rule "${rule.name}"?\n\n` +
+              'Vouchers already posted from this rule will not be affected.',
+          ),
         );
         if (!confirmed) return;
         del.disabled = true;
@@ -2443,6 +2520,114 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
+  const psd2SyncCard = el<HTMLElement>('#psd2-sync-card');
+  const psd2SyncStatus = el<HTMLParagraphElement>('#psd2-sync-status');
+  const psd2SyncList = el<HTMLUListElement>('#psd2-sync-list');
+
+  function formatAcctBalance(amount: string | null, currency: string): string {
+    if (amount === null) return '–';
+    if (currency === 'NOK') return kroner(amount);
+    return `${amount} ${currency}`;
+  }
+
+  function renderPsd2Accounts(accounts: ConnectedBankAccount[]): void {
+    psd2SyncList.replaceChildren();
+    if (!mayWrite() || accounts.length === 0) {
+      show(psd2SyncCard, false);
+      return;
+    }
+    for (const acc of accounts) {
+      const li = document.createElement('li');
+      li.className = 'psd2-acct-row';
+
+      const main = document.createElement('div');
+      main.className = 'psd2-acct-main';
+      const title = node('strong', acc.name || acc.bban || acc.iban || acc.external_account_id);
+      const acctNum = acc.bban ? kontonummer(acc.bban) : acc.iban || acc.external_account_id;
+      const metaParts = [`${acctNum} · ${acc.currency}`];
+      if (acc.booked_balance !== null) {
+        metaParts.push(`Bokført ${formatAcctBalance(acc.booked_balance, acc.currency)}`);
+      }
+      if (acc.available_balance !== null) {
+        metaParts.push(`Disponibel ${formatAcctBalance(acc.available_balance, acc.currency)}`);
+      }
+      if (acc.last_synced_at) {
+        metaParts.push(`Sist synkronisert ${isoDate(acc.last_synced_at.slice(0, 10))}`);
+      }
+      const meta = node('div', metaParts.join(' · '), 'muted psd2-acct-meta');
+      main.append(title, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'psd2-acct-actions';
+
+      const balBtn = node('button', 'Oppdater saldo', 'btn btn-ghost btn-small');
+      balBtn.type = 'button';
+      balBtn.addEventListener('click', async () => {
+        balBtn.disabled = true;
+        setStatus(psd2SyncStatus, '');
+        try {
+          const bal = await fetchConnectedAccountBalance(company.id, acc.id);
+          setStatus(
+            psd2SyncStatus,
+            `Saldo oppdatert: bokført ${formatAcctBalance(bal.booked_balance, bal.currency)}, disponibel ${formatAcctBalance(bal.available_balance, bal.currency)}.`,
+            'ok',
+          );
+          await refreshPsd2Accounts();
+        } catch (error: unknown) {
+          setStatus(psd2SyncStatus, message(error, 'Vi fikk ikke hentet saldo fra banken.'));
+        } finally {
+          balBtn.disabled = false;
+        }
+      });
+
+      const syncBtn = node('button', 'Synkroniser fra bank (PSD2)', 'btn btn-primary btn-small');
+      syncBtn.type = 'button';
+      syncBtn.addEventListener('click', async () => {
+        syncBtn.disabled = true;
+        setStatus(psd2SyncStatus, '');
+        try {
+          const res = await syncConnectedAccountTransactions(company.id, acc.id, {});
+          let text = `Synkronisert fra banken: ${res.lines_new} nye bevegelser`;
+          if (res.lines_known > 0) text += `, ${res.lines_known} fantes fra før`;
+          text += '.';
+          if (res.skipped_unbooked > 0) {
+            text += ` ${res.skipped_unbooked} som banken ikke har bokført ennå, ble utelatt.`;
+          }
+          setStatus(psd2SyncStatus, text, 'ok');
+          await Promise.all([refreshLines(), refreshStatements(), refreshPsd2Accounts()]);
+        } catch (error: unknown) {
+          if (error instanceof ApiError && error.code === UNKNOWN_STATEMENT_ACCOUNT) {
+            el('#unknown-account-text').textContent = `${error.message}.`;
+            show(el('#unknown-account'), true);
+            return;
+          }
+          setStatus(psd2SyncStatus, message(error, 'Vi fikk ikke synkronisert transaksjoner fra banken.'));
+        } finally {
+          syncBtn.disabled = false;
+        }
+      });
+
+      actions.append(balBtn, syncBtn);
+      li.append(main, actions);
+      psd2SyncList.append(li);
+    }
+    show(psd2SyncCard, true);
+  }
+
+  async function refreshPsd2Accounts(): Promise<void> {
+    if (!mayWrite()) {
+      show(psd2SyncCard, false);
+      return;
+    }
+    try {
+      const accounts = await listConnectedBankAccounts(company.id, false);
+      renderPsd2Accounts(accounts);
+    } catch {
+      // PSD2 kan være utilgjengelig uten at manuell camt.053-import skal påvirkes.
+      show(psd2SyncCard, false);
+    }
+  }
+
   filter.addEventListener('change', () => void refreshLines());
 
   void loadSession().then(async (session) => {
@@ -2459,7 +2644,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       if (mayWrite()) {
         const [loadedCatalogue, loadedParties, loadedDimensions] = await Promise.all([
           getCompanyCatalogue(company.id),
@@ -2474,7 +2659,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#lines-card'), true);
       show(el('#rules-card'), true);
       show(el('#rules-actions'), mayWrite());
-      await Promise.all([refreshLines(), refreshStatements(), refreshRules()]);
+      await Promise.all([refreshLines(), refreshStatements(), refreshRules(), refreshPsd2Accounts()]);
     } catch (error: unknown) {
       setStatus(pageStatus, message(error, 'Vi fikk ikke hentet selskapet.'));
     } finally {

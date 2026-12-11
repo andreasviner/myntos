@@ -39,16 +39,32 @@ one.
 2. Under «Lønnsinnstillinger», fill in «Virksomhetsnummer (underenhet, 9
    siffer)», choose «AGA-sone» (for example «Sone 1 (14,1 %)») and «AGA
    beregningsregel», pick «Standard feriepengesats» (10,2 %, 12,0 %, 12,5 % or
-   14,3 %), set «OTP-sats» (for example `0.0200` for 2 %), and choose «Standard
-   utbetalingsdag i måneden (1-31)». Click «Lagre lønnsinnstillinger».
+   14,3 %; 0 % only for someone ferieloven does not cover, such as an owner who
+   is the only employee:
+   [Understand feriepenger](https://myntos.no/llms/help/payroll/understand-feriepenger-and-holiday-pay.md)),
+   choose «Standard utbetalingsdag i måneden (1-31)», and confirm
+   whether «Selskapet er omfattet av OTP (obligatorisk tjenestepensjon)» applies
+   (one-person AS companies with only the owner employed are normally exempt and
+   can uncheck it; otherwise enter «OTP-sats (%, f.eks. 2,0 for 2 %)»). If they
+   prefer entering a target total monthly withholding tax directly in payroll
+   run tables instead of using «Avansert: ekstra skattetrekk», they can also
+   tick «Vis eget felt for skattetrekk i lønnskjøringer» (strictly one-way:
+   cannot withhold less than the official skattekort). Click «Lagre
+   lønnsinnstillinger».
 3. Under «Ansatte og skattekort», click «Legg til ansatt». Fill in «Fullt
    navn», «Fødselsnummer / D-nummer (11 siffer)», and optional «Ansattnummer»,
-   «E-post», «Kontonummer for lønn (11 siffer, valgfritt)», «Feriepengesats»,
-   and address. Click «Lagre ansatt».
-4. On the employee's row, click «Arbeidsforhold». Fill in «Startdato», «Fast
-   månedslønn (kr)», «Stillingsprosent (%)», «Timer per uke (100 % stilling)»,
-   and «Yrkeskode (7 siffer STYRK-08)» (default `1120105` is daglig leder).
-   Click «Lagre arbeidsforhold».
+   «E-post», «Kontonummer for lønn (11 siffer, valgfritt)», «Feriepengesats
+   (valgfritt overstyringsvalg)» (leave «Bruk selskapets standard» unless this
+   employee needs another rate), and address. If the employee has requested standing voluntary extra tax
+   withholding, expand «Frivillig ekstra skattetrekk» and enter «Ekstra beløp
+   per måned (kr)» and/or «Minimum skatteprosent (%)». Click «Lagre ansatt».
+4. On the employee's row, click «Arbeidsforhold» (this opens the existing
+   employment for editing, or creates the first one; click «Legg til nytt
+   arbeidsforhold» to add an additional contract). Fill in «Startdato» (backdate
+   if you plan to register earlier months this year), «Fast månedslønn (kr)»
+   (enter `0` if salary varies month to month or is hourly), «Stillingsprosent
+   (%)», «Timer per uke (100 % stilling)», and «Yrkeskode (7 siffer STYRK-08)»
+   (default `1120105` is daglig leder). Click «Lagre arbeidsforhold».
 5. Set the employee's tax card in one of two ways:
    - If the company has an approved Altinn system user, click «Hent skattekort
      fra Skatteetaten» at the top of «Ansatte og skattekort».

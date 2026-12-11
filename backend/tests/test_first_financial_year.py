@@ -341,7 +341,7 @@ def test_bounds_validation_and_noop_on_existing_books(client: TestClient) -> Non
     company = _create_company(client, first_year=2025)
     company_id = company["id"]
     assert _post_sale(client, company_id, on="2025-05-10").status_code == 201
-    # Close 2025 — a no-op PATCH submitting first_financial_year=2025 must still succeed.
+    # Close 2025: a no-op PATCH submitting first_financial_year=2025 must still succeed.
     closed = write(
         client,
         "POST",

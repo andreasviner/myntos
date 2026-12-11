@@ -48,7 +48,7 @@ All paths are on `https://api.myntos.no`.
 - «send fakturaen til kunden» / «send den som EHF» / «send faktura 12 over Peppol»
 - «legg ved timeliste / kvittering på EHF-fakturaen» / «send vedlegg med fakturaen»
 - «har kunden fått fakturaen?» / «kom EHF-en fram?»
-- «hva blir neste fakturanummer?»
+- «hva blir neste fakturanummer?» / «kan jeg bruke ÅÅÅÅ-XXXX på fakturaene mine?» / «endre fakturanummerering»
 - «last ned faktura 12 som PDF» / «jeg trenger EHF-filen»
 - «slett utkastet»
 - «lag en kreditnota på faktura 12» / «lag en delkreditnota på 2 timer fra faktura 12» / «faktura 12 hadde feil beløp»
@@ -122,13 +122,17 @@ All paths are on `https://api.myntos.no`.
      before you write anything.
    - `vat_registered: false`: the company may not charge VAT
      (merverdiavgiftsloven § 15-14), so every line uses `tax_code` `"0"`.
-   - `available: true` and `can_send: false`: **no business invoice
-     (`buyer_is_business: true`) can be issued** until an «Administrator» or
-     «Eier» sets up e-invoicing (EHF) first, either right on `/faktura/`
-     («Aktiver e-faktura (EHF)») or under «Innstillinger for selskapet» →
-     «E-faktura» (and confirms the company through Altinn if `company_confirmed`
-     is false). Private-consumer invoices (`buyer_is_business: false`) are not
-     blocked. Tell the person now if they are billing a business.
+   - `available: true` and `can_send: false`: for a **business with an orgnr**
+     (`is_private: false`), **no business invoice (`buyer_is_business: true`)
+     can be issued** until an «Administrator» or «Eier» sets up e-invoicing
+     (EHF) first, either right on `/faktura/` («Aktiver e-faktura (EHF)») or
+     under «Innstillinger for selskapet» → «E-faktura» (and confirms the
+     company through Altinn if `company_confirmed` is false). Private-consumer
+     invoices (`buyer_is_business: false`) and all invoices issued by a
+     **private individual without an orgnr** (`is_private: true`) bypass this
+     gate; private-person invoices are issued as PDFs with 0 % VAT (`tax_code`
+     `"0"`), no EHF XML, and no `Org.nr.` line on the PDF. Tell the person now
+     if a business is billing another business without EHF active.
 
 2. **Know what a line may say.** `GET /api/v1/faktura/katalog` (no company in
    the path) gives `tax_options`, `units`, `default_unit` (`EA`),
@@ -164,11 +168,27 @@ All paths are on `https://api.myntos.no`.
    business, `GET /api/v1/enhetsregisteret/{orgnr}` gives the registered name
    and address (myntos-selskap); use those rather than typing from memory.
 
-4. **Optional: preview the number.**
-   `GET /api/v1/companies/{company_id}/faktura/neste-nummer` answers
-   `document_number` and `payment_reference` (the KID it would get, the same
-   whoever the invoice is to). It reserves nothing: if another invoice is
-   issued first, the number moves on. Say «trolig nummer 13», not «nummer 13».
+4. **Optional: preview or configure the invoice number series.**
+   - `GET /api/v1/companies/{company_id}/faktura/neste-nummer` answers
+     `document_number` and `payment_reference` (the KID it would get, the same
+     whoever the invoice is to). It reserves nothing: if another invoice is
+     issued first, the number moves on. Say «trolig nummer 2026-0001», not
+     «nummer 2026-0001».
+   - `GET /api/v1/companies/{company_id}/faktura/nummerserie` reads the
+     company's numbering format (`"year_sequence"` resetting each calendar year
+     with leading year, the default for new companies; or `"sequential"` for
+     continuous numbers), digit width (`sequence_digits`, `year_digits` 2–6,
+     `sequential_digits` 1–6 where 1 means no leading zeros), `year_separator`
+     (`"-"` for `2026-0001` or `""` for `20260001`), next preview, and § 5-1-3
+     minimum allowed sequence number for each format.
+   - `PUT /api/v1/companies/{company_id}/faktura/nummerserie` switches format,
+     customises digit width (`sequence_digits`) and separator (`year_separator`),
+     and/or advances `next_number` forward (optional `number_format`,
+     `next_number`, `sequence_digits`, `year_separator`, and `year` for
+     `year_sequence`). Needs `post`; may answer 202 `approval_pending`
+     (myntos-godkjenning). Enforces § 5-1-3: already issued documents never
+     change, and counters can never move backwards or collide with an issued
+     number.
 
 5. **Optional: let Myntos fill it in.** You can write the draft yourself from
    what the person said. If they paste the customer's e-mail with the invoice
@@ -229,9 +249,20 @@ All paths are on `https://api.myntos.no`.
    model, or the model did not answer: fill it in yourself. A proposal is a
    proposal; show it before you create the draft.
 
-6. **Create the draft.** `POST /api/v1/companies/{company_id}/faktura`.
-   Needs `write`; may answer 202 `approval_pending` (myntos-godkjenning). The
-   body, with the label the page uses for each field:
+6. **Create the draft** (or copy an existing invoice as a template).
+   - Fresh draft: `POST /api/v1/companies/{company_id}/faktura`.
+   - Copy an existing invoice, draft, or credit note as a template:
+     `POST /api/v1/companies/{company_id}/faktura/{document_id}/kopier` (no body
+     needed). Copies buyer (refreshed from the customer register when linked to
+     `party_id`), lines, discounts, currency, PDF language, references, delivery
+     place, invoice note, and bank account selection into a fresh unnumbered
+     draft dated today with preserved payment-term days (default 14). Old KIDs,
+     attachments, and foreign exchange rates are deliberately cleared. Follow up
+     with `PATCH /api/v1/companies/{company_id}/faktura/{document_id}` if
+     anything needs tweaking before review.
+   Both need `write` and may answer 202 `approval_pending` (myntos-godkjenning).
+   For `POST /api/v1/companies/{company_id}/faktura`, the body with the label
+   the page uses for each field:
 
    The buyer («Kjøper»):
    - `party_id` («Kunde»): a registered customer's `id`. The buyer's name,
@@ -288,7 +319,11 @@ All paths are on `https://api.myntos.no`.
    - `document_discount_amount` («Fakturarabatt» → «Beløp eks. mva (kr)»):
      optional fixed NOK discount ex VAT allocated proportionally across VAT
      buckets. Mutually exclusive with `document_discount_percent`.
-   - `note` («Fritekst på fakturaen»): free text printed on the invoice.
+   - `note` («Fritekst på fakturaen»): optional multi-line free text (up to
+     20 000 characters, e.g. monthly daily log or work specification) printed on
+     the invoice. Short notes appear on page 1; longer notes automatically flow
+     onto dedicated continuation pages (page 2+) while keeping totals and
+     payment details on page 1.
 
    The lines («Linjer»), `lines`, a list of (or pick items from the company's
    product register, [myntos-produkter](https://myntos.no/llms/skills/myntos-produkter.md)):
@@ -323,9 +358,17 @@ All paths are on `https://api.myntos.no`.
    - Another registered customer: send `party_id`. A typed buyer instead: send
      `buyer_name` with the other buyer fields.
    - `payment_reference: ""` removes a hand-typed KID.
+   - `issue_date` («Fakturadato», optional ISO date `YYYY-MM-DD`): defaults to
+     today when omitted or cleared (`issue_date: null`). Under
+     bokføringsforskriften § 5-1-3, a new sales invoice normally carries its
+     actual issue date; within the first 15 Norwegian business days of a month,
+     the last calendar day of the preceding month (`previous_month_end_lawful_date`
+     on `GET /api/v1/faktura/katalog`) is lawful when delivery took place by
+     then. Earlier dates trigger an `advarsel` finding on `/kontroll`.
    - If you change `delivery_date`, send `lines` again too: the VAT rate is
      read for the delivery date when the lines are saved.
-   - Dates can be changed but not emptied.
+   - `delivery_date` and `due_date` can be changed but not emptied; `issue_date`
+     can be cleared with `null` to fall back to today at issue.
 
    **Optional: attach supporting files (vedlegg) for EHF.** While the invoice
    is still a draft, upload timesheets, receipts, specifications, or
@@ -382,10 +425,11 @@ All paths are on `https://api.myntos.no`.
    | `seller_address_line`, `seller_in_foretaksregisteret` | The company's own details. The person corrects them in Myntos, under the company's settings |
 
 9. **Issue it.**
-   `POST /api/v1/companies/{company_id}/faktura/{document_id}/utsted`, no
-   body. Needs `post`; may answer 202 `approval_pending`
-   (myntos-godkjenning). **Irreversible.** The answer, 201, is the issued
-   invoice: `status: "utstedt"`, `document_number`, `issue_date` (today),
+   `POST /api/v1/companies/{company_id}/faktura/{document_id}/utsted`, optional
+   body `{"issue_date": "YYYY-MM-DD"}` (or empty body to use the draft's
+   `issue_date`, or today when none was set). Needs `post`; may answer 202
+   `approval_pending` (myntos-godkjenning). **Irreversible.** The answer, 201,
+   is the issued invoice: `status: "utstedt"`, `document_number`, `issue_date`,
    `payment_reference` (the KID), `voucher_id` (the posted entry) and
    `has_ehf: true`. Tell the person the number, the total, the due date and
    the KID. To a business that can receive EHF, **go straight on to step 10**:
@@ -459,7 +503,9 @@ All paths are on `https://api.myntos.no`.
 invoice book newest first, drafts, invoices and credit notes together.
 Optional filters: `status` (`utkast` or `utstedt`), `document_type` (`faktura`
 or `kreditnota`), `party_id`, `payment_state` (`ubetalt`, `delvis_betalt`,
-`betalt`, `kreditert`, `tapsfort`), `overdue_only=true`, `fra=YYYY-MM-DD`,
+`betalt`, `kreditert`, `tapsfort`), `overdue_only=true`,
+`exclude_credited=true` (hides credit notes and fully credited invoices while
+keeping drafts and partially credited invoices), `fra=YYYY-MM-DD`,
 `til=YYYY-MM-DD`, `sok=<text>` (buyer name, orgnr, invoice number, KID, or
 reference), plus `limit` (up to 500, default 100) and `offset`.
 `GET /api/v1/companies/{company_id}/faktura/{document_id}` fetches one.
@@ -583,6 +629,31 @@ the credit note:
   `POST /api/v1/companies/{company_id}/cashflow/{voucher_id}/reversal`, which
   restores `remaining_refundable` automatically.
 
+**Change the invoice date on an issued invoice (endre fakturadato).** Issued
+invoices are immutable under Norwegian law (bokføringsforskriften § 5-2-7), so
+changing the date runs the compliant accounting automatically in one atomic
+transaction: a full `kreditnota` dated today (per GBS 1), a replacement
+`faktura` on the new `issue_date` (with fresh number, KID, EHF XML, PDF, and
+`SALG` voucher), and, if payments were already recorded, a balanced 1500
+reallocation voucher moving the settlement onto the replacement invoice without
+touching 1920/1900 bank reconciliation.
+
+1. Preview first (stores nothing, `KEY_PREVIEW`):
+   `POST /api/v1/companies/{company_id}/faktura/{document_id}/endre-dato/forhandsvis`
+   with `{"issue_date": "2026-11-30", "due_date": "2026-12-14", "delivery_date": "2026-11-30"}`
+   (`due_date`, `delivery_date`, and `note` are optional; omitted `due_date`
+   shifts automatically by the original payment-term span).
+2. **Show the person** `next_credit_note_number`, `credit_note_date`,
+   `next_invoice_number`, `new_issue_date`, `new_due_date`, any
+   `payments_to_transfer_amount`, and every item in `blocking` and `warnings`
+   (including bokføringsforskriften § 5-1-3 backdating warnings, GBS 1
+   credit-note period notes, filed MVA period warnings, and
+   `was_sent_to_customer` reminders). Wait for a clear yes.
+3. Execute (irreversible, needs `post`; may answer 202 `approval_pending`):
+   `POST /api/v1/companies/{company_id}/faktura/{document_id}/endre-dato`
+   with the same body. Returns 201 with `original` (now `kreditert`),
+   `credit_note`, `replacement`, and optional `payment_transfer_voucher_no`.
+
 **Register a payment (innbetaling).** When the customer has paid, in full or
 in part. **Only for money that has come**: read the date and the amount off
 the bank statement, or ask the person for them. Never register a payment
@@ -655,9 +726,13 @@ corrected voucher would no longer name the invoice.
 | 422 `invalid_language` | Language is not `"nb"` or `"en"` | Use `"nb"` or `"en"` |
 | 404 `logo_not_found` | Company has no logo uploaded | Upload one with `PUT .../faktura/logo` |
 | 422 `invalid_logo` | Unsupported image format, invalid bytes or file larger than 2 MB | Provide a valid PNG, JPEG or WebP under 2 MB |
+| 409 `number_series_conflict` | Requested `next_number` is lower than the current counter or collides with an already-issued document in that format/year (§ 5-1-3) | Read `GET .../faktura/nummerserie` and use a `next_number` at or above the mode's minimum (or choose another format) |
+| 422 `invalid_number_series` | `next_number`, `sequence_digits`, `year_separator`, or `year` out of bounds, or `year`/`year_separator` supplied with `"sequential"` format | Fix the bounds (`sequence_digits` 2–6 for `year_sequence`, 1–6 for `sequential`; `year_separator` `"-"` or `""`) or omit `year`/`year_separator` for `"sequential"` |
 | 404 `recurring_invoice_not_found` | Not one of this company's recurring templates | List templates and use the right `id` |
 | 422 `invalid_recurring_invoice` | Invalid interval, end date before next issue date, missing lines, or non-customer party | Read `detail`, fix the template and retry |
 | 409 `not_creditable` | A draft, or a kreditnota | Delete a draft instead; a kreditnota cannot be credited |
+| 409 `invoice_date_change_not_allowed` | Draft, credit note, already credited, written off, or has posted reminder fees | Edit drafts directly; reverse write-off or reminder vouchers first, or credit manually |
+| 422 `invalid_invoice_date` | Date outside valid range (2000 to 2100) or identical to the invoice's existing `issue_date` | Supply a different valid ISO date |
 | 409 `not_payable` | Registering a payment on a draft, a kreditnota or a credited invoice | Nothing is owed on it. A payment for a credited invoice belongs to the corrected invoice issued after it |
 | 409 `closed_financial_year` | The payment's date is in a closed year | Tell the person; the year has to be reopened (myntos-arsavslutning) |
 | 422 `payment_exceeds_outstanding` | More than is left on the invoice and `allow_overpayment` is false (or invoice is already paid); `detail` says how much is left | Register what is owed, or ask the person whether to pass `allow_overpayment: true` so the excess goes to `2900 Forskudd fra kunder` |
@@ -678,6 +753,7 @@ written for the person; pass it on.
 
 | Status and code | Means | Do |
 | --- | --- | --- |
+| 409 `company_orgnr_required` | The seller is a private individual without an orgnr (`is_private: true`), so EHF XML and Peppol sending are not available | Download and send the PDF (or shareable link) instead |
 | 409 `not_registered` | The company is not registered for e-faktura, or the identity check is unfinished | `GET …/peppol` says which; tell the person the step (step 10's table) |
 | 409 `not_sendable` | A draft, or a buyer without an orgnr | Issue it first; for a buyer without an orgnr the person sends the PDF |
 | 409 `already_sent` | It went once and did not fail | Do not send it again. `GET …/forsendelse` says how it stands |

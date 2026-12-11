@@ -1,4 +1,4 @@
-"""Employee Self-Service Portal (Ansattportal — ``ansatt.myntos.no``) endpoints.
+"""Employee Self-Service Portal (Ansattportal, ``ansatt.myntos.no``) endpoints.
 
 Every route is strictly scoped to the signed-in user's OWN linked ``Employee``
 record (``Employee.user_id == user.id`` AND ``Employee.company_id == company.id``)
@@ -140,6 +140,8 @@ class PortalProfileResponse(BaseModel):
     skattekort_frikort_brukt: Decimal
     skattekort_source: str | None
     skattekort_fetched_at: datetime | None
+    extra_tax_amount: Decimal | None = None
+    extra_tax_min_percent: Decimal | None = None
     employments: list[PortalEmploymentResponse]
     benefits: list[PortalBenefitResponse]
     deductions: list[PortalDeductionResponse]
@@ -158,6 +160,7 @@ class PortalPayslipSummaryResponse(BaseModel):
     taxable_benefits: Decimal
     holiday_pay_payout: Decimal
     forskuddstrekk: Decimal
+    extra_forskuddstrekk: Decimal = Decimal("0.00")
     garnishment_deduction: Decimal
     net_deduction: Decimal
     net_pay: Decimal
@@ -178,7 +181,7 @@ class PortalPayslipListResponse(BaseModel):
 
 
 class PortalShiftResponse(BaseModel):
-    """One shift visible to an employee — zero hourly_cost_estimate or colleagues' shifts."""
+    """One shift visible to an employee: zero hourly_cost_estimate or colleagues' shifts."""
 
     id: int
     company_id: int
@@ -343,7 +346,7 @@ class PortalClaimAttachmentResponse(BaseModel):
 
 
 class PortalClaimResponse(BaseModel):
-    """Employee's own travel/expense claim — zero GL accounts or voucher PKs."""
+    """Employee's own travel/expense claim: zero GL accounts or voucher PKs."""
 
     id: int
     company_id: int
@@ -564,6 +567,8 @@ async def get_own_payroll_profile(
         skattekort_frikort_brukt=emp.skattekort_frikort_brukt,
         skattekort_source=emp.skattekort_source,
         skattekort_fetched_at=emp.skattekort_fetched_at,
+        extra_tax_amount=emp.extra_tax_amount,
+        extra_tax_min_percent=emp.extra_tax_min_percent,
         employments=[
             PortalEmploymentResponse(
                 id=e.id,
@@ -585,7 +590,7 @@ async def get_own_payroll_profile(
                 id=b.id,
                 benefit_kind=b.benefit_kind,
                 description=b.description,
-                monthly_taxable_value=b.monthly_taxable_value,
+                monthly_taxable_value=lonn_service.effective_benefit_monthly_value(b),
                 start_date=b.start_date,
                 end_date=b.end_date,
             )
@@ -663,6 +668,7 @@ async def list_own_payslips(
             taxable_benefits=ln.taxable_benefits,
             holiday_pay_payout=ln.holiday_pay_payout,
             forskuddstrekk=ln.forskuddstrekk,
+            extra_forskuddstrekk=ln.extra_forskuddstrekk,
             garnishment_deduction=ln.garnishment_deduction,
             net_deduction=ln.net_deduction,
             net_pay=ln.net_pay,
@@ -785,7 +791,7 @@ async def get_ansatt_oversikt(
 
     Combines current week's logged hours, flexitime balance, next 5 upcoming
     shifts, count of open shifts, remaining vacation days for the current year,
-    latest posted payslip summary, and open expense claims — strictly for the
+    latest posted payslip summary, and open expense claims, strictly for the
     signed-in user with zero books or colleague data. Works cleanly even when
     the user is not yet linked to a payroll ``Employee`` row. Requires
     ``employee:self:read``.
@@ -872,6 +878,7 @@ async def get_ansatt_oversikt(
                 taxable_benefits=ln.taxable_benefits,
                 holiday_pay_payout=ln.holiday_pay_payout,
                 forskuddstrekk=ln.forskuddstrekk,
+                extra_forskuddstrekk=ln.extra_forskuddstrekk,
                 garnishment_deduction=ln.garnishment_deduction,
                 net_deduction=ln.net_deduction,
                 net_pay=ln.net_pay,

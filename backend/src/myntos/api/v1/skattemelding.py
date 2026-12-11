@@ -70,6 +70,7 @@ from myntos.api.v1.skatt import government_login_for
 from myntos.core.clock import oslo_today as _today
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.formatting import filename_orgnr
 from myntos.core.urls import safe_https_url
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.bilag.errors import AttachmentNotFoundError
@@ -78,6 +79,7 @@ from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.models import GovernmentLoginAttempt, User
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.verdipapirer import service as verdipapirer_service
 from myntos.integrations.altinn.attachments import (
     SKATTEMELDING_ATTACHMENT_RULES,
@@ -1248,6 +1250,7 @@ async def fetch_prior_year_from_skatteetaten(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    orgnr = require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
     year = payload.aar
     prior_year = year - 1
     service.require_supported(year, company=company)
@@ -1257,7 +1260,7 @@ async def fetch_prior_year_from_skatteetaten(
         user,
         missing="Logg inn med ID-porten for å hente fjorårets skattemelding fra Skatteetaten.",
     )
-    identifier = _require_pid(attempt) if service.is_enk(company) else company.orgnr
+    identifier = _require_pid(attempt) if service.is_enk(company) else orgnr
     client = _client()
 
     fetched_docs: list[tuple[str, bytes]] = []
@@ -1409,6 +1412,7 @@ async def validate_year(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    orgnr = require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
     year = payload.aar
     today = _today()
     try:
@@ -1655,7 +1659,7 @@ async def validate_year(
     try:
         fetched = await forhaandsfastsetting.fetch_for_check(
             client,
-            orgnr=company.orgnr,
+            orgnr=orgnr,
             year=year,
             token=government_token,
             final=final,
@@ -1744,7 +1748,7 @@ async def validate_year(
         melding=replace(fetched, content=completed),
         naeringsspesifikasjon=nsp_xml,
         innsendingstype=envelope.Innsendingstype.KOMPLETT,
-        tin=company.orgnr,
+        tin=orgnr,
         forhaandsfastsetting=early,
     )
     # The merknader about sections the melding already had go with the rest.
@@ -1759,7 +1763,7 @@ async def validate_year(
         try:
             async_handle = await client.validate_async_start(
                 inntektsaar=year,
-                identifier=company.orgnr,
+                identifier=orgnr,
                 payload=request,
                 id_porten_token=government_token,
             )
@@ -1802,7 +1806,7 @@ async def validate_year(
     try:
         answer = await client.validate(
             inntektsaar=year,
-            identifier=company.orgnr,
+            identifier=orgnr,
             payload=request,
             id_porten_token=government_token,
         )
@@ -2235,6 +2239,7 @@ async def submit_filing(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    orgnr = require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
     filing = await service.get_filing(db, company, filing_id, lock=True)
     if filing.status != SkattemeldingStatus.VALIDERT.value:
         raise SkattemeldingNotSubmittableError(
@@ -2305,7 +2310,7 @@ async def submit_filing(
             instance = await client.create_instance(
                 altinn_token=altinn_token,
                 inntektsaar=filing.year,
-                organisation_number=company.orgnr,
+                organisation_number=orgnr,
                 skal_bekreftes_av_revisor=filing.has_auditor,
             )
     except AltinnInstanceError as error:
@@ -2489,7 +2494,7 @@ async def filed_document(
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
     filing = await service.get_filing(db, company, filing_id)
-    base = f"{company.orgnr}-{filing.year}-{filing.id}"
+    base = f"{filename_orgnr(company.orgnr, company_id=company.id)}-{filing.year}-{filing.id}"
     request = filing.request_xml.encode("utf-8")
     # The envelope holds the skattemelding under its own type
     # (``skattemeldingUpersonlig``) beside the næringsspesifikasjon.

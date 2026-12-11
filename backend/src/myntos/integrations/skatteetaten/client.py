@@ -2,12 +2,12 @@
 
 Two API sets, one lifecycle (docs/integrations/skatteetaten.md):
 
-**Skatteetatens-API** — REST over XML, authenticated with a Maskinporten token
+**Skatteetatens-API**: REST over XML, authenticated with a Maskinporten token
 on the ``skatteetaten:formueinntekt/skattemelding`` scope. Fetch the taxpayer's
 current, draft or assessed skattemelding; validate a draft and get *beregnet
 skatt* back with the result.
 
-**Altinn3-API** — the submission itself, through the app
+**Altinn3-API**: the submission itself, through the app
 ``skd/formueinntekt-skattemelding-v2``: create an instance, upload the base64
 envelope, ``process/next`` twice, read the receipt.
 
@@ -16,7 +16,7 @@ drift. A systembruker may fetch, validate, create the instance and upload; the
 **final submission requires a person logged in with ID-porten**. That is why
 :meth:`SkattemeldingClient.submit` takes an ID-porten-derived Altinn token as a
 required argument instead of reaching for the machine token it could easily get
-on its own — the signature is where the rule is visible, and a caller cannot
+on its own; the signature is where the rule is visible, and a caller cannot
 satisfy it without having actually put a person in front of the melding.
 
 Two smaller edges, both documented and both easy to get wrong:
@@ -24,7 +24,7 @@ Two smaller edges, both documented and both easy to get wrong:
 - The upload's content type is **``text/xml``**. Altinn's own documentation says
   ``application/xml``; Skatteetaten explicitly flags that as wrong.
 - A personlig næringsdrivende files on their **fødselsnummer**, never on the
-  business's orgnr — so the identifier is passed through as given and nothing
+  business's orgnr, so the identifier is passed through as given and nothing
   here tries to normalise it into "the company number".
 
 The XML itself is not built here: :mod:`myntos.skattemelding` builds the
@@ -57,7 +57,7 @@ from myntos.integrations.altinn.instances import (
 logger = logging.getLogger(__name__)
 
 # The scope the skattemelding APIs check. Registered on the Maskinporten client
-# but inert — the portal shows "Tilgang mangler" — until Skatteetaten grants the
+# but inert (the portal shows "Tilgang mangler") until Skatteetaten grants the
 # organization access, in test as well as in production.
 SCOPE = "skatteetaten:formueinntekt/skattemelding"
 
@@ -175,9 +175,9 @@ class ValidationResult:
     """What the validation endpoint answered.
 
     The XML is kept whole rather than parsed into fields. It carries the
-    *beregnet skatt* and the individual findings — including the
+    *beregnet skatt* and the individual findings, including the
     myndighetsfastsatt locks (``KanIkkeOverskriveMyndighetsfastsattVerdi``) that
-    have to be shown to the user rather than worked around — and every one of
+    have to be shown to the user rather than worked around, and every one of
     those is a per-income-year schema this module has no business pinning down.
     """
 
@@ -282,8 +282,8 @@ class SkattemeldingClient:
         """Fetch a taxpayer's skattemelding for one income year.
 
         ``identifier`` is a fødselsnummer or an organisasjonsnummer depending on
-        the taxpayer group, and is used exactly as given — see the module
-        docstring on why nothing normalises it.
+        the taxpayer group, and is used exactly as given (see the module
+        docstring on why nothing normalises it).
 
         Reading is one of the things a machine may do, so ``id_porten_token`` is
         optional here: pass it when the fetch is part of a flow a person is
@@ -346,8 +346,8 @@ class SkattemeldingClient:
         """Validate a draft and read the result, which includes beregnet skatt.
 
         Always the step before a submission. It is also the only place some
-        information appears at all — upersonlig skatteplikt comes back in the
-        *valider* response and not in the fetch — so its answer is worth
+        information appears at all (upersonlig skatteplikt comes back in the
+        *valider* response and not in the fetch), so its answer is worth
         keeping, not just checking.
         """
         response = await self._request(
@@ -523,7 +523,7 @@ class SkattemeldingClient:
         as Skatteetaten's guide names it (the header goes bare, see
         :func:`myntos.integrations.altinn.instances.content_disposition`). An
         envelope whose base64 næringsspesifikasjon exceeds 10 MB has to go
-        through Skatteetaten's asynchronous job API instead — that path is not
+        through Skatteetaten's asynchronous job API instead; that path is not
         built yet, and the caller will see Altinn refuse the upload rather than
         a silent truncation.
         """
@@ -537,12 +537,12 @@ class SkattemeldingClient:
         )
 
     async def submit(self, ref: InstanceRef, *, id_porten_altinn_token: str) -> Instance:
-        """Submit the melding — the two ``process/next`` calls.
+        """Submit the melding: the two ``process/next`` calls.
 
         The argument is named for what it has to be. Skatteetaten requires an
         ID-porten-logged-in person for the final submission of a skattemelding
         (Altinn resource ``app_skd_formueinntekt-skattemelding-v2``), so passing
-        a machine token here is not a shortcut that happens to work — it is a
+        a machine token here is not a shortcut that happens to work; it is a
         submission Altinn will refuse, and the name is the warning.
         """
         return await self._app.complete_and_submit(ref, token=id_porten_altinn_token)
@@ -628,7 +628,7 @@ class SkattemeldingClient:
             if self._idporten_base_url is None:
                 raise SkatteetatenNotConfiguredError(
                     "a person-authenticated call needs "
-                    "SKATTEETATEN_IDPORTEN_API_BASE_URL — see "
+                    "SKATTEETATEN_IDPORTEN_API_BASE_URL. See "
                     "docs/integrations/skatteetaten.md."
                 )
             base_url = self._idporten_base_url
@@ -735,7 +735,7 @@ def build_client(settings: Settings | None = None) -> SkattemeldingClient:
     if not base_url or not app_url:
         raise SkatteetatenNotConfiguredError(
             "the skattemelding integration needs SKATTEETATEN_API_BASE_URL and "
-            "ALTINN_SKATTEMELDING_APP_URL — see docs/integrations/skatteetaten.md."
+            "ALTINN_SKATTEMELDING_APP_URL. See docs/integrations/skatteetaten.md."
         )
     return SkattemeldingClient(
         token_provider=get_token_provider(),

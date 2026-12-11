@@ -77,6 +77,26 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Org\.nr\. (.+)$/,
     replace: 'Org. no. $1',
   },
+  {
+    pattern: /^Neste løpenummer i (\d{4})$/,
+    replace: 'Next sequence number in $1',
+  },
+  {
+    pattern: /^Neste fakturanummer blir (.+) \(minste tillatte er (\d+)\)\.$/,
+    replace: 'Next invoice number will be $1 (minimum allowed is $2).',
+  },
+  {
+    pattern: /^Fakturaserien er oppdatert\. Neste dokument får nummer (.+)\.$/,
+    replace: 'Invoice series updated. The next document will receive number $1.',
+  },
+  {
+    pattern: /^Fakturaserien for (\d{4}) kan ikke gå bakover\. Minste tillatte nummer er (\d+) \((.+)\)\.$/,
+    replace: 'The invoice series for $1 cannot move backwards. Minimum allowed number is $2 ($3).',
+  },
+  {
+    pattern: /^Fakturaserien kan ikke gå bakover\. Minste tillatte nummer er (\d+)\.$/,
+    replace: 'The invoice series cannot move backwards. Minimum allowed number is $1.',
+  },
 
   // --- /analyse/ dynamic period, comparison, progress & auditor strings ---
   {
@@ -94,8 +114,36 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'From $1 to $2.',
   },
   {
-    pattern: /^(\d{2}\.\d{2}\.\d{4}) til (\d{2}\.\d{2}\.\d{4})$/,
+    pattern: /^Fra (.+?) til (.+?)$/,
+    replace: 'From $1 to $2',
+  },
+  {
+    pattern: /^(\d{2}\.\d{2}\.\d{4}|\d{1,2}\.?\s+[A-Za-zæøåÆØÅ]{3,9}\.?\s+\d{4}) til (\d{2}\.\d{2}\.\d{4}|\d{1,2}\.?\s+[A-Za-zæøåÆØÅ]{3,9}\.?\s+\d{4})$/,
     replace: '$1 to $2',
+  },
+  {
+    pattern: /^Periode: (.+)$/,
+    replace: 'Period: $1',
+  },
+  {
+    pattern:
+      /^Status: (.+?) \| OK: (\d+), Avvik: (\d+), Venter: (\d+)(?: \| Signert av (.+))?$/,
+    replace: (_m, st, ok, dev, wait, signer) =>
+      `Status: ${NB_CHECKLIST_STATUS[st] ?? st} | OK: ${ok}, Deviations: ${dev}, Pending: ${wait}${signer ? ` | Signed by ${signer}` : ''}`,
+  },
+  {
+    pattern:
+      /^KI leser bilagene for å fordele dem etter hva de gjelder\. Siden oppdaterer seg selv\.$/,
+    replace:
+      'AI is reading your vouchers to group them by purpose. The page updates automatically.',
+  },
+  {
+    pattern: /^KI ble slått av underveis, så (.+?) ble stoppet\.$/,
+    replace: 'AI was turned off mid-run, so $1 was stopped.',
+  },
+  {
+    pattern: /^(.+?) kunne ikke fullføres\. Prøv igjen om litt\.$/,
+    replace: '$1 could not be completed. Please try again shortly.',
   },
   {
     pattern:
@@ -189,16 +237,16 @@ const PATTERNS: readonly PatternRule[] = [
     replace: '$1% vs $2',
   },
   {
-    pattern: /^([+−-]\d[\d\s\u00a0]*?)\s*kr\s+fra samme tid i fjor$/,
-    replace: 'NOK $1 vs same time last year',
+    pattern: /^([+−-](?:NOK\s+)?\d[\d\s\u00a0,.]*?)(?:\s*kr)?\s+fra samme tid i fjor$/,
+    replace: (_m, amt) => `${amt.includes('NOK') ? amt : `NOK ${amt}`} vs same time last year`,
   },
   {
-    pattern: /^([+−-]\d[\d\s\u00a0]*?)\s*kr\s+fra samme tid året før$/,
-    replace: 'NOK $1 vs same time the prior year',
+    pattern: /^([+−-](?:NOK\s+)?\d[\d\s\u00a0,.]*?)(?:\s*kr)?\s+fra samme tid året før$/,
+    replace: (_m, amt) => `${amt.includes('NOK') ? amt : `NOK ${amt}`} vs same time the prior year`,
   },
   {
-    pattern: /^([+−-]\d[\d\s\u00a0]*?)\s*kr\s+fra (\d{4})$/,
-    replace: 'NOK $1 vs $2',
+    pattern: /^([+−-](?:NOK\s+)?\d[\d\s\u00a0,.]*?)(?:\s*kr)?\s+fra (\d{4})$/,
+    replace: (_m, amt, yr) => `${amt.includes('NOK') ? amt : `NOK ${amt}`} vs ${yr}`,
   },
   {
     pattern: /^Omtrent som i (\d{4})$/,
@@ -694,12 +742,16 @@ const EXACT: Record<string, string> = {
   'Bekreft og opprett utkast': 'Confirm and create draft',
   'Bekreft og bokfør': 'Confirm and post',
   'Bekreft og reverser': 'Confirm and reverse',
+  'Godkjenn og utfør': 'Approve and execute',
+  'Godkjent og utført': 'Approved and executed',
   'Reverserer …': 'Reversing …',
+  'Utfører …': 'Executing …',
   'Åpne fakturautkast': 'Open invoice draft',
   'Åpne tilbudsutkast': 'Open quote draft',
   'Åpne manuelt bilag': 'Open manual journal entry',
   'Åpne bilag i kontantstrøm': 'Open voucher in cash flow',
   'Åpne reverseringsbilag': 'Open reversal voucher',
+  'Åpne side': 'Open page',
   'Åpne opprettet dokument': 'Open created document',
   Originalbilag: 'Original voucher',
   Linje: 'Line',
@@ -746,7 +798,6 @@ const EXACT: Record<string, string> = {
   'Søk i kontaktpersoner': 'Search contacts',
   '+ Ny kontakt': '+ New contact',
   'Ny kontaktperson': 'New contact',
-  'Kari Nordmann': 'Jane Doe',
   'Stilling / rolle': 'Title / role',
   Hovedkontakt: 'Primary contact',
   'Lagre kontaktperson': 'Save contact',
@@ -1380,6 +1431,13 @@ const EXACT: Record<string, string> = {
   'Forhåndsvis parter-CSV': 'Preview parties CSV',
   'Importer parter': 'Import parties',
   'Startnummer for fakturaserien': 'Starting invoice number',
+  'Fortsett nummerserien fra ditt gamle program uten hull (bokføringsforskriften § 5-1-3). Serien kan bare flyttes fremover. Du finner den samme innstillingen under':
+    'Continue the invoice number sequence from your previous program without gaps (Bookkeeping Regulations § 5-1-3). The sequence can only move forward. You can also find the same setting under',
+  'Faktura → Innstillinger': 'Invoices → Settings',
+  Nummerformat: 'Number format',
+  'Årstall og løpenummer (f.eks. 2026-0001)': 'Year and sequence number (e.g. 2026-0001)',
+  'Fortløpende nummer (f.eks. 1051)': 'Continuous sequence (e.g. 1051)',
+  'Fakturanummeret er for høyt.': 'The invoice number is too high.',
   'Fortsett nummerserien fra ditt gamle program uten hull (bokføringsforskriften § 5-1-3). Serien kan bare flyttes fremover.':
     'Continue the invoice number sequence from your previous program without gaps (Bookkeeping Regulations § 5-1-3). The sequence can only move forward.',
   'Neste fakturanummer': 'Next invoice number',

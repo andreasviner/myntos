@@ -29,8 +29,11 @@ With KI on, anyone with `write` can also start two deeper reviews on a period:
 
 - **«Dyp KI-analyse»** (`type: "dyp"`): tags any unread vouchers in the period
   at `free` first, builds a deterministic packet of figures, splits, recurring
-  costs and largest vouchers, and asks Løynd at the chosen KI level (`free`,
-  `medium` or `thinking`) to write a structured report with charts drawn live
+  costs and largest vouchers, and asks Myntos's built-in KI at the chosen level
+  (`free`, `medium`, `thinking`, or `ultra` on KI Pro/Ekspert; Løynd in
+  Norway/France for open models, Vertex AI EU for `ultra`, or the company's
+  opt-in custom backend under `/utvikler/`) to write a structured report with
+  charts drawn live
   from the books. Every number in the report's prose is checked against the
   packet; any chart the model names is filled in from the dataset registry with
   exact book numbers.
@@ -40,7 +43,8 @@ With KI on, anyone with `write` can also start two deeper reviews on a period:
   deducted VAT or wrong account, foreign services without reverse-charge VAT,
   category/account mismatch, possible private expenses, customer receivables
   overdue more than 90 days, negative asset bank balance, large cost increases)
-  excluding any previously dismissed `(kode, emne)` findings, and asks Løynd to
+  excluding any previously dismissed `(kode, emne)` findings, and asks Myntos's
+  built-in KI at the chosen level (or opt-in custom backend) to
   explain and prioritise the findings in Norwegian. The model cannot downgrade
   a deterministic finding below its minimum severity, and any extra model
   observation must name at least one real voucher from the period (capped at

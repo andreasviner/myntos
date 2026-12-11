@@ -34,6 +34,16 @@ export const SESSION_EVENT = 'myntos:session';
 
 export type AuthState = 'inn' | 'ut';
 
+export type SessionStatus = 'pending' | 'authenticated' | 'unauthenticated' | 'unreachable';
+
+/**
+ * A fast gateway/restart failure (such as a 1-3 s deploy restart returning 502)
+ * finishes almost immediately and is worth one short retry before disturbing
+ * the user. A full TCP timeout (~20 s) has already waited long enough.
+ */
+const SESSION_RETRY_MAX_ELAPSED_MS = 4000;
+const SESSION_RETRY_DELAY_MS = 1200;
+
 function storage(): Storage | null {
   // Private-mode Safari and locked-down browsers throw on access, not on use.
   try {
@@ -71,17 +81,142 @@ export function signedInHint(): boolean {
 }
 
 let pending: Promise<Session | null> | null = null;
+let lastStatus: SessionStatus = 'pending';
+let retryingConnection = false;
+let unreachableListenersBound = false;
+
+/** Outcome of the latest `/auth/me` check on this page load. */
+export function sessionStatus(): SessionStatus {
+  return lastStatus;
+}
+
+/** True when `/auth/me` failed transiently (network/timeout/5xx) rather than returning 401. */
+export function isSessionUnreachable(): boolean {
+  return lastStatus === 'unreachable';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 
 async function fetchSession(): Promise<Session | null> {
+  lastStatus = 'pending';
+  const startedAt = Date.now();
   try {
-    return await getSession();
+    const session = await getSession();
+    lastStatus = 'authenticated';
+    return session;
   } catch (error) {
-    // 401 is the ordinary answer for a visitor, not a failure. Anything else,
-    // such as the API being down or CORS being wrong, is also not a reason to claim the
-    // user is signed in, so both land here; unexpected JS bugs are still reported.
-    if (error instanceof ApiError && error.isUnauthenticated) return null;
+    // 401 is the ordinary answer for a visitor or an expired cookie, not a failure.
+    if (error instanceof ApiError && error.isUnauthenticated) {
+      lastStatus = 'unauthenticated';
+      return null;
+    }
+
+    // Absorb brief deploy restarts (fast 502/503 or connection reset) with one
+    // short retry before surfacing the connection-unavailable notice.
+    if (
+      error instanceof ApiError &&
+      error.isTransient &&
+      Date.now() - startedAt < SESSION_RETRY_MAX_ELAPSED_MS
+    ) {
+      await sleep(SESSION_RETRY_DELAY_MS);
+      try {
+        const session = await getSession();
+        lastStatus = 'authenticated';
+        return session;
+      } catch (retryError) {
+        if (retryError instanceof ApiError && retryError.isUnauthenticated) {
+          lastStatus = 'unauthenticated';
+          return null;
+        }
+        reportUnexpectedError(retryError);
+        lastStatus = 'unreachable';
+        return null;
+      }
+    }
+
     reportUnexpectedError(error);
+    lastStatus = 'unreachable';
     return null;
+  }
+}
+
+/**
+ * Reveal the shared connection-unavailable banner in `BaseLayout`.
+ *
+ * When `hideLoading` is set, also hides initial `.loading-box` placeholders
+ * inside `main.page` so authenticated pages that exited early before hiding
+ * their loader do not spin forever beneath the banner.
+ */
+export function showSessionUnreachableNotice(options: { hideLoading?: boolean } = {}): void {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
+  const notice = document.querySelector<HTMLElement>('[data-session-unreachable]');
+  if (notice !== null) {
+    notice.hidden = false;
+  }
+  if (options.hideLoading) {
+    const main = document.querySelector<HTMLElement>('main.page');
+    if (main !== null) {
+      for (const loader of main.querySelectorAll<HTMLElement>('.loading-box')) {
+        loader.hidden = true;
+      }
+    }
+  }
+}
+
+function hideSessionUnreachableNotice(): void {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
+  const notice = document.querySelector<HTMLElement>('[data-session-unreachable]');
+  if (notice !== null) notice.hidden = true;
+}
+
+/**
+ * Probe `/auth/me` once and reload as soon as the API answers again (200 or
+ * 401). Keeps the current page in place without a jarring reload if the API is
+ * still unreachable.
+ */
+export async function retrySessionConnection(): Promise<boolean> {
+  if (retryingConnection) return false;
+  retryingConnection = true;
+
+  const notice =
+    typeof document !== 'undefined' && typeof document.querySelector === 'function'
+      ? document.querySelector<HTMLElement>('[data-session-unreachable]')
+      : null;
+  const button = notice?.querySelector<HTMLButtonElement>('[data-session-retry]') ?? null;
+  const detail = notice?.querySelector<HTMLElement>('[data-session-unreachable-detail]') ?? null;
+
+  if (button !== null) {
+    button.disabled = true;
+    button.textContent = t('Prøver igjen …', 'Retrying …');
+  }
+
+  try {
+    await getSession();
+    window.location.reload();
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && error.isUnauthenticated) {
+      // The API is back and confirmed the session really did expire.
+      window.location.reload();
+      return true;
+    }
+    if (detail !== null) {
+      detail.textContent = t(
+        'Fortsatt ingen kontakt med serveren. Prøv igjen om et øyeblikk.',
+        'Still unable to reach the server. Please try again in a moment.',
+      );
+    }
+    if (button !== null) {
+      button.disabled = false;
+      button.textContent = t('Prøv igjen', 'Try again');
+    }
+    return false;
+  } finally {
+    retryingConnection = false;
   }
 }
 
@@ -98,6 +233,21 @@ export function loadSession(force = false): Promise<Session | null> {
 
 /** Reveal the right half of the page and fill in the header. */
 export function applyChrome(session: Session | null): void {
+  if (session === null && lastStatus === 'unreachable') {
+    // Do not wipe the signed-in hint, chrome hint, or company name when the API
+    // could not be reached: the httpOnly session cookie was never rejected, and
+    // flipping to `data-auth="ut"` would both look like a forced sign-out and
+    // let `siteprefs.ts` mistake an authenticated user for a signed-out visitor
+    // (SEC-31). Keep the current shell and show a calm retry notice when this
+    // browser was signed in.
+    if (signedInHint()) {
+      setAuthState('inn');
+      showSessionUnreachableNotice();
+    }
+    return;
+  }
+
+  hideSessionUnreachableNotice();
   setAuthState(session === null ? 'ut' : 'inn');
   rememberAuth(session === null ? 'ut' : 'inn');
 
@@ -105,10 +255,8 @@ export function applyChrome(session: Session | null): void {
     void loadFeatures();
     // Nothing to remember about a header nobody is looking at, and a stale hint
     // would paint the previous account's person and company on the next visit.
-    // The company's *id* is kept (see `forgetActiveCompanyName`): /auth/me
-    // answers the same way for an expired cookie and for an API that could not
-    // be reached, and only one of those is a reason to forget which client you
-    // were working on.
+    // The company's *id* is kept (see `forgetActiveCompanyName`): a regnskapsfører
+    // whose cookie expired returns to the same client after signing back in.
     forgetChrome();
     forgetActiveCompanyName();
     clearCompanyLogoCache();
@@ -215,9 +363,25 @@ export function bootstrapChrome(): void {
 
   watchCompanyListForSandbox();
   watchForForeignSwitch();
+  watchSessionUnreachable();
   void loadSession()
     .then(applyChrome)
     .catch((error: unknown) => reportUnexpectedError(error));
+}
+
+function watchSessionUnreachable(): void {
+  if (unreachableListenersBound) return;
+  const notice = document.querySelector<HTMLElement>('[data-session-unreachable]');
+  if (notice === null) return;
+  unreachableListenersBound = true;
+  notice.querySelector<HTMLButtonElement>('[data-session-retry]')?.addEventListener('click', () => {
+    void retrySessionConnection();
+  });
+  window.addEventListener('online', () => {
+    if (!notice.hidden) {
+      void retrySessionConnection();
+    }
+  });
 }
 
 /**
@@ -275,6 +439,9 @@ function clearSessionStorageKeys(): void {
  * password reset, account erasure, or switching login method).
  */
 export function clearClientSessionState(options: { keepCompanyId?: boolean } = {}): void {
+  pending = null;
+  lastStatus = 'unauthenticated';
+  hideSessionUnreachableNotice();
   rememberAuth('ut');
   if (typeof document !== 'undefined') setAuthState('ut');
   if (options.keepCompanyId) forgetActiveCompanyName();
@@ -320,8 +487,19 @@ export async function signInAgain(): Promise<void> {
   }
 }
 
-/** Send a visitor to the login page, remembering where they were headed. */
-export function redirectToLogin(): void {
+/**
+ * Send a visitor to the login page, remembering where they were headed.
+ *
+ * Refuses to bounce the user to `/logg-inn/` when `/auth/me` failed because the
+ * server was unreachable (network timeout or 5xx): their httpOnly session
+ * cookie was never rejected, so keeping them in place with a retry notice
+ * avoids throwing them out of an active workspace during a brief outage.
+ */
+export function redirectToLogin(options: { force?: boolean } = {}): void {
+  if (!options.force && lastStatus === 'unreachable') {
+    showSessionUnreachableNotice({ hideLoading: true });
+    return;
+  }
   const target = window.location.pathname + window.location.search;
   window.location.href = `/logg-inn/?neste=${encodeURIComponent(target)}`;
 }
@@ -383,7 +561,8 @@ const NEXT_BASE = 'https://myntos.invalid';
 export function setActiveCompany(company: Company): void {
   writeActiveCompany(company);
   setClientErrorReportingEnabled(Boolean(company.data_sharing && company.data_sharing !== 'none'));
-  paintCompany(company.name, company.verified, isSandboxOrgnr(company.orgnr));
+  const hideUnverified = company.verified || company.orgnr === null || company.is_private === true;
+  paintCompany(company.name, hideUnverified, isSandboxOrgnr(company.orgnr));
 }
 
 /**

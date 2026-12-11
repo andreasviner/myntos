@@ -111,3 +111,315 @@ describe('clearClientSessionState', () => {
     expect(sess.get('unrelated')).toBe('keep');
   });
 });
+
+interface FakeElement {
+  hidden: boolean;
+  disabled?: boolean;
+  textContent: string;
+  querySelector: (selector: string) => FakeElement | null;
+  querySelectorAll: (selector: string) => FakeElement[];
+}
+
+function makeStorage(initial: Record<string, string> = {}): {
+  map: Map<string, string>;
+  storage: Storage;
+} {
+  const map = new Map<string, string>(Object.entries(initial));
+  const storage: Storage = {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (k) => map.get(k) ?? null,
+    key: (i) => [...map.keys()][i] ?? null,
+    removeItem: (k) => {
+      map.delete(k);
+    },
+    setItem: (k, v) => {
+      map.set(k, v);
+    },
+  };
+  return { map, storage };
+}
+
+function setupSessionDom(options: { signedIn?: boolean; pathname?: string } = {}) {
+  const initialLocal: Record<string, string> = options.signedIn
+    ? {
+        'myntos.signed-in': '1',
+        'myntos.chrome': '{"user":"Ada","companies":1}',
+        'myntos.company': '{"id":7,"name":"Eksempel AS","verified":true}',
+      }
+    : {};
+  const { map: local, storage: localStorage } = makeStorage(initialLocal);
+  const { storage: sessionStorage } = makeStorage();
+
+  const retryButton: FakeElement = {
+    hidden: false,
+    disabled: false,
+    textContent: 'Prøv igjen',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const detailNode: FakeElement = {
+    hidden: false,
+    textContent: 'Prøv igjen om et øyeblikk.',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const notice: FakeElement = {
+    hidden: true,
+    textContent: '',
+    querySelector: (sel) => {
+      if (sel === '[data-session-retry]') return retryButton;
+      if (sel === '[data-session-unreachable-detail]') return detailNode;
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+  const loader: FakeElement = {
+    hidden: false,
+    textContent: '',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const mainPage: FakeElement = {
+    hidden: false,
+    textContent: '',
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === '.loading-box' ? [loader] : []),
+  };
+
+  const dataset: Record<string, string> = { auth: options.signedIn ? 'inn' : 'ut' };
+  const dispatched: Array<{ type: string; detail: unknown }> = [];
+  const reload = vi.fn();
+  const location = {
+    pathname: options.pathname ?? '/faktura/',
+    search: '',
+    href: `https://myntos.no${options.pathname ?? '/faktura/'}`,
+    reload,
+  };
+
+  vi.stubGlobal('CustomEvent', class FakeCustomEvent<T> {
+    type: string;
+    detail: T;
+    constructor(type: string, init?: { detail?: T }) {
+      this.type = type;
+      this.detail = init?.detail as T;
+    }
+  });
+  vi.stubGlobal('window', {
+    localStorage,
+    sessionStorage,
+    location,
+    addEventListener: vi.fn(),
+  });
+  vi.stubGlobal('document', {
+    documentElement: { dataset },
+    querySelector: (sel: string) => {
+      if (sel === '[data-session-unreachable]') return notice;
+      if (sel === 'main.page') return mainPage;
+      return null;
+    },
+    querySelectorAll: () => [],
+    dispatchEvent: (event: { type: string; detail: unknown }) => {
+      dispatched.push({ type: event.type, detail: event.detail });
+      return true;
+    },
+  });
+
+  return { local, dataset, notice, retryButton, detailNode, loader, location, reload, dispatched };
+}
+
+describe('session resilience during transient network / 5xx outages', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps a signed-in user in place and suppresses login redirect on slow network timeout', async () => {
+    vi.useFakeTimers();
+    const env = setupSessionDom({ signedIn: true, pathname: '/faktura/' });
+
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      vi.advanceTimersByTime(15_000);
+      throw new TypeError('Failed to fetch');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+
+    const mod = await import('./session');
+    const session = await mod.loadSession();
+
+    expect(session).toBeNull();
+    expect(mod.sessionStatus()).toBe('unreachable');
+    expect(mod.isSessionUnreachable()).toBe(true);
+    // Slow timeout (> 4s) must not stall the user for a second full timeout.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    mod.applyChrome(session);
+
+    // Hints, auth shell, and company name survive untouched.
+    expect(env.dataset.auth).toBe('inn');
+    expect(env.local.get('myntos.signed-in')).toBe('1');
+    expect(env.local.get('myntos.chrome')).toBe('{"user":"Ada","companies":1}');
+    expect(env.local.get('myntos.company')).toBe('{"id":7,"name":"Eksempel AS","verified":true}');
+    // SEC-31: must not announce signed-out to siteprefs.ts.
+    expect(env.dataset.sessionReady).toBeUndefined();
+    expect(env.dispatched).toEqual([]);
+    // Connection banner is shown.
+    expect(env.notice.hidden).toBe(false);
+
+    // Authenticated page calls redirectToLogin(): must stay put and stop spinner.
+    mod.redirectToLogin();
+    expect(env.location.href).toBe('https://myntos.no/faktura/');
+    expect(env.loader.hidden).toBe(true);
+  });
+
+  it('absorbs a brief fast 502 deploy restart with one short retry', async () => {
+    vi.useFakeTimers();
+    const env = setupSessionDom({ signedIn: true, pathname: '/kontantstrom/' });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            user: {
+              id: 1,
+              email: 'ada@example.no',
+              full_name: 'Ada',
+              email_verified: true,
+              has_password: true,
+              providers: [],
+            },
+            memberships: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+
+    const mod = await import('./session');
+    const promise = mod.loadSession();
+    await vi.advanceTimersByTimeAsync(1200);
+    const session = await promise;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(session?.user.email).toBe('ada@example.no');
+    expect(mod.sessionStatus()).toBe('authenticated');
+
+    mod.applyChrome(session);
+    expect(env.dataset.auth).toBe('inn');
+    expect(env.dataset.sessionReady).toBe('true');
+    expect(env.notice.hidden).toBe(true);
+    expect(env.dispatched).toHaveLength(1);
+  });
+
+  it('still clears hints and redirects to /logg-inn/ on a confirmed 401', async () => {
+    const env = setupSessionDom({ signedIn: true, pathname: '/faktura/' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: 'Ikke innlogget', code: 'unauthenticated' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    vi.resetModules();
+
+    const mod = await import('./session');
+    const session = await mod.loadSession();
+
+    expect(session).toBeNull();
+    expect(mod.sessionStatus()).toBe('unauthenticated');
+    expect(mod.isSessionUnreachable()).toBe(false);
+
+    mod.applyChrome(session);
+    expect(env.dataset.auth).toBe('ut');
+    expect(env.local.has('myntos.signed-in')).toBe(false);
+    expect(env.local.has('myntos.chrome')).toBe(false);
+    expect(JSON.parse(env.local.get('myntos.company') ?? '{}')).toEqual({
+      id: 7,
+      name: '',
+      verified: false,
+    });
+    expect(env.dataset.sessionReady).toBe('true');
+    expect(env.notice.hidden).toBe(true);
+
+    mod.redirectToLogin();
+    expect(env.location.href).toBe('/logg-inn/?neste=%2Ffaktura%2F');
+  });
+
+  it('does not show the connection banner to signed-out visitors on public pages', async () => {
+    vi.useFakeTimers();
+    const env = setupSessionDom({ signedIn: false, pathname: '/priser/' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => {
+        vi.advanceTimersByTime(10_000);
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+    vi.resetModules();
+
+    const mod = await import('./session');
+    const session = await mod.loadSession();
+    mod.applyChrome(session);
+
+    expect(env.dataset.auth).toBe('ut');
+    expect(env.notice.hidden).toBe(true);
+    expect(env.dispatched).toEqual([]);
+  });
+
+  it('shows the banner without redirecting when retry fails, and reloads once API answers again', async () => {
+    vi.useFakeTimers();
+    const env = setupSessionDom({ signedIn: true, pathname: '/bilag/' });
+    const fetchMock = vi
+      .fn()
+      // Initial /auth/me fails after > 4s (slow timeout, no automatic retry)
+      .mockImplementationOnce(async () => {
+        vi.advanceTimersByTime(10_000);
+        throw new TypeError('Failed to fetch');
+      })
+      // First manual retry still fails
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      // Second manual retry gets 200 OK
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            user: {
+              id: 1,
+              email: 'ada@example.no',
+              full_name: 'Ada',
+              email_verified: true,
+              has_password: true,
+              providers: [],
+            },
+            memberships: [],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.resetModules();
+
+    const mod = await import('./session');
+    await mod.loadSession();
+    mod.applyChrome(null);
+    expect(env.notice.hidden).toBe(false);
+
+    const first = await mod.retrySessionConnection();
+    expect(first).toBe(false);
+    expect(env.reload).not.toHaveBeenCalled();
+    expect(env.retryButton.disabled).toBe(false);
+    expect(env.detailNode.textContent).toContain('Fortsatt ingen kontakt');
+
+    const second = await mod.retrySessionConnection();
+    expect(second).toBe(true);
+    expect(env.reload).toHaveBeenCalledTimes(1);
+  });
+});

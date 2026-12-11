@@ -27,7 +27,7 @@ The four ``company`` columns are what a salgsdokument has to be able to state
 about the seller: whether "MVA" follows the orgnr, whether "Foretaksregisteret"
 must appear, which organisasjonsform decides that, and where to pay. They are
 added with ``server_default`` so existing rows get a value, and the default is
-then dropped — the model does not declare one, and leaving it in the database
+then dropped: the model does not declare one, and leaving it in the database
 would make every future autogenerate want to remove it.
 
 ``batch_alter_table`` with an explicit ``copy_from`` (see revisions 3d7c15ba90e4

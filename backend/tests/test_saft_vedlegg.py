@@ -524,3 +524,65 @@ def test_a_document_is_cut_the_same_way_every_time() -> None:
     other = pages_pdf([*PRINTOUT_PAGES[:1], ["Et annet vedlegg"], *PRINTOUT_PAGES[2:]])
     with pytest.raises(InvalidPrintoutError):
         printout.cut(other, name="b.pdf", vouchers=with_documents[:1])
+
+
+def test_upload_and_archive_release_request_session_before_storage_and_background_work(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Printout upload and archive jobs must not leave an open request transaction behind."""
+    from collections.abc import AsyncIterator
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from myntos.db.session import get_session
+    from myntos.saft import intake, jobs
+
+    company = _books_brought_over(client)
+    observed: dict[str, bool] = {}
+    active: list[AsyncSession] = []
+    teardown_in_tx: list[bool] = []
+
+    orig_get_session = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+
+    async def tracked_session() -> AsyncIterator[AsyncSession]:
+        async for session in orig_get_session():
+            active.append(session)
+            try:
+                yield session
+                teardown_in_tx.append(session.in_transaction())
+            finally:
+                active.pop()
+
+    orig_keep = intake.keep_printouts
+    orig_read = jobs.read_documents
+    orig_post = jobs.post_documents
+
+    async def tracked_keep(*args: Any, **kwargs: Any) -> Any:
+        observed["keep_printouts"] = active[-1].in_transaction()
+        return await orig_keep(*args, **kwargs)
+
+    async def tracked_read(*args: Any, **kwargs: Any) -> None:
+        observed["jobs.read_documents"] = active[-1].in_transaction()
+        await orig_read(*args, **kwargs)
+
+    async def tracked_post(*args: Any, **kwargs: Any) -> None:
+        observed["jobs.post_documents"] = active[-1].in_transaction()
+        await orig_post(*args, **kwargs)
+
+    monkeypatch.setattr(intake, "keep_printouts", tracked_keep)
+    monkeypatch.setattr(jobs, "read_documents", tracked_read)
+    monkeypatch.setattr(jobs, "post_documents", tracked_post)
+    client.app.dependency_overrides[get_session] = tracked_session  # type: ignore[attr-defined]
+    try:
+        uploaded = _upload(client, company["id"], ("Bilag.pdf", the_printout()))
+        assert uploaded.status_code == 202, uploaded.text
+        assert observed["keep_printouts"] is False
+        assert observed["jobs.read_documents"] is False
+        assert teardown_in_tx[-1] is False
+
+        archived = _archive(client, company["id"], uploaded.json()["id"])
+        assert archived.status_code == 202, archived.text
+        assert observed["jobs.post_documents"] is False
+        assert teardown_in_tx[-1] is False
+    finally:
+        client.app.dependency_overrides[get_session] = orig_get_session  # type: ignore[attr-defined]

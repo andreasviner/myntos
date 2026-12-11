@@ -501,7 +501,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { orgnummer } from '../lib/format';
+  import { companyOrgnrLabel } from '../lib/format';
   import {
     auditCategoryLabel,
     formatOsloDateTime,
@@ -1000,7 +1000,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const company = currentCompany(companies);
       if (company === undefined) return;
       activeCompany = company;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       updateCsvLink();
 
       const [overview, auditPage] = await Promise.all([

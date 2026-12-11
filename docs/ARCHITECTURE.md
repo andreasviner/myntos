@@ -2,28 +2,29 @@
 
 > Facts below about Skatteetaten/Digdir/Cloudflare were researched and
 > verified against official sources in July 2026. Re-verify anything
-> load-bearing before implementing against it — government APIs move.
+> load-bearing before implementing against it: government APIs move.
 
 ## System overview
 
 ```mermaid
 flowchart LR
     subgraph Cloudflare
-        FE[Astro frontend<br/>Workers + static assets]
-        R2[(R2 bucket<br/>jurisdiction=eu<br/>bilag PDFs)]
+        FE[Astro frontends<br/>Workers + static assets]
+        R2[(R2 bucket<br/>jurisdiction=eu<br/>bilag archive)]
         R2W[(R2 bucket<br/>jurisdiction=eu<br/>uploads, ≤ 14 days)]
     end
-    subgraph "Self-hosted, Norway"
+    subgraph "Gigahost AS, Sandefjord (Norway)"
         CADDY[Caddy<br/>TLS for api.myntos.no]
         BE[FastAPI backend<br/>uvicorn under systemd]
     end
-    PG[(PostgreSQL<br/>EEA region)]
+    PG[(Neon PostgreSQL<br/>Frankfurt, EEA + PITR)]
     MP[Maskinporten]
     IDP[ID-porten]
     IDURA[Idura, EU<br/>BankID sign-in]
     ALT[Altinn 3<br/>instance APIs]
     SKE[Skatteetaten APIs]
-    LOYND[Løynd<br/>KI, inside the EEA]
+    LOYND[Løynd, EEA<br/>Lite, Medium, Smart & OCR]
+    VERTEX[Google Cloud Vertex AI, EU<br/>Ultra tier, text-only]
     MOLLIE[Mollie, EEA<br/>KI plan payments]
 
     FE -->|/api/*| CADDY
@@ -37,7 +38,8 @@ flowchart LR
     BE -->|code exchange, private_key_jwt| IDURA
     BE -->|token exchange| ALT
     BE --> SKE
-    BE -->|only with KI on| LOYND
+    BE -->|KI on: open models & OCR| LOYND
+    BE -->|KI Pro/Ekspert: Ultra only| VERTEX
     BE -->|create, re-fetch| MOLLIE
     MOLLIE -.->|webhook: a payment id| CADDY
     FE -->|checkout redirect| MOLLIE
@@ -82,7 +84,7 @@ account, so what it actually granted was invisible. See
 - **`CompanyMembership`** is what grants access: one row per person per company,
   carrying the role. Roles are `owner`, `admin`, `member`, `viewer`, and the
   role → permission table lives in exactly one place
-  (`domain/identity/access.py`) — no endpoint compares roles itself. Two rules
+  (`domain/identity/access.py`); no endpoint compares roles itself. Two rules
   are load-bearing: only an owner may create, demote or remove an owner (else
   the owner/admin split is decorative), and the last owner may not leave (books
   nobody owns can be neither billed nor shared). The same person can own their
@@ -100,7 +102,7 @@ account, so what it actually granted was invisible. See
 - Colleagues join through an **invitation** addressed to an email address, which
   names the company it is for. Only
   the token's hash is stored, it is single-use, and the accepting account's
-  address must match the invited one — a forwarded link is not a ticket in.
+  address must match the invited one: a forwarded link is not a ticket in.
   An invitation may also carry the **name** of the person it is meant for, which
   is a label and never a check: it greets them in the email and lets the
   company's board list show that they have been asked. Because the token cannot
@@ -118,7 +120,7 @@ account, so what it actually granted was invisible. See
 
 Creating a company proves nothing: anyone can type nine digits into a form. So a
 set of books starts **unconfirmed**, and `POST /api/v1/companies/{id}/bekreft`
-is what turns it into a claim — the caller's ID-porten login is spent on
+is what turns it into a claim: the caller's ID-porten login is spent on
 Altinn's own list of parties they may act for
 (`integrations/altinn/authorized_parties.py`), and only an orgnr on that list
 may be confirmed. It is the same evidence a submission later rests on, which is
@@ -156,7 +158,7 @@ is still usually the better one; a regnskapsfører keeping their own copy of a
 client's books can also simply leave them unconfirmed.
 
 Nothing is gated on it. An unconfirmed company books, invoices and reports
-exactly like a confirmed one — bookkeeping does not wait for BankID on a Sunday
+exactly like a confirmed one; bookkeeping does not wait for BankID on a Sunday
 evening. What the confirmation settles is *whose* company it is. Until it is
 settled, the header carries a small red dot beside the company name and
 `/organisasjon/` opens with a yellow banner and a **Bekreft selskapet** button.
@@ -169,7 +171,7 @@ The register is asked for everything it has, not for a name and an address.
 Every field left out is a field somebody types instead, and typing is where a
 set of books ends up describing a subtly different entity.
 
-`GET /api/v1/enhetsregisteret/{orgnr}` returns the whole entry — organisasjonsform,
+`GET /api/v1/enhetsregisteret/{orgnr}` returns the whole entry: organisasjonsform,
 business and postal addresses with kommune, næringskoder, contact details,
 stiftelses- and registreringsdatoer, employee count, sector code, share capital,
 vedtektsfestet formål, former names, konkurs/avvikling markings, and, for a
@@ -177,7 +179,7 @@ subunit, the `overordnetEnhet` it belongs to.
 `GET /api/v1/enhetsregisteret/{orgnr}/roller` returns who holds a registered
 role: styre with its leder, medlemmer and varamedlemmer, daglig leder, innehaver,
 revisor, regnskapsfører, forretningsfører, bostyrer, kontaktperson. Roles live on
-the main unit only — `/underenheter/{orgnr}/roller` is a 404 — so a subunit's are
+the main unit only (`/underenheter/{orgnr}/roller` is a 404), so a subunit's are
 read from its parent.
 
 **The register is searched by name in one place only**: the invoice proposal
@@ -199,9 +201,9 @@ register has ended is filtered out rather than shown greyed: the list answers
 "who may act for this company today", and a former daglig leder in it is a wrong
 answer, not a historical note.
 
-A small subset is **stored** on the company — `industry_code`,
+A small subset is **stored** on the company (`industry_code`,
 `industry_description`, `website`, `phone`, `email`, `parent_orgnr`, alongside
-the address and registration flags that were already there — because something
+the address and registration flags that were already there), because something
 in the system uses each of them: the næringskode for a næringsspesifikasjon, the
 contact details for a salgsdokument. `register_synced_at` is what makes that a
 cache rather than a second opinion. The rest is fetched live for display and
@@ -213,8 +215,8 @@ fields that moved**. A refresh that silently rewrote the VAT flag would change
 what every future invoice claims without anyone being told. Two rules keep it
 honest: a null from the register means "we never had this", not "delete what you
 stored"; and the **name is never overwritten**, because a name somebody edited
-on purpose and one that has gone stale are indistinguishable from the server —
-the register's name is shown beside the stored one instead.
+on purpose and one that has gone stale are indistinguishable from the server.
+The register's name is shown beside the stored one instead.
 
 The refresh also runs by itself when a company is created and when one is
 confirmed, both best-effort. Brønnøysund being slow must not turn a completed
@@ -273,8 +275,8 @@ to `Konto {id}`, and leaves a name somebody chose alone.
 - A federated identity is only linked to an **existing** account when the
   provider asserts the email is **verified**, or when the person links it from
   `/konto/` while signed in to that account. Matching on the address alone is
-  the classic federated-login account-takeover — Microsoft's nOAuth advisory is
-  the same bug — and refusing is the whole defence. A *new* account is created
+  the classic federated-login account-takeover (Microsoft's nOAuth advisory is
+  the same bug), and refusing is the whole defence. A *new* account is created
   either way, because there is nobody to take over and refusing would block
   every Microsoft user (see below); it is simply recorded as unverified.
 - **BankID asserts no address at all**, so the rule above has nothing to work
@@ -344,7 +346,7 @@ to `Konto {id}`, and leaves a name somebody chose alone.
   somebody still needs. The whole line is drawn in [gdpr.md](gdpr.md).
 - Cookie-authenticated **writes** additionally require an `Origin` in the CORS
   allow-list, as a second layer behind `SameSite`. Bearer-authenticated requests
-  skip the check — the header has to be attached deliberately.
+  skip the check: the header has to be attached deliberately.
 
 **Email** is a handful of messages and two transports. The first is the
 invitation, composed in `domain/identity/invitation_mail.py` and sent inline by
@@ -407,9 +409,26 @@ invitation link does, so it never reaches a server log or a Referer.
   a `bankid_notice` row so the cap counts it; the reset endpoint refuses a link
   for one anyway (`bankid_account`).
 - **Throttle:** `ACCOUNT_MAIL_MAX_PER_HOUR` links of one kind per account per
-  rolling hour, counted from the token rows: the mail-side twin of the per-account
-  login lockout, and like it, bounding one address rather than a sender.
-  Signed in, the limit is a 429; anonymous, it is silently the same 202.
+  rolling hour, counted from the token rows, plus
+  `EMAIL_VERIFICATION_COOLDOWN_SECONDS` (60 s) between interactive verification
+  resends. Public unauthenticated endpoints (`POST /auth/register`,
+  `POST /auth/password/forgot`) also enforce per-IP rolling-hour caps
+  (`AUTH_REGISTER_MAX_PER_IP_PER_HOUR`,
+  `AUTH_PASSWORD_RESET_MAX_PER_IP_PER_HOUR`), company invitations enforce
+  per-user/per-company hourly caps with a tighter cap for unverified accounts
+  (`INVITATION_UNVERIFIED_MAX_PER_HOUR`), and optional Cloudflare Turnstile
+  verification activates automatically whenever both `TURNSTILE_SITE_KEY` and
+  `TURNSTILE_SECRET_KEY` are configured (`core/turnstile.py`, exposed via
+  `GET /auth/providers`).
+- **Outbound reputation guard (`core/mail_guard.py`):** sits directly in front
+  of `CloudflareMailer` and `SmtpMailer` and blocks reserved/placeholder
+  domains (`example.com`, `example.no`, `*.test`, `*.invalid`, `*.localhost`,
+  etc.), checks DNS MX / RFC 7505 Null-MX / NXDOMAIN with a bounded TTL cache
+  (failing open on transient DNS timeouts), remembers permanently bounced or
+  provider-suppressed recipients by SHA-256 hash (`MAIL_BOUNCE_SUPPRESSION_HOURS`),
+  enforces per-recipient hourly and duplicate-subject cooldown caps that
+  survive account deletion/re-creation, and applies a process-wide outbound
+  circuit breaker (`MAIL_GLOBAL_MAX_PER_MINUTE`, `MAIL_GLOBAL_MAX_PER_HOUR`).
 - **Without mail configured** none of this is offered: `/auth/providers` says
   `email_delivery: false`, the login page shows no "Glemt passordet?", the
   notice never appears, and both request endpoints answer 503 (a fact about the
@@ -509,7 +528,7 @@ redirect-only `Set-Cookie` headers on a first visit. The ID-porten flow carries
 the same cookie, and its callback also requires the session to be the account
 that started it.
 `/auth/{provider}/start` and `/auth/{provider}/callback` are generic, and
-`/auth/providers` lists only what this deployment has credentials for — so a
+`/auth/providers` lists only what this deployment has credentials for, so a
 button can never lead to a 503. Adding a provider needs no migration:
 `user_identity.provider` is a VARCHAR precisely so the list can grow. This is
 Myntos's own login plane and shares nothing with the government login
@@ -523,14 +542,14 @@ genuinely differ, and each has bitten real systems:
 | | Google | Microsoft (Entra ID) |
 | --- | --- | --- |
 | Issuer check | two accepted spellings | discovery returns a `{tenantid}` **template**, resolved against the token's own `tid` (validated as a GUID first) |
-| Email verified | `email_verified` | **not sent** — `xms_edov` optional claim instead |
+| Email verified | `email_verified` | **not sent**; `xms_edov` optional claim instead |
 | Email claim | `email` | `email`, falling back to `preferred_username` |
 
 The Microsoft row is the interesting one. Entra ID never emits
 `email_verified`; the equivalent is `xms_edov` ("email domain owner verified"),
 an optional claim that has to be switched on in the app registration and that
 exists as Microsoft's own remediation for nOAuth. Absence therefore reads as
-*unverified* — which stops a Microsoft login from being attached to an existing
+*unverified*, which stops a Microsoft login from being attached to an existing
 Myntos account, without preventing a new one. `MICROSOFT_TENANT` is an
 authorization boundary rather than a formality: `common` lets any Microsoft
 tenant in the world start a sign-in.
@@ -662,7 +681,7 @@ cost from a private withdrawal, and the difference is exactly what the
 næringsspesifikasjon and the MVA-melding are built from. So the register asks,
 with a catalogue of types (`domain/ledger/cashflow.py`) that each carry:
 
-- the **account** the amount books to — and through that account, the per-year
+- the **account** the amount books to and, through that account, the per-year
   `GroupingCategory`/`GroupingCode` that becomes a skattemelding post;
 - the **default VAT code**, which is what the MVA-melding aggregates over; and
 - a **note stating the assumption**, because the default is a default. Rented
@@ -682,13 +701,13 @@ Salg 1 250 kr, 25 % mva                 Kontorrekvisita 625 kr, 25 % mva
 
 - The user enters the **gross** amount, because that is the number on the bank
   statement. `posting.split_gross` derives the net as `gross / (1 + rate)` and
-  the VAT as `gross - net` — never `net * rate`, which rounds the two halves
+  the VAT as `gross - net`, never `net * rate`, which rounds the two halves
   independently and leaves vouchers an øre out of balance.
 - `TaxInformation` goes on the **basis** line, never the VAT-account line
   (`posting.set_tax_information` is the single writer, so the two callers
   cannot drift).
-- Entries are **posted immediately** — the money has moved, there is nothing
-  provisional about it — and are therefore immutable. A mistake is undone by
+- Entries are **posted immediately** (the money has moved, there is nothing
+  provisional about it) and are therefore immutable. A mistake is undone by
   reversal, and `gl_transaction.reverses_transaction_pk` records which entry
   was undone so an auditor can see both, and so nothing is reversed twice.
 - **Every voucher records who entered it**
@@ -700,7 +719,7 @@ Salg 1 250 kr, 25 % mva                 Kontorrekvisita 625 kr, 25 % mva
   and a correction record **whoever performed them**, not whoever made the
   entry being fixed: those are different people often enough that copying would
   misattribute the one action a reader most wants attributed.
-  The column is nullable and stays that way — rows predating it, GDPR erasure
+  The column is nullable and stays that way: rows predating it, GDPR erasure
   taking the person and leaving the record (`ondelete="SET NULL"`, since a
   posted voucher outlives every account), and any future job that posts with
   nobody logged in. It reaches the SAF-T export as `Transaction/SourceID`, the
@@ -763,7 +782,7 @@ from Tine as the farm's sale.
 and `Suppliers`. It is optional, because most payments have no counterparty
 worth registering and demanding one makes people invent placeholder suppliers.
 Each party settles against a balance account derived from its type
-(kundefordringer or leverandørgjeld — SAF-T's `BalanceAccountStructure`), and
+(kundefordringer or leverandørgjeld, SAF-T's `BalanceAccountStructure`), and
 the reference goes on the **basis** line, like the tax information, because
 that is the line describing the trade. The party number and type are fixed once
 created: posted vouchers point at them, and SAF-T exports them per financial
@@ -773,7 +792,7 @@ year, so changing either would rewrite what past filings said.
 `myntos.storage`). PDF, PNG, JPEG, WebP, GIF and HEIC, each verified by magic
 number rather than by the uploader's `Content-Type` or extension; the storage
 key is generated and never derived from the filename; the SHA-256 is stored so the file handed to an auditor can be
-proven to be the one uploaded. The archive is **append-only** — there is no
+proven to be the one uploaded. The archive is **append-only**: there is no
 delete endpoint, because bokføringsloven § 13 requires primary documentation to
 stay available for five years after the financial year ends. The one thing
 that deletes a stored file is the daily purge of companies an owner deleted
@@ -810,13 +829,13 @@ computed from the original's key rather than stored, made on first request and
 regenerable at any time. `save_derived` is the one write that may replace an
 object, and it only accepts that prefix, so it cannot be pointed at a bilag.
 
-- **local** — filesystem, development only. The production host writes only to
+- **local**: filesystem, development only. The production host writes only to
   the unit's `ReadWritePaths`, and nothing is backed up from there.
-- **r2** — Cloudflare R2 over its S3 API, signed with SigV4. The
+- **r2**: Cloudflare R2 over its S3 API, signed with SigV4. The
   **jurisdiction is part of the endpoint hostname**
   (`<account>.eu.r2.cloudflarestorage.com`), fixed when the bucket is created
   and unchangeable afterwards, so pointing at the plain hostname does not fail
-  over — it silently writes accounting records outside the EEA.
+  over; it silently writes accounting records outside the EEA.
   `R2_JURISDICTION` therefore defaults to `eu` and has to be turned off
   deliberately. Missing or blank credentials fail at startup rather than at the
   first upload.
@@ -825,7 +844,7 @@ SigV4 is implemented in `storage/sigv4.py` against httpx rather than pulling in
 boto3: botocore is tens of megabytes of vendored service definitions and a
 synchronous transport, for about two hundred lines of use. The algorithm is
 published and fixed, the implementation is verified against AWS's own
-`get-vanilla` test vector, and the failure mode is benign — a signing mistake
+`get-vanilla` test vector, and the failure mode is benign: a signing mistake
 means R2 answers 403 on the first request rather than corrupting anything.
 
 ## Where the books start and where each year ends
@@ -1055,7 +1074,7 @@ isolated per origin):
 
 All three frontends are Astro, prerendered, no framework. The API lives on its
 own origin, so every page talks to it with `fetch(..., {credentials: 'include'})`;
-the session cookie is httpOnly, so no script on the page can read it — an XSS
+the session cookie is httpOnly, so no script on the page can read it: an XSS
 bug cannot exfiltrate a login. Passkeys share WebAuthn RP ID `myntos.no` across
 all three subdomains, and federated OAuth/BankID login accepts trusted portal
 origins in `redirect_to`.
@@ -1070,11 +1089,11 @@ and AI assistants see»). `data-auth` on `<html>` decides which half is displaye
 starts at `"ut"`. To avoid a returning user seeing the marketing page flash
 before their dashboard, an inline script in `<head>` reads a **hint** from
 `localStorage` before first paint. The hint is not a credential and grants
-nothing — `/auth/me` answers a moment later and overrules it either way.
+nothing; `/auth/me` answers a moment later and overrules it either way.
 
 The header is **company-first**: the company's name is the loud half and the
 signed-in person is the quiet line beneath it, because every page in the
-application is about a set of books rather than about an account — a
+application is about a set of books rather than about an account: a
 regnskapsfører switching client has to see *which* client at a glance, while
 their own name never changes. The whole name opens the **company menu**,
 because it is what somebody points at when they think "this company", and a
@@ -1092,10 +1111,11 @@ The signed-in nav is deliberately short: Oversikt, Betaling
 (`/kontantstrom/`), Faktura, Mottatt (`/innkommende/`), Analyse and KI
 (`/ki/`, saved KI chat over the company's books), plus Godkjenning while the
 company has keys switched on, and the cog. `/ki/about/` carries the public
-overview of Løynd, the levels, weekly quotas and monthly KI plans (reached from
-where KI is used, the company menu «Om KI og KI-plan» and the footer), while
-the company's KI on/off switch (`Company.ki_enabled`) lives in company settings
-(`/organisasjon/#ki`). «Betaling» rather than
+overview of Myntos's built-in KI (Løynd in Norway/EU, Vertex AI EU for «Ultra»,
+custom backends, and privacy guarantees; monthly KI plans and weekly quotas live
+on `/planer/`), reached from where KI is used, the company menu «Om KI og KI-plan»
+and the footer, while the company's KI on/off switch (`Company.ki_enabled`) lives
+in company settings (`/organisasjon/#ki`). «Betaling» rather than
 «Kontantstrøm», because it is the word on the button people already press on
 the overview and it names what they are about to do rather than the report it
 ends in. It is not a table of contents: `/parter/` is reached from the invoice
@@ -1108,7 +1128,7 @@ everywhere is no easier to find than one present where you are.
 | --- | --- |
 | `/` | Marketing when signed out; overview, totals and recent entries when signed in |
 | `/kontantstrom/` | The register: entry form, listing, reversal, bilag upload (several files at once, PDF or photograph, with a box for what the documents do not say) |
-| `/faktura/` | Salgsdokument: line editor with product quick-picker, line and document-level discounts, Norwegian/English PDF toggle, review step showing § 5-1 findings before issue, full and partial kreditnota, PDF (with optional company logo) and EHF download, sending as EHF over Peppol by default («Utsted og send som EHF» / «Send som EHF») with delivery status ([integrations/peppol.md](integrations/peppol.md)), plus tabs for recurring invoice templates («Faste fakturaer») and company logo («Firmalogo») |
+| `/faktura/` | Salgsdokument: line editor with product quick-picker, line and document-level discounts, Norwegian/English PDF toggle, review step showing § 5-1 findings before issue, full and partial kreditnota, PDF (with optional company logo) and EHF download, sending as EHF over Peppol by default («Utsted og send som EHF» / «Send som EHF») with delivery status ([integrations/peppol.md](integrations/peppol.md)), plus tabs for recurring invoice templates («Faste fakturaer») and invoice settings («Innstillinger»: `YYYY-XXXX` / sequential numbering and company logo) |
 | `/produkter/` | Reusable product and service catalogue (`domain/produkter/`): product number, name, description, unit, net price, cost price, margin, SAF-T VAT code and sales account, linked from the company menu and `/faktura/` |
 | `/tilbud/` | Quotes (`tilbud`) and order confirmations (`ordrebekreftelse`) (`domain/tilbud/`): customer and product pickers, line and document discounts, Norwegian/English pure-Python PDF with optional company logo, live BigInt øre totals, lifecycle tracking (`utkast`, `sendt`, `akseptert`, `avslatt`, `utlopt`, `fakturert`), and 1-click conversion into a draft invoice on `/faktura/` (zero ledger impact until the draft invoice is issued) |
 | `/saft/` | The SAF-T Financial file for one financial year: the backend's cross-reference findings first, the download only when none of them blocks, the version offered only for years that accept two. Reached from the note under the overview's figures, and per year from `/slett-selskap/` with `?aar=`. See [integrations/saf-t.md](integrations/saf-t.md#what-myntos-does-built-2026-10-09) |
@@ -1146,9 +1166,9 @@ everywhere is no easier to find than one present where you are.
 | `/organisasjon/` | Everything about **one company**: its own details (the only place its bank accounts, VAT registration, Foretaksregisteret and the address are edited), its subscription, who may open it and who has been invited to it, the Altinn confirmation of who it belongs to, its registration for sending e-invoices over Peppol (owners and admins, only once confirmed: [integrations/peppol.md](integrations/peppol.md)), what it lets Myntos use to improve Myntos (`Company.data_sharing`, owners and admins, the top level in red: [data-sharing.md](data-sharing.md)), and everything Enhetsregisteret holds about it including the board and the revisor. The board list marks who can open the books and offers to invite whoever cannot: [register-access.md](register-access.md). No account is shown here: see [company-isolation.md](company-isolation.md#the-account-is-not-a-company) |
 | `/tilbakemelding/` | Bug reports, improvements and wishes from anybody, signed in or not, kept without a name: the form, the reference shown once, one item read back or withdrawn by its `#ref=`, and the list the operator chose to publish in its own words. Linked from the footer and from `/funksjoner/`. See [feedback.md](feedback.md) |
 | `/drift/` | The operator's page, opened by the deployment's operator key and by no session or company key: aggregate deployment statistics (companies, KI tiers, invoices, EHF, bookkeeping and filings, without naming any company or person), every feedback item with the sender's text and its status, and the server's recorded failures, kept without anybody's data, with the `journalctl` command for the details. Not linked from anywhere, noindex. See [operator.md](operator.md) |
-| `/priser/`, `/bankpriser/`, `/funksjoner/`, `/about/`, `/kom-i-gang/` (and one guide per program under it), `/ansvar/`, `/personvern/`, `/vilkar/` | Marketing and legal pages, readable signed out: prices, a comparison of business banks, features, moving from another program, the disclaimer, the privacy policy and the terms. `/personvern/` and `/ki/about/` carry the public promise about KI ([§ KI](#ki-anywhere-in-the-product-one-provider-only)) |
+| `/priser/`, `/bankpriser/`, `/funksjoner/`, `/about/`, `/kom-i-gang/` (and one guide per program under it), `/ansvar/`, `/personvern/`, `/databehandleravtale/`, `/vilkar/` | Marketing and legal pages, readable signed out: prices, a comparison of business banks, features, moving from another program, the disclaimer, the privacy policy, the GDPR Art. 28 data processing agreement and the terms. `/personvern/`, `/databehandleravtale/` (fed from `frontend/src/data/underdatabehandlere.ts`) and `/ki/about/` carry the public promise about KI ([§ KI](#ki-optional-in-process-plugin-myntos-ki-løynd-by-default--vertex-ai-eu-for-ultra)) |
 
-`/faktura/` is three cards and one of them at a time — the form, the review,
+`/faktura/` is three cards and one of them at a time: the form, the review,
 and what came out. Issuing is irreversible, so the step between the form and a
 number in an unbroken series is something you **read**: it shows the fields the
 buyer is about to receive, the account the invoice is paid to, and every § 5-1
@@ -1157,7 +1177,7 @@ separate "save draft" button; submitting the form saves the draft, because the
 checks run against the *stored* document. Once issued, the PDF and the EHF are
 linked from that same card rather than only from the table below.
 
-Conventions the pages rely on — and the traps that go with them — are in
+Conventions the pages rely on, and the traps that go with them, are in
 [docs/frontend-conventions.md](frontend-conventions.md). The load-bearing one:
 **visibility is the `hidden` attribute**, and `BaseLayout.astro` has to declare
 `[hidden] { display: none !important }` for that to hold, because the browser's
@@ -1200,18 +1220,18 @@ Skatteetaten's policy as of 2026:
 | **Validate + submit** MVA-melding and skattemelding | **ID-porten** (a real person logs in, OIDC authorization-code) |
 
 A fully headless "accounting robot" that submits filings without a human is
-**not permitted** — this is a policy wall, not a technical one. Both token
+**not permitted**; this is a policy wall, not a technical one. Both token
 types are exchanged for an **Altinn token**
 (`platform.altinn.no/authentication/api/v1/exchange/{maskinporten|id-porten}`)
 before calling the Altinn 3 instance APIs that carry the actual submission.
 
 Consequences for the code:
 
-- `auth/maskinporten/` — m2m token provider (JWT grant, RFC 7523). The
+- `auth/maskinporten/`: m2m token provider (JWT grant, RFC 7523). The
   protocol details and sharp edges live in
   [integrations/maskinporten.md](integrations/maskinporten.md).
-- `auth/idporten/` — end-user OIDC flow: frontend redirect → backend
-  callback → token exchange. Needed before any submission milestone. It is
+- `auth/idporten/`: end-user OIDC flow (frontend redirect → backend
+  callback → token exchange). Needed before any submission milestone. It is
   never a sign-in to Myntos (Digdir's terms do not allow that for a private
   service); "Logg inn med BankID" is a separate broker, in `auth/oidc/`.
 - The domain layer never sees tokens; integrations receive a
@@ -1222,7 +1242,7 @@ Consequences for the code:
 | Package | Responsibility | Depends on |
 | --- | --- | --- |
 | `api` | HTTP endpoints, versioned (`/api/v1`) | domain, core |
-| `core` | Settings (pydantic-settings, env-driven), security middleware, clock | — |
+| `core` | Settings (pydantic-settings, env-driven), security middleware, clock | - |
 | `auth` | Myntos login (passwords, tokens, sessions, Google/Microsoft/BankID OIDC), keys for agents and integrations (`agent_keys`), the operator key (`operator`), **and** Maskinporten + ID-porten token acquisition | core, domain.identity; `agent_keys` also reads two ledger models, because a key belongs to a company and its stamp goes on a voucher |
 | `domain` | Ledger (incl. the cash-flow register), bilag, faktura (incl. partial kreditnota, discounts, company logo, recurring templates, reminders), produkter, tilbud (quotes and order confirmations with pure-Python PDF and 1-click conversion to draft invoice), bank (camt.053 import and matching), mva (incl. deviation reconciliation), årsoppgjør (opening balance, year-end closing, farm counts/uttak and ENK farm tax cards `skattekort.py`), budsjett (annual/monthly budgets, prior-year seeding, variance comparison with `Chart` specs, PDF/CSV export), klienter (multi-client accountant overview), identity (accounts/organizations), feedback (anonymous bug reports and wishes, and the operator's triage command), server_errors (the server's failures, kept without their data, [operator.md](operator.md)), peppol (who may register a company with the access point and send an EHF, and what it answered; the endpoint makes the calls, [integrations/peppol.md](integrations/peppol.md)): business logic | core, db; the `storage` protocol and keys, and one data type from `integrations.brreg` (below) |
 | `integrations` | Skatteetaten/Altinn/Brreg/Norges Bank/Ademico/Peppol SMP/Open Banking clients (translate domain ⇄ external APIs). Optional KI provider clients (Løynd, Vertex AI EU, Mollie) attach via the private `myntos-ki` plugin | auth, core |
@@ -1260,41 +1280,66 @@ private `myntos-ki` package installs into the same Python environment and
 registers via the `myntos.plugins` entry point (`backend/src/myntos/ext.py`),
 tracking its own `ki_*` schema migrations in `alembic_version_ki`.
 
-**The rule when the KI plugin is active: Myntos's default KI — «Lite», «Medium», «Smart», background
-Analyse reading, and all image/PDF OCR — runs only through
-[Løynd](https://loynd.no).** The one deliberate extension for built-in KI is
-**«Ultra»** (`Level.ULTRA`, owner's decision of 2026-11-30), which routes
-text-only prompts to **Google Cloud Vertex AI in the EU** (`myntos_ki.integrations.vertex`,
-pinned to the `eu` multi-region with `EPHEMERAL` RAM-only caching, no search or
-grounding, and no model training) exclusively for companies on `KI Pro` or
-`KI Ekspert`. No other built-in model provider, no global endpoints, and never
-any raw images or PDFs outside Løynd's Norwegian servers.
+**The rule when the KI plugin is active: all built-in KI stays strictly inside
+Norway and the EU/EEA with zero model training and no disk retention.** Routing
+splits cleanly across two audited built-in providers, plus an explicit opt-in
+custom backend:
 
-That is a single decision doing several jobs at once:
+- **Open models and all receipt/image OCR on [Løynd](https://loynd.no):**
+  built-in open models (`Lite`, `Medium`, `Smart`), background `Analyse`
+  reading, and all image/PDF transcription run via Løynd with zero training and
+  zero retention. `Lite`, all receipt/image OCR, and background `Analyse`
+  reading always run on Løynd's own servers in Norway; `Medium` and `Smart` run
+  on Løynd's servers in Norway when free and otherwise on **OVHcloud (AI
+  Endpoints) in France** (Løynd's EEA sub-processor).
+- **Optional «Ultra» tier on Google Cloud Vertex AI in the EU:** (`Level.ULTRA`,
+  owner's decision of 2026-11-30), available exclusively when a user in a
+  company on `KI Pro` or `KI Ekspert` selects «Ultra». Routes **text-only**
+  prompts to a closed-weights Google Gemini model on Google Cloud Vertex AI
+  (`myntos_ki.integrations.vertex`), hard-pinned to the `eu` multi-region with
+  `EPHEMERAL` RAM-only caching (no disk retention), zero model training, and no
+  web search or grounding (Google's automated safety filters may in rare flagged
+  cases retain a flagged request in the EU for up to 90 days for abuse
+  monitoring). Raw images and raw PDFs are never sent here; image transcription
+  always stays on Løynd's Norwegian servers.
+- **Optional per-company custom AI backend (`/utvikler/#ki-backend`):**
+  explicitly configured and enabled by an owner or administrator (see below),
+  in which case the company accepts EEA/privacy responsibility for its chosen
+  endpoint.
 
-- **Data residency stays answerable.** Løynd runs its models inside the EEA
-  (its own machines in Norway, and for the paid levels extra KI capacity in the
-  EU when its own are busy) and retains nothing, so anything Myntos sends a
-  model is covered by one paragraph in the personvernerklæring instead of a
-  transfer basis, an SCC annex and a DPIA per provider. Until 2026-11 every
-  page said "in Norway"; the paid levels below ended that, so the promise
-  everywhere is now the EEA, and only «Lite» and pictures are still
+No other built-in model provider and no non-EU endpoints exist. That shape does
+three jobs at once:
+
+- **Data residency stays answerable.** Built-in KI stays strictly inside the
+  EEA (Norway via Løynd, France via OVHcloud AI Endpoints for paid Løynd
+  overflow, and EU multi-region `eu` via Google Cloud Vertex AI when «Ultra» is
+  chosen on `KI Pro`/`KI Ekspert`), with zero training and no disk retention.
+  Every built-in sub-processor is tracked in one single source of truth
+  (`frontend/src/data/underdatabehandlere.ts`) that renders both `/personvern/`
+  and `/databehandleravtale/`. Until 2026-11 every page said "in Norway"; the
+  paid levels ended that, so the built-in promise everywhere is Norway/EU (EEA),
+  while «Lite», background `Analyse` reading, and all receipt/image OCR remain
   Norway-only.
-- **One place to audit.** Every prompt this product will ever send leaves
-  through one module. Adding a second provider would mean the honest answer to
-  "where does my bookkeeping go?" is a list that grows.
-- **One place to switch.** The API is OpenAI-shaped and `LOYND_BASE_URL` is
-  configuration, so a self-hosted model is a deployment choice, not a rewrite.
+- **Small, audited outbound surface.** Every built-in prompt leaves through two
+  explicit client modules in `myntos-ki` (`myntos_ki.integrations.loynd` for
+  open models/OCR and `myntos_ki.integrations.vertex` for `Ultra` text-only),
+  plus the opt-in custom OpenAI-compatible client (`myntos_ki.ki.backend`).
+  There are no ad-hoc model calls anywhere else in the codebase.
+- **Configurable without a rewrite.** Løynd speaks the OpenAI chat-completions
+  shape behind `LOYND_BASE_URL` for deployment-level switching, and individual
+  companies can point `Medium`/`Smart` (and optionally `Lite`) at their own
+  OpenAI-compatible server or Løynd key under `/utvikler/#ki-backend`.
 
-**Løynd's web search is never used.** Løynd can look things up on the web
+**Web search is never used on built-in KI.** Løynd can look things up on the web
 before it answers, and for a caller with a key of its own it does so by
 default: a routing pass reads the first 2 000 characters of each message and
 decides whether to send queries through the search instance beside it, which
 forwards them to the search engines it fronts. A bilag's seller or order number
 turned into a search query has left the EEA. Nothing in Myntos said either way
-until 2026-10-17; every chat request now says `"search": false`
-(`myntos_ki.integrations.loynd`, asserted in `myntos-ki`), which also
-saves the routing pass's own generation ahead of every answer.
+until 2026-10-17; every Løynd chat request now sends `"search": false`
+(`myntos_ki.integrations.loynd`, asserted in `myntos-ki`), which also saves the
+routing pass's own generation ahead of every answer. Vertex AI EU (`Ultra`)
+likewise runs with search and grounding disabled.
 
 This rule is about the models *Myntos* calls by default. Two opt-in company
 choices sit beside it:
@@ -1308,8 +1353,8 @@ choices sit beside it:
   `/utvikler/#ki-backend`, public self-hosting
   guide `/ki/selvhosting/`): an owner or administrator (`organization:manage`,
   closed to every agent and integration key) may explicitly configure their own
-  OpenAI-compatible `/v1/chat/completions` endpoint — either their own Løynd API
-  key / Løynd on-prem (`loynd.no/on-prem/`) or a self-hosted / custom server —
+  OpenAI-compatible `/v1/chat/completions` endpoint, either their own Løynd API
+  key / Løynd on-prem (`loynd.no/on-prem/`) or a self-hosted / custom server,
   for «Medium» and «Smart» (and optionally «Lite» under Advanced settings).
   Levels covered by an enabled custom backend unlock without a Myntos KI plan
   and never count against Myntos's weekly quota. Image/PDF OCR (`extract_file`
@@ -1338,9 +1383,9 @@ first three are Løynd configuration (`LOYND_MODEL`, `LOYND_MODEL_MEDIUM`,
 
 | Level | Where it runs | Paid by |
 | --- | --- | --- |
-| `free` | Løynd's own model on its own machines in Norway | Nobody: it costs Myntos nothing per call, so it is counted against nothing and every company has it, for good |
-| `medium`, `thinking` | Løynd's own machines when they are free, otherwise extra KI capacity in the EU that Løynd uses | Any active KI plan (`start`, `pluss`, `pro`, `ekspert`), deducted at Løynd's live NOK prices against a weekly NOK value budget (shown as % remaining) |
-| `ultra` | Google Cloud Vertex AI in the EU (`eu` multi-region, `EPHEMERAL` RAM-only caching, no training, no search/grounding; `myntos_ki.integrations.vertex` hard-refuses non-EU locations) | Exclusively **`KI Pro`** and **`KI Ekspert`**, deducted from the same weekly NOK value budget including Gemini's reasoning tokens and discounted RAM cache hits |
+| `free` | Løynd's own open model on its own machines in Norway | Nobody: it costs Myntos nothing per call, so it is counted against nothing and every company has it, for good |
+| `medium`, `thinking` | Løynd's own machines in Norway when free, otherwise OVHcloud (AI Endpoints) in France (Løynd's EEA sub-processor), zero training/retention | Any active KI plan (`start`, `pluss`, `pro`, `ekspert`), deducted at Løynd's live NOK prices against a weekly NOK value budget (shown as % remaining) |
+| `ultra` | Closed-weights Google Gemini on Google Cloud Vertex AI in the EU (`eu` multi-region, text-only, never raw images/PDFs, `EPHEMERAL` RAM-only caching, zero training, no disk retention, no search/grounding; `myntos_ki.integrations.vertex` hard-refuses non-EU locations) | Exclusively **`KI Pro`** and **`KI Ekspert`**, deducted from the same weekly NOK value budget including Gemini's reasoning tokens and discounted RAM cache hits |
 
 **Pictures never leave the free model.** `/ki/les` and a bilag's images go to
 `settings.loynd_model` whatever the level, and count against no plan: the
@@ -1356,8 +1401,8 @@ and «Ultra» use different models with very different per-token costs, weekly
 limits are not bound to raw token counts. Start, Pluss, Pro and Ekspert cost
 49, 149, 399 and 1 999 kr/month excluding 25 % VAT and grant internal weekly
 value budgets of 9.00, 28.00, 75.00 and 375.00 kr (ex. VAT, ~75 % of 4-week
-price; printed publicly as «Standard ukekvote», «3× ukekvote», «8× ukekvote»
-and «40× ukekvote»), resetting every Monday at 00:00 `Europe/Oslo`. Only `pro`
+price; printed publicly as «Standard ukekvote», «5× ukekvote», «15× ukekvote»
+and «80× ukekvote»), resetting every Monday at 00:00 `Europe/Oslo`. Only `pro`
 and `ekspert` unlock `ultra`; asking for `ultra` on `start` or `pluss` falls
 back gracefully to `thinking` («Smart») with a notice rather than refusing. Each paid completion deducts its live NOK cost fetched from
 Løynd's `GET /v1/models?currency=NOK` into `ki_weekly_usage.value_used_nok`
@@ -1409,7 +1454,7 @@ undo that.
 
 That seam paid out on 2026-09-06. Løynd's model gained sight, its extractor
 started transcribing PNG, JPEG, WebP and GIF, and Myntos could read a
-photographed receipt — the only change on this side was sending the real content
+photographed receipt; the only change on this side was sending the real content
 type instead of a hardcoded `application/pdf`. Images are now accepted by the
 archive too (`domain/bilag/models.py`, sniffed from the bytes and never from the
 upload's own `Content-Type`), because most of a small company's purchases are
@@ -1419,7 +1464,7 @@ came from a supplier with an invoicing system.
 **A bilag is a list of files, not a file.** A purchase from a private seller on
 FINN is the advert, the chat where the price was agreed, the receipt and the
 line on the bank statement, and no one of the four is the bilag. `POST
-.../cashflow/forslag` therefore takes `files` and has no ceiling on how many —
+.../cashflow/forslag` therefore takes `files` and has no ceiling on how many:
 a ceiling there would be a ceiling on what may be documented, and
 bokføringsloven has an opinion about that which our convenience does not
 outrank. They are read concurrently, three at a time, because transcribing an
@@ -1431,7 +1476,7 @@ comes back blank is named in a warning rather than counted.
 the top for what the user could tell the model, and a field further down for the
 text that goes in the ledger. They are the same sentence. "Kjøpt strømforsyning,
 la ut 3000 privat" is both the thing the model is missing and a perfectly good
-bilagstekst, and two fields for one sentence are two places to write it — one of
+bilagstekst, and two fields for one sentence are two places to write it, one of
 which stays empty. So the field is both: the model writes a proposal into it, the
 user corrects it, and a correction goes to the model as an answer (below), with
 the sentence as context. That is why there is no "read it again" button any
@@ -1593,8 +1638,8 @@ For MA-3D's invoice that looked like the answer until "Penger ut" replaced it.
 Now no direction and no category is selected until the bilag or the user picks
 one (or they arrive from «Registrer inntekt» (`?retning=inn`) or «Registrer
 betaling» (`?retning=ut`) on the overview), and the form will not post without
-both. The submit button mirrors the chosen direction — «Registrer inntekt» for
-money in and «Registrer betaling» for money out — so a misread direction stands
+both. The submit button mirrors the chosen direction («Registrer inntekt» for
+money in and «Registrer betaling» for money out), so a misread direction stands
 out before posting, and after posting the form closes back up with a
 confirmation card («Betaling registrert» / «Inntekt registrert», voucher number,
 amount, direction, category, file count, «Vis i registeret» and «Rediger») and
@@ -1666,8 +1711,8 @@ is read once and forgiven; one offered here can become a row that outlives the
 voucher.
 
 **The proposal is streamed** (`POST .../cashflow/forslag/strom`). The wait is
-real and unevenly distributed — a PDF's text layer is milliseconds, nine
-screenshots are ninety seconds of a vision model looking at pages — and spending
+real and unevenly distributed (a PDF's text layer is milliseconds, nine
+screenshots are ninety seconds of a vision model looking at pages), and spending
 it on a spinner and then filling the whole form at once is the worst arrangement
 of the same time. So the file list goes out as soon as the text exists, and the
 description is typed onto the page as the model writes it, token by token, about
@@ -1688,7 +1733,7 @@ labelled lines and the description is the fourth; the first three are a date, a
 currency and a name, each of which has a box of its own and none of which anybody
 wants to watch cross the description field on the way past.
 `extraction.DescriptionStream` pulls the one line out of the accumulating answer
-— tolerating a label split down the middle by a chunk boundary, which happens —
+(tolerating a label split down the middle by a chunk boundary, which happens),
 and the finished value still comes from `apply_description` on the complete
 answer. Streaming is for the wait, not for the answer.
 
@@ -1699,8 +1744,8 @@ name, type and whether KI was allowed to see it. Content-addressed is what makes
 it safe to share between callers: the only way to get an entry out is to present
 exactly the bytes that put it in, and whoever can do that already has the
 document. Measured on the three-screenshot `utlegg` bilag: 26.5 s the first time,
-5.8 s the second. Bounded, expiring, in memory only, and never a source of truth
-— every entry may vanish between two requests, and a miss costs the reading,
+5.8 s the second. Bounded, expiring, in memory only, and never a source of truth:
+every entry may vanish between two requests, and a miss costs the reading,
 which is what would have happened anyway.
 
 **The company, the user's intent, and what they typed go with them** (`myntos_ki.bilag.context`).
@@ -1713,7 +1758,7 @@ confusing the client with the counterparty on two-party invoices (and
 `extraction.parse_answer` drops our own company name if echoed as `MOTPART`);
 telling it what the business does separates *varekjøp* at a computer builder
 from *datakostnad* at a software firm and *privatuttak* at a hairdresser's. The
-user may add a sentence — three thousand kroner arriving from a private account
+user may add a sentence: three thousand kroner arriving from a private account
 is an owner's deposit, a repaid loan or a sale, and only the person who made the
 payment knows which.
 
@@ -1729,7 +1774,7 @@ payment is registered. The reading request itself stores nothing.
 prompt gets left as it was, so a proposal comes with up to three questions whose
 answers would settle it: what was actually charged when no total was found,
 whether money in from a private person is a deposit or a sale, which rate
-governs when a bilag prints two, and — the `utlegg` case — whether 25 278 kroner
+governs when a bilag prints two, and (the `utlegg` case) whether 25 278 kroner
 is one asset over the threshold or two under it.
 
 Each is answered right under it, one at a time. They used to sit above the
@@ -1828,7 +1873,7 @@ neither.
 
 The first is a **choice between two categories**, and it exists because of a
 battery. An invoice whose item line reads "Batteri" and nothing else came back
-filed under *Drivstoff og bilkostnad* — a car battery is a fair reading of that
+filed under *Drivstoff og bilkostnad*. A car battery is a fair reading of that
 word, the page says nothing to rule it out, and a model with one slot to fill
 fills it and looks certain. So the classifier may answer with two menu numbers
 instead of one, meaning it was torn; both are checked against the menu exactly as
@@ -1839,8 +1884,8 @@ guess.
 
 The second is prose, on the same round trip as everything else the model is asked
 (a fifth line on the extraction answer, not a second call), for the case no
-condition could anticipate. It is checked for shape — one sentence, ends in a
-question mark — and marked in the interface as the model's. A question is the one
+condition could anticipate. It is checked for shape (one sentence, ends in a
+question mark) and marked in the interface as the model's. A question is the one
 model output that cannot be wrong expensively: nothing follows from it until a
 person replies.
 
@@ -1850,9 +1895,9 @@ the total, the VAT, the organisasjonsnummer, the item line and the counterparty
 them subtly wrong would be both invisible and expensive.
 
 Two questions are put to a model there, and they are the two the page does not
-answer. The first is *which category is this?* — the thing an invoice never
+answer. The first is *which category is this?* (the thing an invoice never
 states, and the thing that decides the account and through it the
-næringsspesifikasjon post. `myntos_ki.bilag.classification` renders the
+næringsspesifikasjon post). `myntos_ki.bilag.classification` renders the
 cash-flow catalogue as a **numbered menu** and accepts one number back, or two
 when the model is in doubt (above); anything else is discarded and the keyword
 reading stands. The menu is narrowed to one direction when a registered party has
@@ -1867,7 +1912,7 @@ check it against. It has to name what was bought: a sentence that is only the
 seller's name, or only "Faktura 1075", is refused, because each of those already
 has a field on the form and repeating one answers "hva gjaldt det" with silence.
 The fallback is the item line the parser read off the table, which names the
-thing — and a composed sentence only wins over that line when it contains every
+thing, and a composed sentence only wins over that line when it contains every
 word of it, which is the difference between "Batteri til verkstedet" and
 something written instead of the item.
 
@@ -1875,7 +1920,7 @@ Reading that item line off a table is worth a paragraph of its own, because it
 is what the description rests on and it is harder than it looks. The anchor is
 the column heading ("Beskrivelse", "Item name"), and the row can sit eight lines
 below one, since a two-line header over six columns fills the gap with fragments
-like "(inkl. mva)". So the search reaches a dozen lines down — and then has to
+like "(inkl. mva)". So the search reaches a dozen lines down, and then has to
 tell an item row from everything else down there. A row of a table **has a price
 on it**, and that is the discriminator: "Batteri 1 1 152,00 1 152,00 288,00
 1 440,00" is a row, while "Ordredato", "Fakturanummer" and "Selger" are header
@@ -1883,7 +1928,7 @@ fields that happen to be the right length and all letters, and every one of them
 has reached the ledger as what a purchase was for. The figure columns are
 stripped off the end one at a time to leave the name, an unpriced line is still
 accepted as a fallback (a web receipt lists what it sold above its totals), and
-a bare field label is refused whether the label list knows the word or not — a
+a bare field label is refused whether the label list knows the word or not: a
 single word ending in -dato, -nummer, -nr or -kode is a label whose value has
 just been stripped away.
 
@@ -1927,7 +1972,7 @@ The second use is `myntos_ki.faktura.drafting`, behind
 `POST /companies/{id}/faktura/forslag` and `…/linjeforslag`: what the seller
 pastes, a sentence about the sale or the customer's e-mail with their invoice
 details, becomes a proposed buyer, terms and lines (the second route asks for
-the lines alone). The same rule holds in a different shape — the model
+the lines alone). The same rule holds in a different shape: the model
 **restates what the user already typed** and computes nothing. Quantity and unit
 price come out of the user's own text; every amount on the document is derived
 from them by `faktura/service.py` exactly as it would be for a hand-typed line.
@@ -1948,7 +1993,7 @@ name is chosen only when it fits one customer, and is said out loud.
 The menu is worth copying for the next feature: a model that answers with a
 number from a list we wrote cannot invent an account, a rate or an amount, and a
 small model is enough for it. Reach for free text only when the answer genuinely
-is free text — and where the answer has to carry more than one field, give it a
+is free text, and where the answer has to carry more than one field, give it a
 fixed column format and discard every row that does not fit it, rather than
 guessing which field is missing.
 
@@ -1960,11 +2005,12 @@ Four properties follow, and they are the reason for the shape:
   [§ Backend layout](#backend-layout-backendsrcmyntos)); the endpoint passes
   `myntos_ki.integrations.loynd` and catches its errors.
 - **Optional by construction, and switchable by the user.** No `LOYND_KEY`, no
-  request — the entry form is filled in as far as the text allows, and the
+  request: the entry form is filled in as far as the text allows, and the
   invoice form leaves the box out entirely
   (`FakturaCatalogueResponse.ai_available`). On top of that, `Company.ki_enabled`
-  lets a set of books opt out on /ki, and *off means off*: no classification, no
-  extraction, and no upload to the extraction route either. A switch that still
+  lets a set of books opt out under `/organisasjon/#ki`, and *off means off*: no
+  classification, no extraction, no upload to the extraction route, and nothing
+  sent to Løynd, Vertex AI EU, or a custom backend. A switch that still
   sent the document and discarded the answer would be a promise that is not kept.
   `SuggestionResponse.ki_used` says which happened, so a half-empty form is never
   mistaken for the model's considered opinion.
@@ -1975,19 +2021,21 @@ Four properties follow, and they are the reason for the shape:
   still runs the full § 5-1 check on a document a person saved.
 
 Whatever gets built next inherits a promise already made in public:
-[/ki](https://myntos.no/ki/) and `frontend/src/pages/personvern.astro` tell the
+[/ki/about/](https://myntos.no/ki/about/), `frontend/src/pages/personvern.astro`,
+and `frontend/src/pages/databehandleravtale.astro` (both drawing their
+sub-processor list from `frontend/src/data/underdatabehandlere.ts`) tell the
 user where AI is used, what leaves the building and who runs the model. A new
 use those pages do not describe is a bug in the pages, not an undocumented
 feature. `MAX_DOCUMENT_CHARS` and `MAX_BILAG_CHARS` in `classification.py` (per
 file, and over the whole bilag) and `MAX_REQUEST_CHARS` in `drafting.py` are the
 same promise in code: send the model what the question
-needs, and no more. Note what is *not* sent with a line proposal — not the
+needs, and no more. Note what is *not* sent with a line proposal: not the
 buyer, not the company, not the ledger. The question does not need them.
 
 ### Data-model constraints (legal, non-negotiable)
 
 - **SAF-T-aligned from day one**: since SAF-T v1.30 the old standard-kontoplan
-  account mapping is obsolete — every GL account carries a **per-financial-year
+  account mapping is obsolete: every GL account carries a **per-financial-year
   `GroupingCategory`/`GroupingCode` mapping** (næringsspesifikasjon post
   numbers, year-versioned code lists), and every internal VAT code maps to a
   `StandardTaxCode`. The export is version-parameterized: v1.30 (usable until
@@ -2013,7 +2061,7 @@ buyer, not the company, not the ledger. The question does not need them.
   so deleted books never stop the same orgnr being set up, and never trigger
   the warning that somebody else has confirmed it. See
   [gdpr.md § Deleting a company](gdpr.md#deleting-a-company).
-- **Posted entries are immutable** — corrections are reversals
+- **Posted entries are immutable**: corrections are reversals
   (bokføringsloven traceability). That includes the opening balance and a
   year's closing: reopening a year reverses its closing vouchers rather than
   removing them, and `financial_year_event` keeps who closed and reopened what.
@@ -2024,7 +2072,7 @@ buyer, not the company, not the ledger. The question does not need them.
 - **A company is paid into many accounts, and a document says which.**
   `CompanyBankAccount` is a table with exactly one `is_primary` row per company
   (partial unique index), because a business keeps its skattetrekk apart from
-  its operating money — skattebetalingsloven § 5-12 — and one column could hold
+  its operating money (skattebetalingsloven § 5-12), and one column could hold
   only the first of them. `SalesDocument.bank_account_id` is the choice and is
   `ON DELETE SET NULL`; `SalesDocument.seller_bank_account` is the snapshot the
   PDF and the EHF read, so closing an account never rewrites what an issued
@@ -2056,37 +2104,57 @@ buyer, not the company, not the ledger. The question does not need them.
 
 ## Deployment (decided July 2026)
 
-- **Frontend:** Astro 7 + `@astrojs/cloudflare` v14 on **Cloudflare Workers**
-  with static assets. Pages is in maintenance mode; the adapter no longer
-  supports it.
-- **Backend:** FastAPI under **uvicorn on a self-hosted machine in Norway**,
-  as the systemd unit `myntos-backend.service`, bound to `127.0.0.1:8001` with
+- **Frontends:** three static Astro 7 + `@astrojs/cloudflare` v14 apps
+  (`myntos.no`, `timelister.myntos.no`, `ansatt.myntos.no`) on **Cloudflare
+  Workers** with static assets. Pages is in maintenance mode; the adapter no
+  longer supports it.
+- **Backend:** FastAPI under **uvicorn on a Norwegian cloud server hosted by
+  Gigahost AS in Sandefjord, Norway** (Norwegian-owned data center), running as
+  the systemd unit `myntos-backend.service` bound to `127.0.0.1:8001` with
   **Caddy** terminating TLS for `api.myntos.no` in front of it. `api.myntos.no`
-  resolves to that machine; only `myntos.no` is on Cloudflare.
+  is DNS-only and resolves directly to that Norwegian server; Cloudflare hosts
+  only the static frontends, R2 object storage, and email routing/sending.
 
-  This replaced a Cloudflare Container (revised August 2026). The original
-  reasoning against Python Workers still holds and is why a container was
-  chosen first: no native TCP sockets, so SQLAlchemy/asyncpg cannot reach
-  Postgres. Self-hosting keeps that property and drops a layer.
+  Running directly on Linux replaced a Cloudflare Container (revised August
+  2026). The original reasoning against Python Workers still holds and is why a
+  container was chosen first: no native TCP sockets, so SQLAlchemy/asyncpg
+  cannot reach Postgres. Running uvicorn under systemd keeps direct TCP access
+  and drops a layer.
 
-  The process is stateless, so it stays movable: all durable state is in
-  Postgres and R2. What changed is where configuration comes from. There is no
-  secret injection and no allow-list; pydantic-settings reads `<repo>/.env`
-  directly, which means **an edited `.env` does nothing until the unit is
-  restarted**, because `get_settings()` is `@lru_cache`d. Deploy with
-  `./update.sh`, which restarts and verifies rather than leaving that to
-  memory.
-- **Database:** managed PostgreSQL in an **EEA region** (e.g. Supabase
-  Stockholm `eu-north-1`, Neon Frankfurt; Aiven (EEA-owned) is the hedge
-  against US CLOUD-Act concerns). Connect directly with asyncpg — Hyperdrive
-  is JS-Workers-only and its default query caching is dangerous for ledger
-  reads anyway.
-- **Documents:** R2 bucket created with **`jurisdiction=eu`** (immutable
-  after creation — create it right the first time; location *hints* are not
-  a compliance mechanism). Uploads a job reads and then deletes (the old
-  program's SAF-T files and printouts) go in a second bucket, also
+  The process is stateless, so it stays movable: all durable accounting state
+  is in Postgres and R2. There is no secret injection and no allow-list;
+  pydantic-settings reads `<repo>/.env` directly, which means **an edited `.env`
+  does nothing until the unit is restarted**, because `get_settings()` is
+  `@lru_cache`d. Deploy with `./update.sh`, which syncs, migrates, restarts,
+  and verifies rather than leaving that to memory.
+- **Database:** **Neon managed PostgreSQL in Frankfurt, Germany
+  (`eu-central-1`, EEA)** with continuous point-in-time recovery (PITR).
+  Connect directly with asyncpg; Hyperdrive is JS-Workers-only and its default
+  query caching is dangerous for ledger reads anyway. EEA-owned managed
+  Postgres providers (such as Aiven) remain a straightforward migration hedge
+  against US CLOUD-Act concerns if ever needed.
+- **Documents:** **Cloudflare R2** bucket created with **`jurisdiction=eu`**
+  (immutable after creation: create it right the first time; location *hints*
+  are not a compliance mechanism), operated as an append-only bilag archive
+  (originals kept byte-for-byte with SHA-256 digests for the five-year
+  bokføringsloven § 13 retention period). Uploads a job reads and then deletes
+  (the old program's SAF-T files and printouts) go in a second bucket, also
   `jurisdiction=eu`, standard storage class: Infrequent Access bills 30 days
   for anything deleted sooner and charges for every read.
+- **Backups & recovery:**
+  - **PostgreSQL:** Neon in Frankfurt (`eu-central-1`) provides continuous EU
+    point-in-time recovery (PITR). Deleted rows held transiently inside the
+    PITR window age out automatically and are not restored back into service
+    (see [gdpr.md § Gaps](gdpr.md#gaps)).
+  - **Bilag archive:** Cloudflare R2 (`jurisdiction=eu`) is append-only (no
+    delete endpoint outside post-retention company purge) with SHA-256 checksums
+    stored in Postgres per file.
+  - **Application host & customer portability:** the Gigahost AS API server is
+    stateless (no accounting data on local disk); deployment configuration and
+    encryption keys are backed up separately with restricted access. Every
+    company can download a complete self-contained repatriation ZIP (SAF-T
+    Financial XML, Excel workbooks, all bilag files, and a SHA-256 manifest) at
+    any time from `/saft/`.
 - **Peppol access point:** Ademico Software (Belgium), which hosts in the
   EU, with one Basic Auth + access-token credential for the deployment.
   Companies are registered without email or phone details and send-only by
@@ -2104,13 +2172,13 @@ without dispensation (forskrift 27. januar 2025 nr. 79, in force at once;
 checked on Lovdata 2026-10-10, where § 7-5 reads "endret ved forskrift 27 jan
 2025 nr. 79"), provided the bookkeeping-obligated entity:
 
-1. **notifies skattekontoret in writing** — what is stored abroad, where, and
+1. **notifies skattekontoret in writing**: what is stored abroad, where, and
    how authorities get access; and
 2. keeps records **readable and printable from a terminal in Norway** for the
    whole retention period (5 years for primary documentation,
    bokføringsloven § 13).
 
-Both duties fall on **each user**, not on Myntos — so the product must
+Both duties fall on **each user**, not on Myntos, so the product must
 (a) generate the § 7-5 notification letter for the user, and (b) guarantee
 readable/printable access (SAF-T export + PDF viewer). A full-data
 repatriation path (Postgres dump + R2 bulk export) must exist for users
@@ -2143,9 +2211,9 @@ ordered to store in Norway after a compliance breach.
   source does not. The interactive `/docs` page stays off in production: it
   loads its script from a CDN and sends requests from a form, which is a
   development tool's job and not a reference's.
-- **Supply chain:** locked dependencies (uv.lock, pnpm-lock.yaml), Dependabot
-  (uv ecosystem supported since 2025), GitHub Actions pinned to commit SHAs,
-  secret scanning in CI.
+- **Supply chain:** locked dependencies (uv.lock, pnpm-lock.yaml), CI
+  dependency audits (`pip-audit`, `pnpm audit --prod`), Dependabot security
+  alerts, GitHub Actions pinned to commit SHAs, secret scanning in CI.
 - **Tokens:** Maskinporten tokens are cached in memory only. A person's
   ID-porten token has to survive between the callback and the submission, so
   it is stored Fernet-encrypted under `GOVERNMENT_TOKEN_KEY`
@@ -2208,7 +2276,7 @@ ordered to store in Norway after a compliance breach.
   logged value, the address asked for or who it was), for the operator's page
   ([operator.md](operator.md)). That is why every log call is a template with
   its values as arguments (ruff `G`).
-- **Passwords:** Argon2id at argon2-cffi defaults (t=3, m=64 MiB, p=4 — above
+- **Passwords:** Argon2id at argon2-cffi defaults (t=3, m=64 MiB, p=4; above
   the OWASP 19 MiB floor); parameters live in the hash, so raising them
   re-hashes users on their next sign-in. Policy is length-only (at least
   `PASSWORD_MIN_LENGTH`, default 10, in `core/config.py`), and login failures
@@ -2223,8 +2291,9 @@ ordered to store in Norway after a compliance breach.
   larger, 2 GB on `…/saft/innlesing` for Fiken's complete export, reads its
   own body after the membership check, so nobody unknown gets that far. There is
   **no source-based rate limiting** in front of
-  the API: `api.myntos.no` is this deployment's own machine behind Caddy, not
-  Cloudflare, so no edge does it. If it is needed it belongs in Caddy, not in
+  the API: `api.myntos.no` runs directly on our Norwegian server (Gigahost AS,
+  Sandefjord) behind Caddy rather than behind Cloudflare's HTTP proxy, so no
+  edge does it. If it is needed it belongs in Caddy, not in
   the application. The application keeps two kinds of limit: per key for
   agents (agents-and-api.md rule 10), because only the application knows which
   key a request carries, and a cap on all anonymous feedback together
@@ -2233,3 +2302,38 @@ ordered to store in Norway after a compliance breach.
   than who may write. The feedback routes are also the one place the
   application keeps a request out of uvicorn's access log, which otherwise
   records every client address Caddy forwards.
+- **Application-level encryption at rest (`storage/crypto.py`, `core/field_crypto.py`):**
+  Beyond provider disk encryption at Neon and Cloudflare R2, Myntos encrypts
+  stored files and sensitive non-indexed database fields inside the application
+  so a leaked bucket or database dump is unreadable without the server's keys:
+  - **Documents & working copies (`MYNTENC1` / `MYNTSTR1`):** Every new bilag,
+    attachment, logo, and A-melding XML stored through `DocumentStorage` is
+    sealed with AES-256-GCM envelope encryption (unique random 256-bit DEK per
+    object, key-bound AAD preventing object swaps, `application/octet-stream`
+    content type on the wire). Temporary SAF-T and migration working copies in
+    `WorkingStore` use chunked 64 KiB seekable AES-256-GCM (`MYNTSTR1`) so
+    `zipfile.ZipFile` still reads 600 MB archives via R2 HTTP Range requests
+    with full truncation and ordering authentication. Keyed by
+    `STORAGE_ENCRYPTION_KEY` (HKDF-SHA256 fallback to `GOVERNMENT_TOKEN_KEY`,
+    rotation via `STORAGE_ENCRYPTION_LEGACY_KEYS` + `python -m myntos.storage.reencrypt`).
+  - **Sensitive database text fields (`EncryptedText`):** Employee salary bank
+    accounts and residential addresses (`employee.bank_account`,
+    `employee.address_line`), sick-leave/absence notes
+    (`absence_record.notes`, `absence_record.rejection_reason`,
+    `inntektsmelding_draft.income_basis_note`), and filed statutory XML
+    payloads (`mva_filing`, `skattemelding_filing`,
+    `skattemelding_validation_job`, `aarsregnskap_filing`, `aksjonaer_filing`)
+    are transparently encrypted with AES-256-GCM and column-bound AAD
+    (`myntos:enc:v1:...`), keyed by `DATA_ENCRYPTION_KEY` (HKDF fallback and
+    rotation via `DATA_ENCRYPTION_LEGACY_KEYS` +
+    `python -m myntos.core.reencrypt_data`). Legacy plaintext rows remain
+    readable with zero downtime; encrypted rows fail closed if the key is
+    missing or tampered with.
+- **Public service status (`/status/`, `GET /api/v1/status`, `/sikkerhet/`):**
+  `status_check` (90-day retention, recorded every 5 minutes in lifespan and
+  purged daily) and `status_incident` (zero-PII public notices managed from
+  `/drift/`) power the public `/status/` page and live encryption verification
+  on `/sikkerhet/`. Because `/status/` is served from Cloudflare Workers
+  independently of the API server, it remains reachable during an origin outage
+  and supports an optional independent Cron monitor in
+  `infra/cloudflare/status-worker/` (`PUBLIC_STATUS_EDGE_URL`).

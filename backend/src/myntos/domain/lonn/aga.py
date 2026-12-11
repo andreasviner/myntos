@@ -82,7 +82,15 @@ _RATES_BY_YEAR: dict[int, dict[str, dict[str, Decimal]]] = {
         "generelleNaeringer": _RATES_2026_GENERAL,
         "landbruk": _RATES_2026_LANDBRUK,
     },
+    # Stortinget 2027 budget agreement (regjeringen.no Skattesatser 2027):
+    # zone rates and zone 1a 850 000 kr fribeløp are unchanged from 2026.
+    2027: {
+        "generelleNaeringer": _RATES_2026_GENERAL,
+        "landbruk": _RATES_2026_LANDBRUK,
+    },
 }
+
+SUPPORTED_AGA_YEARS: tuple[int, ...] = tuple(sorted(_RATES_BY_YEAR))
 
 AGA_ZONE_LABELS: dict[str, str] = {
     "1": "Sone 1 (14,1 %)",
@@ -134,10 +142,19 @@ def aga_rate(
     year: int = 2026,
     beregningsregel: str = "generelleNaeringer",
 ) -> Decimal:
-    """Return the nominal AGA rate for ``zone``, ``year``, and ``beregningsregel``."""
+    """Return the nominal AGA rate for ``zone``, ``year``, and ``beregningsregel``.
+
+    Raises :class:`InvalidPayrollDataError` for unsupported years instead of
+    silently reusing another year's rates.
+    """
     z = validate_aga_zone(zone)
     rule = validate_aga_rule(beregningsregel)
-    year_table = _RATES_BY_YEAR.get(year) or _RATES_BY_YEAR[max(_RATES_BY_YEAR)]
+    year_table = _RATES_BY_YEAR.get(year)
+    if year_table is None:
+        raise InvalidPayrollDataError(
+            f"arbeidsgiveravgiftssatser for inntektsåret {year} er ikke lagt inn "
+            f"(støttede år: {SUPPORTED_AGA_YEARS[0]}-{SUPPORTED_AGA_YEARS[-1]})."
+        )
     return year_table[rule][z]
 
 

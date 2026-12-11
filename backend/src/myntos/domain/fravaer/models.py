@@ -28,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
+from myntos.core.field_crypto import EncryptedText
 from myntos.db.base import Base
 from myntos.domain.ledger.models import MONEY
 from myntos.domain.lonn.models import Employee, NavRefundClaim
@@ -163,7 +164,9 @@ class AbsenceRecord(Base):
     )
     employer_period_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     nav_period_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    notes: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="absence_record.notes"), nullable=True
+    )
     requested_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL", name="fk_absence_record_req_user"),
         nullable=True,
@@ -173,7 +176,9 @@ class AbsenceRecord(Base):
         nullable=True,
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    rejection_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="absence_record.rejection_reason"), nullable=True
+    )
     nav_refund_claim_id: Mapped[int | None] = mapped_column(
         ForeignKey("nav_refund_claim.id", ondelete="SET NULL", name="fk_absence_record_nav_claim"),
         nullable=True,
@@ -234,7 +239,9 @@ class InntektsmeldingDraft(Base):
         MONEY, nullable=False, default=Decimal("0.00")
     )
     overridden_monthly_income: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
-    income_basis_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    income_basis_note: Mapped[str | None] = mapped_column(
+        EncryptedText(aad="inntektsmelding_draft.income_basis_note"), nullable=True
+    )
     employer_requests_refund: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     refund_amount_monthly: Mapped[Decimal] = mapped_column(
         MONEY, nullable=False, default=Decimal("0.00")

@@ -228,25 +228,18 @@ direction, and exact `Decimal` sum equality to the øre. Sets
 removes all multi-voucher links and frees the vouchers again. `GET .../bank/uavstemte-bilag`
 lists available standing unmatched bank vouchers.
 
-## Not done
+## Related & follow-ups
 
-- **PSD2** (account information through the bank's API, so nothing is
-  downloaded by hand). Needs a licensed AISP or an aggregator inside the EEA,
-  consent renewal every 180 days, and the same import underneath; the parser and
-  the dedup key are written so a PSD2 feed can produce `ParsedEntry` values and
-  reuse everything after it. Not started.
-- Foreign-currency accounts and entries.
-- Splitting one existing voucher across multiple bank lines (many-to-one).
-  Matching one bank line against several pre-existing vouchers is supported via
-  `POST .../flere-bilag`, and settling multiple open customer or supplier
-  invoices from one bank line in a single voucher is supported via
-  `POST .../flere-fakturaer`.
-- Comparing the statement's closing balance with the ledger's 1920 balance:
-  every bank account posts to 1920 today, so per-account balances are not in
-  the books to compare against.
-- Reconciling an account marked as a bank account in the kontoplan
-  (`account.is_bank_account`, such as a driftskreditt on 2390 brought over
-  from Tripletex). The overview counts it, but a suggestion still needs a
-  voucher through 1920, and nothing links a `company_bank_account` to the
-  ledger account its money is booked on. That link is what reconciling it
-  would need first.
+- **PSD2 / Open Banking (ZTL Payment V2):** live company onboarding, BankID
+  consents (90/180 days), real-time balances, booked AIS transaction sync into
+  `BankStatement` / `BankStatementLine` using the exact same `camt.dedup_keys`
+  deduplication, plus direct domestic, basket, payroll, and cross-border FX
+  payments are documented in [`docs/integrations/ztl.md`](./ztl.md).
+- **Foreign-currency statements & multi-account GL mapping:** foreign-currency
+  `camt.053` statements (converted via Norges Bank rates), per-account GL
+  mappings (`1920`, `1921`, `1925`, `2390`), account-to-GL reconciliation, and
+  many-to-one voucher-to-bank-line splits are implemented in
+  `domain/bank/payments.py` and `api/v1/bank_payments.py`.
+- **Automated background AIS polling:** currently AIS sync runs on demand via
+  the UI («Synkroniser fra bank (PSD2)») or API (`POST .../synkroniser`);
+  scheduled nightly sync per active consent can be layered on top later.

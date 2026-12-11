@@ -8,7 +8,7 @@ Three decisions:
 
 **Append-only.** Bokføringsloven § 13 requires primary documentation to stay
 available for five years after the financial year ends, so there is no delete
-path in the application — not on the model, not on the API. A document attached
+path in the application: not on the model, not on the API. A document attached
 to the wrong voucher is superseded by attaching the right one, exactly as a
 posted entry is corrected by a reversal rather than an edit.
 
@@ -121,7 +121,7 @@ def _is_heic(content: bytes) -> bool:
 def sniff_content_type(content: bytes) -> str | None:
     """The format these bytes actually are, or ``None`` if it is not one we take.
 
-    Header inspection only — no decoding, no parsing, and certainly no handing
+    Header inspection only: no decoding, no parsing, and certainly no handing
     the bytes to an image library to see whether it copes. Deciding "is this a
     thing we accept" must not itself be the attack surface; the decoding happens
     later, at Løynd behind the guards in ``app/images.py``, or in the sandboxed

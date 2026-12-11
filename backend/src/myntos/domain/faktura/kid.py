@@ -1,4 +1,4 @@
-"""KID — the payment reference that reconciles a payment to its invoice.
+"""KID: the payment reference that reconciles a payment to its invoice.
 
 A KID (kundeidentifikasjon) is the number a payer types into their bank
 alongside the amount. It travels with the payment, comes back to the seller in
@@ -14,7 +14,7 @@ nothing else:
   when the invoice was issued.
 - The **invoice number** identifies the document being settled, and through it
   the customer. A company has one unbroken series (bokføringsforskriften
-  § 5-1-3), so the number is unique within the books and never reused — even if
+  § 5-1-3), so the number is unique within the books and never reused, even if
   a company issues thousands of invoices on the same day.
 - The **check digit** is what makes a mistyped KID get rejected at the keyboard
   rather than reconciled against somebody else's invoice.
@@ -39,7 +39,7 @@ So invoice 1 issued on 2026-11-25 has the KID ``2026112512``, invoice 42 has
 twenty-five digits on the payer's side and validates the check digit there.
 
 The invoice number is assigned by :func:`~myntos.domain.faktura.service.issue`
-and by nothing else — a draft has none, deliberately, because numbering drafts is
+and by nothing else: a draft has none, deliberately, because numbering drafts is
 how a series acquires gaps. So a KID cannot exist before issue either, and
 :func:`for_document_number` is called from the same function that hands out the
 number. What the form shows before that is a preview (:func:`preview_for_next`),
@@ -52,7 +52,7 @@ position, which is what the old fixed widths were for.
 
 **Two check-digit schemes, and we validate against both.** Norwegian banks use
 MOD10 (Luhn) or MOD11, agreed per customer in the KID-avtale. We *generate*
-MOD10, which is the more common of the two, but :func:`is_valid` accepts either —
+MOD10, which is the more common of the two, but :func:`is_valid` accepts either,
 because the alternative is telling a user whose bank agreed MOD11 that the KID
 they typed is wrong. A typo still fails both about four times in five, which is
 what the check digit is for.
@@ -70,7 +70,7 @@ DATE_LENGTH = 8
 MIN_LENGTH = DATE_LENGTH + 2
 
 # Nets' limit for the field. Leaves sixteen digits for the invoice number beside
-# the eight-digit date and check digit — unreachable with sequential numbering,
+# the eight-digit date and check digit. That is unreachable with sequential numbering,
 # but truncation in build() is cheaper than a rejected payment file.
 MAX_LENGTH = 25
 
@@ -86,7 +86,7 @@ def mod10_check_digit(base: str) -> str:
     """The Luhn check digit for ``base``.
 
     Weights alternate 2, 1, 2, 1 … from the **right**, and a product above nine
-    has its digits added rather than being used as it is — that is what makes the
+    has its digits added rather than being used as it is; that is what makes the
     scheme catch a transposed pair as well as a single mistyped digit.
     """
     total = 0
@@ -139,7 +139,7 @@ def is_valid(kid: str) -> bool:
 
     Both, because which one applies is a matter of the seller's agreement with
     their bank and not something this system is told. A number that satisfies
-    neither is a typo with about four-in-five confidence — enough to say
+    neither is a typo with about four-in-five confidence: enough to say
     something about, not enough to refuse an invoice over.
     """
     cleaned = kid.strip()
@@ -158,12 +158,13 @@ def for_document_number(document_number: str, *, issue_date: date) -> str:
     return build(document_number, issue_date=issue_date)
 
 
-def preview_for_next(next_number: int, *, issue_date: date) -> str:
+def preview_for_next(next_number: int | str, *, issue_date: date) -> str:
     """The KID the next invoice would get if issued on ``issue_date``.
 
-    A preview and not a reservation: nothing is taken from the series here, so an
-    invoice issued in between — or waiting until another day to issue — moves
-    this number on. That is why the interface labels it rather than presenting
-    it as settled.
+    Accepts either a plain integer (``42``) or a formatted invoice number
+    (``"2026-0001"``). A preview and not a reservation: nothing is taken from
+    the series here, so an invoice issued in between, or waiting until another
+    day to issue, moves this number on. That is why the interface labels it
+    rather than presenting it as settled.
     """
     return build(str(next_number), issue_date=issue_date)

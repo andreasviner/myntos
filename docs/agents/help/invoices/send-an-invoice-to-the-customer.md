@@ -92,7 +92,7 @@ by itself when «Krediter» is confirmed:
 | «Sett opp e-faktura (EHF) før første faktura» on «Faktura», or the review stops with «selskapet må være satt opp for e-faktura (EHF) før du kan utstede faktura til en bedrift …» | E-invoicing is the default in Myntos and required before issuing business invoices | Press «Aktiver sending og mottak av e-faktura» (or «Bekreft med ID-porten og aktiver e-faktura» if unconfirmed; untick receiving for «Aktiver kun sending av e-faktura»), or ask an «Administrator» / «Eier»: [Register for e-invoicing](https://myntos.no/llms/help/company-and-access/register-for-e-invoicing.md). For a private customer, click «Skriv faktura uten e-faktura» |
 | The review says «Utsted fakturaen», with «… kan ikke ta imot EHF over Peppol, så fakturaen sendes ikke herfra.» | The customer is not on Peppol for this kind of document | Issue it and send the PDF |
 | Neither «Utsted og send som EHF» nor «Send som EHF» anywhere, and «Om e-faktura» at the bottom says «Denne installasjonen av Myntos har ikke et tilgangspunkt for Peppol» | This Myntos cannot send EHF | Send the PDF |
-| No «Send som EHF» on one invoice | It is a draft, the customer has no organisation number, or it has already been sent | Issue it first; send the PDF to a customer without an organisation number; a sent one is not sent again |
+| No «Send som EHF» on one invoice | It is a draft, the customer has no organisation number, it has already been sent, or the invoice is already paid, credited, or written off | Issue it first; send the PDF to a customer without an organisation number; already-sent or settled invoices are not sent again over Peppol (the frozen file stays available via «Last ned EHF» in the detail card) |
 | «kunden kan ikke motta EHF over Peppol, så ingenting ble sendt. Send PDF-en til kunden selv» | The customer is not on Peppol | Nothing went. Send the PDF |
 | «EHF kom ikke fram» on the row, and «Send EHF på nytt» | The customer's side did not take it; the page quotes what the access point said | Read the reason; press «Send EHF på nytt», or send the PDF |
 | «tilgangspunktet svarte ikke i tide, så vi vet ikke om fakturaen gikk. Spør kunden om de har fått den før du sender den igjen» | No answer in time | **Do not send again yet.** Ask the customer whether it arrived; an invoice sent twice can be paid twice |
@@ -106,7 +106,7 @@ by itself when «Krediter» is confirmed:
   to keep accounts) must be invoiced electronically, as EHF over Peppol.
   Private customers are not covered; a PDF is fine for them.
 - What goes is the EHF file made when the invoice was issued, unchanged, the
-  same file «EHF» on the row downloads. Any supporting attachments (PDF, PNG,
+  same file «Last ned EHF» in the invoice detail card downloads. Any supporting attachments (PDF, PNG,
   JPEG, CSV, XLSX, or ODS, up to 10 MB per file and 15 MB total) added under
   «Vedlegg (valgfritt)» before issuing are embedded inside that EHF file and
   delivered together with the invoice over Peppol. Attachments added after

@@ -379,7 +379,7 @@ class AuthorizedPartyResponse(BaseModel):
     - **Parties with no organisasjonsnummer.** Myntos keeps books for entities
       that have one. Everything else in the list is a person, and a person's
       skattemelding is not a set of books.
-    - **Parties the person cannot actually act for** — the hierarchy
+    - **Parties the person cannot actually act for**: the hierarchy
       placeholders Altinn includes solely so a tree can be drawn
       (``onlyHierarchyElementWithNoAccess``). Offering those would be offering
       a 403 dressed up as a choice. Deleted organizations the person still
@@ -531,7 +531,7 @@ async def authorized_parties_for(db: DbSession, user: User) -> list[AuthorizedPa
 
     The mechanics of spending a government login live here rather than being
     repeated by every caller: the ID-porten token is unsealed, exchanged for an
-    Altinn token, and the list is fetched. ``used_at`` is left alone — reading
+    Altinn token, and the list is fetched. ``used_at`` is left alone: reading
     who you may act for is not acting, and a person who looked at the list
     should not need a second BankID before confirming a company from it.
 
@@ -656,7 +656,7 @@ async def list_altinn_clients(user: CurrentUser, db: DbSession) -> list[Delegate
     """
     clients = await delegated_clients_for(db, user)
     memberships = await ledger_service.list_companies(db, user_id=user.id)
-    company_by_orgnr = {company.orgnr: company.id for company, _ in memberships}
+    company_by_orgnr = {company.orgnr: company.id for company, _ in memberships if company.orgnr}
     return [
         DelegatedClientResponse(
             orgnr=client.orgnr,

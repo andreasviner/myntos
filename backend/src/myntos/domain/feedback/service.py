@@ -62,7 +62,7 @@ _WHITESPACE = re.compile(r"\s+")
 _EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
 
 # Monotonic process-level anti-abuse trackers that survive POST+DELETE cycling
-# (SEC-29). No sender identity or IP is stored — only submission timestamps.
+# (SEC-29). No sender identity or IP is stored: only submission timestamps.
 _rate_lock = threading.Lock()
 _recent_submissions: deque[datetime] = deque()
 _last_notice_sent_at: datetime | None = None

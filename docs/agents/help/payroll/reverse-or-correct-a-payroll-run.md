@@ -32,7 +32,7 @@ Under Norwegian bookkeeping law (bokføringsloven), a posted payroll run (`LONN`
 
 ## Good to know
 
-- Unposted drafts (`Utkast`) have not touched the general ledger yet and can simply be removed with «Slett utkast».
+- Unposted drafts (`Utkast`) have not touched the general ledger yet and can be edited directly with «Juster utkast» (and «Lagre og beregn på nytt») or removed with «Slett utkast».
 - Always download and send the updated «Lønnsslipp PDF» to any affected employee, and adjust any bank payment difference if money already moved.
 
 ## Related

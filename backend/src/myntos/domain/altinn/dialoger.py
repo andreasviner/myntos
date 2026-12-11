@@ -85,6 +85,22 @@ async def list_for_company(
     cfg = settings or get_settings()
     inbox_url = altinn_inbox_root_url(cfg)
 
+    if not company.has_orgnr or company.orgnr is None:
+        return DialogerOversikt(
+            tilgjengelig=False,
+            status="ikke_konfigurert",
+            status_melding=(
+                "Altinn Dialogporten krever 9-sifret organisasjonsnummer og er ikke tilgjengelig "
+                "for privatperson uten org.nr."
+            ),
+            systembruker_godkjent=False,
+            altinn_innboks_url=inbox_url,
+            items=(),
+            has_next_page=False,
+            continuation_token=None,
+        )
+    orgnr = company.orgnr
+
     if not is_dialogporten_available(cfg):
         return DialogerOversikt(
             tilgjengelig=False,
@@ -117,12 +133,12 @@ async def list_for_company(
     try:
         token = await get_token_provider().get_access_token(
             [dialogporten.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
         page = await dialogporten.list_dialogs(
             token,
-            orgnr=company.orgnr,
+            orgnr=orgnr,
             org=org,
             status=status,
             search=search,
@@ -164,9 +180,7 @@ async def list_for_company(
 
     # Defense in depth: only keep dialogs whose party matches this company's orgnr.
     scoped_items = tuple(
-        item
-        for item in page.items
-        if not item.party or party_matches_orgnr(item.party, company.orgnr)
+        item for item in page.items if not item.party or party_matches_orgnr(item.party, orgnr)
     )
     return DialogerOversikt(
         tilgjengelig=True,
@@ -193,8 +207,9 @@ async def get_for_company(
         raise DialogNotFoundError("finner ikke meldingen i Altinn")
 
     cfg = settings or get_settings()
-    if not is_dialogporten_available(cfg):
+    if not company.has_orgnr or company.orgnr is None or not is_dialogporten_available(cfg):
         raise DialogNotFoundError("finner ikke meldingen i Altinn")
+    orgnr = company.orgnr
 
     sysuser = await systemuser_service.approved_for_company(db, company)
     if sysuser is None:
@@ -203,7 +218,7 @@ async def get_for_company(
     try:
         token = await get_token_provider().get_access_token(
             [dialogporten.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
         detail = await dialogporten.get_dialog(token, dialog_id=canonical, settings=cfg)
@@ -228,7 +243,7 @@ async def get_for_company(
         raise DialogNotFoundError("finner ikke meldingen i Altinn")
 
     # Defense in depth: refuse any dialog whose party does not match company.orgnr.
-    if not detail.party or not party_matches_orgnr(detail.party, company.orgnr):
+    if not detail.party or not party_matches_orgnr(detail.party, orgnr):
         raise DialogNotFoundError("finner ikke meldingen i Altinn")
 
     return detail

@@ -1,6 +1,6 @@
 ---
 title: Submit A-melding, check A03 payment info, and reconcile A07
-description: How a person previews a monthly A-melding (A02), downloads A02 XML or submits directly to Skatteetaten via Altinn 3 systembruker, polls A03 feedback with KID and payment due dates, and reconciles A07 against ledger accounts 5000, 2600 and 2770 on the A-melding page in Myntos. Use when someone asks how to file A-melding, find KID for forskuddstrekk/AGA, or reconcile A07 in Myntos.
+description: How a person previews a monthly A-melding (A02), downloads A02 XML or submits directly to Skatteetaten via Altinn 3 systembruker, polls A03 feedback with KID and payment due dates, reconciles A07 against ledger accounts 5000, 2600 and 2770, and imports employees, employments, payroll settings, and A07 reconciliation snapshots from Altinn A07 on the A-melding page in Myntos. Use when someone asks how to file A-melding, find KID for forskuddstrekk/AGA, reconcile A07, or import employees from Altinn A07 in Myntos.
 pages: /amelding/
 skill: myntos-amelding
 ---
@@ -20,7 +20,8 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
 - «Hvordan sender jeg a-melding i Myntos?»
 - «Hvor finner jeg KID og forfallsdato for forskuddstrekk og arbeidsgiveravgift?»
 - «Hvordan avstemmer jeg A07 mot regnskapet?»
-- "How do I submit the A-melding and reconcile A07 in Myntos?"
+- «Hvordan importerer jeg ansatte og arbeidsforhold fra Altinn A07?»
+- "How do I submit the A-melding, reconcile A07, or import employees from A07 in Myntos?"
 
 ## Before they start
 
@@ -54,6 +55,23 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
    mnd». Click «Vis avstemming» for a local check against accepted A-meldinger,
    or click «Hent A07 fra Skatteetaten» to pull Skatteetaten's official A07
    report and compare it with accounts `5000`, `2600`, and `2770`.
+6. To bootstrap employees, exact `arbeidsforhold_id` values, sub-unit number,
+   AGA zone, and A07 reconciliation totals from Altinn, scroll to
+   «Importer ansatte og arbeidsforhold fra Altinn (A07)»:
+   - Choose «Hent direkte fra Skatteetaten (A07)» (requires an approved Altinn
+     system user covering A07) or «Last opp A07-fil fra Altinn (JSON eller XML)»
+     (works without a system user).
+   - Click «Forhåndsvis import» to review «Periode i A07», detected employees
+     (with masked fødselsnummer), employments, payroll settings updates, and
+     reported A07 reference totals.
+   - Keep «Lagre også A07-tallene som avstemmingsgrunnlag under «Avstemming mot
+     regnskapet (A07)» (bokfører ingenting)» ticked if you also want the
+     reported A07 figures saved for ledger reconciliation. Importing from A07
+     never creates a payroll run, payslip, or ledger voucher; historical
+     accounting figures from previous software go under «Tidligere program»
+     (`/tidligere-program/`) or «Inngående balanse» (`/inngaende-balanse/`).
+   - Click «Importer fra A07», then click «Gå til ansatte og lønn →» to review
+     the imported employees and update bank accounts or tax cards.
 
 ## If something stops them
 
@@ -62,6 +80,8 @@ reports against accounts `5000`, `2600`, and `2770` down to 1 øre.
 | «Virksomhetsnummer (underenhet / bedriftsnummer) mangler i lønnsinnstillingene.» | Underenhet orgnr is blank | Go to «Lønn» → «Lønnsinnstillinger», enter the 9-digit underenhet orgnr, and click «Lagre lønnsinnstillinger» |
 | «Send a-melding til Skatteetaten» is disabled | Altinn system user is not approved for «A-melding» | Open «Innstillinger for selskapet» → «Altinn-tilkobling» and approve the system user, or use «Last ned A02 XML» |
 | Red difference under «Avstemming mot regnskapet (A07)» | Reported A07 totals do not match posted `LONN` entries | Check whether a payroll run was posted or reversed after the last A-melding, and send a replacement A-melding for that month |
+| «A07-rapporten gjelder organisasjonsnummer …, ikke dette selskapet.» | The uploaded A07 file was exported for another company | Export the A07 report for the active company's organisation number in Altinn and upload it again |
+| Historical salary figures from A07 did not appear in the ledger or on payslips | A07 only carries multi-month cumulative totals and never posts payroll runs or vouchers | Import historical accounting data via «Tidligere program» (SAF-T) or «Inngående balanse»; use A07 import for employees, `arbeidsforhold_id`, settings, and reconciliation snapshots |
 
 ## Good to know
 

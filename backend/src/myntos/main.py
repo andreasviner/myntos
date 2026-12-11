@@ -65,6 +65,8 @@ from myntos.domain.produkter.errors import ProduktError
 from myntos.domain.server_errors import recorder
 from myntos.domain.server_errors import service as server_error_service
 from myntos.domain.server_errors.errors import ServerErrorLogError
+from myntos.domain.status import service as status_service
+from myntos.domain.status.errors import StatusError
 from myntos.domain.tilbud.errors import TilbudError
 from myntos.domain.timer.errors import TimerError
 from myntos.domain.webhooks.errors import WebhookError
@@ -170,8 +172,8 @@ def _supervise_task(task: asyncio.Task[object], *, name: str, is_recorder: bool 
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Open one database connection before anyone asks for one.
 
-    The first connection to Neon costs about 600 ms from this machine — TLS,
-    then SCRAM, then the compute waking if it had gone to sleep — and without
+    The first connection to Neon costs about 600 ms from this machine (TLS,
+    then SCRAM, then the compute waking if it had gone to sleep), and without
     this it is paid by whoever loads a page first after a deploy. The unit
     restarts on every ``./update.sh``, so that was reliably a real person.
 
@@ -233,12 +235,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Ademico pushes deliveries and received EHF to the webhook as they
     # happen; this sweep, every 15 minutes, finds whatever no push brought.
     peppol_sweeping = loop.create_task(peppol_sync.sweep_regularly(sessions()))
+    status_recording = loop.create_task(status_service.record_regularly(sessions()))
 
     supervised_list: list[tuple[str, asyncio.Task[object], bool]] = [
         ("saft_resuming", saft_resuming, False),
         ("purging", purging, False),
         ("recording", recording, True),
         ("peppol_sweeping", peppol_sweeping, False),
+        ("status_recording", status_recording, False),
     ]
     for plugin in ext.loaded_plugins():
         supervised_list.extend(plugin.start_lifespan_tasks(plugin_ctx))
@@ -359,6 +363,18 @@ async def _purge_daily(
                 await db.commit()
         except Exception:  # as above
             logger.exception("Could not prune expired idempotency records")
+        try:
+            async with sessions()() as db:
+                days = get_settings().status_check_retention_days
+                if pruned_status := await status_service.purge_old_checks(db, retention_days=days):
+                    logger.info(
+                        "Deleted %d status check snapshots older than %d days",
+                        pruned_status,
+                        days,
+                    )
+                await db.commit()
+        except Exception:  # as above
+            logger.exception("Could not purge old status check snapshots")
         if plugin_ctx is not None:
             for plugin in ext.loaded_plugins():
                 try:
@@ -452,7 +468,7 @@ def create_app() -> FastAPI:
     )
     install_custom_openapi(app)
 
-    # Middleware, innermost first — each call wraps the ones before it, so the
+    # Middleware, innermost first: each call wraps the ones before it, so the
     # order below is the reverse of the order a response passes through them.
     #
     # UnhandledErrorMiddleware goes first (innermost) so pre-header 500 JSON
@@ -506,7 +522,7 @@ def create_app() -> FastAPI:
     app.middleware("http")(security_headers_middleware)
     app.add_middleware(OuterErrorLoggingMiddleware)
 
-    # One handler for every error hierarchy we render — the status code for each
+    # One handler for every error hierarchy we render; the status code for each
     # error lives in myntos.api.errors, not in the endpoints. A hierarchy that is
     # in that table but *not* registered here does not become a 400: it escapes
     # the handler entirely and surfaces as a 500, so the two lists have to be
@@ -524,6 +540,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(FeedbackError, domain_error_handler)
     app.add_exception_handler(OperatorError, domain_error_handler)
     app.add_exception_handler(ServerErrorLogError, domain_error_handler)
+    app.add_exception_handler(StatusError, domain_error_handler)
     app.add_exception_handler(TimerError, domain_error_handler)
     app.add_exception_handler(WebhookError, domain_error_handler)
     app.add_exception_handler(ByraaError, domain_error_handler)

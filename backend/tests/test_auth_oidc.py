@@ -1,11 +1,11 @@
 """Federated sign-in, with the providers themselves stubbed.
 
 The stub replaces exactly one thing: the two network calls to the provider.
-Everything else — the ``state``/``nonce``/PKCE round trip, the single-use
-attempt row, account linking, session issuance — is the real code path, because
+Everything else (the ``state``/``nonce``/PKCE round trip, the single-use
+attempt row, account linking, session issuance) is the real code path, because
 that is where the interesting mistakes live.
 
-The parts a stub cannot check — ID-token signature, issuer, audience — are
+The parts a stub cannot check (ID-token signature, issuer, audience) are
 covered by the pure tests at the bottom, which exercise the issuer and profile
 rules directly. Verifying a real signature would mean minting our own tokens
 and re-implementing the verifier in the test.
@@ -154,7 +154,7 @@ def _confirm_address(client: TestClient, outbox: RecordingMailer) -> None:
 def test_a_provider_links_to_an_existing_password_account(
     client: TestClient, provider: StubProvider, outbox: RecordingMailer
 ) -> None:
-    """One account, two ways in — not two accounts."""
+    """One account, two ways in, not two accounts."""
     registered = register(client, "kari@gmail.com", organization_name="Fjord Regnskap AS")
     _confirm_address(client, outbox)
     client.cookies.clear()
@@ -335,7 +335,7 @@ def test_a_login_finished_in_another_browser_signs_nobody_in(
 
 
 def test_unknown_state_is_rejected(client: TestClient, provider: StubProvider) -> None:
-    # A callback the backend never started — no attempt row, so no exchange.
+    # A callback the backend never started: no attempt row, so no exchange.
     response = _callback(client, code="auth-code", state="fabricated-state")
     assert "error=innlogging_utlopt" in response.headers["location"]
     assert provider.exchanges == []
@@ -462,7 +462,7 @@ def test_microsoft_issuer_resolves_the_tenant_template() -> None:
         {"tid": TENANT, "iss": "https://login.microsoftonline.com/other/v2.0"},
         # No tenant at all.
         {"iss": "https://login.microsoftonline.com/anything/v2.0"},
-        # A tid that is not a GUID — the guard that stops a crafted value from
+        # A tid that is not a GUID: the guard that stops a crafted value from
         # rewriting the rest of the issuer URL.
         {
             "tid": "evil.example/v2.0#",

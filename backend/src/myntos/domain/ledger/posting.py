@@ -1,7 +1,7 @@
 """Double-entry posting engine.
 
 Everything here is pure Python over the ORM objects in
-:mod:`myntos.domain.ledger.models` — no session, no I/O. That keeps the rules
+:mod:`myntos.domain.ledger.models`: no session, no I/O. That keeps the rules
 that matter legally (a posted entry balances, and never changes afterwards)
 testable without a database, and keeps them in one place instead of scattered
 across request handlers.
@@ -10,7 +10,7 @@ Two rules carry the weight:
 
 **Exact decimals.** Every amount is a :class:`~decimal.Decimal` with at most
 two decimal places. Floats are rejected outright rather than silently
-converted — a ledger that is off by 0.01 because of binary rounding is a
+converted: a ledger that is off by 0.01 because of binary rounding is a
 ledger that fails an audit, and the failure surfaces years later.
 
 **Balance.** ``sum(debit) == sum(credit)``, compared exactly. There is no
@@ -63,14 +63,14 @@ class TaxRateNotFoundError(PostingError, LedgerError):
 
 
 class AmbiguousTaxRateError(PostingError):
-    """Overlapping validity intervals — the rate table itself is wrong."""
+    """Overlapping validity intervals: the rate table itself is wrong."""
 
 
 def quantize_money(value: Decimal) -> Decimal:
     """Round a computed amount to øre, half away from zero.
 
     Used for derived amounts (VAT from a basis), never to paper over an input
-    that arrived with more precision than it should have — those are rejected
+    that arrived with more precision than it should have; those are rejected
     by :func:`validate`.
     """
     return value.quantize(ORE, rounding=ROUND_HALF_UP)
@@ -94,7 +94,7 @@ def _amount_or_zero(value: Decimal | None, field: str) -> Decimal:
     """Treat an unset amount as zero, exactly as the database would.
 
     ``debit`` and ``credit`` carry a column default of ``0.00``, which
-    SQLAlchemy only applies on INSERT — on a freshly constructed line the
+    SQLAlchemy only applies on INSERT; on a freshly constructed line the
     attribute is still ``None``. Validating such a line must reach the same
     verdict as validating it after a flush, so ``None`` is normalised here
     rather than rejected.
@@ -108,7 +108,7 @@ def rate_on(tax_code: TaxCode, on: date) -> Decimal:
     """Return the rate in force for ``tax_code`` on ``on``.
 
     ``valid_to`` is exclusive, so a rate ending 2025-07-01 does not apply on
-    2025-07-01 itself — which is exactly how the water/wastewater cut was
+    2025-07-01 itself, which is exactly how the water/wastewater cut was
     worded. Overlapping intervals raise rather than silently picking one.
     """
     matches = [
@@ -131,7 +131,7 @@ def compute_tax(basis: Decimal, rate: Decimal) -> Decimal:
     """VAT amount for a basis and rate, rounded to øre.
 
     Skatteetaten's validation compares ``grunnlag * sats`` against the reported
-    ``merverdiavgift`` with a tolerance, so rounding here is expected — what is
+    ``merverdiavgift`` with a tolerance, so rounding here is expected; what is
     not tolerated is rounding the basis itself to whole kroner first.
     """
     _check_amount(basis, "basis")
@@ -144,7 +144,7 @@ def split_gross(gross: Decimal, rate: Decimal) -> tuple[Decimal, Decimal]:
     """Split a gross amount into ``(net, vat)`` that add back to it exactly.
 
     Cash-flow registration starts from the amount that actually left or entered
-    the bank account — gross, VAT included — while the ledger needs the net
+    the bank account (gross, VAT included), while the ledger needs the net
     basis and the VAT as separate lines. The VAT is therefore derived as
     ``gross - net`` rather than as ``net * rate``: rounding the two halves
     independently disagrees by an øre often enough to matter, and a voucher that
@@ -171,9 +171,9 @@ def set_tax_information(
 ) -> None:
     """Write the four SAF-T tax fields onto a **basis** line.
 
-    The single place that populates ``TaxInformation``, so the two callers —
-    :func:`apply_tax`, which derives the VAT from a net basis, and the
-    cash-flow registration, which derives it from a gross amount — cannot drift
+    The single place that populates ``TaxInformation``, so the two callers
+    (:func:`apply_tax`, which derives the VAT from a net basis, and the
+    cash-flow registration, which derives it from a gross amount) cannot drift
     apart on which side the amounts land or on filling both elements.
 
     The VAT amount goes on the same side as the line's own amount, and the
@@ -203,7 +203,7 @@ def apply_tax(line: TransactionLine, tax_code: TaxCode, on: date) -> Decimal:
     """Attach tax information to a **basis** line and return the VAT amount.
 
     Call this on the line carrying the net amount (the sales or cost account),
-    never on the VAT account line itself — putting ``TaxInformation`` on the
+    never on the VAT account line itself; putting ``TaxInformation`` on the
     VAT line is the classic SAF-T exporter bug. The rate is resolved once and
     snapshotted onto the line, so later rate changes cannot rewrite history.
     """
@@ -370,7 +370,7 @@ def build_reversal(
     """Build the reversing voucher for a posted transaction.
 
     Debits become credits and vice versa, tax amounts included. The result is
-    an unposted draft — the caller decides when it enters the ledger, and
+    an unposted draft: the caller decides when it enters the ledger, and
     :func:`post` validates it like any other voucher.
     """
     if not transaction.is_posted:
@@ -432,7 +432,7 @@ def _reverse_line(line: TransactionLine) -> TransactionLine:
     # transaction that has not been flushed the foreign key columns are still
     # None, and copying only the ids would silently drop the account and tax
     # code while keeping the amounts. Assigning None unconditionally would be
-    # just as wrong the other way — it would null out a loaded FK.
+    # just as wrong the other way: it would null out a loaded FK.
     if line.account is not None:
         reversed_line.account = line.account
     if line.tax_code is not None:

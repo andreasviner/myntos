@@ -164,7 +164,7 @@ Ask in writing, and keep the answer here:
    It was designed to be, but it is the one place a BankID session leads to a
    password.
 2. **Session length after a BankID login.** A session lives up to
-   `SESSION_LIFETIME_DAYS` (14) with a 24-hour idle limit. That is the login
+   `SESSION_LIFETIME_DAYS` (7) with a 24-hour idle limit. That is the login
    itself, not a second mechanism, but it is worth hearing that Stø reads it the
    same way.
 3. **API keys** ([agents-and-api.md](../agents-and-api.md), built 2026-10-11):

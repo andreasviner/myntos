@@ -70,6 +70,7 @@ from myntos.domain.identity.models import (
     User,
 )
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.mva import naering as mva_naering
 from myntos.domain.mva import service as mva_service
 from myntos.domain.mva.errors import (
@@ -621,6 +622,7 @@ async def _mva_request(
     db: DbSession, company: Company, payload: FilingRequest
 ) -> tuple[int, int, str | None, str]:
     """The termin an MVA request names, refused as the MVA page would refuse filing it."""
+    require_company_orgnr(company, feature="MVA-melding")
     if not company.vat_registered:
         raise NotVatRegisteredError(
             "selskapet er ikke registrert i Merverdiavgiftsregisteret, så det sendes ingen "
@@ -657,6 +659,7 @@ async def _skattemelding_request(
     db: DbSession, company: Company, payload: FilingRequest
 ) -> tuple[int, None, None]:
     """The income year a skattemelding request names, refused as the page would refuse it."""
+    require_company_orgnr(company, feature="Skattemelding for næringsdrivende (AS/ENK)")
     year = payload.aar
     skattemelding_service.require_supported(year, company=company)
     if not skattemelding_service.is_over(company, year, utc_now().astimezone(_OSLO).date()):

@@ -73,6 +73,15 @@ describe('sendable', () => {
     expect(sendable({ ...ISSUED, buyer_orgnr: null }, READY)).toBe(false);
     expect(sendable({ ...ISSUED, status: 'utkast', has_ehf: false }, READY)).toBe(false);
   });
+
+  it('never offers EHF sending for already-paid, credited, or written-off invoices', () => {
+    expect(sendable({ ...ISSUED, payment_state: 'ubetalt' }, READY)).toBe(true);
+    expect(sendable({ ...ISSUED, payment_state: 'delvis_betalt' }, READY)).toBe(true);
+    expect(sendable({ ...ISSUED, payment_state: null }, READY)).toBe(true);
+    expect(sendable({ ...ISSUED, payment_state: 'betalt' }, READY)).toBe(false);
+    expect(sendable({ ...ISSUED, payment_state: 'kreditert' }, READY)).toBe(false);
+    expect(sendable({ ...ISSUED, payment_state: 'tapsfort' }, READY)).toBe(false);
+  });
 });
 
 const BUSINESS = { buyer_name: 'Kunde AS', buyer_orgnr: '910000012', buyer_is_business: true };

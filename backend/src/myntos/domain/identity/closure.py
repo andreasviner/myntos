@@ -521,19 +521,21 @@ async def reopen_company(db: AsyncSession, company: Company) -> Company:
     """
     # New books for the same orgnr set up in this account since: two open sets
     # is what uq_company_open_orgnr forbids, and the person decides which goes.
-    newer = await db.scalar(
-        select(Company.id).where(
-            Company.organization_id == company.organization_id,
-            Company.orgnr == company.orgnr,
-            Company.closed_at.is_(None),
-            Company.id != company.id,
+    # Private-person books have ``orgnr = NULL`` and never collide on it.
+    if company.orgnr is not None:
+        newer = await db.scalar(
+            select(Company.id).where(
+                Company.organization_id == company.organization_id,
+                Company.orgnr == company.orgnr,
+                Company.closed_at.is_(None),
+                Company.id != company.id,
+            )
         )
-    )
-    if newer is not None:
-        raise ReopenBlockedError(
-            f"det er satt opp et nytt regnskap for {company.orgnr} etter at dette ble slettet. "
-            "Slett det nye først hvis du vil åpne dette igjen"
-        )
+        if newer is not None:
+            raise ReopenBlockedError(
+                f"det er satt opp et nytt regnskap for {company.orgnr} etter at dette ble slettet. "
+                "Slett det nye først hvis du vil åpne dette igjen"
+            )
     company.closed_at = None
     company.retain_until = None
     await db.flush()

@@ -45,8 +45,16 @@ or reversed.
    that left or reached the account, VAT included).
 6. Optional: «Motpart (valgfritt)». Type a name or choose one from the list.
    «Føringen går fint uten.»
-7. Leave «Mva-kode» as proposed unless they know it should be different.
-8. Choose «Betalt via»: «Bankkonto» or «Kontant».
+7. Leave «Mva-kode» as proposed unless they know it should be different. If
+   only part of a domestic bill carries VAT (for example a mobile phone bill
+   where 25 % VAT applies to some items only), expand «Delvis mva på
+   fakturaen?» and enter the exact VAT amount from the invoice in «Faktisk
+   mva-beløp (valgfritt)». Myntos splits the voucher automatically into a
+   taxable line and a VAT-free line.
+8. Choose «Betalt via»: «Bankkonto», «Kredittkort», or «Kontant». Purchases
+   paid via «Kredittkort» credit `2385 Kredittkortgjeld` until the card bill is
+   settled later using «Betaling av kredittkort» (or the «Betal
+   kredittkortregning» button in the overview).
 9. Optional: write what it was for in «Beskrivelse» at the top of the form.
    Left empty, the payment is filed under the name of the type, such as
    «Bank- og kortgebyr».
@@ -73,6 +81,7 @@ or reversed.
 
 ## Related
 
+- [Import payments from Excel](https://myntos.no/llms/help/payments/import-payments-from-excel.md)
 - [Record a payment from a receipt](https://myntos.no/llms/help/payments/record-a-payment-from-a-receipt.md)
 - [Correct a payment](https://myntos.no/llms/help/payments/correct-a-payment.md)
 - An agent with a key can do this through the API:

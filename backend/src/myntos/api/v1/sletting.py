@@ -74,7 +74,7 @@ class ClosedCompanyResponse(BaseModel):
     """A company the caller deleted from Myntos and still owns, while it is kept."""
 
     id: int
-    orgnr: str
+    orgnr: str | None
     name: str
     closed_at: datetime
     # Deleted for good the day after this.

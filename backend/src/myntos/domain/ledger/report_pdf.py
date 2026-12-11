@@ -152,6 +152,8 @@ class _ReportWriter:
         return self.pages[-1]
 
     def _company_meta(self) -> str:
+        if not self._company.orgnr:
+            return self._company.name
         suffix = " MVA" if self._company.vat_registered else ""
         return f"{self._company.name}  |  Org.nr. {_fmt_orgnr(self._company.orgnr)}{suffix}"
 
@@ -201,7 +203,8 @@ class _ReportWriter:
 
     def finalize(self) -> bytes:
         total = len(self.pages)
-        footer_left = f"Myntos  |  {self._company.name} (org.nr. {_fmt_orgnr(self._company.orgnr)})"
+        orgnr_part = f" (org.nr. {_fmt_orgnr(self._company.orgnr)})" if self._company.orgnr else ""
+        footer_left = f"Myntos  |  {self._company.name}{orgnr_part}"
         for index, p in enumerate(self.pages, start=1):
             p.line(self.left_x, self.margin + 10, self.right_x, width=0.4, grey=0.75)
             p.text(self.left_x, self.margin, footer_left, size=7.5)

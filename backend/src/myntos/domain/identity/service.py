@@ -1,12 +1,12 @@
 """Account, organization and membership operations.
 
 Everything that reads or writes the identity tables lives here, so the API layer
-contains no business rules — it maps HTTP to these functions and their errors.
+contains no business rules; it maps HTTP to these functions and their errors.
 Sessions are the one exception: they are handled in
 :mod:`myntos.auth.sessions`, because a session is a credential rather than a
 domain object.
 
-These functions do not commit — the request-scoped session owns the transaction
+These functions do not commit; the request-scoped session owns the transaction
 (:func:`myntos.db.session.get_session`), which is what keeps "create the user,
 create their organization, make them its owner" from being able to half-happen.
 The single exception is the failed-login counter, which has to survive the
@@ -443,11 +443,12 @@ async def authenticate_with_password(db: AsyncSession, *, email: str, password: 
     """Verify an email/password pair and return the user.
 
     Raises :class:`InvalidCredentialsError` for an unknown address, a wrong
-    password, and an account that has no password at all — one error for three
+    password, and an account that has no password at all: one error for three
     cases, so the response cannot be used to enumerate accounts. The verify runs
     even when there is no user, so the *timing* cannot either.
     """
-    user = await get_user_by_email(db, email)
+    normalised = validate_email_address(email)
+    user = await get_user_by_email(db, normalised)
     now = utc_now()
 
     if (
@@ -463,8 +464,8 @@ async def authenticate_with_password(db: AsyncSession, *, email: str, password: 
             await record_failed_login(db, user)
             # Committed here, against the rule in the module docstring: the
             # request is about to fail, and the request-scoped rollback would
-            # otherwise discard the counter that makes lockout work — turning
-            # the throttle into a no-op.
+            # otherwise discard the counter that makes lockout work,
+            # turning the throttle into a no-op.
             await db.commit()
         raise InvalidCredentialsError("feil e-postadresse eller passord")
 
@@ -595,8 +596,8 @@ async def sign_in_with_provider(
       to it only if the provider says it verified that address. Otherwise
       anyone able to set ``someone@else.no`` on an account at a provider that
       does not check ownership could sign in as that Myntos user. This is the
-      classic federated-login takeover — Microsoft's nOAuth advisory is the
-      same bug — and refusing here is the whole defence.
+      classic federated-login takeover (Microsoft's nOAuth advisory is the
+      same bug), and refusing here is the whole defence.
     - An unknown ``sub`` with no matching account gets a new one, verified or
       not. The account is fresh, so there is nobody to take over; what an
       unverified address still allows is squatting an address in order to
@@ -995,7 +996,7 @@ async def invite_member(
     """Invite an address to one company's books or employee portals.
 
     The plaintext token is returned exactly once, to be put in a link. Only its
-    hash is stored, so it cannot be recovered afterwards — a lost invitation is
+    hash is stored, so it cannot be recovered afterwards: a lost invitation is
     re-sent (:func:`resend_invitation`), never looked up.
 
     ``full_name`` is who the inviter says this is. It is a label, never a check:
@@ -1214,7 +1215,7 @@ class InvitationDescription:
 async def describe_invitation(db: AsyncSession, *, token: str) -> InvitationDescription:
     """Describe a live invitation, or refuse.
 
-    One refusal for every unusable token — unknown, spent, expired — and
+    One refusal for every unusable token (unknown, spent, expired), and
     deliberately so. Distinguishing them would tell a stranger holding a guessed
     token that they had guessed a real one.
     """
@@ -1312,8 +1313,8 @@ async def accept_invitation(
     )
 
     # Link the accepting user to their payroll Employee row if the invitation
-    # named one (and it is still unlinked and in the same company), or — for
-    # ``ansatt`` invitations — if exactly one active unlinked employee row in
+    # named one (and it is still unlinked and in the same company), or, for
+    # ``ansatt`` invitations, if exactly one active unlinked employee row in
     # this company carries the invited email address.
     existing_link = await db.scalar(
         select(Employee.id).where(

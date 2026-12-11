@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "myntos-status-monitor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": {
+    "enabled": true
+  },
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+  "vars": {
+    "API_STATUS_URL": "https://api.myntos.no/api/v1/status",
+    "API_HEALTH_URL": "https://api.myntos.no/api/v1/health",
+    "WEB_URL": "https://myntos.no/",
+    "CORS_ORIGIN": "https://myntos.no"
+  }
+  // After creating the KV namespace (`npx wrangler kv namespace create STATUS_KV`),
+  // bind it here and optionally add a custom route such as `status-api.myntos.no`:
+  // "kv_namespaces": [{ "binding": "STATUS_KV", "id": "<namespace-id>" }],
+  // "routes": [{ "pattern": "status-api.myntos.no", "custom_domain": true }]
+}

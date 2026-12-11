@@ -1,4 +1,4 @@
-"""E-faktura over Peppol — registering, sending and receiving EHF documents.
+"""E-faktura over Peppol: registering, sending and receiving EHF documents.
 
 From 1 January 2027 a sale to another Norwegian business is documented by an
 e-invoice (EHF), delivered over Peppol, the European network for business
@@ -59,6 +59,7 @@ from myntos.domain.faktura.models import DocumentType
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.identity.errors import NotForAgentKeysError, NotForIntegrationKeysError
 from myntos.domain.ledger import vatstatus
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.leverandor import service as leverandor_service
 from myntos.domain.peppol import incoming_pdf, ubl_reader
@@ -459,12 +460,13 @@ async def _ensure_remote_entity(
 ) -> tuple[ademico.RemoteEntity, PeppolRegistration]:
     """Adopt or create the company's legal entity at Ademico and record it locally."""
     company = context.company
+    orgnr = require_company_orgnr(company, feature="E-faktura over Peppol (EHF)")
     address, postal_code, city = peppol_service.registered_address(company)
     registration = await peppol_service.get_registration(db, company=company)
-    remote = await ademico.find_legal_entity(company.orgnr)
+    remote = await ademico.find_legal_entity(orgnr)
     if remote is None:
         remote = await ademico.create_legal_entity(
-            orgnr=company.orgnr,
+            orgnr=orgnr,
             name=company.name,
             address=address,
             postal_code=postal_code,
@@ -541,7 +543,7 @@ async def peppol_standing(context: CurrentCompany, db: DbSession) -> PeppolStand
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     registration = await peppol_service.get_registration(db, company=context.company)
-    available = ademico.is_configured()
+    available = context.company.has_orgnr and ademico.is_configured()
     standing = peppol_service.Standing(
         available=available,
         company_confirmed=context.company.is_verified,
@@ -572,6 +574,7 @@ async def register_peppol(context: CurrentCompany, db: DbSession) -> PeppolRegis
     ``peppol_not_available`` when this Myntos has no access point.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_company_orgnr(context.company, feature="Registrering for e-faktura (EHF)")
     _require_access_point()
     peppol_service.require_registrable(context.company)
     try:
@@ -611,6 +614,7 @@ async def set_peppol_receiving(
       sending active, freeing the orgnr for another program.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    orgnr = require_company_orgnr(context.company, feature="Mottak av e-faktura (EHF)")
     _require_access_point()
     company = context.company
     peppol_service.require_registrable(company)
@@ -634,7 +638,7 @@ async def set_peppol_receiving(
             await ademico.set_receiving(
                 remote.legal_entity_id,
                 remote.peppol_registration_id,
-                orgnr=company.orgnr,
+                orgnr=orgnr,
                 name=company.name,
                 address=address,
                 postal_code=postal_code,
@@ -732,6 +736,7 @@ async def send_faktura(
     502 ``access_point_refused`` or ``access_point_unavailable``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_company_orgnr(context.company, feature="Sending av e-faktura over Peppol (EHF)")
     _require_access_point()
     sendable = await peppol_service.prepare_send(
         db, company=context.company, document_pk=document_id
@@ -959,6 +964,7 @@ async def sync_peppol(context: CurrentCompany, sessions: SyncSessions) -> SyncRe
     ``access_point_unavailable`` when Ademico cannot be reached.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    require_company_orgnr(context.company, feature="Sending av e-faktura over Peppol (EHF)")
     _require_access_point()
     try:
         summary = await peppol_sync.sync_once(sessions, respect_cooldown=True)

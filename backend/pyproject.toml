@@ -1,7 +1,7 @@
 [project]
 name = "myntos"
 version = "1.0.0"
-description = "Myntos backend — Norwegian accounting with Skatteetaten integrations (skattemelding, MVA-melding, SAF-T)"
+description = "Myntos backend: Norwegian accounting with Skatteetaten integrations (skattemelding, MVA-melding, SAF-T)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Elastic-2.0"
@@ -9,7 +9,7 @@ authors = [{ name = "Andreas Lindeman", email = "andreas@lindemantechnologies.no
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
-    # [email] pulls in email-validator, which backs pydantic's EmailStr — used
+    # [email] pulls in email-validator, which backs pydantic's EmailStr, used
     # on every endpoint that accepts an address.
     "pydantic[email]>=2.9",
     "pydantic-settings>=2.4",
@@ -28,7 +28,7 @@ dependencies = [
     "pyjwt[crypto]>=2.15.1",
     # Argon2id password hashing for application accounts
     "argon2-cffi>=23.1",
-    # Multipart form parsing — required by FastAPI for the bilag PDF upload
+    # Multipart form parsing: required by FastAPI for the bilag PDF upload
     "python-multipart>=0.0.9",
     # Reads the text layer of an uploaded faktura so the entry form can fill
     # itself in. Pure Python on purpose: the bytes come from a user, and a native

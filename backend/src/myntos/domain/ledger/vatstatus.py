@@ -74,11 +74,17 @@ REGISTERED_ONLY_TYPES: frozenset[str] = frozenset({"mva_innforsel", "refusjon_mv
 def registered_on(company: Company, day: date) -> bool:
     """Whether ``company`` was in Merverdiavgiftsregisteret on ``day``.
 
-    A company has a VAT registration window whenever ``vat_registered`` is True
+    A private individual without an organisasjonsnummer (``company.orgnr is
+    None``) can never register in Merverdiavgiftsregisteret, so this returns
+    ``False`` unconditionally for them.
+
+    A business has a VAT registration window whenever ``vat_registered`` is True
     OR ``vat_registered_until`` is set (a deregistered company retaining its
     historical registration period for late invoices and corrections dated on
     or before ``vat_registered_until``). Both bounds are inclusive.
     """
+    if company.orgnr is None:
+        return False
     until = company.vat_registered_until
     if not company.vat_registered and until is None:
         return False
@@ -144,6 +150,8 @@ def was_registered_during(
     ``company.vat_registered_from`` is unset, its registration/founding date
     bounds the start so pre-registration terms are not treated as active.
     """
+    if company.orgnr is None:
+        return False
     if start > end:
         return False
     until = company.vat_registered_until
@@ -180,6 +188,8 @@ def is_pre_registration_in_first_termin(company: Company, day: date) -> bool:
     registration (which must not receive reportable code-6 lines because no
     MVA-melding is filed for those termins).
     """
+    if company.orgnr is None:
+        return False
     if not company.vat_registered and company.vat_registered_until is None:
         return False
     since = company.vat_registered_from
@@ -199,10 +209,16 @@ def allowed_tax_codes(registered: bool) -> frozenset[str] | None:
 def allowed_tax_codes_on(company: Company, day: date) -> frozenset[str] | None:
     """The codes a new entry dated ``day`` may carry, or ``None`` for any code.
 
-    Extends :func:`allowed_tax_codes` with SAF-T code ``6`` (0 %, outside the
-    VAT act) for dates before ``vat_registered_from`` that fall inside the
-    company's first registered MVA termin.
+    Private individuals without an organisasjonsnummer cannot be registered for
+    VAT or file reverse-charge VAT returns, so only ``NO_VAT_CODE`` (``0``) is
+    allowed.
+
+    For businesses, extends :func:`allowed_tax_codes` with SAF-T code ``6``
+    (0 %, outside the VAT act) for dates before ``vat_registered_from`` that
+    fall inside the company's first registered MVA termin.
     """
+    if company.orgnr is None:
+        return frozenset({NO_VAT_CODE})
     if registered_on(company, day):
         return None
     if is_pre_registration_in_first_termin(company, day):
@@ -212,6 +228,11 @@ def allowed_tax_codes_on(company: Company, day: date) -> frozenset[str] | None:
 
 def code_refusal_reason(company: Company, code: str, day: date) -> str:
     """Norwegian explanation for why ``code`` cannot be used on ``day``."""
+    if company.orgnr is None:
+        return (
+            f"privatperson uten organisasjonsnummer kan ikke bruke mva-kode {code}. "
+            "Bruk mva-kode 0 (ingen mva)"
+        )
     if code == OUTSIDE_VAT_ACT_CODE:
         since = company.vat_registered_from
         if (

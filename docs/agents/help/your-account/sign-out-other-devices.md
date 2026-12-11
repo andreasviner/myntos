@@ -47,7 +47,7 @@ whoever is on that device may know it.
 
 ## Good to know
 
-- **Sign-ins end by themselves** after 14 days, or after 24 hours unused.
+- **Sign-ins end by themselves** after 7 days, or after 24 hours unused.
 - **Keys for AI agents are not sessions.** Signing out devices does not stop
   a key the person made for an AI; keys are stopped on the company's
   settings page under «Tilgang». See

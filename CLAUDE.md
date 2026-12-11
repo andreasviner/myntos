@@ -60,7 +60,7 @@ paragraph explaining why is the part worth keeping.
    backend explicitly enabled by an owner or administrator under `/utvikler/`
    after accepting privacy/EEA responsibility (ARCHITECTURE.md § KI); and
    Google Ads conversion measurement (`PUBLIC_GOOGLE_ADS_ID`, Advanced Consent
-   Mode v2 — cookieless `denied` with `ads_data_redaction: true` until visitor
+   Mode v2: cookieless `denied` with `ads_data_redaction: true` until visitor
    consent) strictly on signed-out public marketing/onboarding pages and the
    zero-accounting `/registrert/` hand-off page, never loaded on signed-in
    accounting pages and carrying zero accounting or personal data
@@ -70,10 +70,29 @@ paragraph explaining why is the part worth keeping.
    stays Norwegian for SEO and crawlers); full English (`en`) is layered at
    runtime via code-split bundles (`frontend/src/lib/i18n.ts`,
    `ansatt/src/lib/i18n.ts`, `timelister/src/lib/i18n.ts`) and backend
-   localization (`backend/src/myntos/core/i18n.py`, `app_user.preferred_language`,
-   `Accept-Language: en`). `lib/*.ts` and the whole backend are English. Never
-   "åpen kildekode" or "open source": Myntos is source-available ("offentlig
-   kildekode" / "public source code").
+   localization (`backend/src/myntos/core/i18n.py`,
+   `backend/src/myntos/core/error_messages_en.py`, `app_user.preferred_language`,
+   `Accept-Language: en`). **Every UI or API change that adds or renames
+   user-facing Norwegian text must ship its English translation in the same
+   change**:
+   - Put shared strings reused across 2+ route bundles (e.g. `Innstillinger`,
+     `Ansatte`, `Lagre`, `Avbryt`) in `frontend/src/lib/i18n/en/common.ts`,
+     never only inside one page bundle.
+   - Put route-specific static markup, attributes (`placeholder`, `aria-label`,
+     `title`, `alt`), and dynamic `<script>` strings/patterns in the matching
+     bundle under `frontend/src/lib/i18n/en/pages/*.ts` (or use `t(nb, en)`),
+     and register any new route in both `frontend/src/lib/i18n/en/routes.ts`
+     and `frontend/scripts/check-i18n.mjs`.
+   - Update `ansatt/src/lib/i18n.ts` and `timelister/src/lib/i18n.ts` for any
+     change in those portals, and run `pnpm build && pnpm check:i18n --strict`
+     (`frontend/`) plus `pnpm build && pnpm check:i18n` (`ansatt/`,
+     `timelister/`); 100% coverage is required before finishing.
+   - Update `backend/src/myntos/core/error_messages_en.py` for new/edited
+     Norwegian API error details and honor `current_language()` in emails,
+     PDFs, and OIDC flows.
+   `lib/*.ts` and the whole backend are English. Never "åpen kildekode" or
+   "open source": Myntos is source-available ("offentlig kildekode" / "public
+   source code").
 7. **Comments say why.** This codebase explains the decision and the failure it
    came from, not what the next line does. Match that; a change that removes a
    reason is a regression even when the code is identical.
@@ -117,7 +136,7 @@ paragraph explaining why is the part worth keeping.
    have explicit routing rules forwarding to the owner's mail. Never add or link
    to any other `@myntos.no` address (`support@`, `personvern@`, `security@`,
    `post@`, `faktura@`, `drift@`, etc.) on the website, in emails, in error
-   messages, or in docs — use `kontakt@myntos.no` (or `conduct@myntos.no` for
+   messages, or in docs. Use `kontakt@myntos.no` (or `conduct@myntos.no` for
    Code of Conduct reports) unless the owner first creates a Cloudflare Email
    Routing rule and reserves the local-part in `RESERVED_LOCAL_PARTS`
    (`backend/src/myntos/domain/mottak/address.py`).
@@ -135,7 +154,7 @@ paragraph explaining why is the part worth keeping.
 
 ```
 make test                            # both suites
-make lint                            # ruff, ruff format --check, mypy, astro check, check:seo
+make lint                            # ruff, ruff format --check, mypy, astro check, check:seo, check:i18n
 ```
 
 or one at a time:
@@ -145,7 +164,9 @@ cd backend && uv run pytest          # standalone core suite (parallel via xdist
 cd ../myntos-ki && uv run pytest     # private KI plugin + combined invariants (when present)
 cd frontend && pnpm test             # vitest, src/lib only
 cd frontend && pnpm run check        # astro check, must be 0 errors
-cd frontend && pnpm build && pnpm check:seo   # what a crawler is handed
+cd frontend && pnpm build && pnpm check:seo && pnpm check:i18n --strict   # crawler HTML + 100% EN coverage
+cd ansatt && pnpm test && pnpm check && pnpm build && pnpm check:i18n
+cd timelister && pnpm test && pnpm check && pnpm build && pnpm check:i18n
 ```
 
 A schema change needs an Alembic migration in the same commit, with a docstring

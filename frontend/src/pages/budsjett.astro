@@ -601,7 +601,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { renderChart } from '../lib/charts';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, kroner } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const DEFAULT_SCENARIO = 'Hovedbudsjett';
@@ -1308,7 +1309,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   el('#new-scenario-btn').addEventListener('click', () => {
     const entered = window.prompt(
-      'Navn på nytt scenario (for eksempel Optimistisk, Konservativt eller Prognose Q3):',
+      t(
+        'Navn på nytt scenario (for eksempel Optimistisk, Konservativt eller Prognose Q3):',
+        'Name of new scenario (e.g. Optimistic, Conservative, or Q3 Forecast):',
+      ),
     );
     if (!entered) return;
     const trimmed = entered.trim();
@@ -1378,7 +1382,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (
       hasSavedBudget &&
       !window.confirm(
-        `Overskrive budsjettet for ${selectedYear} (${selectedScenario}) med bokførte tall fra ${selectedYear - 1} (${copyPctInput.value.trim() || '0'} %)?`,
+        t(
+          `Overskrive budsjettet for ${selectedYear} (${selectedScenario}) med bokførte tall fra ${selectedYear - 1} (${copyPctInput.value.trim() || '0'} %)?`,
+          `Overwrite the budget for ${selectedYear} (${selectedScenario === DEFAULT_SCENARIO ? 'Main budget' : selectedScenario}) with posted figures from ${selectedYear - 1} (${copyPctInput.value.trim() || '0'}%)?`,
+        ),
       )
     ) {
       return;
@@ -1452,7 +1459,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   });
 
   el('#delete-budget').addEventListener('click', () => {
-    if (!window.confirm(`Slette budsjettet «${selectedScenario}» for ${selectedYear}?`)) return;
+    if (
+      !window.confirm(
+        t(
+          `Slette budsjettet «${selectedScenario}» for ${selectedYear}?`,
+          `Delete budget "${selectedScenario === DEFAULT_SCENARIO ? 'Main budget' : selectedScenario}" for ${selectedYear}?`,
+        ),
+      )
+    )
+      return;
     deleteBudgetV2(company.id, selectedYear, currentScope())
       .then(async () => {
         await refreshOverview();
@@ -1481,7 +1496,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
 
       const [budgetList, years] = await Promise.all([
         listBudgetsV2(company.id, selectedKind),

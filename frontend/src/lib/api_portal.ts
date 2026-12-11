@@ -52,7 +52,7 @@ export interface CreateShareLinkPayload {
 
 export interface PublicSeller {
   name: string;
-  orgnr: string;
+  orgnr: string | null;
   address_line: string | null;
   postal_code: string | null;
   city: string | null;
@@ -375,7 +375,7 @@ export interface InkassoExportBundle {
   exported_at: string;
   as_of_date: string;
   creditor_name: string;
-  creditor_orgnr: string;
+  creditor_orgnr: string | null;
   creditor_bank_account: string | null;
   creditor_iban: string | null;
   case_count: number;

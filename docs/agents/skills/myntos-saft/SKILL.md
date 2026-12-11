@@ -14,12 +14,13 @@ accounting program can produce it and most can read it.
 Beside single-year SAF-T, this area provides three more read-only downloads:
 
 - **Regnskapsdump (ZIP, non-SAF-T)**: a complete portable accounting dump
-  (`myntos-dump-<orgnr>-<yyyymmdd>.zip`) with all vouchers, accounts, parties,
+  (`myntos-dump-<orgnr>-<yyyymmdd>.zip`, or `myntos-dump-privat-<yyyymmdd>.zip`
+  for a private individual without an orgnr) with all vouchers, accounts, parties,
   products, bilag PDFs and receipt images, issued invoice PDFs and EHF XMLs,
   CSV reports, and machine-readable JSON (`regnskap-dump` v1.0). Works without
-  SAF-T eligibility checks and imports directly into **Kronel** («Flytt fra
-  Myntos») or **Myntos** («Importer Myntos-dump») with attachments bound back
-  onto their vouchers.
+  SAF-T eligibility checks (including for private individuals without an orgnr)
+  and imports directly into **Kronel** («Flytt fra Myntos») or **Myntos**
+  («Importer Myntos-dump») with attachments bound back onto their vouchers.
 - **Complete export (ZIP)**: every year's SAF-T XML together with all archived
   bilag (receipts and PDFs), issued sales invoices (PDF and frozen EHF XML),
   bank statements, statutory filings and receipts (MVA, skattemelding, RF-1086,
@@ -183,6 +184,7 @@ an older format, and no company kept books in Myntos then.
 
 | Code | Severity | Means | Do |
 | --- | --- | --- | --- |
+| `ugyldig_orgnr` | feil | The books belong to a private individual (`orgnr: null`) or do not have a valid 9-digit orgnr; SAF-T Financial XML requires a 9-digit `RegistrationNumber` | Point the person to the Excel workbook (`/eksport/excel`), portable `regnskap-dump` ZIP (`/eksport/dump`), or complete export ZIP (`/eksport/komplett`) instead |
 | `gruppering_mangler` | feil | An account has no reporting code (post i næringsspesifikasjonen) for the year | Choose one in the kontoplan ([myntos-kontoplan](https://myntos.no/llms/skills/myntos-kontoplan.md)) |
 | `ukjent_gruppering` | feil | An account's code is not in Skatteetaten's list for the year | Choose a valid one in the kontoplan. A closed year's codes are locked; it must be reopened first |
 | `bilag_i_ubalanse`, `hovedbok_i_ubalanse` | feil | A voucher, or the year, does not balance | Should not happen; tell the person to contact Myntos with the voucher number |

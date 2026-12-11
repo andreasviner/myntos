@@ -1,9 +1,9 @@
-"""Fakturering — writing, issuing and crediting a salgsdokument.
+"""Fakturering: writing, issuing and crediting a salgsdokument.
 
 The shape of this API follows the document's lifecycle rather than CRUD, because
 the document's lifecycle is what the law describes. A draft can be written,
 changed and thrown away freely. Issuing is one irreversible call. After it there
-is no PATCH and no DELETE, only ``/kreditnota`` — which is not an API design
+is no PATCH and no DELETE, only ``/kreditnota``, which is not an API design
 preference but bokføringsforskriften § 5-2-7.
 
 ``POST /faktura/{id}/innbetalinger`` is the customer paying: a voucher of its
@@ -26,8 +26,8 @@ configured or none answers, because a form that cannot be filled in by hand
 when the model is down would be a worse trade than never asking.
 
 The two download routes serve the two documents this produces. ``/ehf`` is the
-e-invoice — the legally required format for a sale to another bokføringspliktig
-from 1 January 2027 — served exactly as it was frozen at issue. ``/pdf`` is the
+e-invoice (the legally required format for a sale to another bokføringspliktig
+from 1 January 2027), served exactly as it was frozen at issue. ``/pdf`` is the
 readable copy, which is also filed in the bilag archive so it survives
 independently of this endpoint.
 """
@@ -39,12 +39,23 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, File, Query, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Body,
+    File,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field, model_validator
 
 from myntos import ext
 from myntos.api.deps import (
     FAKTURA_INTEGRATION,
+    KEY_PREVIEW,
     KEY_READ,
     CurrentCompany,
     CurrentUser,
@@ -69,6 +80,8 @@ from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
     DEFAULT_PAYMENT_TERM_DAYS,
     DEFAULT_UNIT_CODE,
+    MAX_INVOICE_NOTE_LENGTH,
+    DocumentNumberFormat,
     DocumentType,
     InvoiceStatus,
     RecurringInterval,
@@ -82,6 +95,7 @@ from myntos.domain.faktura.totals import nok_restatement, totals
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.ledger.service import PaymentMethod
 from myntos.domain.peppol import service as peppol_service
@@ -131,11 +145,14 @@ class FakturaCatalogueResponse(BaseModel):
     e_invoice_mandatory_from: date
     # Whether this deployment has a model configured at all. Answered here so the
     # form can leave the box out entirely rather than offer a button that always
-    # fails — a deployment without LOYND_KEY has opted out, not broken.
+    # fails: a deployment without LOYND_KEY has opted out, not broken.
     ai_available: bool
     # The longest text /forslag and /linjeforslag accept, so the textareas and
     # the endpoints cannot disagree about it.
     ai_max_chars: int
+    # Non-null during the first 15 Norwegian business days of a month: the last
+    # calendar day of the preceding month, lawful under bokføringsforskriften § 5-1-3.
+    previous_month_end_lawful_date: date | None = None
 
 
 # --- Documents ---------------------------------------------------------------------
@@ -273,7 +290,7 @@ class FakturaResponse(BaseModel):
     buyer_is_business: bool
 
     seller_name: str
-    seller_orgnr: str
+    seller_orgnr: str | None
     seller_vat_registered: bool
     seller_in_foretaksregisteret: bool
     seller_bank_account: str | None
@@ -375,6 +392,7 @@ class CreateFakturaRequest(BaseModel):
     # requirement applies to this document at all.
     buyer_is_business: bool = True
 
+    issue_date: date | None = None
     delivery_date: date | None = None
     delivery_place: str | None = Field(default=None, max_length=255)
     due_date: date | None = None
@@ -391,7 +409,7 @@ class CreateFakturaRequest(BaseModel):
     # primary, which is what a company with one account always wants and what
     # the form leaves alone until there is a second one to choose between.
     bank_account_id: int | None = None
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     reverse_charge: bool = False
     document_discount_percent: Decimal = Field(default=Decimal(0))
     document_discount_amount: Decimal = Field(default=Decimal(0))
@@ -414,6 +432,7 @@ class UpdateFakturaRequest(BaseModel):
     buyer_city: str | None = Field(default=None, max_length=128)
     buyer_country: str | None = Field(default=None, max_length=8)
     buyer_is_business: bool | None = None
+    issue_date: date | None = None
     delivery_date: date | None = None
     delivery_place: str | None = Field(default=None, max_length=255)
     due_date: date | None = None
@@ -426,7 +445,7 @@ class UpdateFakturaRequest(BaseModel):
     payment_reference: str | None = Field(default=None, max_length=32)
     payment_reference_auto: bool | None = None
     bank_account_id: int | None = None
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     reverse_charge: bool | None = None
     document_discount_percent: Decimal | None = None
     document_discount_amount: Decimal | None = None
@@ -434,13 +453,70 @@ class UpdateFakturaRequest(BaseModel):
     lines: list[LinePayload] | None = None
 
 
+class IssueFakturaRequest(BaseModel):
+    """Optional overrides supplied at the moment a draft invoice is issued."""
+
+    issue_date: date | None = None
+
+
 class CreditNoteRequest(BaseModel):
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     # Omit ``lines`` for a 1-click full credit note mirroring the invoice.
     # Supply ``lines`` to issue a partial credit note (bounded by remaining creditable gross).
     lines: list[LinePayload] | None = None
     document_discount_percent: Decimal | None = None
     document_discount_amount: Decimal | None = None
+
+
+class ChangeInvoiceDateRequest(BaseModel):
+    """Target dates for moving an issued sales invoice via atomic credit note + replacement."""
+
+    issue_date: date
+    due_date: date | None = None
+    delivery_date: date | None = None
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
+
+
+class ChangeInvoiceDatePreviewResponse(BaseModel):
+    """Read-only preview of what ``POST .../endre-dato`` will post in the background."""
+
+    original_document_number: str
+    original_issue_date: date
+    new_issue_date: date
+    new_due_date: date | None
+    new_delivery_date: date | None
+    credit_note_date: date
+    credit_note_same_period: bool
+    previous_month_end_lawful_date: date | None = None
+    next_credit_note_number: str
+    next_invoice_number: str
+    was_sent_to_customer: bool
+    sent_channels: list[str]
+    payments_to_transfer_count: int
+    payments_to_transfer_amount: Decimal
+    payments_to_transfer_nok: Decimal
+    payment_transfer_date: date | None
+    currency_code: str
+    warnings: list[ViolationResponse]
+    blocking: list[ViolationResponse]
+    can_proceed: bool
+
+
+class ChangeInvoiceDateResponse(BaseModel):
+    """Result of an atomic issued-invoice date change (credit note + replacement + settlement)."""
+
+    original: FakturaResponse
+    credit_note: FakturaResponse
+    replacement: FakturaResponse
+    payment_transfer_voucher_id: int | None = None
+    payment_transfer_voucher_no: str | None = None
+    transferred_payment_amount: Decimal = Decimal("0.00")
+    transferred_payment_nok: Decimal = Decimal("0.00")
+    credit_note_date: date
+    credit_note_same_period: bool
+    was_sent_to_customer: bool
+    sent_channels: list[str]
+    warnings: list[ViolationResponse]
 
 
 class LogoResponse(BaseModel):
@@ -485,7 +561,7 @@ class CreateRecurringInvoiceRequest(BaseModel):
     delivery_place: str | None = Field(default=None, max_length=255)
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     document_discount_percent: Decimal = Field(default=Decimal(0))
     document_discount_amount: Decimal = Field(default=Decimal(0))
     lines: list[LinePayload] = Field(default_factory=list)
@@ -503,7 +579,7 @@ class UpdateRecurringInvoiceRequest(BaseModel):
     delivery_place: str | None = Field(default=None, max_length=255)
     buyer_reference: str | None = Field(default=None, max_length=128)
     order_reference: str | None = Field(default=None, max_length=128)
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     document_discount_percent: Decimal | None = None
     document_discount_amount: Decimal | None = None
     lines: list[LinePayload] | None = None
@@ -558,11 +634,53 @@ class RegisterCreditNoteRefundRequest(BaseModel):
 class NextNumberResponse(BaseModel):
     """What the next issued invoice would be numbered, and its KID.
 
-    A preview, not a reservation — see :func:`next_number`.
+    A preview, not a reservation (see :func:`next_number`).
     """
 
     document_number: str
     payment_reference: str
+
+
+class InvoiceSeriesResponse(BaseModel):
+    """The company's invoice numbering format, digit settings, preview, and § 5-1-3 bounds."""
+
+    number_format: DocumentNumberFormat
+    sequence_digits: int
+    year_digits: int
+    year_separator: Literal["-", ""]
+    sequential_digits: int
+    current_year: int
+    next_number: int
+    next_document_number: str
+    next_payment_reference: str
+    minimum_next_number: int
+    highest_issued_number: int | None
+    sequential_next_number: int
+    sequential_minimum_next_number: int
+    sequential_highest_issued: int | None
+    year_next_number: int
+    year_minimum_next_number: int
+    year_highest_issued: int | None
+    issued_count: int
+
+
+class UpdateInvoiceSeriesRequest(BaseModel):
+    """Change invoice numbering format, digit count, separator, and/or next sequence number.
+
+    Every field is optional so a caller can switch between ``year_sequence``
+    (e.g. ``2026-0001`` or ``20260001``) and ``sequential`` (e.g. ``1, 2, 3``
+    or zero-padded ``0001, 0002``), adjust ``sequence_digits`` (2-6 for
+    ``year_sequence``; 1-6 for ``sequential`` where 1 means unpadded) or
+    ``year_separator`` (``"-"`` or ``""``), or advance ``next_number`` inside
+    the active format. ``year`` only applies when ``number_format`` resolves to
+    ``year_sequence`` and defaults to the current Norwegian calendar year.
+    """
+
+    number_format: DocumentNumberFormat | None = None
+    next_number: int | None = Field(default=None, ge=1, le=999_999_999)
+    year: int | None = Field(default=None, ge=1900, le=9999)
+    sequence_digits: int | None = None
+    year_separator: str | None = Field(default=None, max_length=4)
 
 
 # --- Mapping ------------------------------------------------------------------------
@@ -626,10 +744,11 @@ def _recurring_response(template: RecurringInvoice) -> RecurringInvoiceResponse:
 async def _peppol_setup_required(db: DbSession, company: Company) -> bool:
     """Whether this company still needs to activate EHF before issuing a business invoice.
 
-    False when this deployment has no Peppol access point configured, so tests
-    and deployments without Ademico are unaffected.
+    False when this deployment has no Peppol access point configured, or when
+    the seller is a private individual without a 9-digit orgnr (who cannot
+    register on Peppol and is outside lov 19. juni 2026 nr. 39).
     """
-    if not ademico.is_configured():
+    if not company.has_orgnr or not ademico.is_configured():
         return False
     registration = await peppol_service.get_registration(db, company=company)
     return registration is None or not registration.is_verified
@@ -646,6 +765,7 @@ def _faktura_response(
     attachments: Sequence[InvoiceExtraAttachment] = (),
     today: date | None = None,
     peppol_setup_required: bool = False,
+    violations_override: Sequence[compliance.Violation] | None = None,
 ) -> FakturaResponse:
     computed = totals(document)
     nok = nok_restatement(document, computed)
@@ -653,16 +773,17 @@ def _faktura_response(
         faktura_payments.PaymentState.UBETALT,
         faktura_payments.PaymentState.DELVIS_BETALT,
     }
-    violations = (
-        []
-        if document.is_issued
-        else compliance.check(
+    if document.is_issued:
+        violations: Sequence[compliance.Violation] = []
+    elif violations_override is not None:
+        violations = violations_override
+    else:
+        violations = compliance.check(
             document,
-            today=today or utc_now().date(),
+            today=today or document.issue_date or utc_now().date(),
             peppol_setup_required=peppol_setup_required,
             attachments=attachments,
         )
-    )
     credit_ids = list(credit_summary.document_ids) if credit_summary is not None else []
     latest_credit = credit_ids[-1] if credit_ids else credited_by
     credited_amount = credit_summary.credited_amount if credit_summary is not None else ZERO
@@ -849,6 +970,7 @@ async def catalogue(user: CurrentUser) -> FakturaCatalogueResponse:
         # drafting plugin routes. The page consults both before showing the boxes.
         ai_available=(drafting_cfg := ext.invoice_drafting_config())[0],
         ai_max_chars=drafting_cfg[1],
+        previous_month_end_lawful_date=faktura_service.previous_month_end_if_lawful(_oslo_today()),
     )
 
 
@@ -866,6 +988,7 @@ async def list_faktura(
         Literal["ubetalt", "delvis_betalt", "betalt", "kreditert", "tapsfort"] | None, Query()
     ] = None,
     overdue_only: Annotated[bool, Query()] = False,
+    exclude_credited: Annotated[bool, Query()] = False,
     fra: Annotated[date | None, Query()] = None,
     til: Annotated[date | None, Query()] = None,
     sok: Annotated[str | None, Query(max_length=120)] = None,
@@ -878,7 +1001,7 @@ async def list_faktura(
     reverses one; both are in this one list and share one number series. Each
     entry is the whole document: buyer, lines, VAT subtotals and totals (amounts
     as decimal strings), and for a draft also ``violations``, what still stands
-    between it and a lawful invoice — the same findings as ``…/kontroll``. An
+    between it and a lawful invoice (the same findings as ``…/kontroll``). An
     issued invoice that has been credited names its credit note in
     ``credited_by_document_id``. An issued faktura says whether it is paid:
     ``payment_state`` (``ubetalt``, ``delvis_betalt``, ``betalt`` or
@@ -889,6 +1012,8 @@ async def list_faktura(
     ``document_type`` (``faktura`` or ``kreditnota``), ``party_id`` (customer
     id), ``payment_state`` (``ubetalt``, ``delvis_betalt``, ``betalt``, or
     ``kreditert``), ``overdue_only=true`` (unpaid invoices past due date),
+    ``exclude_credited=true`` (hides credit notes and fully credited invoices
+    while keeping drafts and partially credited invoices),
     issue-date range ``fra`` / ``til``, and ``sok`` (case-insensitive search
     across invoice number, buyer name, buyer orgnr, KID, ``buyer_reference``,
     and ``order_reference``). Paginate with ``limit`` (1 to 500, default 100)
@@ -898,9 +1023,10 @@ async def list_faktura(
     are ever listed.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    needs_derived_filter = payment_state is not None or overdue_only
+    needs_issued_only = payment_state is not None or overdue_only
+    needs_derived_filter = needs_issued_only or exclude_credited
     effective_status = (
-        InvoiceStatus.UTSTEDT if needs_derived_filter and status_filter is None else status_filter
+        InvoiceStatus.UTSTEDT if needs_issued_only and status_filter is None else status_filter
     )
     documents = await faktura_service.list_documents(
         db,
@@ -948,6 +1074,19 @@ async def list_faktura(
         items = [item for item in items if item.payment_state == payment_state]
     if overdue_only:
         items = [item for item in items if item.overdue]
+    if exclude_credited:
+        items = [
+            item
+            for item in items
+            if not (
+                item.status == InvoiceStatus.UTSTEDT
+                and (
+                    item.document_type == DocumentType.KREDITNOTA
+                    or item.payment_state == "kreditert"
+                    or (item.payment_state is None and item.credited_by_document_id is not None)
+                )
+            )
+        ]
     if needs_derived_filter:
         items = items[offset : offset + limit]
     return items
@@ -988,6 +1127,7 @@ async def create_faktura(
         buyer_city=payload.buyer_city,
         buyer_country=payload.buyer_country,
         buyer_is_business=payload.buyer_is_business,
+        issue_date=payload.issue_date,
         delivery_date=payload.delivery_date,
         delivery_place=payload.delivery_place,
         due_date=payload.due_date,
@@ -1007,7 +1147,16 @@ async def create_faktura(
         lines=[line.to_input() for line in payload.lines],
     )
     setup_required = await _peppol_setup_required(db, context.company)
-    return _faktura_response(document, peppol_setup_required=setup_required)
+    violations = await faktura_service.check_with_books(
+        db,
+        company=context.company,
+        document=document,
+        today=_oslo_today(),
+        peppol_setup_required=setup_required,
+    )
+    return _faktura_response(
+        document, peppol_setup_required=setup_required, violations_override=violations
+    )
 
 
 @router.get("/companies/{company_id}/faktura/logo", openapi_extra=KEY_READ)
@@ -1086,8 +1235,102 @@ async def delete_faktura_logo(
     await logo_service.delete_logo(db, storage, company=context.company)
 
 
+def _number_series_response(
+    status_obj: faktura_service.NumberSeriesStatus, *, issue_date: date
+) -> InvoiceSeriesResponse:
+    sep: Literal["-", ""] = "" if status_obj.year_separator == "" else "-"
+    return InvoiceSeriesResponse(
+        number_format=status_obj.number_format,
+        sequence_digits=status_obj.sequence_digits,
+        year_digits=status_obj.year_digits,
+        year_separator=sep,
+        sequential_digits=status_obj.sequential_digits,
+        current_year=status_obj.current_year,
+        next_number=status_obj.next_number,
+        next_document_number=status_obj.next_document_number,
+        next_payment_reference=kid.preview_for_next(
+            status_obj.next_document_number, issue_date=issue_date
+        ),
+        minimum_next_number=status_obj.minimum_next_number,
+        highest_issued_number=status_obj.highest_issued_number,
+        sequential_next_number=status_obj.sequential_next_number,
+        sequential_minimum_next_number=status_obj.sequential_minimum_next_number,
+        sequential_highest_issued=status_obj.sequential_highest_issued,
+        year_next_number=status_obj.year_next_number,
+        year_minimum_next_number=status_obj.year_minimum_next_number,
+        year_highest_issued=status_obj.year_highest_issued,
+        issued_count=status_obj.issued_count,
+    )
+
+
+@router.get("/companies/{company_id}/faktura/nummerserie", openapi_extra=KEY_READ)
+async def get_number_series(context: CurrentCompany, db: DbSession) -> InvoiceSeriesResponse:
+    """Read the company's invoice numbering settings and next-number preview.
+
+    Returns whether the company uses yearly numbering with leading calendar year
+    (``year_sequence``, the default for new companies; resets each calendar
+    year with configurable ``year_digits`` 2-6 and ``year_separator`` ``"-"``
+    or ``""``) or continuous numbering (``sequential``, plain integers by
+    default or optional zero-padding via ``sequential_digits`` 1-6), along with
+    the exact preview of the next document number and KID and the § 5-1-3
+    minimum allowed next number for each mode. Registered before
+    ``/faktura/{document_id}``. Requires ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    today = _oslo_today()
+    status_obj = await faktura_service.get_number_series(db, company=context.company, today=today)
+    return _number_series_response(status_obj, issue_date=today)
+
+
+@router.put(
+    "/companies/{company_id}/faktura/nummerserie",
+    openapi_extra=key_post("endre fakturanummerering"),
+)
+async def update_number_series(
+    payload: UpdateInvoiceSeriesRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> InvoiceSeriesResponse:
+    """Update the company's invoice numbering format, digit count, separator, or next number.
+
+    Switches between ``year_sequence`` (leading year resetting each calendar
+    year, e.g. ``2026-0001`` or ``20260001``) and ``sequential`` (continuous
+    numbers, plain or zero-padded), optionally sets ``sequence_digits`` (2-6
+    for ``year_sequence``, 1-6 for ``sequential`` where 1 means no leading
+    zeros) and ``year_separator`` (``"-"`` or ``""`` for ``year_sequence``),
+    and optionally advances ``next_number`` forward within the chosen format
+    (and calendar ``year`` when using ``year_sequence``). Enforces
+    bokføringsforskriften § 5-1-3: already-issued invoices and credit notes are
+    never changed, and counters can never move backwards or collide with an
+    already-issued document number. Registered before ``/faktura/{document_id}``.
+
+    Refusals: 409 ``number_series_conflict`` when ``next_number`` would move
+    backwards or the resulting number was already issued; 422
+    ``invalid_number_series`` for invalid bounds, invalid ``sequence_digits`` or
+    ``year_separator``, or supplying ``year``/``year_separator`` in
+    ``sequential`` mode. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    today = _oslo_today()
+    status_obj = await faktura_service.update_number_series(
+        db,
+        company=context.company,
+        number_format=payload.number_format,
+        next_number=payload.next_number,
+        year=payload.year,
+        sequence_digits=payload.sequence_digits,
+        year_separator=payload.year_separator,
+        today=today,
+    )
+    return _number_series_response(status_obj, issue_date=today)
+
+
 @router.get("/companies/{company_id}/faktura/neste-nummer", openapi_extra=KEY_READ)
-async def next_number(context: CurrentCompany, db: DbSession) -> NextNumberResponse:
+async def next_number(
+    context: CurrentCompany,
+    db: DbSession,
+    on: Annotated[date | None, Query()] = None,
+) -> NextNumberResponse:
     """The number and KID the next issued invoice would get.
 
     Registered **before** ``/faktura/{document_id}``, and that is load-bearing
@@ -1095,24 +1338,29 @@ async def next_number(context: CurrentCompany, db: DbSession) -> NextNumberRespo
     then validated as an ``int``, so a route declared after it would answer 422
     for this URL instead of running.
 
-    The KID is the issue date (``YYYYMMDD``), the invoice number and a check
-    digit, so it is the same whoever the invoice goes to. This route used to
-    take ``party_id``, when the KID carried a customer number too; a
-    ``party_id`` sent now is ignored.
+    Pass optional ``?on=YYYY-MM-DD`` to preview the document number and KID for
+    a chosen invoice date (important for ``YYYY-XXXX`` yearly number series and
+    for the date prefix in the automatic KID). Also returns
+    ``previous_month_end_lawful_date`` during the first 15 Norwegian business
+    days of a month (bokføringsforskriften § 5-1-3 tredje ledd).
 
     It reserves nothing. Nothing is taken from the number series and nothing is
-    written, so an invoice issued between this call and the next issue — or
-    issuing on a later day — moves the preview on, which is why the form labels
+    written, so an invoice issued between this call and the next issue, or
+    issuing on a later day, moves the preview on, which is why the form labels
     what it shows as a preview rather than printing it as settled. Reserving
     instead would mean a draft that was never issued had taken a number out of
     the series, and a gap in the series is what an auditor reads as a deleted
     invoice.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    upcoming = await faktura_service.peek_next_number(db, company=context.company)
+    today = _oslo_today()
+    preview_date = on or today
+    upcoming = await faktura_service.peek_next_document_number(
+        db, company=context.company, on=preview_date
+    )
     return NextNumberResponse(
-        document_number=str(upcoming),
-        payment_reference=kid.preview_for_next(upcoming, issue_date=utc_now().date()),
+        document_number=upcoming,
+        payment_reference=kid.preview_for_next(upcoming, issue_date=preview_date),
     )
 
 
@@ -1200,6 +1448,18 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
         db, company=context.company, document_pk=document.id
     )
     setup_required = await _peppol_setup_required(db, context.company)
+    violations_override = (
+        await faktura_service.check_with_books(
+            db,
+            company=context.company,
+            document=document,
+            today=_oslo_today(),
+            peppol_setup_required=setup_required,
+            attachments=attachments,
+        )
+        if not document.is_issued
+        else None
+    )
     return _faktura_response(
         document,
         credit_summary=summaries.get(document.id),
@@ -1208,6 +1468,7 @@ async def get_faktura(document_id: int, context: CurrentCompany, db: DbSession) 
         refund_settlement=refund_settlement,
         attachments=attachments,
         peppol_setup_required=setup_required,
+        violations_override=violations_override,
     )
 
 
@@ -1234,6 +1495,7 @@ async def update_faktura(
     Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    clear_issue_date = "issue_date" in payload.model_fields_set and payload.issue_date is None
     document = await faktura_service.update_draft(
         db,
         company=context.company,
@@ -1246,6 +1508,8 @@ async def update_faktura(
         buyer_city=payload.buyer_city,
         buyer_country=payload.buyer_country,
         buyer_is_business=payload.buyer_is_business,
+        issue_date=payload.issue_date,
+        clear_issue_date=clear_issue_date,
         delivery_date=payload.delivery_date,
         delivery_place=payload.delivery_place,
         due_date=payload.due_date,
@@ -1272,8 +1536,19 @@ async def update_faktura(
         db, company=context.company, document_pk=document.id
     )
     setup_required = await _peppol_setup_required(db, context.company)
+    violations = await faktura_service.check_with_books(
+        db,
+        company=context.company,
+        document=document,
+        today=_oslo_today(),
+        peppol_setup_required=setup_required,
+        attachments=attachments,
+    )
     return _faktura_response(
-        document, attachments=attachments, peppol_setup_required=setup_required
+        document,
+        attachments=attachments,
+        peppol_setup_required=setup_required,
+        violations_override=violations,
     )
 
 
@@ -1290,13 +1565,46 @@ async def delete_faktura(
 ) -> None:
     """Discard a draft.
 
-    Only a draft. It has no number, so discarding it leaves no gap in the series
-    — which is the whole reason numbering waits until issue.
+    Only a draft. It has no number, so discarding it leaves no gap in the series,
+    which is the whole reason numbering waits until issue.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     await faktura_service.delete_draft(
         db, company=context.company, document_pk=document_id, storage=storage
     )
+
+
+@router.post(
+    "/companies/{company_id}/faktura/{document_id}/kopier",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_write("kopiere en faktura til nytt utkast"),
+)
+async def copy_faktura(document_id: int, context: CurrentCompany, db: DbSession) -> FakturaResponse:
+    """Create a fresh draft invoice using an existing invoice, draft, or credit note as a template.
+
+    Copies buyer details (refreshed from the customer register when linked to a
+    ``party_id``), lines, discounts, currency, PDF language, references,
+    delivery place, invoice note, and bank account selection. Sets fresh
+    ``delivery_date`` (today in Norway) and ``due_date`` (preserving the
+    original payment-term span in days, or 14 days by default).
+
+    Nothing is numbered, posted, or sent; old KIDs, attachments, and foreign
+    exchange rates are deliberately cleared so the new draft starts clean and
+    can be freely edited with ``PATCH …/faktura/{document_id}`` or discarded
+    with ``DELETE …/faktura/{document_id}``.
+
+    Refusals: 404 ``invoice_not_found`` when ``document_id`` does not belong to
+    this company. Requires ``ledger:write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    document = await faktura_service.copy_as_draft(
+        db,
+        company=context.company,
+        document_pk=document_id,
+        today=_oslo_today(),
+    )
+    setup_required = await _peppol_setup_required(db, context.company)
+    return _faktura_response(document, peppol_setup_required=setup_required)
 
 
 @router.get("/companies/{company_id}/faktura/{document_id}/kontroll", openapi_extra=KEY_READ)
@@ -1316,11 +1624,17 @@ async def check_faktura(
         db, company=context.company, document_pk=document.id
     )
     setup_required = await _peppol_setup_required(db, context.company)
+    findings = await faktura_service.check_with_books(
+        db,
+        company=context.company,
+        document=document,
+        today=_oslo_today(),
+        peppol_setup_required=setup_required,
+        attachments=attachments,
+    )
     return [
         ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
-        for v in faktura_service.check_now(
-            document, peppol_setup_required=setup_required, attachments=attachments
-        )
+        for v in findings
     ]
 
 
@@ -1337,14 +1651,18 @@ async def issue_faktura(
     user: CurrentUser,
     db: DbSession,
     storage: Storage,
+    payload: Annotated[IssueFakturaRequest | None, Body()] = None,
 ) -> FakturaResponse:
     """Issue the draft: number it, post it, freeze its EHF, file its PDF.
 
     Irreversible. After this the document is history and is corrected only by a
-    kreditnota — see :func:`credit_faktura`. When this Myntos has a Peppol
-    access point configured, issuing a business invoice (``buyer_is_business:
-    true``) requires the company to be registered for e-invoicing first
-    (422 ``invoice_not_compliant``, ``field: "peppol_registration"``).
+    kreditnota. See :func:`credit_faktura` (or :func:`change_faktura_date` for
+    an atomic date change). Optionally pass ``{"issue_date": "YYYY-MM-DD"}``
+    (or set ``issue_date`` on the draft beforehand) to specify the invoice date;
+    otherwise today's date is stamped. When this Myntos has a Peppol access
+    point configured, issuing a business invoice (``buyer_is_business: true``)
+    requires the company to be registered for e-invoicing first (422
+    ``invoice_not_compliant``, ``field: "peppol_registration"``).
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     setup_required = await _peppol_setup_required(db, context.company)
@@ -1354,6 +1672,7 @@ async def issue_faktura(
         company=context.company,
         document_pk=document_id,
         user_id=user.id,
+        today=payload.issue_date if payload is not None else None,
         peppol_setup_required=setup_required,
     )
     # Unpaid, and said so, rather than null like a draft.
@@ -1439,6 +1758,218 @@ async def credit_faktura(
         resource_id=document.id,
     )
     return _faktura_response(document, refund_settlement=refund_settlement)
+
+
+@router.post(
+    "/companies/{company_id}/faktura/{document_id}/endre-dato/forhandsvis",
+    openapi_extra=KEY_PREVIEW,
+)
+async def preview_change_faktura_date(
+    document_id: int,
+    payload: ChangeInvoiceDateRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> ChangeInvoiceDatePreviewResponse:
+    """Preview an atomic invoice date change without posting or consuming document numbers.
+
+    Issued Norwegian sales invoices (faktura) cannot be edited in place
+    (bokføringsforskriften § 5-2-7). Moving an issued invoice to a new
+    ``issue_date`` atomically issues a full credit note (kreditnota) dated today
+    (per GBS 1), issues a replacement invoice on ``issue_date`` with shifted
+    ``due_date`` (or the supplied ``due_date`` / ``delivery_date``), and
+    transfers any standing customer payments via a balanced 1500 reallocation
+    voucher without touching 1920/1900 bank reconciliation.
+
+    Call this read-only preview first and show the returned ``warnings``
+    (including bokføringsforskriften § 5-1-3 backdating warnings, filed MVA
+    period warnings, GBS 1 credit-note period notes, and already-sent notices)
+    and ``blocking`` findings to the user before calling ``POST …/endre-dato``.
+
+    Refusals: 404 ``invoice_not_found``; 409 ``invoice_date_change_not_allowed``
+    when the document is a draft, credit note, already credited, written off, or
+    has posted reminder fees; 422 ``invalid_invoice_date`` when out of range.
+    Needs ``ledger:read``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    setup_required = await _peppol_setup_required(db, context.company)
+    preview = await faktura_service.preview_change_issue_date(
+        db,
+        company=context.company,
+        document_pk=document_id,
+        new_issue_date=payload.issue_date,
+        new_due_date=payload.due_date,
+        new_delivery_date=payload.delivery_date,
+        today=_oslo_today(),
+        peppol_setup_required=setup_required,
+    )
+    return ChangeInvoiceDatePreviewResponse(
+        original_document_number=preview.original_document_number,
+        original_issue_date=preview.original_issue_date,
+        new_issue_date=preview.new_issue_date,
+        new_due_date=preview.new_due_date,
+        new_delivery_date=preview.new_delivery_date,
+        credit_note_date=preview.credit_note_date,
+        credit_note_same_period=preview.credit_note_same_period,
+        previous_month_end_lawful_date=preview.previous_month_end_lawful_date,
+        next_credit_note_number=preview.next_credit_note_number,
+        next_invoice_number=preview.next_invoice_number,
+        was_sent_to_customer=preview.was_sent_to_customer,
+        sent_channels=list(preview.sent_channels),
+        payments_to_transfer_count=preview.payments_to_transfer_count,
+        payments_to_transfer_amount=preview.payments_to_transfer_amount,
+        payments_to_transfer_nok=preview.payments_to_transfer_nok,
+        payment_transfer_date=preview.payment_transfer_date,
+        currency_code=preview.currency_code,
+        warnings=[
+            ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
+            for v in preview.warnings
+        ],
+        blocking=[
+            ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
+            for v in preview.blocking
+        ],
+        can_proceed=preview.can_proceed,
+    )
+
+
+@router.post(
+    "/companies/{company_id}/faktura/{document_id}/endre-dato",
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=key_post("endre fakturadato på en utstedt faktura"),
+)
+async def change_faktura_date(
+    document_id: int,
+    payload: ChangeInvoiceDateRequest,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+) -> ChangeInvoiceDateResponse:
+    """Change the invoice date (fakturadato) of an issued sales invoice atomically.
+
+    Irreversible posting. Preserves full Norwegian bookkeeping immutability
+    (bokføringsloven / bokføringsforskriften § 5-2-7 & GBS 1) by running up to
+    three balanced ledger postings in one transaction:
+    1. Issues a full ``kreditnota`` dated today reversing the original invoice.
+    2. Issues a replacement ``faktura`` copied from the original with the new
+       ``issue_date`` (plus shifted ``due_date`` and optional ``delivery_date``),
+       fresh document number, KID, frozen EHF XML, archived PDF, and ``SALG``
+       voucher on ``issue_date``.
+    3. When the original invoice had standing customer payments, posts a
+       balanced 1500 Kundefordringer reallocation voucher transferring the
+       settlement onto the replacement invoice without altering bank/cash
+       vouchers or bank reconciliation.
+
+    Call ``POST …/faktura/{document_id}/endre-dato/forhandsvis`` first and show
+    any warnings (including bokføringsforskriften § 5-1-3 backdating warnings
+    and already-sent customer notices) before calling this endpoint.
+
+    Refusals: 404 ``invoice_not_found``; 409 ``invoice_date_change_not_allowed``
+    (draft, credit note, already credited, written off, or reminder fees),
+    ``period_locked``, or ``closed_financial_year``; 422
+    ``invalid_invoice_date`` or ``invoice_not_compliant``. Needs
+    ``ledger:write`` (and ``post`` scope for keys).
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    setup_required = await _peppol_setup_required(db, context.company)
+    result = await faktura_service.change_issue_date(
+        db,
+        storage,
+        company=context.company,
+        document_pk=document_id,
+        new_issue_date=payload.issue_date,
+        new_due_date=payload.due_date,
+        new_delivery_date=payload.delivery_date,
+        note=payload.note,
+        user_id=user.id,
+        today=_oslo_today(),
+        peppol_setup_required=setup_required,
+    )
+
+    docs = [result.original, result.credit_note, result.replacement]
+    summaries = await faktura_service.credit_summaries(db, [d.id for d in docs])
+    sent = await peppol_service.latest_transmissions(
+        db, company=context.company, document_pks=[d.id for d in docs]
+    )
+    settled = await faktura_payments.settlements(
+        db,
+        company=context.company,
+        documents=docs,
+        credited_amounts={doc_id: s.credited_amount for doc_id, s in summaries.items()},
+        credited_nok_amounts={doc_id: s.credited_amount_nok for doc_id, s in summaries.items()},
+    )
+    refund_settlement = await faktura_payments.refund_settlement_of(
+        db, company=context.company, document=result.credit_note
+    )
+    orig_attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=result.original.id
+    )
+    repl_attachments = await portal_service.list_extra_attachments(
+        db, company=context.company, document_pk=result.replacement.id
+    )
+
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="faktura.kreditert",
+        resource_type="sales_document",
+        resource_id=result.credit_note.id,
+    )
+    await webhook_service.schedule_event(
+        db,
+        request,
+        background,
+        company_id=context.company.id,
+        event_type="faktura.utstedt",
+        resource_type="sales_document",
+        resource_id=result.replacement.id,
+    )
+
+    return ChangeInvoiceDateResponse(
+        original=_faktura_response(
+            result.original,
+            credit_summary=summaries.get(result.original.id),
+            sending=sent.get(result.original.id),
+            settlement=settled.get(result.original.id),
+            attachments=orig_attachments,
+        ),
+        credit_note=_faktura_response(
+            result.credit_note,
+            sending=sent.get(result.credit_note.id),
+            refund_settlement=refund_settlement,
+        ),
+        replacement=_faktura_response(
+            result.replacement,
+            credit_summary=summaries.get(result.replacement.id),
+            sending=sent.get(result.replacement.id),
+            settlement=settled.get(result.replacement.id),
+            attachments=repl_attachments,
+        ),
+        payment_transfer_voucher_id=(
+            result.payment_transfer_voucher.id
+            if result.payment_transfer_voucher is not None
+            else None
+        ),
+        payment_transfer_voucher_no=(
+            result.payment_transfer_voucher.transaction_id
+            if result.payment_transfer_voucher is not None
+            else None
+        ),
+        transferred_payment_amount=result.transferred_payment_amount,
+        transferred_payment_nok=result.transferred_payment_nok,
+        credit_note_date=result.credit_note_date,
+        credit_note_same_period=result.credit_note_same_period,
+        was_sent_to_customer=result.was_sent_to_customer,
+        sent_channels=list(result.sent_channels),
+        warnings=[
+            ViolationResponse(rule=v.rule, field=v.field, message=v.message, severity=v.severity)
+            for v in result.warnings
+        ],
+    )
 
 
 @router.post(
@@ -1581,6 +2112,8 @@ async def download_ehf(document_id: int, context: CurrentCompany, db: DbSession)
         db, company=context.company, document_pk=document_id, include_ehf=True
     )
     if document.ehf_xml is None:
+        if document.is_issued and document.seller_is_private:
+            require_company_orgnr(context.company, feature="EHF-fil (elektronisk faktura)")
         raise EhfNotAvailableError(
             "fakturaen er ikke utstedt ennå, så det finnes ingen elektronisk faktura"
         )

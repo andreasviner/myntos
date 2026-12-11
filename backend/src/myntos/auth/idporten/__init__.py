@@ -1,7 +1,7 @@
 """ID-porten end-user authentication (OIDC authorization-code flow).
 
 As of 2026, Skatteetaten requires a personal ID-porten login for VALIDATING
-and SUBMITTING both the MVA-melding and the skattemelding — Maskinporten
+and SUBMITTING both the MVA-melding and the skattemelding; Maskinporten
 (machine-to-machine) is only accepted for retrieval and information APIs.
 The submission path therefore looks like:
 
@@ -15,7 +15,7 @@ The submission path therefore looks like:
 4. The Altinn token drives the instance API calls (validate → submit →
    feedback).
 
-Steps 1-3 are implemented — the flow itself in :mod:`.client`, the exchange in
+Steps 1-3 are implemented: the flow itself in :mod:`.client`, the exchange in
 :mod:`myntos.integrations.altinn.tokens`. What is deliberately *not* here is
 where a government token lives between the callback and the submission: that
 belongs to the MVA milestone (docs/ROADMAP.md phase 4) together with the

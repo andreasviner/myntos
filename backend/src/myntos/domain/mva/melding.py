@@ -118,7 +118,7 @@ class Spesifikasjonslinje:
 class Melding:
     termin: Termin
     category: Meldingskategori
-    orgnr: str
+    orgnr: str | None
     # In whole kroner, as reported.
     lines: tuple[Spesifikasjonslinje, ...]
     # The two totals as booked, in øre, before the lines were rounded. What the
@@ -299,7 +299,7 @@ def build(
     *,
     termin: Termin,
     category: Meldingskategori,
-    orgnr: str,
+    orgnr: str | None,
 ) -> Melding:
     booked = aggregate(lines, category=category)
     return Melding(
@@ -364,6 +364,8 @@ def melding_xml(
     ``reference`` is ``regnskapssystemsreferanse``, unique per submission. The
     filing's own id is used, so a melding seen in Altinn can be found again here.
     """
+    if not melding.orgnr:
+        raise MeldingError("MVA-melding krever et 9-sifret organisasjonsnummer.")
     ns = f"{{{MELDING_NAMESPACE}}}"
     ET.register_namespace("", MELDING_NAMESPACE)
     root = ET.Element(f"{ns}mvaMeldingDto")
@@ -421,6 +423,8 @@ def envelope_xml(
     answers 409 without it; its value is not read by anything, and Skatteetaten's
     own examples put "Deprecated" there.
     """
+    if not melding.orgnr:
+        raise MeldingError("MVA-melding krever et 9-sifret organisasjonsnummer.")
     timestamp = created_at.isoformat(timespec="seconds")
     root = ET.Element("mvaMeldingInnsending")
     _sub(_sub(root, "norskIdentifikator"), "organisasjonsnummer", melding.orgnr)

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ameldingStatusMeta,
+  formatA07Period,
   hasDiscrepancy,
   incomeDescriptionLabel,
   incomeFordelLabel,
@@ -47,5 +48,13 @@ describe('A-melding helpers', () => {
     expect(incomeDescriptionLabel('trekkILoennForFerie')).toBe('Trekk i lønn for ferie');
     expect(incomeFordelLabel('utgiftsgodtgjoerelse')).toBe('Utgiftsgodtgjørelse');
     expect(incomeFordelLabel('kontantytelse')).toBe('Kontantytelse');
+  });
+
+  it('formats A07 period ranges clearly in Norwegian Bokmål', () => {
+    expect(formatA07Period(2026, 1, 12)).toBe('Januar\u2013desember 2026');
+    expect(formatA07Period(2026, 1, 6)).toBe('Januar\u2013juni 2026');
+    expect(formatA07Period(2026, 3, 3)).toBe('Mars 2026');
+    expect(formatA07Period(2026, null, null)).toBe('2026');
+    expect(formatA07Period(null, null, null)).toBe('Ikke oppgitt i filen');
   });
 });

@@ -2,8 +2,8 @@
 
 Myntos defaults to Norwegian Bokmål (``nb``) so existing callers and public SEO
 stay completely unchanged. When a request sends ``Accept-Language: en`` or
-``X-Myntos-Language: en`` — or when the signed-in user has saved
-``preferred_language = "en"`` — API errors, device descriptions, emails,
+``X-Myntos-Language: en`` (or when the signed-in user has saved
+``preferred_language = "en"``), API errors, device descriptions, emails,
 BankID / ID-porten ``ui_locales``, KI prompts/notices, and generated PDFs
 respond in English.
 """
@@ -183,6 +183,64 @@ def test_error_translator_covers_exact_regex_and_code_fallbacks() -> None:
     )
     assert translate_http_detail("ikke innlogget", language="en") == "Not signed in."
     assert translate_http_detail("ikke innlogget", language="nb") == "ikke innlogget"
+    assert (
+        translate_error_detail(
+            "invalid_payroll_data",
+            "skattesatser og trekktabeller for inntektsåret 2028 er ikke lagt inn "
+            "(støttede år: 2025-2027).",
+            language="en",
+        )
+        == "Tax rates and withholding tables for income year 2028 are not configured "
+        "(supported years: 2025-2027)."
+    )
+    assert (
+        translate_error_detail(
+            "invalid_payroll_data",
+            "arbeidsgiveravgiftssatser for inntektsåret 2028 er ikke lagt inn "
+            "(støttede år: 2025-2027).",
+            language="en",
+        )
+        == "Employer national insurance (AGA) rates for income year 2028 are not configured "
+        "(supported years: 2025-2027)."
+    )
+    assert (
+        translate_error_detail(
+            "invalid_payroll_data",
+            "grunnbeløp (1G) for inntektsåret 2028 er ikke lagt inn (støttede år: 2023-2027).",
+            language="en",
+        )
+        == "National Insurance basic amount (1G) for income year 2028 is not configured "
+        "(supported years: 2023-2027)."
+    )
+    assert (
+        translate_http_detail(
+            "Klarte ikke å hente skattemelding for 2025 fra Skatteetaten: timeout",
+            language="en",
+        )
+        == "Could not fetch tax return for 2025 from Skatteetaten: timeout"
+    )
+    assert (
+        translate_http_detail(
+            "innlogging med ID-porten er ikke satt opp",
+            language="en",
+        )
+        == "Sign-in with ID-porten is not configured in this deployment."
+    )
+    assert (
+        translate_http_detail(
+            "for mange innloggingsforsøk med passnøkkel. Vent et øyeblikk og prøv igjen.",
+            language="en",
+        )
+        == "Too many passkey sign-in attempts. Wait a moment and try again."
+    )
+
+
+def test_every_error_catalog_code_has_english_translation() -> None:
+    from myntos.api.errors import error_catalog
+    from myntos.core.error_messages_en import _BY_CODE_EN
+
+    missing = sorted({code for code, _, _ in error_catalog()} - set(_BY_CODE_EN))
+    assert missing == [], f"Missing English translations in _BY_CODE_EN: {missing}"
 
 
 # --- Device descriptions ---------------------------------------------------------

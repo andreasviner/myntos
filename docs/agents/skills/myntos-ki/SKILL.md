@@ -5,8 +5,13 @@ description: Myntos's own KI in a company (Løynd, plus Vertex AI EU for «Ultra
 
 # KI: Myntos's own model, KI chat, levels, weekly limits, and plans
 
-Myntos has its own KI, separate from you. It is run by **Løynd**, a Norwegian
-KI service, and it powers five things inside the app:
+Myntos has its own KI, separate from you. Open models («Lite», «Medium»,
+«Smart») and all image/PDF OCR run via **Løynd** (own servers in Norway plus
+OVHcloud AI Endpoints in France, EEA, zero training/retention), while optional
+**«Ultra»** on KI Pro and KI Ekspert runs a closed-weights model on **Google
+Cloud Vertex AI in the EU** (text-only, ephemeral RAM cache, zero training, no
+disk retention). Companies may also explicitly configure a custom AI backend
+under `/utvikler/`. Built-in KI powers five things inside the app:
 
 - **Front-page assistant & intent router** (`/`, «Hva kan jeg hjelpe med?»):
   answers direct questions about the company's books, deadlines (including live
@@ -35,7 +40,7 @@ Every KI box, «Dyp KI-analyse», and KI chat takes a **level**:
 | Level | On the page | Who gets it | Where it runs |
 | --- | --- | --- | --- |
 | `free` | «Lite» | Every company with KI on, always, unlimited | Løynd's own machines in Norway |
-| `medium` | «Medium» | Any company with an active KI plan and weekly quota left | Løynd's own machines when they are free, otherwise extra inference capacity in the EU that Løynd uses |
+| `medium` | «Medium» | Any company with an active KI plan and weekly quota left | Løynd's own machines in Norway when they are free, otherwise OVHcloud (AI Endpoints) in France (Løynd's EEA sub-processor) |
 | `thinking` | «Smart» | The same | The same; a larger Løynd model that reasons before it answers, slower |
 | `ultra` | «Ultra» | A company on **KI Pro** or **KI Ekspert** with weekly quota left (when Vertex AI EU is configured) | Google Cloud Vertex AI in the EU (`eu` multi-region, RAM-only caching, no training, no web search) |
 

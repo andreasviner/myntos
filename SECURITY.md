@@ -7,10 +7,11 @@ APIs. We take every report seriously.
 
 **Please do not open a public issue for security problems.**
 
-Use GitHub's private vulnerability reporting ("Report a vulnerability" under
-the repository's *Security* tab). We aim to acknowledge reports within
-72 hours and to ship a fix or mitigation within 90 days, with credit to the
-reporter unless you prefer otherwise.
+Email **[kontakt@myntos.no](mailto:kontakt@myntos.no)** or use GitHub's private
+vulnerability reporting ("Report a vulnerability" under the repository's
+*Security* tab). We aim to acknowledge reports within 72 hours and to ship a fix
+or mitigation within 90 days, with credit to the reporter unless you prefer
+otherwise.
 
 ## Scope
 
@@ -38,7 +39,8 @@ Out of scope:
 
 ## Baseline measures in this repository
 
-- Locked dependencies (`uv.lock`, `pnpm-lock.yaml`) with Dependabot updates
+- Locked dependencies (`uv.lock`, `pnpm-lock.yaml`) audited in CI (`pip-audit`,
+  `pnpm audit --prod`) with Dependabot security alerts
 - gitleaks secret scanning in pre-commit
 - Security headers on all API responses; the OpenAPI document is public at
   `/api/v1/openapi.json` (the source is public too, and agents and developers

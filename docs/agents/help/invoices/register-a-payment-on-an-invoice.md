@@ -44,12 +44,13 @@ reconciles the line at the same time:
 ## Steps
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. In the list «Fakturaer», find the invoice. Its status says whether it is
-   paid: «Ubetalt», «Delvis betalt» or «Betalt». An unpaid invoice past its
-   due date says «Forfalt» in red, and a part-paid one «Delvis betalt,
-   forfalt».
-3. Press «Registrer innbetaling» on its row. A card opens above the list,
-   titled «Innbetaling på faktura … til …», showing «Å betale»,
+2. In the list «Utstedte fakturaer og utkast», find the invoice. Its status pill
+   shows whether it is paid: blue «Ubetalt», amber «Delvis betalt», green
+   «Betalt», or red «Forfalt» (and «Delvis betalt, forfalt») when past its due
+   date.
+3. Press «Registrer innbetaling» on its row (or click the row and press
+   «Registrer innbetaling» in the detail card). A card opens below the compact
+   list, titled «Innbetaling på faktura … til …», showing «Å betale»,
    «Forfallsdato», «Betalt» and «Står igjen».
 4. Fill in:
    - «Dato»: the day the money came, as the bank statement shows it. It
@@ -76,10 +77,10 @@ reconciles the line at the same time:
 ## Undo a payment registered by mistake
 
 A registered payment is a posted voucher and cannot be edited or deleted; it
-is reversed. On a paid invoice the row has «Innbetalinger» instead of
-«Registrer innbetaling».
+is reversed.
 
-1. Press «Registrer innbetaling» or «Innbetalinger» on the invoice's row.
+1. Click the invoice row to open its detail card and press «Innbetalinger» (or
+   press «Registrer innbetaling» on a partially paid invoice).
 2. Under «Innbetalinger», press «Reverser» beside the wrong payment.
 3. The browser asks «Reversere innbetalingen på … fra …?». Press OK.
 4. The page says «Innbetalingen er reversert.» The invoice is owed that

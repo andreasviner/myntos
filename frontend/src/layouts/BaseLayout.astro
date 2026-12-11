@@ -26,7 +26,7 @@ interface Props {
   bleed?: boolean;
   /**
    * `minimal` renders a calm top bar with just the brand mark and a slim legal
-   * footer — for focused auth, onboarding, or consent flows without navigation.
+   * footer, for focused auth, onboarding, or consent flows without navigation.
    */
   chrome?: 'default' | 'minimal';
   /**
@@ -363,13 +363,13 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 );
 ---
 
+<!doctype html>
 {/*
   data-auth starts at "ut". The page that ships is the signed-out one, which is
   what a search engine and a browser without JavaScript should see; the inline
   script below upgrades it before first paint for a returning visitor, and
   lib/session.ts confirms or corrects it against the API a moment later.
 */}
-<!doctype html>
 <html lang={lang} data-auth="ut">
   <head>
     <meta charset="utf-8" />
@@ -483,6 +483,58 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
           window.removeEventListener('error', onErr);
           window.removeEventListener('unhandledrejection', onRej);
         };
+      })();
+      // Last siden på nytt en gang hvis et hashet /_astro/-skript eller
+      // stilark feiler under oppstart (for eksempel ved utrulling eller gammel
+      // mellomlagret HTML). Beskyttet mot løkker med sessionStorage (30 s) og
+      // hopper over frakoblet nettleser.
+      (function myntosInlineAssetRecovery() {
+        var KEY = 'myntos.asset-reload';
+        var WINDOW_MS = 30000;
+        window.addEventListener(
+          'error',
+          function myntosInlineAssetError(e) {
+            var target = e && e.target;
+            if (!target || target === window || !target.tagName) return;
+            var tag = String(target.tagName).toUpperCase();
+            var raw =
+              tag === 'SCRIPT'
+                ? target.getAttribute('src')
+                : tag === 'LINK' && target.getAttribute('rel') === 'stylesheet'
+                  ? target.getAttribute('href')
+                  : null;
+            if (!raw) return;
+            var path = raw;
+            if (raw.charAt(0) !== '/') {
+              try {
+                var parsed = new URL(raw, window.location.href);
+                if (parsed.origin !== window.location.origin) return;
+                path = parsed.pathname;
+              } catch (_err) {
+                return;
+              }
+            }
+            if (path.indexOf('/_astro/') !== 0) return;
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+            try {
+              var now = Date.now();
+              var prev = window.sessionStorage.getItem(KEY);
+              if (prev) {
+                var sep = prev.lastIndexOf(':');
+                var prevPath = sep > 0 ? prev.slice(0, sep) : '';
+                var prevAt = sep > 0 ? Number(prev.slice(sep + 1)) : 0;
+                if (prevPath === window.location.pathname && now - prevAt < WINDOW_MS) {
+                  return;
+                }
+              }
+              window.sessionStorage.setItem(KEY, window.location.pathname + ':' + now);
+              window.location.reload();
+            } catch (_err) {
+              // Aldri risiko for lasteløkke når sessionStorage er utilgjengelig.
+            }
+          },
+          true,
+        );
       })();
       // Runs before first paint: the auth hint, the theme, and what the header
       // said last time, so a returning visitor never sees the wrong shell, a
@@ -1125,7 +1177,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
                 node.textContent = company.name;
               }
               for (const node of document.querySelectorAll('[data-session-unverified]')) {
-                node.hidden = company.name === '' || company.verified === true;
+                node.hidden =
+                  company.name === '' || company.verified === true || company.isPrivate === true;
               }
               if (company.id && company.name !== '') {
                 try {
@@ -1181,6 +1234,43 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
       </>
     )}
 
+    {/*
+      Vises når /auth/me feiler midlertidig (nettverksbrudd, tidsavbrudd eller
+      5xx) i stedet for 401. Økten på serveren er fortsatt gyldig, så brukeren
+      kastes ikke ut til /logg-inn/, men får rolig beskjed og kan prøve igjen.
+    */}
+    <div class="tilkobling-feil" data-session-unreachable hidden role="alert" lang={chromeLang}>
+      <div class="tilkobling-feil-innhold">
+        <svg
+          class="tilkobling-feil-ikon"
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.75"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 9v4"></path>
+          <path d="M12 17h.01"></path>
+          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"></path>
+        </svg>
+        <div class="tilkobling-feil-tekst">
+          <p class="tilkobling-feil-tittel">
+            Fikk ikke kontakt med serveren akkurat nå. Du er ikke logget ut.
+          </p>
+          <p class="tilkobling-feil-detalj" data-session-unreachable-detail>
+            Prøv igjen om et øyeblikk.
+          </p>
+        </div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-small tilkobling-feil-btn" data-session-retry>
+        Prøv igjen
+      </button>
+    </div>
+
     <main
       id="innhold"
       class:list={['page', width === 'wide' && 'page-wide', bleed && 'page-bleed']}
@@ -1228,6 +1318,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
             </nav>
             <nav class="footer-col" aria-label="Ressurser">
               <h2>Ressurser</h2>
+              <a href="/status/">Driftsstatus</a>
+              <a href="/sikkerhet/">Sikkerhet og kryptering</a>
               <a href="/bankpriser/">Bankpriser for bedrift</a>
               <a href="/selvhosting/">Selvhosting av Myntos</a>
               <a href="/funksjoner/#apen-kildekode">Offentlig kildekode</a>
@@ -1852,7 +1944,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --gold-ink: #7a5404;
 
     /* Eksklusiv kongeblå for «Ultra»-nivået og blå avrundede merker på KI Pro og
-       KI Ekspert — har høy kontrast i både lyst og mørkt tema. */
+       KI Ekspert. Den har høy kontrast i både lyst og mørkt tema. */
     --ultra: #1d5fd6;
     --ultra-hover: #174eb5;
     --ultra-fg: #ffffff;
@@ -1872,7 +1964,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --violet-line: #d4c6fa;
     --violet-ink: #472c9e;
 
-    /* Søsterprogrammet Kronel (Nordisk Indigo) — kun brukt til Kronel-merker,
+    /* Søsterprogrammet Kronel (Nordisk Indigo): kun brukt til Kronel-merker,
        bannere og «Flytt fra Kronel»-kortet. */
     --kronel-indigo: #4645bd;
     --kronel-indigo-hover: #3837a3;
@@ -1933,7 +2025,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --chart-6: #7454d6;
     --chart-compare: #9fafa9;
 
-    --shadow: 0 1px 2px rgb(10 26 22 / 4%), 0 8px 24px -16px rgb(10 26 22 / 14%);
+    --card-border: transparent;
+    --shadow: 0 1px 1px 0 rgb(0 28 36 / 30%), 1px 1px 1px 0 rgb(0 28 36 / 15%), -1px 1px 1px 0 rgb(0 28 36 / 15%);
     --shadow-lifted: 0 4px 12px rgb(10 26 22 / 6%), 0 24px 48px -20px rgb(10 26 22 / 22%);
     --glow: radial-gradient(64rem 30rem at 50% -14rem, rgb(11 122 97 / 6%), transparent 72%);
 
@@ -2040,6 +2133,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     --chart-6: #8c79e0;
     --chart-compare: #5c636e;
 
+    --card-border: var(--border);
     --shadow: 0 1px 2px rgb(0 0 0 / 32%), 0 8px 24px -12px rgb(0 0 0 / 55%);
     --shadow-lifted: 0 4px 12px rgb(0 0 0 / 40%), 0 24px 48px -20px rgb(0 0 0 / 72%);
     --glow: none;
@@ -3595,6 +3689,70 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     margin: 0;
   }
 
+  /* Midlertidig tilkoblingsfeil: varm gul varseltone i stedet for rød feil,
+     siden brukeren ikke er logget ut og økten på serveren fortsatt er gyldig. */
+  .tilkobling-feil {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.2rem;
+    width: min(82.25rem, calc(100% - 2.5rem));
+    margin: 1rem auto 0;
+    padding: 0.85rem 1.1rem;
+    border: 1px solid var(--gold-line);
+    border-radius: var(--radius-small);
+    background: var(--gold-soft);
+    color: var(--fg);
+    font-size: 0.92rem;
+  }
+
+  .tilkobling-feil-innhold {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    min-width: 0;
+    flex: 1 1 20rem;
+  }
+
+  .tilkobling-feil-ikon {
+    flex: none;
+    margin-top: 0.1rem;
+    color: var(--gold-ink);
+  }
+
+  .tilkobling-feil-tekst {
+    min-width: 0;
+  }
+
+  .tilkobling-feil-tittel {
+    margin: 0;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+
+  .tilkobling-feil-detalj {
+    margin: 0.15rem 0 0;
+    color: var(--gold-ink);
+    font-size: 0.88rem;
+  }
+
+  .tilkobling-feil-btn {
+    flex: none;
+  }
+
+  @media (max-width: 46rem) {
+    .tilkobling-feil {
+      width: calc(100% - 1.5rem);
+      padding: 0.8rem 0.9rem;
+    }
+
+    .tilkobling-feil-btn {
+      min-height: 2.75rem;
+      width: 100%;
+    }
+  }
+
   /* --- Page and footer --------------------------------------------------------- */
 
   main.page {
@@ -3913,7 +4071,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   .card {
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-border);
     border-radius: var(--radius);
     padding: 1.6rem 1.8rem;
     box-shadow: var(--shadow);
@@ -4155,7 +4313,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
     font-weight: 700;
     color: var(--muted);
     margin: 0 0 0.9rem;
-    /* Filled in from the API, so it starts empty — and an empty inline-flex is
+    /* Filled in from the API, so it starts empty, and an empty inline-flex is
        zero tall, which pushed the heading under it down the moment the name
        arrived. One line is reserved from the start instead. */
     min-height: 1.2em;
@@ -4489,7 +4647,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   }
 
   /* Hvem som førte føringen. Står bare der når registeret har mer enn én
-     fører — se lib/authors.ts — så plassen den tar er plass som betyr noe.
+     fører (se lib/authors.ts), så plassen den tar er plass som betyr noe.
      Aldri gjennomstreket, selv på en motpostert føring: et navn med strek
      over leses som at personen er strøket, og det er noe helt annet enn at
      føringen er det. */
@@ -4584,7 +4742,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   /* --- Bilagsfilene i detaljlinjen -----------------------------------------
      Her og ikke på /kontantstrom/, av samme grunn som radene over: de bygges
      med createElement. Stilen for miniatyren sto på siden en stund, traff
-     aldri, og hvert bilde ble tegnet i full størrelse — ti av dem gjorde én
+     aldri, og hvert bilde ble tegnet i full størrelse: ti av dem gjorde én
      føring høyere enn skjermen.
   ------------------------------------------------------------------------- */
 
@@ -4827,7 +4985,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   /* --- Waiting for figures --------------------------------------------------
      A page that is loading should be the page, at its finished size, with the
-     numbers not filled in yet — not a smaller page that grows into the real one
+     numbers not filled in yet, not a smaller page that grows into the real one
      when the answer lands. Everything below is about holding the layout still.
 
      .skeleton is a shape standing where a value will be. It takes the width of
@@ -7237,7 +7395,7 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
   /* Samtykkebanner for valgfri annonsemåling (ekomloven § 3-15 + Consent Mode v2).
      Kompakt bunnlinje som holder innholdet over synlig, skjuler flytende
      tilbakemeldingsknapp mens banneret står oppe, og gir «Avvis» og «Godta»
-     identisk størrelse og visuell tyngde — ingen fremhevet godta-knapp. */
+     identisk størrelse og visuell tyngde: ingen fremhevet godta-knapp. */
   body:has(#samtykke-banner:not([hidden])) {
     padding-bottom: 6.5rem;
   }
@@ -7361,7 +7519,8 @@ const inMerMenu = APP_MODULE_GROUPS.some((group) =>
 
   @media print {
     .feedback-fab,
-    .consent-banner {
+    .consent-banner,
+    .tilkobling-feil {
       display: none !important;
     }
   }

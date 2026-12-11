@@ -58,7 +58,14 @@ def test_2026_ekom_and_firmabil_statutory_calculations() -> None:
     with pytest.raises(InvalidPayrollDataError):
         benefits.compute_ekom_monthly_value(Decimal("-1.00"))
 
-    # Firmabil below 362 300 kr bracket (30 %): 300 000 * 0.30 = 90 000 / 12 = 7 500.00 kr/mo.
+    # Year-versioned statutory rate table: 2025 (362 300) vs 2026 (370 300) vs 2027 (provisional).
+    assert benefits.benefit_rates_for_year(2025).firmabil_bracket == Decimal("362300.00")
+    assert benefits.benefit_rates_for_year(2025).provisional is False
+    assert benefits.benefit_rates_for_year(2026).firmabil_bracket == Decimal("370300.00")
+    assert benefits.benefit_rates_for_year(2026).provisional is False
+    assert benefits.benefit_rates_for_year(2027).provisional is True
+
+    # Firmabil below 370 300 kr bracket (30 %): 300 000 * 0.30 = 90 000 / 12 = 7 500.00 kr/mo.
     assert benefits.compute_firmabil_annual_value(Decimal("300000.00"), year=2026) == Decimal(
         "90000.00"
     )
@@ -66,13 +73,21 @@ def test_2026_ekom_and_firmabil_statutory_calculations() -> None:
         "7500.00"
     )
 
-    # Firmabil above 362 300 kr bracket (30 % up to 362 300 + 20 % above):
-    # 362 300 * 0.30 = 108 690.00; (500 000 - 362 300) * 0.20 = 27 540.00 => 136 230.00 / yr.
+    # Firmabil above 2026 bracket 370 300 kr (30 % up to 370 300 + 20 % above):
+    # 370 300 * 0.30 = 111 090.00; (500 000 - 370 300) * 0.20 = 25 940.00 => 137 030.00 / yr.
     assert benefits.compute_firmabil_annual_value(
         Decimal("500000.00"), car_first_reg_year=2025, year=2026
-    ) == Decimal("136230.00")
+    ) == Decimal("137030.00")
     assert benefits.compute_firmabil_monthly_value(
         Decimal("500000.00"), car_first_reg_year=2025, year=2026
+    ) == Decimal("11419.17")
+
+    # 2025 bracket 362 300 kr: 362 300 * 0.30 + 137 700 * 0.20 = 136 230.00 / yr = 11 352.50 / mo.
+    assert benefits.compute_firmabil_annual_value(
+        Decimal("500000.00"), car_first_reg_year=2024, year=2025
+    ) == Decimal("136230.00")
+    assert benefits.compute_firmabil_monthly_value(
+        Decimal("500000.00"), car_first_reg_year=2024, year=2025
     ) == Decimal("11352.50")
 
     # Car older than 3 years per 1 Jan 2026 (first registered 2022 -> 2026 - 2022 = 4 > 3):
@@ -83,7 +98,7 @@ def test_2026_ekom_and_firmabil_statutory_calculations() -> None:
     # Registered 2023 -> 2026 - 2023 = 3 (not older than 3 years -> 100 % basis).
     assert benefits.compute_firmabil_annual_value(
         Decimal("400000.00"), car_first_reg_year=2023, year=2026
-    ) == Decimal("116230.00")
+    ) == Decimal("117030.00")
 
 
 def test_deduction_amount_fixed_percent_and_debt_cap() -> None:
@@ -175,7 +190,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
         == 201
     )
 
-    # 1. Naturalytelser: EKOM (auto 366 kr/mo) + Firmabil (500 000 kr -> 11 352.50 kr/mo).
+    # 1. Naturalytelser: EKOM (auto 366 kr/mo) + Firmabil (500 000 kr -> 11 419.17 kr/mo in 2026).
     ekom_resp = write(
         client,
         "POST",
@@ -205,7 +220,7 @@ def test_benefits_garnishments_custom_pay_codes_gl_and_reversal(
     )
     assert car_resp.status_code == 201, car_resp.text
     car_id = int(car_resp.json()["id"])
-    assert Decimal(car_resp.json()["monthly_taxable_value"]) == Decimal("11352.50")
+    assert Decimal(car_resp.json()["monthly_taxable_value"]) == Decimal("11419.17")
 
     # Update car list price with recalculate_value=True.
     car_upd = write(
@@ -621,3 +636,152 @@ def test_ansattportal_self_service_and_cross_company_isolation(
         == 404
     )
     assert portal_client.get(f"/api/v1/companies/{cid}/min-lonn/profil").status_code == 404
+
+
+def test_firmabil_drops_to_75_percent_across_payroll_years_and_preserves_overrides(
+    client: TestClient, payroll_pii_key: str
+) -> None:
+    """Verify FSFIN § 5-13-5: 2023 car drops to 75 % in 2027, and 2028 payroll refuses."""
+    del payroll_pii_key
+    session = register(client, "firmabil-age@example.no", full_name="Firmabil Eier")
+    org_id = session["memberships"][0]["organization_id"]
+    company = create_company(client, org_id, orgnr="910000403", name="Bilpark AS")
+    cid = int(company["id"])
+
+    assert (
+        write(
+            client,
+            "PUT",
+            f"/api/v1/companies/{cid}/lonn/innstillinger",
+            json={
+                "underenhet_orgnr": "910000411",
+                "aga_zone": "1",
+                "default_feriepenger_rate": "0.1200",
+                "otp_rate": "0.0200",
+                "default_payday_day": 25,
+            },
+        ).status_code
+        == 200
+    )
+
+    emp1 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/ansatte",
+        json={"full_name": "Standard Bil", "fnr": TENOR_FNR_1, "employee_number": "301"},
+    ).json()
+    emp1_id = int(emp1["id"])
+    emp2 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/ansatte",
+        json={"full_name": "Overstyrt Bil", "fnr": TENOR_FNR_2, "employee_number": "302"},
+    ).json()
+    emp2_id = int(emp2["id"])
+
+    for eid in (emp1_id, emp2_id):
+        assert (
+            write(
+                client,
+                "PUT",
+                f"/api/v1/companies/{cid}/lonn/ansatte/{eid}/skattekort",
+                json={"skattekort_type": "prosentkort", "year": 2026, "prosent": "30.00"},
+            ).status_code
+            == 200
+        )
+        assert (
+            write(
+                client,
+                "POST",
+                f"/api/v1/companies/{cid}/lonn/ansatte/{eid}/arbeidsforhold",
+                json={"start_date": "2026-01-01", "monthly_salary": "50000.00"},
+            ).status_code
+            == 201
+        )
+
+    # Employee 1: standard-rule car registered in 2023, assigned in 2026 (list price 500 000 kr).
+    car_std = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/naturalytelser",
+        json={
+            "employee_id": emp1_id,
+            "benefit_kind": "firmabil",
+            "description": "Firmabil 2023",
+            "car_list_price": "500000.00",
+            "car_first_reg_year": 2023,
+            "start_date": "2026-01-01",
+        },
+    )
+    assert car_std.status_code == 201, car_std.text
+    car_std_id = int(car_std.json()["id"])
+    assert Decimal(car_std.json()["monthly_taxable_value"]) == Decimal("11419.17")
+
+    # Employee 2: explicit manual override (e.g. > 40 000 km yrkeskjøring -> 75 % on a 2025 car).
+    car_ov = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/naturalytelser",
+        json={
+            "employee_id": emp2_id,
+            "benefit_kind": "firmabil",
+            "description": "Yrkesbil >40 000 km",
+            "car_list_price": "400000.00",
+            "car_first_reg_year": 2025,
+            "monthly_taxable_value": "7500.00",
+            "start_date": "2026-01-01",
+        },
+    )
+    assert car_ov.status_code == 201, car_ov.text
+    assert Decimal(car_ov.json()["monthly_taxable_value"]) == Decimal("7500.00")
+
+    def _preview_lines(yr: int) -> tuple[dict[int, dict[str, object]], list[str]]:
+        res = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/lonn/kjoringer/forhandsvis",
+            json={"year": yr, "month": 1, "payday": f"{yr}-01-25"},
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        return {int(ln["employee_id"]): ln for ln in body["lines"]}, list(body["warnings"])
+
+    # 2026: car is 3 years old (2026 - 2023 = 3 -> still 100 % basis: 11 419.17 kr);
+    # manual override preserved (7 500 kr).
+    lines_2026, warn_2026 = _preview_lines(2026)
+    assert Decimal(str(lines_2026[emp1_id]["taxable_benefits"])) == Decimal("11419.17")
+    assert Decimal(str(lines_2026[emp2_id]["taxable_benefits"])) == Decimal("7500.00")
+    assert not any("naturalytelser" in w for w in warn_2026)
+
+    # 2027: car is older than 3 years on 1 Jan 2027 (2027 - 2023 = 4 > 3) -> drops to 75 % basis!
+    # 75 % of 500 000 = 375 000 -> (370 300 * 0.30 + 4 700 * 0.20) / 12 = 112 030 / 12 = 9 335.83.
+    # Provisional-rates warning is emitted for 2027 naturalytelser while 2027 payroll runs cleanly.
+    lines_2027, warn_2027 = _preview_lines(2027)
+    assert Decimal(str(lines_2027[emp1_id]["taxable_benefits"])) == Decimal("9335.83")
+    assert Decimal(str(lines_2027[emp1_id]["aga_amount"])) < Decimal(
+        str(lines_2026[emp1_id]["aga_amount"])
+    )
+    assert Decimal(str(lines_2027[emp1_id]["forskuddstrekk"])) < Decimal(
+        str(lines_2026[emp1_id]["forskuddstrekk"])
+    )
+    assert Decimal(str(lines_2027[emp2_id]["taxable_benefits"])) == Decimal("7500.00")
+    assert any("2027" in w and "naturalytelser" in w for w in warn_2027)
+
+    # 2028 payroll preview refuses explicitly because 2028 AGA/tax rates are not published yet.
+    res_2028 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/lonn/kjoringer/forhandsvis",
+        json={"year": 2028, "month": 1, "payday": "2028-01-25"},
+    )
+    assert res_2028.status_code == 422, res_2028.text
+
+    # PATCH with recalculate_value=True and year=2027 computes against 2027, not start_date.year.
+    recalc = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/lonn/naturalytelser/{car_std_id}",
+        json={"recalculate_value": True, "year": 2027},
+    )
+    assert recalc.status_code == 200, recalc.text
+    assert Decimal(recalc.json()["monthly_taxable_value"]) == Decimal("9335.83")

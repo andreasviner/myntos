@@ -1,6 +1,6 @@
 ---
 name: myntos-utvidet
-description: Handle extended Norwegian VAT, customs import declarations (SAF-T codes 81-85), proportional input VAT (mval § 8-2), MVA compensation XML, EU OSS/VOEC B2C summaries, per-næring/per-kommune fixed asset grouping, guided AS liquidation checklists (aksjeloven kap. 16) with 6-week creditor notice countdown and protocol PDFs, standalone SAF-T year-end readiness, fishing settlements (11.11% VAT code 32), farming/driftsgren quantities, and bulk CSV/ZIP migration tools in Myntos.
+description: Handle extended Norwegian VAT, customs import declarations (SAF-T codes 81-85), proportional input VAT (mval § 8-2), MVA compensation XML, EU OSS/VOEC B2C summaries, per-næring/per-kommune fixed asset grouping, guided AS liquidation checklists (aksjeloven kap. 16) with 6-week creditor notice countdown and protocol PDFs, standalone SAF-T year-end readiness, fishing settlements (11.11% VAT code 32), farming/driftsgren quantities, plain-language CSV/Excel sales invoice and expense imports, and bulk CSV/ZIP migration tools in Myntos.
 ---
 
 # Utvidet: Customs, proportional VAT, liquidation, fishery and migration
@@ -183,7 +183,40 @@ inputs:
   ZIP upload (`file`, optional `software`, `dry_run=true|false`) of PDFs and
   images exported from Fiken/PowerOffice/Conta/eAccounting. Matches filenames
   against posted vouchers in this company and safely archives unmatched files in
-  the append-only imported document archive (`write` scope).
+  the append-only imported document archive (`post` scope).
+- `POST /api/v1/companies/{company_id}/utvidet/migrering/fakturaer-csv`:
+  multipart CSV or Excel (`.xlsx`) upload (`file`, up to 5 MB / 500 rows) for
+  plain-language sales invoices without debit/credit columns. Groups repeated
+  `fakturanr` / `invoice_no` / `referanse` values onto multi-line invoices,
+  accepts net unit price or gross amount incl. VAT, and enforces code `0` for
+  non-VAT-registered companies. Query params: `mode=utkast|utstedt` (default
+  `utkast` creates reversible drafts; `utstedt` issues § 5-1-compliant invoices
+  with gapless numbering, PDF archive, and ledger postings),
+  `create_missing_parties=true|false` (default `true`),
+  `register_payments=true|false` (default `false`; when `true` with
+  `mode=utstedt`, also records payment receipts for rows carrying `betalt_dato`
+  / `paid_date`), and `dry_run=true|false` (always preview with `dry_run=true`
+  first; `post` scope).
+- `POST /api/v1/companies/{company_id}/utvidet/migrering/utgifter-csv`:
+  multipart CSV or Excel (`.xlsx`) upload (`file`, up to 5 MB / 500 rows) for
+  plain-language expenses and unpaid supplier bills without debit/credit
+  columns. Resolves Norwegian/English category names or 4-digit NS 4102 account
+  numbers onto `CASH_FLOW_TYPES`. Paid rows book via bank (`1920`) or cash
+  (`1900`), while unpaid rows register supplier invoices on `2400` ready to be
+  paid under `/leverandorfaktura/`. Query params:
+  `default_status=betalt|ubetalt` (default `betalt`), optional
+  `default_category` (e.g. `annen_kostnad`, `datakostnad`, `kontorrekvisita`),
+  `create_missing_parties=true|false` (default `true`), and
+  `dry_run=true|false` (always preview with `dry_run=true` first; `post` scope).
+- `GET /api/v1/companies/{company_id}/utvidet/migrering/mal/fakturaer.csv`:
+  download a UTF-8 BOM semicolon CSV template for sales invoice imports with
+  Norwegian column headers and two example rows adapted to the company's VAT
+  registration status (`read` scope).
+- `GET /api/v1/companies/{company_id}/utvidet/migrering/mal/utgifter.csv`:
+  download a UTF-8 BOM semicolon CSV template for expense and supplier bill
+  imports with Norwegian column headers and two example rows (one paid, one
+  unpaid on `2400`) adapted to the company's VAT registration status (`read`
+  scope).
 
 ---
 

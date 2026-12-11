@@ -52,6 +52,7 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.mva.codes import Meldingskategori, Spesifikasjon
 from myntos.domain.mva.errors import NotVatRegisteredError
 from myntos.domain.mva.melding import MELDING_NAMESPACE, in_kroner
@@ -559,6 +560,7 @@ async def compute_mva_kompensasjon(
     period: int | None = None,
 ) -> MvaCompensationSummary:
     """Compute eligible MVA compensation per code and build Skatteetaten-aligned XML."""
+    orgnr = require_company_orgnr(company, feature="MVA-kompensasjon")
     from_date, to_date = _period_date_range(year, period)
     rows = (
         await db.execute(
@@ -617,7 +619,7 @@ async def compute_mva_kompensasjon(
     total_vat = sum((ln.vat_amount_nok for ln in code_lines), start=ZERO)
     total_kr = sum((ln.rounded_vat_kr for ln in code_lines), start=ZERO)
     xml = _build_compensation_xml(
-        orgnr=company.orgnr,
+        orgnr=orgnr,
         year=year,
         period=period,
         lines=tuple(code_lines),
@@ -628,7 +630,7 @@ async def compute_mva_kompensasjon(
         period=period,
         from_date=from_date,
         to_date=to_date,
-        orgnr=company.orgnr,
+        orgnr=orgnr,
         lines=tuple(code_lines),
         total_basis_nok=total_basis,
         total_eligible_vat_nok=total_vat,

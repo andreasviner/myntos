@@ -3,12 +3,12 @@
 The domain raises meaning ("this invitation is expired", "that year is
 closed"); the status code is a transport detail decided here. One handler and
 one table beats a try/except ladder in every endpoint, and it makes the whole
-policy readable at once — including the deliberate choices, like every
+policy readable at once, including the deliberate choices, like every
 credential failure being 401 with the same body so the response cannot be used
 to enumerate accounts, and every "not yours" being 404 so ids cannot be probed.
 
-Integration failures ride along in the same table. They are not domain errors —
-an unreachable external register says nothing about our books — but they reach a
+Integration failures ride along in the same table. They are not domain errors
+(an unreachable external register says nothing about our books), but they reach a
 client the same way, and splitting them into a second mechanism would only mean
 two places to look up how an error is rendered.
 
@@ -152,7 +152,12 @@ from myntos.domain.bank.errors import (
     BankStatementNotFoundError,
     InvalidBankRuleError,
     InvalidBankStatementError,
+    OpenBankingConflictError,
+    OpenBankingConsentRequiredError,
     OpenBankingNotConfiguredError,
+    OpenBankingNotFoundError,
+    OpenBankingOnboardingRequiredError,
+    OpenBankingPlanRequiredError,
     OpenBankingRemoteError,
     UnbalancedBankStatementError,
     UnknownStatementAccountError,
@@ -187,12 +192,15 @@ from myntos.domain.faktura.errors import (
     FakturaError,
     InvalidDiscountError,
     InvalidExchangeRateError,
+    InvalidInvoiceDateError,
     InvalidLanguageError,
     InvalidLineError,
     InvalidLogoError,
+    InvalidNumberSeriesError,
     InvalidRecurringInvoiceError,
     InvalidReminderError,
     InvalidWriteOffError,
+    InvoiceDateChangeNotAllowedError,
     InvoiceNotCompliantError,
     InvoiceNotDraftError,
     InvoiceNotFoundError,
@@ -202,6 +210,7 @@ from myntos.domain.faktura.errors import (
     NotCreditableError,
     NotPayableError,
     NotRefundableError,
+    NumberSeriesConflictError,
     PaymentExceedsOutstandingError,
     PaymentInFutureError,
     RecurringInvoiceNotFoundError,
@@ -239,6 +248,7 @@ from myntos.domain.identity.errors import (
     ApprovalNotPendingError,
     ApprovalTooLargeError,
     AttachmentsNotAcceptedError,
+    AuthRateLimitedError,
     BankidAccountError,
     BiometricDeviceLimitError,
     BiometricDeviceNotFoundError,
@@ -278,6 +288,7 @@ from myntos.domain.identity.errors import (
     InvalidTotpCodeError,
     InvitationEmailMismatchError,
     InvitationNotFoundError,
+    InvitationRateLimitedError,
     LastOwnerError,
     LastSignInMethodError,
     MissingScopeError,
@@ -299,6 +310,7 @@ from myntos.domain.identity.errors import (
     TotpNotAvailableError,
     TotpNotEnabledError,
     TotpNotPendingError,
+    TurnstileVerificationError,
     TwoFactorRequiredError,
     UnverifiedProviderEmailError,
     WeakPasswordError,
@@ -330,6 +342,7 @@ from myntos.domain.ledger.errors import (
     CompanyAlreadyClaimedError,
     CompanyNotFoundError,
     CompanyOrgnrLockedError,
+    CompanyOrgnrRequiredError,
     DuplicateAccountError,
     DuplicateBankAccountError,
     DuplicateCompanyError,
@@ -342,6 +355,7 @@ from myntos.domain.ledger.errors import (
     InvalidAccountNumberError,
     InvalidAmountError,
     InvalidBankAccountError,
+    InvalidCashFlowImportError,
     InvalidCompositeEntryError,
     InvalidCountryCodeError,
     InvalidFirstFinancialYearError,
@@ -357,6 +371,7 @@ from myntos.domain.ledger.errors import (
     PeriodLockedError,
     PeriodOutsideBooksError,
     PrimaryBankAccountRequiredError,
+    PrivateAddressRequiredError,
     SegmentNotEnabledError,
     TaxCodeNotAllowedError,
     UnknownCashFlowTypeError,
@@ -481,6 +496,11 @@ from myntos.domain.reise.errors import (
 from myntos.domain.server_errors.errors import ServerErrorLogError, ServerErrorNotFoundError
 from myntos.domain.server_errors.recorder import ROUTE_ATTRIBUTE, bind_request_scope
 from myntos.domain.skatt.krav import InvalidKravPeriodError
+from myntos.domain.status.errors import (
+    InvalidStatusIncidentError,
+    StatusError,
+    StatusIncidentNotFoundError,
+)
 from myntos.domain.tilbud.errors import (
     InvalidQuoteError,
     InvalidQuoteTransitionError,
@@ -567,6 +587,7 @@ HandledError = (
     | FeedbackError
     | OperatorError
     | ServerErrorLogError
+    | StatusError
     | TimerError
     | WebhookError
     | ByraaError
@@ -587,6 +608,7 @@ _HANDLED_ERROR_BASES: list[type[Exception]] = [
     FeedbackError,
     OperatorError,
     ServerErrorLogError,
+    StatusError,
     TimerError,
     WebhookError,
     ByraaError,
@@ -666,6 +688,10 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # 429, the status the login lockout uses: the same per-account throttle,
     # on the mail side.
     AccountMailRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
+    AuthRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
+    InvitationRateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
+    # 400: missing or rejected Turnstile bot-protection challenge on public forms.
+    TurnstileVerificationError: status.HTTP_400_BAD_REQUEST,
     # 503: the request is fine and so is the account; this deployment simply
     # has no way to deliver a link.
     EmailDeliveryUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -721,6 +747,8 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidIntegrationAddressError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # --- Feedback from anybody (docs/feedback.md) ---
     InvalidFeedbackError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidStatusIncidentError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    StatusIncidentNotFoundError: status.HTTP_404_NOT_FOUND,
     # 404 for a reference never given out, withdrawn, or past its time alike:
     # the reference is the only thing that names an item.
     FeedbackNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -794,11 +822,11 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     DuplicatePartyError: status.HTTP_409_CONFLICT,
     # 409: the number is a perfectly good one, the company simply already has it.
     DuplicateBankAccountError: status.HTTP_409_CONFLICT,
-    # 409: well-formed, and refused by the state the company is in — the way to
+    # 409: well-formed, and refused by the state the company is in; the way to
     # move the primary marking is to promote another account, not to clear this.
     PrimaryBankAccountRequiredError: status.HTTP_409_CONFLICT,
     # 409: the request was well-formed and the caller may well be entitled to
-    # these books — another organization simply confirmed the same orgnr first.
+    # these books: another organization simply confirmed the same orgnr first.
     # The frontend branches on the code to offer the way out, so this one must
     # stay distinguishable from DuplicateCompanyError.
     CompanyAlreadyClaimedError: status.HTTP_409_CONFLICT,
@@ -806,6 +834,11 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # is the state the company is already in. Confirming ownership settles the
     # orgnr, so the only way past this is a new set of books.
     CompanyOrgnrLockedError: status.HTTP_409_CONFLICT,
+    # 409: well-formed request refused because this profile is a private
+    # individual without a 9-digit Norwegian organisasjonsnummer.
+    CompanyOrgnrRequiredError: status.HTTP_409_CONFLICT,
+    # 422: a private individual without an orgnr must supply their postal address.
+    PrivateAddressRequiredError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     # 422 for an out-of-range year; 409 for every state-based refusal (closed
     # year, standing opening balance, existing entries before the target year,
     # dissolved company, or running SAF-T import).
@@ -832,6 +865,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidReconciliationPeriodError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidTaxBookingError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidBankAccountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidCashFlowImportError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidAmountError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnknownCashFlowTypeError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnknownTaxCodeError: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -864,6 +898,11 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     VoucherAlreadyMatchedError: status.HTTP_409_CONFLICT,
     OpenBankingNotConfiguredError: status.HTTP_503_SERVICE_UNAVAILABLE,
     OpenBankingRemoteError: status.HTTP_502_BAD_GATEWAY,
+    OpenBankingNotFoundError: status.HTTP_404_NOT_FOUND,
+    OpenBankingPlanRequiredError: status.HTTP_403_FORBIDDEN,
+    OpenBankingOnboardingRequiredError: status.HTTP_409_CONFLICT,
+    OpenBankingConsentRequiredError: status.HTTP_409_CONFLICT,
+    OpenBankingConflictError: status.HTTP_409_CONFLICT,
     # --- Kontoplan ---
     # 404 like every sub-resource: another company's account does not exist.
     AccountNotFoundError: status.HTTP_404_NOT_FOUND,
@@ -927,6 +966,10 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     InvalidLogoError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     RecurringInvoiceNotFoundError: status.HTTP_404_NOT_FOUND,
     InvalidRecurringInvoiceError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvalidNumberSeriesError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    NumberSeriesConflictError: status.HTTP_409_CONFLICT,
+    InvalidInvoiceDateError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    InvoiceDateChangeNotAllowedError: status.HTTP_409_CONFLICT,
     NotACustomerError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     UnsupportedCurrencyError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     InvalidExchangeRateError: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1092,7 +1135,7 @@ _STATUS_BY_ERROR: dict[type[Exception], int] = {
     # --- Enhetsregisteret ---
     UnitNotFoundError: status.HTTP_404_NOT_FOUND,
     UnitDeletedError: status.HTTP_410_GONE,
-    # 502, not 500: the request was fine and we are fine — the register we asked
+    # 502, not 500: the request was fine and we are fine; the register we asked
     # on the caller's behalf is not. The distinction decides whether an alert
     # about this is ours to act on.
     RegisterUnavailableError: status.HTTP_502_BAD_GATEWAY,
@@ -1262,7 +1305,7 @@ def status_for(error: Exception) -> int:
     """The status code for ``error``, walking up its base classes.
 
     Walking the MRO means a new subclass inherits a sensible code instead of
-    silently becoming a 500 — and 400 is the fallback for anything genuinely
+    silently becoming a 500, and 400 is the fallback for anything genuinely
     unmapped, because every error in these hierarchies describes a rejected
     request.
     """
@@ -1279,7 +1322,7 @@ def _route_template(request: Request) -> str | None:
 
 
 def _validation_summary(exc: RequestValidationError) -> str:
-    """Location and Pydantic error type only — never the rejected input values."""
+    """Location and Pydantic error type only, never the rejected input values."""
     parts: list[str] = []
     for item in exc.errors()[:5]:
         loc = ".".join(str(segment) for segment in item.get("loc", ())) or "request"
@@ -1419,8 +1462,17 @@ async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse
     elif isinstance(exc, FeedbackInboxFullError):
         # Until the operator has read some, which is days rather than minutes.
         response.headers["Retry-After"] = str(24 * 60 * 60)
-    elif isinstance(exc, (FeedbackBusyError, InboundEmailRateLimitedError)):
-        # The cap counts a rolling hour.
+    elif isinstance(
+        exc,
+        (
+            FeedbackBusyError,
+            InboundEmailRateLimitedError,
+            AccountMailRateLimitedError,
+            AuthRateLimitedError,
+            InvitationRateLimitedError,
+        ),
+    ):
+        # Rolling-window throttle; callers can retry after the cooldown/hour window.
         response.headers["Retry-After"] = str(60 * 60)
     return response
 
@@ -1495,9 +1547,9 @@ class UnhandledErrorMiddleware:
 
     Using pure ASGI rather than Starlette's ``BaseHTTPMiddleware`` is load-bearing:
     ``BaseHTTPMiddleware`` returns from ``call_next()`` as soon as
-    ``http.response.start`` is sent, so exceptions raised afterwards — ``DbSession``
+    ``http.response.start`` is sent, so exceptions raised afterwards (``DbSession``
     commit failures during yield-dependency teardown, FastAPI ``BackgroundTasks``
-    crashes, and mid-stream ``StreamingResponse`` errors — used to escape the
+    crashes, and mid-stream ``StreamingResponse`` errors) used to escape the
     ``try/except`` completely and go only to ``uvicorn.error``, missing ``/drift/``.
 
     Keeping this innermost (inside ``CORSMiddleware``) also ensures pre-header 500

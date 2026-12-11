@@ -5,8 +5,8 @@ is the whole of what we need: sign one PUT and one GET against one bucket.
 
 **Why not boto3.** botocore is tens of megabytes of vendored service
 definitions and a synchronous transport, dragged into a container image to use
-roughly two hundred lines of it. SigV4 itself is a published, fixed algorithm —
-four HMACs and a canonical string — and it is verified below against AWS's own
+roughly two hundred lines of it. SigV4 itself is a published, fixed algorithm
+(four HMACs and a canonical string), and it is verified below against AWS's own
 published test vector. The failure mode is also benign: a signing mistake means
 R2 answers 403 on the first request, loudly and immediately, rather than
 corrupting anything.

@@ -48,7 +48,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -69,6 +69,7 @@ from myntos.auth.maskinporten.client import MaskinportenError, get_token_provide
 from myntos.core.clock import oslo_today as _today
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.identity import service as identity_service
 from myntos.domain.identity.access import Permission, require_permission
@@ -77,8 +78,9 @@ from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger import vatstatus
 from myntos.domain.ledger.errors import LedgerError
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import PostingError
-from myntos.domain.mva import elsewhere, reconciliation, service
+from myntos.domain.mva import altinn_import, elsewhere, reconciliation, service
 from myntos.domain.mva import melding as melding_module
 from myntos.domain.mva import naering as naering_module
 from myntos.domain.mva.codes import SUPPORTED_CATEGORIES, Meldingskategori
@@ -331,7 +333,7 @@ class PeriodResponse(BaseModel):
     end: date
     deadline: date
     category: str
-    orgnr: str
+    orgnr: str | None
     lines: list[LineResponse]
     output_vat: Decimal
     input_vat: Decimal
@@ -679,6 +681,16 @@ def _blockers(
     the button and say why instead of letting someone press it to find out.
     """
     blockers: list[BlockerResponse] = []
+    if not company.has_orgnr:
+        blockers.append(
+            BlockerResponse(
+                code="company_orgnr_required",
+                message=(
+                    "Privatperson uten organisasjonsnummer kan ikke registreres for mva "
+                    "eller sende mva-melding."
+                ),
+            )
+        )
     if filed_elsewhere:
         blockers.append(
             BlockerResponse(
@@ -727,7 +739,8 @@ def _require_fileable(
     termin: Termin,
     *,
     category: Meldingskategori = Meldingskategori.ALMINNELIG,
-) -> None:
+) -> str:
+    orgnr = require_company_orgnr(company, feature="MVA-melding")
     if (
         not vatstatus.was_registered_during(company, termin.start, termin.end)
         and category is not Meldingskategori.OMVENDT_AVGIFTSPLIKT
@@ -738,6 +751,7 @@ def _require_fileable(
             f"terminen slutter {termin.end.strftime('%d.%m.%Y')}; meldingen kan sendes fra "
             "dagen etter"
         )
+    return orgnr
 
 
 def _refuse_if_nothing_new(filings: list[MvaFiling], termin: Termin, content_hash: str) -> None:
@@ -952,8 +966,8 @@ async def overview(
         naering=chosen.category.value,
         naeringer=_naeringer_response(setup),
         periods=rows,
-        register_lookup_available=mva_lookup.is_register_configured(settings),
-        status_lookup_available=mva_lookup.is_status_configured(settings),
+        register_lookup_available=company.has_orgnr and mva_lookup.is_register_configured(settings),
+        status_lookup_available=company.has_orgnr and mva_lookup.is_status_configured(settings),
     )
 
 
@@ -966,6 +980,7 @@ async def _apply_settings_update(
     payload: SettingsPayload, context: CurrentCompany, db: DbSession
 ) -> SettingsResponse:
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_company_orgnr(context.company, feature="MVA-innstillinger")
     if payload.category is not None:
         await naering_module.guard_main_category(db, context.company, payload.category)
     service.update_settings(
@@ -1070,6 +1085,7 @@ async def set_second_melding(
     ``organization:manage``; a key needs ``write``.
     """
     require_permission(context.membership.role, Permission.ORGANIZATION_MANAGE)
+    require_company_orgnr(context.company, feature="MVA-innstillinger")
     setup = await naering_module.set_second(
         db,
         context.company,
@@ -1243,7 +1259,7 @@ async def period(
             category=chosen.category,
             filed_elsewhere=marked is not None,
         ),
-        submission_available=_submission_configured(),
+        submission_available=company.has_orgnr and _submission_configured(),
         changed_since_filed=(
             filed is not None
             and melding is not None
@@ -1415,6 +1431,7 @@ async def period_xml(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
+    orgnr = require_company_orgnr(company, feature="MVA-melding")
     setup = await naering_module.load(db, company)
     chosen = setup.get(naering)
     period_ = chosen.termin(aar, termin)
@@ -1424,7 +1441,7 @@ async def period_xml(
     )
     # Two files for one term must not overwrite each other in a downloads folder.
     suffix = f"-{chosen.category.value}" if setup.is_split else ""
-    return _xml_download(content, f"mva-melding-{company.orgnr}-{aar}-{termin}{suffix}.xml")
+    return _xml_download(content, f"mva-melding-{orgnr}-{aar}-{termin}{suffix}.xml")
 
 
 # --- Validation -------------------------------------------------------------------
@@ -1680,7 +1697,7 @@ async def submit_filing(
     # changed since the check shows up as a changed melding below. With two,
     # the filing's own category says which of them it is.
     chosen = setup.get(filing.category) if setup.is_split else setup.main
-    _require_fileable(company, termin, category=chosen.category)
+    orgnr = _require_fileable(company, termin, category=chosen.category)
     filings = await service.filings_for(db, company, termin, chosen, setup)
     _refuse_if_filed_elsewhere(filings, termin)
     current = await service.build_melding(db, company, termin, chosen, setup)
@@ -1703,7 +1720,7 @@ async def submit_filing(
     envelope = melding_module.envelope_xml(current, created_by=filer, created_at=utc_now())
     try:
         instance = await client.create_instance(
-            altinn_token=altinn_token, organisation_number=company.orgnr
+            altinn_token=altinn_token, organisation_number=orgnr
         )
     except AltinnInstanceError as error:
         logger.exception(
@@ -1979,7 +1996,8 @@ async def filed_xml(filing_id: int, context: CurrentCompany, db: DbSession) -> R
         )
     return _xml_download(
         filing.melding_xml.encode("utf-8"),
-        f"mva-melding-{context.company.orgnr}-{filing.year}-{filing.period_index}.xml",
+        f"mva-melding-{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
+        f"-{filing.year}-{filing.period_index}.xml",
     )
 
 
@@ -2067,7 +2085,7 @@ class MvaRegisterStatusResponse(BaseModel):
     """MVA register status from Skatteetaten (``mvaregisteravgiftssubjekt``) or local fallback."""
 
     company_id: int
-    orgnr: str
+    orgnr: str | None
     kilde: Literal["skatteetaten", "lokal"]
     oppslag_status: Literal["hentet", "ikke_konfigurert", "utilgjengelig"]
     melding: str | None = None
@@ -2098,7 +2116,7 @@ class MvaSubmissionStatusResponse(BaseModel):
     """Submission status across terms of one year (``mvameldinginnsendingstatus``)."""
 
     company_id: int
-    orgnr: str
+    orgnr: str | None
     year: int
     kilde: Literal["skatteetaten", "lokal"]
     oppslag_status: Literal["hentet", "ikke_konfigurert", "utilgjengelig"]
@@ -2235,6 +2253,15 @@ async def get_mva_register_status(
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
+    if not company.has_orgnr or company.orgnr is None:
+        return _local_register_fallback(
+            company,
+            oppslag_status="ikke_konfigurert",
+            melding=(
+                "Privatperson uten organisasjonsnummer kan ikke registreres i "
+                "Merverdiavgiftsregisteret."
+            ),
+        )
     settings = get_settings()
     if not mva_lookup.is_register_configured(settings):
         return _local_register_fallback(
@@ -2304,6 +2331,14 @@ async def get_mva_submission_status(
     require_permission(context.membership.role, Permission.LEDGER_READ)
     company = context.company
     target_year = year or _today().year
+    if not company.has_orgnr or company.orgnr is None:
+        return await _local_submission_status_fallback(
+            db,
+            company,
+            target_year,
+            oppslag_status="ikke_konfigurert",
+            melding="Privatperson uten organisasjonsnummer leverer ikke mva-melding.",
+        )
     settings = get_settings()
     if not mva_lookup.is_status_configured(settings):
         return await _local_submission_status_fallback(
@@ -2359,4 +2394,277 @@ async def get_mva_submission_status(
             for term in remote.terms
         ],
         fetched_at=remote.fetched_at.isoformat(),
+    )
+
+
+# --- Altinn / Skatteetaten MVA import and auto-sync ------------------------------
+
+
+class MvaAltinnSyncPayload(BaseModel):
+    """Request body for syncing submitted VAT periods from Altinn / Skatteetaten."""
+
+    year: int = Field(ge=2020, le=2100)
+    dry_run: bool = True
+    # Which melding, for a company that files two; the main one when omitted.
+    naering: str | None = Field(default=None, max_length=32)
+
+
+class MvaAltinnSyncTermResponse(BaseModel):
+    """Side-by-side status and amount comparison for one VAT period of a year."""
+
+    year: int
+    termin: int
+    label: str
+    start: date
+    end: date
+    deadline: date
+    altinn_status: str | None
+    altinn_filed_on: date | None
+    altinn_reference: str | None
+    altinn_amount: Decimal | None
+    myntos_status: str | None
+    ledger_amount: Decimal
+    difference: Decimal | None
+    agrees: bool | None
+    action: Literal["allerede_i_myntos", "klar_for_merking", "ikke_levert", "ikke_utlopt"]
+    marked: bool
+    filing_id: int | None
+
+
+class MvaAltinnSyncResponse(BaseModel):
+    """Preview or result of syncing submitted MVA periods from Altinn / Skatteetaten."""
+
+    company_id: int
+    year: int
+    naering: str
+    dry_run: bool
+    sources_used: list[str]
+    notice: str | None
+    ready_to_mark_count: int
+    marked_count: int
+    already_closed_count: int
+    open_count: int
+    terms: list[MvaAltinnSyncTermResponse]
+
+
+class MvaXmlComparisonLineResponse(BaseModel):
+    """Per-VAT-code comparison between an uploaded Altinn MVA XML and Myntos's ledger."""
+
+    mva_kode: str
+    description: str
+    spesifikasjon: str | None
+    imported_grunnlag: Decimal | None
+    ledger_grunnlag: Decimal | None
+    imported_mva: Decimal
+    ledger_mva: Decimal
+    difference: Decimal
+    matches: bool
+
+
+class MvaXmlImportResponse(BaseModel):
+    """Preview or import result for an Altinn ``mvaMeldingDto`` XML file."""
+
+    company_id: int
+    dry_run: bool
+    orgnr: str | None
+    year: int
+    termin: int
+    period_type: str
+    period_label: str
+    category: str
+    filed_on: date
+    reference: str | None
+    imported_fastsatt: Decimal
+    ledger_fastsatt: Decimal
+    difference: Decimal
+    agrees: bool
+    lines: list[MvaXmlComparisonLineResponse]
+    already_closed: bool
+    already_filed_in_myntos: bool
+    already_marked_elsewhere: bool
+    marked: bool
+    filing_id: int | None
+
+
+@router.post(
+    "/companies/{company_id}/mva/hent-fra-altinn",
+    openapi_extra=key_send(
+        "hente og synkronisere leverte mva-meldinger fra Altinn og Skatteetaten"
+    ),
+)
+async def sync_mva_from_altinn(
+    payload: MvaAltinnSyncPayload,
+    context: CurrentCompany,
+    caller: CurrentCaller,
+    user: CurrentUser,
+    db: DbSession,
+) -> MvaAltinnSyncResponse:
+    """Sync submitted VAT periods for ``year`` from Altinn and Skatteetaten.
+
+    Shown on ``/mva/`` under «Hent tidligere mva-meldinger fra Altinn». Combines
+    whichever remote sources are available for this company and
+    deployment: Skatteetaten's ``mvameldinginnsendingstatus`` API (authoritative
+    per-term status), Skatteetaten's ``skatteetaten:mvamelding`` API (exact
+    filed return amounts when granted), and Altinn Dialogporten
+    (``digdir:dialogporten`` MVA submission receipts via the company's approved
+    Altinn 3 systembruker). Compares every period of ``year`` side-by-side
+    against Myntos's local filings and computed ledger figures.
+
+    Pass ``dry_run: true`` (default) to preview which periods were submitted in
+    Altinn and how they compare with Myntos without modifying anything. Pass
+    ``dry_run: false`` to mark every ended past period that was submitted in
+    Altinn and is still open in Myntos as «Sendt fra et annet program»
+    (``annet_program``), recording the exact filed amount whenever fetched.
+    Already-filed and already-marked periods are skipped idempotently, and
+    nothing is ever submitted to Skatteetaten.
+
+    When no automatic remote source is configured (or the company lacks an
+    approved systembruker), returns ``sources_used: []`` with a helpful
+    ``notice`` recommending ``POST /companies/{company_id}/mva/importer-xml``.
+
+    **A key's request always waits for its person** (``key_send``), because it
+    fetches external filing records and may close past periods.
+
+    Refusals: 403 ``permission_denied`` (needs ``ledger:write``); 409
+    ``company_orgnr_required``; 409 ``not_vat_registered``; 422
+    ``unknown_naering``; 422 on ``year`` outside 2020-2100.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    result = await altinn_import.sync_mva_from_altinn(
+        db,
+        company=context.company,
+        year=payload.year,
+        dry_run=payload.dry_run,
+        naering=payload.naering,
+        user_id=user.id,
+        key_id=caller.key.key.id if caller.key is not None else None,
+        today=_today(),
+        token_fetcher=_lookup_token,
+    )
+    return MvaAltinnSyncResponse(
+        company_id=context.company.id,
+        year=result.year,
+        naering=result.naering,
+        dry_run=result.dry_run,
+        sources_used=list(result.sources_used),
+        notice=result.notice,
+        ready_to_mark_count=result.ready_to_mark_count,
+        marked_count=result.marked_count,
+        already_closed_count=result.already_closed_count,
+        open_count=result.open_count,
+        terms=[
+            MvaAltinnSyncTermResponse(
+                year=term.year,
+                termin=term.termin,
+                label=term.label,
+                start=term.start,
+                end=term.end,
+                deadline=term.deadline,
+                altinn_status=term.altinn_status,
+                altinn_filed_on=term.altinn_filed_on,
+                altinn_reference=term.altinn_reference,
+                altinn_amount=term.altinn_amount,
+                myntos_status=term.myntos_status,
+                ledger_amount=term.ledger_amount,
+                difference=term.difference,
+                agrees=term.agrees,
+                action=term.action,
+                marked=term.marked,
+                filing_id=term.filing_id,
+            )
+            for term in result.terms
+        ],
+    )
+
+
+@router.post(
+    "/companies/{company_id}/mva/importer-xml",
+    openapi_extra=key_write("importere tidligere mva-melding fra Altinn-XML"),
+)
+async def import_mva_xml(
+    context: CurrentCompany,
+    caller: CurrentCaller,
+    user: CurrentUser,
+    db: DbSession,
+    file: Annotated[UploadFile, File(...)],
+    filed_on: Annotated[date | None, Query()] = None,
+    dry_run: Annotated[bool, Query()] = True,
+) -> MvaXmlImportResponse:
+    """Import and reconcile an Altinn MVA-melding XML file.
+
+    Shown on ``/mva/`` under «Last opp mva-melding (XML) fra Altinn». Works
+    without Maskinporten or an Altinn systembruker: upload a standard
+    Skatteetaten ``mvaMeldingDto`` XML file downloaded from Altinn or
+    Skatteetaten (both namespace-qualified and plain XML are supported; DTD and
+    entity declarations are refused). Strictly verifies that any
+    ``organisasjonsnummer`` in the file matches ``company.orgnr``.
+
+    Compares every SAF-T VAT code and ``spesifikasjon`` line-by-line against
+    Myntos's computed melding for that period (``imported_grunnlag``,
+    ``ledger_grunnlag``, ``imported_mva``, ``ledger_mva``, ``difference``,
+    ``matches`` within 1 kr rounding tolerance), plus the overall
+    ``imported_fastsatt`` vs. ``ledger_fastsatt``.
+
+    Pass ``dry_run=true`` (default) to preview the comparison without modifying
+    anything. Pass ``dry_run=false`` to record the period as «Sendt fra et annet
+    program» (``annet_program``) with the exact ``fastsattMerverdiavgift`` from
+    the XML and ``filed_on`` (from the query parameter, XML timestamp, or term
+    deadline clamped to today). Nothing is sent to Skatteetaten.
+
+    Refusals: 403 ``permission_denied`` (needs ``ledger:write``); 409
+    ``company_orgnr_required``; 409 ``not_vat_registered``; 409
+    ``period_not_over`` (when ``dry_run=false`` on an ongoing period); 409
+    ``already_filed`` (already filed from Myntos); 409 ``filed_elsewhere``
+    (already marked); 422 ``melding_not_buildable`` (wrong ``orgnr``, XXE/DTD,
+    empty, oversized > 10 MB, or invalid ``mvaMeldingDto`` XML); 422
+    ``invalid_period`` or ``invalid_filing_date`` or ``unknown_naering``.
+    Needs ``ledger:write``; a key needs ``write``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    raw = await file.read(altinn_import.MAX_MVA_XML_BYTES + 1)
+    result = await altinn_import.import_mva_xml(
+        db,
+        company=context.company,
+        raw_bytes=raw,
+        filed_on=filed_on,
+        dry_run=dry_run,
+        user_id=user.id,
+        key_id=caller.key.key.id if caller.key is not None else None,
+        today=_today(),
+    )
+    filed_ret = result.filed_return
+    return MvaXmlImportResponse(
+        company_id=context.company.id,
+        dry_run=result.dry_run,
+        orgnr=filed_ret.orgnr,
+        year=filed_ret.year,
+        termin=filed_ret.termin,
+        period_type=filed_ret.period_type,
+        period_label=filed_ret.period_label,
+        category=filed_ret.category,
+        filed_on=result.filed_on,
+        reference=filed_ret.reference,
+        imported_fastsatt=result.comparison.imported_fastsatt,
+        ledger_fastsatt=result.comparison.ledger_fastsatt,
+        difference=result.comparison.difference,
+        agrees=result.comparison.agrees,
+        lines=[
+            MvaXmlComparisonLineResponse(
+                mva_kode=line.mva_kode,
+                description=line.description,
+                spesifikasjon=line.spesifikasjon,
+                imported_grunnlag=line.imported_grunnlag,
+                ledger_grunnlag=line.ledger_grunnlag,
+                imported_mva=line.imported_mva,
+                ledger_mva=line.ledger_mva,
+                difference=line.difference,
+                matches=line.matches,
+            )
+            for line in result.comparison.lines
+        ],
+        already_closed=result.already_closed,
+        already_filed_in_myntos=result.already_filed_in_myntos,
+        already_marked_elsewhere=result.already_marked_elsewhere,
+        marked=result.marked,
+        filing_id=result.filing_id,
     )

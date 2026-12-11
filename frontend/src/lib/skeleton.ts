@@ -9,7 +9,7 @@
  *
  * Most placeholders are markup: the ones a page starts with ship in the HTML,
  * so they are on screen with the first paint and no script is needed to put
- * them there. This module is for the other case — a page that already has
+ * them there. This module is for the other case: a page that already has
  * figures and is about to fetch different ones, such as the overview when the
  * company picker changes. The numbers on screen belong to the company being
  * left, and leaving them under the new company's name is worse than showing

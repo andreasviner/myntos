@@ -46,6 +46,7 @@ and anyone with access to the company may do it.
 | What they see | Why | What to do |
 | --- | --- | --- |
 | «Filen lages ikke før feilene over er rettet. …» and no download button | The check found errors | [Check a SAF-T file](https://myntos.no/llms/help/saf-t/check-a-saf-t-file.md) |
+| «SAF-T Financial XML krever et 9-sifret organisasjonsnummer. …» | The books belong to a private individual without an orgnr (`Privatperson (uten org.nr.)`), and SAF-T requires a 9-digit `RegistrationNumber` | Download the Excel workbook (`.xlsx`), portable regnskapsdump (ZIP), or complete export (ZIP) on the same page instead |
 | «Selskapet har ikke noe regnskap for … i Myntos.» | No books for that year in Myntos | Pick another year; earlier years come from the program used then |
 | «SAF-T for … skal leveres i et eldre format enn Myntos lager; Myntos eksporterer fra 2025» | A year before 2025 | That file must come from the program the books were in then |
 

@@ -9,8 +9,10 @@ skill: myntos-selskap
 
 The organisasjonsnummer (orgnr) is the nine-digit number every Norwegian
 business has in Enhetsregisteret. A typo in it can be corrected for as long as
-the company is unconfirmed («Ubekreftet»). Once someone has confirmed the
-company through Altinn, the number is settled: a different number is a
+the company is unconfirmed («Ubekreftet»). The same pencil is also how a private
+individual profile («Privatperson (uten org.nr.)») can be upgraded by adding a
+nine-digit orgnr later if you register an ENK or AS. Once someone has confirmed
+the company through Altinn, the number is settled: a different number is a
 different company, and it needs its own set of books.
 
 ## They might ask

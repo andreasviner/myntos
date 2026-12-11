@@ -63,7 +63,7 @@ def render_consolidated_pdf(
     for m in report.members:
         doc.ensure(13)
         doc.page.text(mx_name, doc.y, truncate(m.company_name, 8, 182), size=8)
-        doc.page.text(mx_org, doc.y, m.orgnr, size=8)
+        doc.page.text(mx_org, doc.y, m.orgnr or "-", size=8)
         doc.page.text(mx_role, doc.y, "Morselskap" if m.role == "mor" else "Datterselskap", size=8)
         doc.page.right(mx_own, doc.y, f"{m.ownership_percent} %", size=8)
         doc.page.right(mx_rev, doc.y, _kroner(m.driftsinntekter), size=8)
@@ -141,9 +141,14 @@ def render_consolidated_pdf(
 
 def render_consolidated_csv(company: Company, report: ConsolidatedReport) -> bytes:
     """Export consolidated Resultatregnskap & Balanse as Norwegian Excel CSV."""
+    parent_row = (
+        ["Morselskap", _safe_text(company.name), "Org.nr.", company.orgnr]
+        if company.orgnr
+        else ["Morselskap", _safe_text(company.name)]
+    )
     rows: list[list[str]] = [
         [_safe_text(f"Konsernregnskap - {report.group_name}")],
-        ["Morselskap", _safe_text(company.name), "Org.nr.", company.orgnr],
+        parent_row,
         ["Regnskapsår", str(report.financial_year)],
         [],
         ["Selskaper i konsernet"],
@@ -164,7 +169,7 @@ def render_consolidated_csv(company: Company, report: ConsolidatedReport) -> byt
         rows.append(
             [
                 _safe_text(m.company_name),
-                m.orgnr,
+                m.orgnr or "",
                 "Morselskap" if m.role == "mor" else "Datterselskap",
                 _fmt_amount(m.ownership_percent),
                 _fmt_amount(m.driftsinntekter),

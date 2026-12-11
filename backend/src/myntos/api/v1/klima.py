@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
 from myntos.api.files import file_response
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.klima import export as klima_export
@@ -332,10 +333,11 @@ async def download_climate_vsme_pdf(
     year = aar or today_in_norway().year
     rep = await service.build_climate_report(db, company=context.company, financial_year=year)
     pdf_bytes = klima_export.render_vsme_pdf(context.company, rep)
+    slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)
     return file_response(
         pdf_bytes,
         media_type=PDF_CONTENT_TYPE,
-        filename=f"klimaregnskap_vsme_{context.company.orgnr}_{year}.pdf",
+        filename=f"klimaregnskap_vsme_{slug}_{year}.pdf",
     )
 
 
@@ -357,5 +359,8 @@ async def download_climate_csv(
     return file_response(
         csv_bytes,
         media_type=CSV_CONTENT_TYPE,
-        filename=f"klimaregnskap_{context.company.orgnr}_{year}.csv",
+        filename=(
+            f"klimaregnskap_{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
+            f"_{year}.csv"
+        ),
     )

@@ -38,6 +38,7 @@ from myntos.domain.faktura import payments as payment_service
 from myntos.domain.faktura import pdf as faktura_pdf
 from myntos.domain.faktura import reminders_pdf
 from myntos.domain.faktura import service as faktura_service
+from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.ehf import (
     CSV_CONTENT_TYPE,
     ODS_CONTENT_TYPE,
@@ -112,7 +113,7 @@ def sniff_invoice_attachment_type(content: bytes, filename: str = "") -> str | N
 @dataclass(frozen=True)
 class PublicSellerInfo:
     name: str
-    orgnr: str
+    orgnr: str | None
     address_line: str | None
     postal_code: str | None
     city: str | None
@@ -445,7 +446,11 @@ async def _build_public_view(
                     line_no=line.line_no,
                     description=line.description,
                     quantity=line.quantity,
-                    unit=line.unit_code,
+                    unit=unit_label(
+                        line.unit_code,
+                        lang=document.language or DEFAULT_LANGUAGE,
+                        compact=True,
+                    ),
                     unit_price=line.unit_price,
                     discount_percent=percent(line.discount_rate),
                     tax_rate_percent=percent(line.tax_rate),
@@ -1101,14 +1106,29 @@ async def send_company_document_email(
     elif document_kind is DocumentEmailKind.TILBUD:
         quote = await tilbud_service.get_quote(db, company=company, quote_id=document_ref_id)
         computed = tilbud_service.quote_totals(quote)
-        kind_label = "Ordrebekreftelse" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Tilbud"
-        default_subject = f"{kind_label} {quote.quote_number} fra {company.name}"
-        heading = f"{kind_label} {quote.quote_number} fra {company.name}"
-        summary_lines.append(f"Totalt inkl. mva: {_format_nok(computed.payable)}")
-        if quote.valid_until is not None and quote.kind is QuoteKind.TILBUD:
-            summary_lines.append(f"Svarfrist: {quote.valid_until.isoformat()}")
-        if quote.delivery_date is not None:
-            summary_lines.append(f"Leveringsdato: {quote.delivery_date.isoformat()}")
+        email_language = "en" if (quote.language or DEFAULT_LANGUAGE) == "en" else "nb"
+        if email_language == "en":
+            kind_label = (
+                "Order confirmation" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Quote"
+            )
+            default_subject = f"{kind_label} {quote.quote_number} from {company.name}"
+            heading = f"{kind_label} {quote.quote_number} from {company.name}"
+            summary_lines.append(f"Total incl. VAT: {_format_nok(computed.payable, language='en')}")
+            if quote.valid_until is not None and quote.kind is QuoteKind.TILBUD:
+                summary_lines.append(f"Valid until: {quote.valid_until.isoformat()}")
+            if quote.delivery_date is not None:
+                summary_lines.append(f"Delivery date: {quote.delivery_date.isoformat()}")
+        else:
+            kind_label = (
+                "Ordrebekreftelse" if quote.kind is QuoteKind.ORDREBEKREFTELSE else "Tilbud"
+            )
+            default_subject = f"{kind_label} {quote.quote_number} fra {company.name}"
+            heading = f"{kind_label} {quote.quote_number} fra {company.name}"
+            summary_lines.append(f"Totalt inkl. mva: {_format_nok(computed.payable)}")
+            if quote.valid_until is not None and quote.kind is QuoteKind.TILBUD:
+                summary_lines.append(f"Svarfrist: {quote.valid_until.isoformat()}")
+            if quote.delivery_date is not None:
+                summary_lines.append(f"Leveringsdato: {quote.delivery_date.isoformat()}")
 
         if include_pdf:
             logo = await logo_service.load_logo(storage, company=company)
@@ -1144,21 +1164,38 @@ async def send_company_document_email(
         document = await faktura_service.get_document(
             db, company=company, document_pk=reminder.sales_document_id
         )
-        kind_titles = {
-            "betalingspaminnelse": "Betalingspåminnelse",
-            "purring": "Purring",
-            "inkassovarsel": "Inkassovarsel",
-        }
-        kind_title = kind_titles.get(reminder.kind.value, "Purring")
+        email_language = "en" if (document.language or DEFAULT_LANGUAGE) == "en" else "nb"
         doc_no = document.document_number or str(document.id)
-        default_subject = f"{kind_title} på faktura {doc_no} fra {company.name}"
-        heading = f"{kind_title} nr. {reminder.sequence_no} for faktura {doc_no}"
-        summary_lines.append(f"Totalt å betale: {_format_nok(reminder.total_amount)}")
-        summary_lines.append(f"Ny forfallsdato: {reminder.new_due_date.isoformat()}")
-        if document.seller_bank_account:
-            summary_lines.append(f"Kontonummer: {document.seller_bank_account}")
-        if document.payment_reference:
-            summary_lines.append(f"KID: {document.payment_reference}")
+        if email_language == "en":
+            kind_titles_en = {
+                "betalingspaminnelse": "Payment reminder",
+                "purring": "Overdue notice",
+                "inkassovarsel": "Debt collection notice",
+            }
+            kind_title = kind_titles_en.get(reminder.kind.value, "Payment reminder")
+            default_subject = f"{kind_title} for invoice {doc_no} from {company.name}"
+            heading = f"{kind_title} #{reminder.sequence_no} for invoice {doc_no}"
+            summary_lines.append(f"Total due: {_format_nok(reminder.total_amount, language='en')}")
+            summary_lines.append(f"New due date: {reminder.new_due_date.isoformat()}")
+            if document.seller_bank_account:
+                summary_lines.append(f"Account number: {document.seller_bank_account}")
+            if document.payment_reference:
+                summary_lines.append(f"KID: {document.payment_reference}")
+        else:
+            kind_titles = {
+                "betalingspaminnelse": "Betalingspåminnelse",
+                "purring": "Purring",
+                "inkassovarsel": "Inkassovarsel",
+            }
+            kind_title = kind_titles.get(reminder.kind.value, "Purring")
+            default_subject = f"{kind_title} på faktura {doc_no} fra {company.name}"
+            heading = f"{kind_title} nr. {reminder.sequence_no} for faktura {doc_no}"
+            summary_lines.append(f"Totalt å betale: {_format_nok(reminder.total_amount)}")
+            summary_lines.append(f"Ny forfallsdato: {reminder.new_due_date.isoformat()}")
+            if document.seller_bank_account:
+                summary_lines.append(f"Kontonummer: {document.seller_bank_account}")
+            if document.payment_reference:
+                summary_lines.append(f"KID: {document.payment_reference}")
         if include_pdf:
             pdf_bytes = await storage.load(reminder.pdf_storage_key)
             attachments.append(

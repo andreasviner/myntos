@@ -154,7 +154,7 @@ async def complete_signup(
     the same as for a password signup.
     """
     row = await _held(db, token)
-    normalised = service.normalise_email(email)
+    normalised = service.validate_email_address(email)
     if await service.get_user_by_email(db, normalised) is not None:
         raise EmailAlreadyRegisteredError(
             "det finnes allerede en konto med denne e-postadressen. Logg inn på vanlig måte, "

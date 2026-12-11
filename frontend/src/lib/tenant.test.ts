@@ -60,6 +60,26 @@ describe('reading the stored choice', () => {
     expect(reloaded.activeCompanyId()).toBe(12);
   });
 
+  it('records isPrivate when the company has no orgnr', async () => {
+    const store = fakeStorage();
+    const tenant = await load(store);
+    tenant.setActiveCompany({
+      id: 42,
+      name: 'Ola Privat',
+      orgnr: null,
+      is_private: true,
+      verified: false,
+    } as Company);
+
+    const reloaded = await load(store);
+    expect(reloaded.activeCompany()).toEqual({
+      id: 42,
+      name: 'Ola Privat',
+      verified: false,
+      isPrivate: true,
+    });
+  });
+
   it('keeps the id but paints no name for a value written before the record existed', async () => {
     // The key used to hold a bare id. It parses as a *number* rather than
     // throwing, which is why this is a branch in `parse` and not a catch, and
@@ -131,6 +151,26 @@ describe('the id and the name are one value', () => {
 
     expect(tenant.activeCompany()).toBeNull();
     expect(store.getItem('myntos.company')).toBeNull();
+  });
+
+  it('persists isPrivate for a private individual without orgnr and omits it for businesses', async () => {
+    const store = fakeStorage();
+    const tenant = await load(store);
+    tenant.setActiveCompany({
+      id: 42,
+      name: 'Ola Grunneier',
+      orgnr: null,
+      is_private: true,
+      verified: false,
+    } as Company);
+
+    const reloaded = await load(store);
+    expect(reloaded.activeCompany()).toEqual({
+      id: 42,
+      name: 'Ola Grunneier',
+      verified: false,
+      isPrivate: true,
+    });
   });
 });
 

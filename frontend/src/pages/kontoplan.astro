@@ -255,7 +255,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { orgnummer } from '../lib/format';
+  import { companyOrgnrLabel } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -489,7 +490,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         if (!account.is_locked && !account.has_postings) {
           wrap.append(
             button('Slett', () => {
-              if (!window.confirm(`Slette konto ${account.number} ${account.description}?`)) return;
+              if (
+                !window.confirm(
+                  t(
+                    `Slette konto ${account.number} ${account.description}?`,
+                    `Delete account ${account.number} ${account.description}?`,
+                  ),
+                )
+              )
+                return;
               void act(() => deleteAccount(company.id, account.id), 'Slettet.');
             }),
           );
@@ -670,7 +679,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await refresh();
       // For seg, så en kontoplan som ble hentet ikke går tapt fordi tilleggets
       // tilstand ikke gjorde det.

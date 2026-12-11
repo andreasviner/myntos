@@ -1,13 +1,13 @@
 """The cash-flow register: money in, money out, and the bilag behind it.
 
-Three things a user supplies per payment — the amount that moved, the date, and
-**what it was for** — and one they may supply, the PDF. Everything else is
+Three things a user supplies per payment (the amount that moved, the date, and
+**what it was for**), and one they may supply, the PDF. Everything else is
 derived: the account, the VAT code and rate, the double entry, the bilagsnummer.
 
 The type is not decoration. It decides which account the amount lands on, and
 through that account which næringsspesifikasjon post it reaches in the
 skattemelding; and it decides the VAT code the MVA-melding aggregates over.
-That is why :func:`catalogue` returns the catalogue with its notes attached — the
+That is why :func:`catalogue` returns the catalogue with its notes attached: the
 user has to be able to see the assumption before accepting it.
 
 Entries are posted immediately and are therefore immutable, which is what
@@ -20,7 +20,7 @@ user gets an edit and the ledger keeps its history.
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import (
@@ -39,6 +39,7 @@ from sqlalchemy import select
 
 from myntos.api.deps import (
     ATTACH_TO_VOUCHER,
+    KEY_PREVIEW,
     KEY_READ,
     CompanyContext,
     CurrentCompany,
@@ -49,11 +50,12 @@ from myntos.api.deps import (
 )
 from myntos.api.files import FILE_SECURITY_HEADERS, file_response
 from myntos.core.clock import utc_now
+from myntos.core.i18n import current_language
 from myntos.domain.bilag import derived
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES, Attachment
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.ledger import kontoplan, landbruk, vatstatus
+from myntos.domain.ledger import cashflow_import, kontoplan, landbruk, vatstatus
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.cashflow import (
     CASH_FLOW_TYPES,
@@ -66,6 +68,7 @@ from myntos.domain.ledger.cashflow import (
 from myntos.domain.ledger.chart import (
     BAD_DEBT_VOUCHER_LABEL,
     BAD_DEBT_VOUCHER_TYPE,
+    CREDIT_CARD_ACCOUNT,
     CREDIT_NOTE_REFUND_VOUCHER_LABEL,
     CREDIT_NOTE_REFUND_VOUCHER_TYPE,
     IMPORT_VOUCHER_LABEL,
@@ -75,6 +78,8 @@ from myntos.domain.ledger.chart import (
     LANDBRUK_ACCOUNTS,
     MANUAL_VOUCHER_LABEL,
     MANUAL_VOUCHER_TYPE,
+    PAYMENT_REALLOCATION_VOUCHER_LABEL,
+    PAYMENT_REALLOCATION_VOUCHER_TYPE,
     PAYMENT_SETTLEMENT_VOUCHER_LABEL,
     PAYMENT_SETTLEMENT_VOUCHER_TYPE,
     REMINDER_VOUCHER_LABEL,
@@ -284,6 +289,9 @@ class SummaryResponse(BaseModel):
     # for its payment to be posted.
     vat_settled: Decimal
     cash_position: Decimal
+    # Open balance on 2385 Kredittkortgjeld across every year (credit minus
+    # debit): positive means owed on the company's credit card(s).
+    credit_card_balance: Decimal = Decimal("0.00")
     # The date of the last voucher in the books, any year; null when empty.
     books_through: date | None
     # Set to books_through when a VAT deadline has passed since it: the
@@ -299,8 +307,13 @@ class CreateCashFlowRequest(BaseModel):
     gross_amount: Decimal = Field(gt=0)
     description: str = Field(min_length=1, max_length=255)
     # Overrides the type's default. The defaults are assumptions, not verdicts
-    # — see the notes in myntos.domain.ledger.cashflow.
+    # (see the notes in myntos.domain.ledger.cashflow).
     tax_code: str | None = Field(default=None, max_length=32)
+    # Optional explicit VAT amount for mixed-VAT bills (for example a mobile
+    # phone bill where only some items carry 25% VAT). Leave null to derive VAT
+    # automatically from gross_amount and tax_code; when set below full VAT,
+    # Myntos splits the voucher cleanly into a taxable line and a VAT-free line.
+    vat_amount: Decimal | None = Field(default=None, ge=0)
     payment_method: PaymentMethod = PaymentMethod.BANK
     # Optional: plenty of payments have no counterparty worth registering, and
     # demanding one makes people invent placeholder suppliers.
@@ -373,6 +386,8 @@ def _label_for(type_code: str | None) -> str | None:
         return BAD_DEBT_VOUCHER_LABEL
     if type_code == CREDIT_NOTE_REFUND_VOUCHER_TYPE:
         return CREDIT_NOTE_REFUND_VOUCHER_LABEL
+    if type_code == PAYMENT_REALLOCATION_VOUCHER_TYPE:
+        return PAYMENT_REALLOCATION_VOUCHER_LABEL
     if type_code == Z_REPORT_VOUCHER_TYPE:
         return Z_REPORT_VOUCHER_LABEL
     if type_code == PAYMENT_SETTLEMENT_VOUCHER_TYPE:
@@ -543,6 +558,15 @@ async def company_catalogue(
         account.account_number
         for account in await db.scalars(select(Account).where(Account.company_id == company.id))
     }
+    if CREDIT_CARD_ACCOUNT not in known:
+        # Companies created before 2385 Kredittkortgjeld joined STANDARD_ACCOUNTS
+        # still see «Betaling av kredittkort» right away and auto-seed 2385 on
+        # first use, matching how LANDBRUK_ACCOUNTS work below.
+        accounts[CREDIT_CARD_ACCOUNT] = CatalogueAccountResponse(
+            number=CREDIT_CARD_ACCOUNT,
+            description="Kredittkortgjeld",
+            account_type=AccountType.GJELD,
+        )
     if landbruk.SEGMENT in segments:
         # The add-on's accounts a farm has not got yet, because its næringskode
         # switched the add-on on and nobody has posted to them. Offered as if
@@ -693,9 +717,16 @@ async def record_entry(
     account and the default VAT code (mva-kode); ``tax_code`` overrides that
     default when the receipt says otherwise, and ``account_number`` moves the
     amount to another account of the same type in the company's kontoplan.
-    ``payment_method`` is ``bank`` (account 1920, the default) or ``kontant``
-    (the cash box, 1900). ``party_id`` names a registered customer or supplier
-    and may be left out. The net amount and the VAT are worked out here.
+    ``payment_method`` is ``bank`` (account 1920, the default), ``kredittkort``
+    (credit card liability 2385, auto-created on first use), or ``kontant``
+    (the cash box, 1900). ``vat_amount`` is optional: leave it out to calculate
+    VAT automatically from ``gross_amount`` and ``tax_code``, or supply the
+    exact VAT printed on a mixed-VAT bill (such as a mobile phone bill where
+    only some items carry 25 % VAT), in which case Myntos posts a single
+    balanced composite voucher splitting the taxable part under ``tax_code``
+    and the VAT-free remainder under code ``0``. ``party_id`` names a
+    registered customer or supplier and may be left out. The net amount and the
+    VAT are worked out here.
     ``dimension_value_ids`` puts the entry on an avdeling, prosjekt or, on a
     farm, a driftsgren: value ids from ``GET
     /api/v1/companies/{company_id}/dimensjoner``, at most one per dimension,
@@ -732,6 +763,7 @@ async def record_entry(
         gross_amount=payload.gross_amount,
         description=payload.description,
         tax_code=payload.tax_code,
+        vat_amount=payload.vat_amount,
         payment_method=payload.payment_method,
         party_pk=payload.party_id,
         account_number=payload.account_number,
@@ -831,6 +863,7 @@ async def edit_entry(
         gross_amount=payload.gross_amount,
         description=payload.description,
         tax_code=payload.tax_code,
+        vat_amount=payload.vat_amount,
         payment_method=payload.payment_method,
         party_pk=payload.party_id,
         # What makes the three vouchers readable as one correction rather than
@@ -1051,6 +1084,7 @@ async def summary(
         vat_position=totals.vat_position,
         vat_settled=totals.vat_settled,
         cash_position=totals.cash_position,
+        credit_card_balance=totals.credit_card_balance,
         books_through=totals.books_through,
         positions_as_of=(
             totals.books_through
@@ -1229,3 +1263,377 @@ async def document_thumbnail(
             "Cache-Control": "private, max-age=86400",
         },
     )
+
+
+# --- Bulk Excel / CSV import for In and out -------------------------------------
+
+
+class CashFlowImportRowResponse(BaseModel):
+    """Preview or posting result for one row in an uploaded In-and-out spreadsheet."""
+
+    row_number: int
+    occurred_on: date | None
+    direction: CashFlowDirection | None
+    type_code: str | None
+    type_label: str | None
+    account_number: str | None
+    tax_code: str | None
+    description: str
+    party_name: str | None
+    party_action: str
+    payment_method: PaymentMethod
+    net_amount: Decimal
+    vat_amount: Decimal
+    gross_amount: Decimal
+    explicit_vat_amount: Decimal | None = None
+    vat_free_amount: Decimal = Decimal("0.00")
+    requires_bilag: bool
+    possible_duplicate: bool
+    status: str
+    message: str
+    voucher_id: int | None = None
+    voucher_no: str | None = None
+
+
+class CashFlowImportResponse(BaseModel):
+    """Aggregate preview or booking result for a bulk cash-flow Excel/CSV import."""
+
+    company_id: int
+    dry_run: bool
+    total_rows: int
+    valid_count: int
+    booked_count: int
+    error_count: int
+    duplicate_warning_count: int
+    missing_bilag_count: int
+    total_in: Decimal
+    total_out: Decimal
+    net: Decimal
+    total_vat: Decimal
+    total_credit_card: Decimal = Decimal("0.00")
+    rows: list[CashFlowImportRowResponse]
+
+
+class CashFlowImportRowRequest(BaseModel):
+    """One reviewed or adjusted payment row submitted as JSON."""
+
+    row_number: int = Field(default=1, ge=1)
+    occurred_on: date | None = None
+    direction: CashFlowDirection | None = None
+    type_code: str | None = Field(default=None, max_length=120)
+    account_number: str | None = Field(default=None, max_length=32)
+    tax_code: str | None = Field(default=None, max_length=32)
+    description: str = Field(default="", max_length=255)
+    party_name: str | None = Field(default=None, max_length=255)
+    orgnr: str | None = Field(default=None, max_length=32)
+    payment_method: PaymentMethod = PaymentMethod.BANK
+    gross_amount: Decimal | None = None
+    explicit_vat_amount: Decimal | None = None
+
+
+class CashFlowImportRowsRequest(BaseModel):
+    """Batch of reviewed/edited payment rows to preview or post."""
+
+    create_missing_parties: bool = True
+    rows: list[CashFlowImportRowRequest] = Field(
+        min_length=1, max_length=cashflow_import.MAX_IMPORT_ROWS
+    )
+
+
+def _row_inputs(
+    payload: CashFlowImportRowsRequest,
+) -> list[cashflow_import.CashFlowImportRowInput]:
+    return [
+        cashflow_import.CashFlowImportRowInput(
+            row_number=row.row_number,
+            occurred_on=row.occurred_on,
+            direction=row.direction,
+            type_code=row.type_code,
+            account_number=row.account_number,
+            tax_code=row.tax_code,
+            description=row.description,
+            party_name=row.party_name,
+            orgnr=row.orgnr,
+            payment_method=row.payment_method,
+            gross_amount=row.gross_amount,
+            explicit_vat_amount=row.explicit_vat_amount,
+        )
+        for row in payload.rows
+    ]
+
+
+def _cashflow_import_response(
+    company_id: int, result: cashflow_import.CashFlowImportResult
+) -> CashFlowImportResponse:
+    return CashFlowImportResponse(
+        company_id=company_id,
+        dry_run=result.dry_run,
+        total_rows=result.total_rows,
+        valid_count=result.valid_count,
+        booked_count=result.booked_count,
+        error_count=result.error_count,
+        duplicate_warning_count=result.duplicate_warning_count,
+        missing_bilag_count=result.missing_bilag_count,
+        total_in=result.total_in,
+        total_out=result.total_out,
+        net=result.net,
+        total_vat=result.total_vat,
+        total_credit_card=result.total_credit_card,
+        rows=[
+            CashFlowImportRowResponse(
+                row_number=row.row_number,
+                occurred_on=row.occurred_on,
+                direction=row.direction,
+                type_code=row.type_code,
+                type_label=row.type_label,
+                account_number=row.account_number,
+                tax_code=row.tax_code,
+                description=row.description,
+                party_name=row.party_name,
+                party_action=row.party_action,
+                payment_method=row.payment_method,
+                net_amount=row.net_amount,
+                vat_amount=row.vat_amount,
+                gross_amount=row.gross_amount,
+                explicit_vat_amount=row.explicit_vat_amount,
+                vat_free_amount=row.vat_free_amount,
+                requires_bilag=row.requires_bilag,
+                possible_duplicate=row.possible_duplicate,
+                status=row.status,
+                message=row.message,
+                voucher_id=row.voucher_id,
+                voucher_no=row.voucher_no,
+            )
+            for row in result.rows
+        ],
+    )
+
+
+@router.get(
+    "/companies/{company_id}/cashflow/import/mal.xlsx",
+    summary="Download Excel (.xlsx) import template for In and out",
+    openapi_extra=KEY_READ,
+)
+async def download_import_template_xlsx(
+    context: CurrentCompany,
+    db: DbSession,
+    lang: Annotated[Literal["nb", "en"] | None, Query()] = None,
+) -> Response:
+    """Download a company-tailored Excel (``.xlsx``) template for bulk In-and-out import.
+
+    Builds a three-sheet workbook adapted to this company's active cash-flow
+    categories (including farming add-on categories when enabled), VAT
+    registration status, and requested language (``nb`` Norwegian Bokmål or
+    ``en`` English; defaults to the request's active language from
+    ``Accept-Language`` / ``X-Myntos-Language`` / user preferences):
+
+    - Sheet 1 (**Inn og ut** / **In and out**): frozen styled headers in row 3,
+      instructions warning not to rename or reorder columns, two ready-to-edit
+      example rows, and Excel dropdown lists for direction, category, VAT code,
+      and payment method.
+    - Sheet 2 (**Kategorier** / **Categories**): every active category available
+      in these books with its code, NS 4102 account, default VAT code, and note.
+    - Sheet 3 (**MVA-koder** / **VAT codes**): every SAF-T VAT code this company
+      may use today.
+
+    Requires ``ledger:read``. Refusals: 403 ``permission_denied`` for roles
+    without books access (such as ``ansatt``); 404 for foreign companies.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_READ)
+    resolved_lang = lang or current_language()
+    content = await cashflow_import.build_cashflow_template_xlsx(
+        db,
+        company=context.company,
+        lang=resolved_lang,
+        today=_oslo_today(),
+    )
+    filename = cashflow_import.template_filename(resolved_lang)
+    return file_response(
+        content,
+        media_type=cashflow_import.XLSX_MEDIA_TYPE,
+        filename=filename,
+        fallback=filename,
+        extra_headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.post(
+    "/companies/{company_id}/cashflow/import/kontroll",
+    summary="Preview bulk In-and-out Excel or CSV import without posting",
+    openapi_extra=KEY_PREVIEW,
+)
+async def preview_cashflow_import(
+    file: Annotated[UploadFile, File(...)],
+    context: CurrentCompany,
+    db: DbSession,
+    create_missing_parties: Annotated[bool, Query()] = True,
+) -> CashFlowImportResponse:
+    """Validate and preview an uploaded Excel (``.xlsx``) or CSV file of payments.
+
+    Stores and posts nothing. Parses both money in (``inn``) and money out
+    (``ut``) rows using the downloadable template columns (or compatible
+    Norwegian/English headers), resolves each row's category, NS 4102 account,
+    SAF-T VAT code, exact ``Decimal`` net/VAT/gross split, counterparty match,
+    period locks, closed years, and possible duplicates against already-booked
+    vouchers. Always call this before ``POST /api/v1/companies/{company_id}/cashflow/import``
+    and show the person the summary and any row errors or duplicate warnings.
+
+    Requires ``ledger:write`` (role Medlem or above). Refusals: 403
+    ``permission_denied`` for Leser; 404 for foreign companies; 422
+    ``invalid_cash_flow_import`` if the file is empty, unreadable, missing
+    column headers, over 5 MB, or over 500 rows.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    raw = await file.read(cashflow_import.MAX_IMPORT_BYTES + 1)
+    result = await cashflow_import.import_cashflow_spreadsheet(
+        db,
+        company=context.company,
+        raw_bytes=raw,
+        create_missing_parties=create_missing_parties,
+        dry_run=True,
+        today=_oslo_today(),
+    )
+    return _cashflow_import_response(context.company.id, result)
+
+
+@router.post(
+    "/companies/{company_id}/cashflow/import",
+    summary="Post payments in and out in bulk from Excel (.xlsx) or CSV",
+    openapi_extra=key_post("importere betalinger fra Excel eller CSV"),
+)
+async def import_cashflow_entries(
+    file: Annotated[UploadFile, File(...)],
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    create_missing_parties: Annotated[bool, Query()] = True,
+) -> CashFlowImportResponse:
+    """Post validated payments in and out from an uploaded Excel (``.xlsx``) or CSV file.
+
+    Every valid row is posted immediately as an immutable voucher via the same
+    double-entry rules as ``POST /api/v1/companies/{company_id}/cashflow``
+    (exact ``Decimal`` amounts, per-date VAT registration checks, period locks,
+    gapless voucher numbering). Each row runs inside its own savepoint so an
+    invalid row never rolls back valid rows. Preview first with
+    ``POST /api/v1/companies/{company_id}/cashflow/import/kontroll`` and wait
+    for the person's confirmation: posted vouchers cannot be deleted under
+    bokføringsloven (only reversed or corrected), and receipts (bilag) should be
+    attached afterwards for rows where ``requires_bilag`` is true.
+
+    Requires ``ledger:write`` (role Medlem or above) and, for an API key, the
+    ``post`` scope (may answer 202 ``approval_pending``). Refusals: 403
+    ``permission_denied`` or ``missing_scope``; 404 for foreign companies; 422
+    ``invalid_cash_flow_import`` if the file is empty, unreadable, missing
+    column headers, over 5 MB, or over 500 rows.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    raw = await file.read(cashflow_import.MAX_IMPORT_BYTES + 1)
+    result = await cashflow_import.import_cashflow_spreadsheet(
+        db,
+        company=context.company,
+        raw_bytes=raw,
+        create_missing_parties=create_missing_parties,
+        dry_run=False,
+        created_by_user_id=user.id,
+        today=_oslo_today(),
+    )
+    for row in result.rows:
+        if row.voucher_id is not None:
+            await webhook_service.schedule_event(
+                db,
+                request,
+                background,
+                company_id=context.company.id,
+                event_type="bilag.bokfort",
+                resource_type="voucher",
+                resource_id=row.voucher_id,
+            )
+    return _cashflow_import_response(context.company.id, result)
+
+
+@router.post(
+    "/companies/{company_id}/cashflow/import/rader/kontroll",
+    summary="Validate and preview reviewed or adjusted bulk payment rows",
+    openapi_extra=KEY_PREVIEW,
+)
+async def preview_cashflow_import_rows(
+    payload: CashFlowImportRowsRequest,
+    context: CurrentCompany,
+    db: DbSession,
+) -> CashFlowImportResponse:
+    """Validate and preview a structured JSON list of reviewed/adjusted payment rows.
+
+    Used after ``POST /api/v1/companies/{company_id}/cashflow/import/kontroll``
+    when the user adjusts dates, categories, amounts, VAT codes, explicit
+    partial VAT amounts (for mixed-VAT bills such as mobile phone invoices),
+    counterparties, or payment methods (``bank``, ``kredittkort``, ``kontant``)
+    before booking. Stores and posts nothing (``KEY_PREVIEW``).
+
+    Requires ``ledger:write`` (role Medlem or above). Refusals: 403
+    ``permission_denied`` for Leser; 404 for foreign companies; 422
+    ``invalid_cash_flow_import`` if the row list is empty or exceeds 500 rows.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    result = await cashflow_import.import_cashflow_rows(
+        db,
+        company=context.company,
+        rows=_row_inputs(payload),
+        create_missing_parties=payload.create_missing_parties,
+        dry_run=True,
+        today=_oslo_today(),
+    )
+    return _cashflow_import_response(context.company.id, result)
+
+
+@router.post(
+    "/companies/{company_id}/cashflow/import/rader",
+    summary="Post reviewed or adjusted bulk payment rows",
+    openapi_extra=key_post("importere gjennomgåtte betalinger"),
+)
+async def import_cashflow_reviewed_rows(
+    payload: CashFlowImportRowsRequest,
+    request: Request,
+    background: BackgroundTasks,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> CashFlowImportResponse:
+    """Post a reviewed/adjusted JSON batch of payments in and out.
+
+    Runs the exact same Norwegian bookkeeping rules, exact ``Decimal`` partial
+    VAT splitting (when ``explicit_vat_amount`` is set below full VAT), credit
+    card liability posting (``kredittkort`` -> ``2385``), period locks, and
+    per-row savepoints as ``POST /api/v1/companies/{company_id}/cashflow/import``.
+    Always preview first with
+    ``POST /api/v1/companies/{company_id}/cashflow/import/rader/kontroll`` and
+    wait for confirmation before posting.
+
+    Requires ``ledger:write`` (role Medlem or above) and, for an API key, the
+    ``post`` scope (may answer 202 ``approval_pending``). Refusals: 403
+    ``permission_denied`` or ``missing_scope``; 404 for foreign companies; 422
+    ``invalid_cash_flow_import`` if the row list is empty or exceeds 500 rows.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    result = await cashflow_import.import_cashflow_rows(
+        db,
+        company=context.company,
+        rows=_row_inputs(payload),
+        create_missing_parties=payload.create_missing_parties,
+        dry_run=False,
+        created_by_user_id=user.id,
+        today=_oslo_today(),
+    )
+    for row in result.rows:
+        if row.voucher_id is not None:
+            await webhook_service.schedule_event(
+                db,
+                request,
+                background,
+                company_id=context.company.id,
+                event_type="bilag.bokfort",
+                resource_type="voucher",
+                resource_id=row.voucher_id,
+            )
+    return _cashflow_import_response(context.company.id, result)

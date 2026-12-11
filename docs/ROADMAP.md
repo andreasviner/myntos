@@ -3,15 +3,15 @@
 Phases are ordered by dependency, not calendar. Anything touching Skatteetaten
 has a **manual onboarding lead time** (scopes are ordered via Skatteetaten's
 contact form, ID-porten/Maskinporten integrations are configured in Digdir's
-Samarbeidsportalen) — start phase 0b early, it gates everything after it.
+Samarbeidsportalen). Start phase 0b early: it gates everything after it.
 
 The full gap against Fiken, Tripletex, PowerOffice Go, 24SevenOffice and the
 other Norwegian programs, ranked, is in [FEATURES.md](FEATURES.md). Queued
 upcoming waves are tracked in
-[Pipeline (Wave 5+ — Competitor parity)](#pipeline-wave-5--competitor-parity)
+[Pipeline (Wave 5+: Competitor parity)](#pipeline-wave-5-competitor-parity)
 below.
 
-## Phase 0 — Foundation ✅ (this scaffold)
+## Phase 0: Foundation ✅ (this scaffold)
 
 - [x] Monorepo layout, uv + pnpm, lockfiles, CI (ruff/mypy/pytest, astro
   check/build, gitleaks), Dependabot, pre-commit, SHA-pinned actions
@@ -20,9 +20,9 @@ below.
 - [x] Disclaimer (DISCLAIMER.md, README banner, site footer + /ansvar page)
 - [x] Architecture + integration research (verified against official sources)
 
-## Phase 0b — Government onboarding (parallel to everything, slow, manual)
+## Phase 0b: Government onboarding (parallel to everything, slow, manual)
 
-The code this onboarding feeds is in place — Maskinporten's JWT grant,
+The code this onboarding feeds is in place: Maskinporten's JWT grant,
 ID-porten's authorization-code flow, the Altinn token exchange and the instance
 lifecycle all exist and are verified live (below; see
 docs/integrations/maskinporten.md for the module map). The items below are
@@ -32,7 +32,7 @@ registration and access, which cannot be done from a repository.
       Clients are registered in both environments, and their scope lists were
       read off the portal (maskinporten.md, Which scope is where)
 - [x] Register Maskinporten client (test), register the per-installation public
-      JWK — `uv run python -m myntos.auth.digdir_key show maskinporten` prints
+      JWK: `uv run python -m myntos.auth.digdir_key show maskinporten` prints
       it and the `kid` to put in `MASKINPORTEN_KID`. Test client `f8293b48`,
       key registered and issuing tokens by 2026-08-23 (maskinporten.md)
 - [x] Skatteetaten API access for **test**, via their ekstern-Jira form plus
@@ -53,7 +53,7 @@ registration and access, which cannot be done from a repository.
       `digdir:skattemelding` is on the test clients only, and production does
       not need it (below)
 - [x] ID-porten integration (test.idporten.no): client registered with
-      `private_key_jwt` and its own key. Verified 2026-08-23 —
+      `private_key_jwt` and its own key. Verified 2026-08-23:
       `python -m myntos.auth.digdir_check` starts an authorization request and
       ID-porten accepts the client id and redirect URI. Note the redirect URI
       is the loopback **literal**
@@ -229,10 +229,10 @@ registration and access, which cannot be done from a repository.
       GroupingCategory/GroupingCode mapping**, customers/suppliers with
       balance accounts, **date-effective VAT-code + rate tables** (mapped to
       StandardTaxCode), analysis dimensions, journal/ledger with immutable
-      posted entries and debit/credit amount pairs (Alembic migrations)
-      — `myntos.domain.ledger.models`, migration `9f2a1c4b7e30`
-- [x] Double-entry posting engine (exact decimals, balanced-entry invariant)
-      — `myntos.domain.ledger.posting`; corrections go through
+      posted entries and debit/credit amount pairs (Alembic migrations):
+      `myntos.domain.ledger.models`, migration `9f2a1c4b7e30`
+- [x] Double-entry posting engine (exact decimals, balanced-entry invariant):
+      `myntos.domain.ledger.posting`; corrections go through
       `build_reversal`, never through edits. Closing balances are derived,
       not stored, so they cannot drift from the postings
 - [x] Tests against Skatteetaten's SAF-T schemas and example files
@@ -242,7 +242,7 @@ registration and access, which cannot be done from a repository.
       comparison with the examples, which are generated data with fields
       Myntos does not hold
 
-## Phase 1b — Accounts, organizations and access control
+## Phase 1b: Accounts, organizations and access control
 
 - [x] Company-as-tenant model: a `CompanyMembership` row per person per
       company is what grants access, and `plan` is on the company, so a
@@ -250,10 +250,10 @@ registration and access, which cannot be done from a repository.
       account. `Organization` only groups the companies set up together and
       says who may add another. Since 2026-09-03, migration `d1a7f2c6b483`;
       before that the organization was the tenant (`3d7c15ba90e4`).
-      `company.orgnr` is unique per organization, not globally — two firms may
+      `company.orgnr` is unique per organization, not globally: two firms may
       keep books for the same client
 - [x] Login with email/password (Argon2id, per-account lockout) or a federated
-      provider — **Google and Microsoft (Entra ID)** over one OIDC
+      provider: **Google and Microsoft (Entra ID)** over one OIDC
       implementation, listed by `/auth/providers` only when configured. One
       account can hold several, and a federated identity is linked to an
       *existing* account only on a provider-**verified** email (takeover
@@ -296,7 +296,7 @@ registration and access, which cannot be done from a repository.
 - [x] Roles (owner/admin/member/viewer) in one permission table; only an owner
       may create or remove owners, and the last owner cannot leave
 - [x] Invitations: single-use hashed token, addressed to an email and naming
-      one company, which is all it grants — `myntos.domain.identity`
+      one company, which is all it grants (`myntos.domain.identity`)
 - [x] Frontend: login/signup/invitation pages; every company- and ledger-scoped
       endpoint resolves the caller's membership before answering, and any
       company the caller has no `CompanyMembership` on is a 404 rather than a
@@ -305,8 +305,8 @@ registration and access, which cannot be done from a repository.
       invitation mails, password reset, each link single-use and hashed. Reset
       never reveals whether an address has an account. Unconfirmed accounts
       keep every right they had; only their address is left out of the
-      invitations they send — `domain/identity/account_mail.py`, migration
-      `c5e8a17d3f42`
+      invitations they send (`domain/identity/account_mail.py`, migration
+      `c5e8a17d3f42`)
 - [ ] Pre-hijack defence: a verified Google/Microsoft login landing on an
       unconfirmed password account with the same address should clear the
       password and end its sessions. Deferred because it also hits today's
@@ -315,22 +315,22 @@ registration and access, which cannot be done from a repository.
       remove or leave. The invite link is shown once, to copy and pass on
 - [x] Self-service session list ("sign out this device") and account deletion
       (GDPR erasure) at `/konto/`. The person is erased; what the books must keep
-      names them through a tombstone row (id and name only). See docs/gdpr.md —
-      migration `c3e8a5d1f720`
+      names them through a tombstone row (id and name only). See docs/gdpr.md
+      (migration `c3e8a5d1f720`)
 - [ ] Keep a restore from Neon point-in-time backups from bringing an erased
       account back (automatic tombstone expiry once nothing retained names the
       person is built in `domain/identity/pruning.py`, `beta 1.4.2`)
 
-## Phase 1c — Kontantstrøm (the first thing a user can do)
+## Phase 1c: Kontantstrøm (the first thing a user can do)
 
 - [x] Company setup that seeds a starter kontoplan, VAT codes with
       date-effective rates, the first financial year and its per-year account
-      groupings — so a new user's first action can be a payment rather than
+      groupings, so a new user's first action can be a payment rather than
       building a chart of accounts. Orgnr is mod-11 checked
 - [x] Cash-flow type catalogue mapping each category to an account (and through
       it a næringsspesifikasjon post) and a default VAT code, with the
-      assumption stated on every type and overridable per entry —
-      `myntos.domain.ledger.cashflow`
+      assumption stated on every type and overridable per entry
+      (`myntos.domain.ledger.cashflow`)
 - [x] Recording in/out from the **gross** amount, split into net and VAT so the
       voucher balances exactly (`posting.split_gross`); posted immediately, and
       corrected by reversal with `reverses_transaction_pk` recording which entry
@@ -347,24 +347,24 @@ registration and access, which cannot be done from a repository.
 - [x] Editing the kontoplan (`/kontoplan/`): add, rename, deactivate, choose a
       næringsspesifikasjon post from the published list, refused in a closed
       year. VAT registration with an effective date, read on each entry's own
-      date; an unregistered company books gross to cost — migration
-      `c5a2e7d94b13`
+      date; an unregistered company books gross to cost (migration
+      `c5a2e7d94b13`)
 - [x] `vat_registered_until`, so a company that deregisters keeps its deduction
       codes for corrections dated while it was registered (built 2026-11-29,
       migration `a410f3c8b201`, `domain/ledger/vatstatus.py`, `PATCH /companies/{id}`,
       and «Mva-registrert til og med» on `/mva/`)
 - [x] Customers and suppliers (SAF-T `Party`) with balance accounts derived from
       the type, optional on an entry, carried on the basis line and preserved
-      through a reversal — `myntos.domain.ledger.parties`, `/parter/`
+      through a reversal (`myntos.domain.ledger.parties`, `/parter/`)
 - [x] Bank import from camt.053 (`/bank/`): statements verified against their
       own arithmetic, archived, deduplicated on the bank's reference;
       suggested matches the user confirms, or a new voucher from a line through
-      the register's own path. See docs/integrations/bank.md — migration
-      `c3e8a5f1d207`
+      the register's own path. See docs/integrations/bank.md (migration
+      `c3e8a5f1d207`)
 - [x] A customer's payment of an invoice, registered on `/faktura/` by hand
       (in full or in part) or from the bank line its KID names, crediting
       1500 with the invoice named on the line; never on the due date. See
-      `domain/faktura/payments.py` — migration `6ad191291425`
+      `domain/faktura/payments.py` (migration `6ad191291425`)
 - [x] Bank rules (`bank_rule`, `domain/bank/rules.py`, starter templates,
       explicit one-click and atomic batch confirmation) and 1-to-many invoice
       settlement (`POST …/bank/linjer/{line_id}/flere-fakturaer`, settling
@@ -384,7 +384,7 @@ registration and access, which cannot be done from a repository.
       migration `a410f3c8b201`, «Koble til flere bilag» on `/bank/`, 2026-11-29)
 - [ ] PSD2 feed, foreign-currency accounts
 
-## Phase 1d — Fakturering og e-faktura (legal deadline: 2027-01-01)
+## Phase 1d: Fakturering og e-faktura (legal deadline: 2027-01-01)
 
 Lov 19. juni 2026 nr. 39 (pliktig digital bokføring og e-fakturering) makes
 documentation of sales to another bokføringspliktig issuable only in an
@@ -392,9 +392,9 @@ electronic invoice format. **Sending is mandatory from 2027-01-01**, receiving
 and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
 
 - [x] Salgsdokument per bokføringsforskriften § 5-1, checked at issue and not
-      before, with each finding naming the paragraph it comes from — a draft is
+      before, with each finding naming the paragraph it comes from: a draft is
       allowed to be half-written, § 5-1 describes what a document must contain
-      when it is *issued* — `myntos.domain.faktura.compliance`
+      when it is *issued* (`myntos.domain.faktura.compliance`)
 - [x] Gapless machine-assigned numbering (§ 5-1-3): a draft has **no number at
       all**, so discarding one leaves no hole. Counter row plus a unique
       constraint, not `MAX(...) + 1`. Migration `7b4e0d92a1c8`
@@ -406,30 +406,30 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       ledger's own `posting.build_reversal` so it stays legible as a reversal.
       One per faktura, enforced by a unique index
 - [x] EHF / Peppol BIS Billing 3.0 (UBL 2.1, EN 16931) written directly, frozen
-      at issue and stored — from 2027 the XML *is* the sales document for a
-      business customer — `myntos.domain.faktura.ehf`
+      at issue and stored: from 2027 the XML *is* the sales document for a
+      business customer (`myntos.domain.faktura.ehf`)
 - [x] PDF written without a PDF library (base-14 Helvetica, WinAnsi), filed into
       the append-only bilag archive at issue so the document stays readable for
-      the retention period — `myntos.domain.faktura.pdf`
+      the retention period (`myntos.domain.faktura.pdf`)
 - [x] Company gains `vat_registered`, `in_foretaksregisteret`,
-      `organisation_form` and a bank account — what § 5-1-2 requires a
+      `organisation_form` and a bank account: what § 5-1-2 requires a
       salgsdokument to be able to state about the seller
 - [x] Frontend `/faktura/`: line editor, a review step that names the paragraph
       for every finding before anything is issued, PDF and EHF linked from the
       result rather than only from the list
-- [x] Frontend `/organisasjon/#selskap`: the company's own details — kontonumre,
+- [x] Frontend `/organisasjon/#selskap`: the company's own details: kontonumre,
       mva-registrering, Foretaksregisteret, address. Until it existed the fields
       § 5-1-2 requires could only be set at company creation, and were not set
       there either
 - [x] An invoice cannot be issued without a kontonummer, and the number is
       mod-11 checked when it is entered (`domain/ledger/bankkonto.py`). Not a
-      § 5-1 requirement — it blocks because the alternative is a numbered,
+      § 5-1 requirement; it blocks because the alternative is a numbered,
       posted, archived invoice with nowhere to pay it
 - [x] **Several kontonummer per company** (`CompanyBankAccount`), one of them
       the primary, and a per-invoice choice between them
       (`SalesDocument.bank_account_id`). The column it replaced could hold one
-      account, so a business keeping its skattetrekk apart — skattebetalingsloven
-      § 5-12 — had nowhere to put the second one
+      account, so a business keeping its skattetrekk apart (skattebetalingsloven
+      § 5-12) had nowhere to put the second one
 - [x] **Peppol access point: Ademico Software** (Belgium, EEA), replacing
       Recommand on 2026-11-25. Supports both sending (default on `/faktura/`,
       with public SML/SMP recipient lookup) and opt-in receiving of supplier
@@ -461,13 +461,13 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       fatal rule before this; all fixed (docs/integrations/efaktura.md)
 - [x] Fill `vat_registered` / `in_foretaksregisteret` / `organisation_form`
       from Enhetsregisteret during company setup instead of defaulting them to
-      "not registered" — `registrertIForetaksregisteret` is in the register's
+      "not registered": `registrertIForetaksregisteret` is in the register's
       answer, so none of it is a guess
 - [ ] Watch the exemption rules from the 2026 law (turnover threshold, transition
       relief). They were signalled in the hearing but are **not settled**, so
       nothing is implemented against them
 
-## Phase 2 — Bilagsføring
+## Phase 2: Bilagsføring
 
 - [x] PDF upload attached to a posted voucher, append-only archive
       (oppbevaringsplikt): magic-number validation, 25 MB cap, generated storage
@@ -496,18 +496,18 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       (`integrations/altinn/attachments.py`, wired into MVA, skattemelding and
       årsregnskap uploads, 2026-11-29)
 
-## Phase 3 — SAF-T Financial export (legal requirement)
+## Phase 3: SAF-T Financial export (legal requirement)
 
 - [x] Version-parameterized SAF-T export: **v1.30** (usable until
       2026-12-31) and **v1.40** (mandatory for periods from 2027-01-01),
       selected by financial year; vendored XSDs + official examples as
       fixtures (github.com/Skatteetaten/saf-t, which carries no licence file);
       own cross-reference validation that blocks the download (Altinn only
-      checks the XSD) — `myntos.saft`, `/saft/`, docs/integrations/saf-t.md
+      checks the XSD): `myntos.saft`, `/saft/`, docs/integrations/saf-t.md
 - [x] Opening-balance import (`/inngaende-balanse/`, typed or saldobalanse
       CSV) and årsavslutning (`/arsavslutning/`) for AS and ENK, with a year
-      lock and a logged reopening. SAF-T takes opening balances from them —
-      migration `c3f9a2d71e58`
+      lock and a logged reopening. SAF-T takes opening balances from them
+      (migration `c3f9a2d71e58`)
 - [x] **AS dividends (`8920`/`2800` provision and `2800`/`1920` payout) and loan register (`/laan/`), built 2026-11-29** (`domain/laan/`, `api/v1/laan.py`, migration `f2a8c4e71b90`, skill `myntos-laan`, FEATURES.md #42): `ordinaert`, `tilleggsutbytte` and `ekstraordinaert` dividend resolutions with immutable `LAAN` vouchers, partial/full payouts, reversals, ENK refusal (`2060` pointer), and `plan_closing` handling for `8920`, alongside bank/shareholder loan amortization schedules (`annuitet`/`serie`/`avdragsfritt`), drawdowns and instalments
 - [x] Deferred tax (`utsatt skatt` `1070`/`2120`/`8320`, 22 % temporary-difference
       closing lines in `arsavslutning`, migration `c430d6e1a403`) and archiving
@@ -549,7 +549,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
         Skatteetaten Krav og betalinger) and auditor ZIP (A4 PDF + 5 Norwegian
         Excel CSVs + SHA-256 `manifest.json`), read-only accessible to `revisor`
 
-## Phase 4 — MVA (VAT)
+## Phase 4: MVA (VAT)
 
 - [x] MVA calculation per SAF-T code; aggregation to MvaSpesifikasjonslinje
       (`domain/mva/melding`), with the exclusion list, each code reported the
@@ -616,7 +616,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       revocable per-company iCal `.ics` subscription feed on `/frister/`,
       migration `b4e7d2c19a53`)
 
-## Phase 5 — Skattemelding + næringsspesifikasjon
+## Phase 5: Skattemelding + næringsspesifikasjon
 
 - [x] Build næringsspesifikasjon from the ledger (formats per
       github.com/Skatteetaten/skattemeldingen, api-v2), **for an AS, built
@@ -658,7 +658,7 @@ and full digital bokføring from 2030-01-01. See docs/integrations/efaktura.md.
       systembruker is built (phase 0b above). Altinn 2 shut down 2026-06-19,
       and tilgangspakker replace roles in access checks from 2026-12-01
 
-## Phase 6 — Årsregnskap til Regnskapsregisteret
+## Phase 6: Årsregnskap til Regnskapsregisteret
 
 "Regnskapsmelding" is not a live API (July 2026); the real channel is
 Brønnøysundregistrene's **maskinell innrapportering** (see
@@ -685,7 +685,7 @@ docs/integrations/skatteetaten.md). **Built 2026-11-28** (migration
 - [ ] Live TT02 verification of `brg/aarsregnskap-vanlig-202406` once migration
       `c9f3a7d21e40` is deployed and `ALTINN_AARSREGNSKAP_APP_URL` is set
 
-## Phase 7 — Agents and the public API
+## Phase 7: Agents and the public API
 
 Rules decided 2026-10-10 in [agents-and-api.md](agents-and-api.md); they apply
 to every feature from now on, not only to this phase.
@@ -776,7 +776,7 @@ the work packages and what each left out live in the private `myntos-ki` plugin 
       `lib/charts.ts`, 90-day dashboard tile on `/`, and skill
       `myntos-likviditet`
 
-## Phase L — Landbruk, an add-on for farms (pilot: Reime Gard)
+## Phase L: Landbruk, an add-on for farms (pilot: Reime Gard)
 
 Started 2026-10-12, after a farmer told the owner that Tripletex handles farms
 badly. Myntos stays a program for everyone: a farm gets an add-on on top, and
@@ -857,14 +857,14 @@ its current system, with its accountant checking the books and the year-end.
       on `/bank/`, 2026-11-29), rather than registering the settlement first
       and matching it after
 
-## Pipeline (Wave 5+ — Competitor parity)
+## Pipeline (Wave 5+: Competitor parity)
 
 Added 2026-11-30 from the refreshed competitor gap audit in
 [FEATURES.md](FEATURES.md). Ordered by dependency and switcher impact; every
 item ships as a public `/api/v1` feature with agent skills, help articles and
 `llms.txt` entries per CLAUDE.md rule 8.
 
-### Wave 5 — Live bank, bill payments & EEA outbound delivery
+### Wave 5: Live bank, bill payments & EEA outbound delivery
 
 - [x] **EEA outbound transactional email delivery** (`FEATURES.md #69`, built
       2026-11-30, `core/doc_mail.py`, `api/v1/dokument_portal.py`,
@@ -899,7 +899,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       `2400`, Norges Bank midkurs, realized agio (`8060`) / disagio (`8160`) on
       settlement, and year-end unrealized FX revaluation (`valutavurdering`)
 
-### Wave 6 — Timelister, absence (`ferie og fravær`) & full payroll/HR
+### Wave 6: Timelister, absence (`ferie og fravær`) & full payroll/HR
 
 - [x] **Employee timesheets (`timelister`), clock-in/out, approval & payroll
       transfer** (`FEATURES.md #70`, built 2026-11-30, `domain/timer/timelister.py`,
@@ -932,7 +932,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       checklists, certificate expiry tracking, company equipment register and
       next-of-kin records
 
-### Wave 7 — Delivery channels, collections, project accounting & budgeting depth
+### Wave 7: Delivery channels, collections, project accounting & budgeting depth
 
 - [ ] **B2C invoice delivery channels** (`FEATURES.md #29`): eFaktura 2.0 /
       Vipps eFaktura, AvtaleGiro direct debit, SMS payment notices, and printed
@@ -975,7 +975,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       contracts, engagement letters and customer quotes/agreements (awaits
       Idura / BankID Signering commercial onboarding)
 
-### Wave 8 — AI automation, bureau workspace, tax edge cases & ecosystem
+### Wave 8: AI automation, bureau workspace, tax edge cases & ecosystem
 
 - [x] **Opt-in automatic posting of incoming invoices & EHF line coding**
       (`FEATURES.md #46`, built 2026-11-30, `domain/mottak/autopost.py`,
@@ -1019,7 +1019,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       live payment-provider OAuth sync (`#32`), and OTP pension provider APIs
       (`#63`) await third-party OAuth apps & commercial contracts
 
-### Wave 9 — ERP, vertical & industry modules
+### Wave 9: ERP, vertical & industry modules
 
 - [x] **Inventory, purchasing & logistics (`lager og innkjøp`)**
       (`FEATURES.md #56`, built 2026-11-30, `domain/lager/`, `/lager/`):
@@ -1076,7 +1076,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
       ELv2 grants it (use, copy, modify, distribute) and forbids what the first
       decision protected: offering Myntos to others as a hosted or managed
       service. It never converts, so the FSL/BSL objection does not apply. The
-      source is **public and readable** — source-available, not open source
+      source is **public and readable**: source-available, not open source
       (ELv2 is not OSI-approved), and the README says so plainly.
       Consequences that stay in force:
       - Code contributions need a signed CLA or copyright assignment
@@ -1089,7 +1089,7 @@ item ships as a public `/api/v1` feature with agent skills, help articles and
         server runs them without distributing them, which LGPL permits.
         Re-check if Myntos is ever shipped as a built package or image.
       - If the Maskinporten client or SAF-T exporter are ever extracted as
-        standalone libraries, MIT/Apache-2.0 for those remains sensible — they
+        standalone libraries, MIT/Apache-2.0 for those remains sensible: they
         carry no business value and adoption helps other Norwegian projects.
 - [x] Dialogporten integration for receipts/correspondence (post-June-2026
       Altinn pattern; **built 2026-11-29**,

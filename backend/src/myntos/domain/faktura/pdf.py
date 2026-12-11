@@ -36,6 +36,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from myntos.core.formatting import format_kroner
+from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.compliance import describe_markings
 from myntos.domain.faktura.models import (
     DEFAULT_LANGUAGE,
@@ -89,7 +90,7 @@ _ASCII_WIDTHS = (
 _EXTRA_WIDTHS = {
     "æ": 889, "ø": 611, "å": 556, "Æ": 1000, "Ø": 778, "Å": 667,
     "é": 556, "è": 556, "ü": 556, "ä": 556, "ö": 556, "§": 556,
-    "\u2013": 556, "\u2014": 1000,
+    "²": 333, "³": 333, "\u2013": 556, "\u2014": 1000,
 }
 # fmt: on
 _FALLBACK_WIDTH = 556
@@ -139,6 +140,9 @@ _LABELS: dict[str, dict[str, str]] = {
         "due": "Forfall",
         "reverse_charge_short": "OA",
         "attachments": "Vedlegg",
+        "notes_heading": "Merknad",
+        "notes_continued_heading": "Merknad (fortsettelse)",
+        "notes_see_page": "Merknad: se side {page}",
     },
     "en": {
         "invoice": "INVOICE",
@@ -183,6 +187,9 @@ _LABELS: dict[str, dict[str, str]] = {
         "due": "Due date",
         "reverse_charge_short": "RC",
         "attachments": "Attachments",
+        "notes_heading": "Notes",
+        "notes_continued_heading": "Notes (continued)",
+        "notes_see_page": "Notes: see page {page}",
     },
 }
 
@@ -242,18 +249,34 @@ def _split_token(token: str, size: float, limit: float) -> list[str]:
     return chunks
 
 
-def wrap(text: str, size: float, limit: float) -> list[str]:
+def wrap(
+    text: str,
+    size: float,
+    limit: float,
+    *,
+    preserve_blank_lines: bool = False,
+) -> list[str]:
     """Break ``text`` into lines that each fit within ``limit`` points.
 
     Used instead of :func:`truncate` where every character matters: a cut-off
     buyer reference, order number or free-text note drops information the
     customer was meant to read or route the invoice by.
+
+    When ``preserve_blank_lines`` is true, intentional empty lines separating
+    paragraphs or sections are kept as single ``""`` markers (stripping leading,
+    trailing, and consecutive blank lines).
     """
     lines: list[str] = []
+    pending_blank = False
     for paragraph in text.splitlines():
         words = paragraph.split()
         if not words:
+            if preserve_blank_lines and lines:
+                pending_blank = True
             continue
+        if pending_blank:
+            lines.append("")
+            pending_blank = False
         current = ""
         for word in words:
             candidate = f"{current} {word}" if current else word
@@ -476,7 +499,7 @@ def _currency(document: SalesDocument) -> str:
 COLUMNS = {
     "description": MARGIN,
     "quantity": 330.0,
-    "unit": 370.0,
+    "unit": 342.0,
     "price": 452.0,
     "vat": 490.0,
     "amount": PAGE_WIDTH - MARGIN,
@@ -518,10 +541,12 @@ def _header(
             y -= 11
 
     # § 5-1-2: the orgnr, with "MVA" after it when the seller is registered.
-    # Kept in Norwegian legal form regardless of document language.
-    suffix = " MVA" if document.seller_vat_registered else ""
-    page.text(MARGIN, y, f"Org.nr. {document.seller_orgnr}{suffix}", size=8.5)
-    y -= 11
+    # Kept in Norwegian legal form regardless of document language. Omitted
+    # cleanly for private individuals without an organisasjonsnummer.
+    if document.seller_orgnr:
+        suffix = " MVA" if document.seller_vat_registered else ""
+        page.text(MARGIN, y, f"Org.nr. {document.seller_orgnr}{suffix}", size=8.5)
+        y -= 11
     for marking in describe_markings(document):
         if marking != "Kreditnota":
             page.text(MARGIN, y, marking, size=8.5, bold=True)
@@ -602,11 +627,13 @@ def _header(
 def _table_head(page: _Page, document: SalesDocument, y: float) -> float:
     labels = _labels(document)
     currency = _currency(document)
+    show_vat = not document.seller_is_private
     page.text(COLUMNS["description"], y, labels["col_desc"], size=7.5, bold=True)
     page.right(COLUMNS["quantity"], y, labels["col_qty"], size=7.5, bold=True)
     page.text(COLUMNS["unit"], y, labels["col_unit"], size=7.5, bold=True)
     page.right(COLUMNS["price"], y, labels["col_price"], size=7.5, bold=True)
-    page.right(COLUMNS["vat"], y, labels["col_vat"], size=7.5, bold=True)
+    if show_vat:
+        page.right(COLUMNS["vat"], y, labels["col_vat"], size=7.5, bold=True)
     page.right(
         COLUMNS["amount"], y, f"{labels['col_amount_prefix']} {currency}", size=7.5, bold=True
     )
@@ -621,6 +648,7 @@ def _foot(
     y: float,
     *,
     attachment_names: Sequence[str] = (),
+    note_lines: Sequence[str] | None = None,
 ) -> None:
     """The § 5-1-5 breakdown, optional document discount, totals, and payment line."""
     labels = _labels(document)
@@ -629,24 +657,29 @@ def _foot(
     page.line(MARGIN, y + 10, right)
     y -= 2
 
-    # § 5-1-5: avgiftspliktig, avgiftsfritt and unntatt omsetning each shown and
-    # summed for itself, and each rate separately.
-    page.right(COLUMNS["price"], y, labels["basis"], size=7.5)
-    page.right(right, y, labels["vat"], size=7.5)
-    y -= 13
-    for subtotal in computed.subtotals:
-        page.text(
-            MARGIN, y, _subtotal_label(subtotal.category, subtotal.percent, lang=lang), size=8.5
-        )
-        page.right(COLUMNS["price"], y, _kroner(subtotal.taxable_amount), size=8.5)
-        page.right(right, y, _kroner(subtotal.tax_amount), size=8.5)
-        y -= 12
+    show_vat = not document.seller_is_private or computed.tax_total > ZERO
+    if show_vat:
+        # § 5-1-5: avgiftspliktig, avgiftsfritt and unntatt omsetning each shown and
+        # summed for itself, and each rate separately.
+        page.right(COLUMNS["price"], y, labels["basis"], size=7.5)
+        page.right(right, y, labels["vat"], size=7.5)
+        y -= 13
+        for subtotal in computed.subtotals:
+            page.text(
+                MARGIN, y, _subtotal_label(subtotal.category, subtotal.percent, lang=lang), size=8.5
+            )
+            page.right(COLUMNS["price"], y, _kroner(subtotal.taxable_amount), size=8.5)
+            page.right(right, y, _kroner(subtotal.tax_amount), size=8.5)
+            y -= 12
 
-    y -= 4
-    page.line(MARGIN + 300, y + 8, right)
+        y -= 4
+        page.line(MARGIN + 300, y + 8, right)
     cursor_y = y - 4
     if computed.allowance_total > ZERO:
-        page.text(MARGIN + 300, cursor_y, labels["subtotal_lines"], size=9)
+        subtotal_lbl = (
+            labels["subtotal_lines"] if show_vat else ("Sum" if lang == "nb" else "Subtotal")
+        )
+        page.text(MARGIN + 300, cursor_y, subtotal_lbl, size=9)
         page.right(right, cursor_y, _kroner(computed.line_total), size=9)
         cursor_y -= 14
         doc_rate = getattr(document, "document_discount_rate", None) or ZERO
@@ -659,13 +692,16 @@ def _foot(
         page.right(right, cursor_y, f"-{_kroner(computed.allowance_total)}", size=9)
         cursor_y -= 14
 
-    page.text(MARGIN + 300, cursor_y, labels["net_total"], size=9)
-    page.right(right, cursor_y, _kroner(computed.tax_exclusive), size=9)
-    cursor_y -= 14
-    page.text(MARGIN + 300, cursor_y, labels["vat"], size=9)
-    page.right(right, cursor_y, _kroner(computed.tax_total), size=9)
-    page.line(MARGIN + 300, cursor_y - 6, right)
-    cursor_y -= 20
+    if show_vat:
+        page.text(MARGIN + 300, cursor_y, labels["net_total"], size=9)
+        page.right(right, cursor_y, _kroner(computed.tax_exclusive), size=9)
+        cursor_y -= 14
+        page.text(MARGIN + 300, cursor_y, labels["vat"], size=9)
+        page.right(right, cursor_y, _kroner(computed.tax_total), size=9)
+        page.line(MARGIN + 300, cursor_y - 6, right)
+        cursor_y -= 20
+    else:
+        cursor_y -= 6
     total_label = labels["payable"] if not document.is_credit_note else labels["credited"]
     currency = _currency(document)
     formatted_total = (
@@ -735,17 +771,19 @@ def _foot(
             page.right(right, y, f"{labels['nok_gross_total']}: {nok_gross_str}", size=8.5)
             y -= 18
 
-    for reason in _exemption_reasons(computed):
-        page.text(MARGIN, y, reason, size=7.5)
-        y -= 10
+    if show_vat:
+        for reason in _exemption_reasons(computed):
+            page.text(MARGIN, y, reason, size=7.5)
+            y -= 10
 
-    note_lines = _note_lines(document)
-    if note_lines:
+    display_note_lines = _note_lines(document) if note_lines is None else list(note_lines)
+    if display_note_lines:
         y -= 6
-        for index, line in enumerate(note_lines):
+        for index, line in enumerate(display_note_lines):
             if index:
                 y -= 11
-            page.text(MARGIN, y, line, size=8.5)
+            if line:
+                page.text(MARGIN, y, line, size=8.5)
         y -= 12
 
     if not document.is_credit_note:
@@ -791,7 +829,7 @@ def _attachment_lines(document: SalesDocument, attachment_names: Sequence[str]) 
 def _note_lines(document: SalesDocument) -> list[str]:
     if not document.note:
         return []
-    return wrap(document.note, 8.5, PAGE_WIDTH - 2 * MARGIN)
+    return wrap(document.note, 8.5, PAGE_WIDTH - 2 * MARGIN, preserve_blank_lines=True)
 
 
 def _subtotal_label(category: VatCategory, rate_percent: Decimal, *, lang: str = "nb") -> str:
@@ -832,9 +870,13 @@ def _foot_height(
     computed: DocumentTotals,
     *,
     attachment_names: Sequence[str] = (),
+    inline_note_line_count: int | None = None,
 ) -> float:
     """How much vertical room the foot needs so lines never collide with totals."""
-    extra_note_lines = max(0, len(_note_lines(document)) - 1)
+    note_count = (
+        len(_note_lines(document)) if inline_note_line_count is None else inline_note_line_count
+    )
+    extra_note_lines = max(0, note_count - 1)
     discount_rows = 28 if computed.allowance_total > ZERO else 0
     nok_block = 0
     if _currency(document) != "NOK" and nok_restatement(document, computed) is not None:
@@ -864,6 +906,157 @@ def _row_height(line: SalesDocumentLine) -> float:
     return 14 + (10 if line.discount_rate > ZERO else 0)
 
 
+_NOTE_PAGE_LINE_STEP = 11.5
+_NOTE_PAGE_BLANK_STEP = 7.0
+_NOTE_PAGE_TOP_OFFSET = 84.0
+_NOTE_PAGE_FLOOR = MARGIN + 6.0
+
+
+def _continuation_header(
+    page: _Page,
+    document: SalesDocument,
+    *,
+    page_no: int,
+    page_count: int,
+    is_first_notes_page: bool,
+) -> float:
+    """Compact header for overflow note pages so maximum vertical space stays available."""
+    labels = _labels(document)
+    top = PAGE_HEIGHT - MARGIN
+    right = PAGE_WIDTH - MARGIN
+
+    title = labels["credit_note"] if document.is_credit_note else labels["invoice"]
+    page.text(MARGIN, top - 4, document.seller_name, size=12, bold=True)
+    if document.seller_orgnr:
+        suffix = " MVA" if document.seller_vat_registered else ""
+        page.text(MARGIN, top - 18, f"Org.nr. {document.seller_orgnr}{suffix}", size=8)
+
+    page.right(right, top - 4, title, size=13, bold=True)
+    number_label = labels["credit_number"] if document.is_credit_note else labels["number"]
+    number_value = document.document_number or labels["draft"]
+    page.right(right - 90, top - 19, number_label, size=8.5)
+    page.right(right, top - 19, number_value, size=8.5, bold=True)
+    page.right(right - 90, top - 30, labels["page"], size=8.5)
+    page.right(right, top - 30, f"{page_no} {labels['page_sep']} {page_count}", size=8.5)
+
+    page.line(MARGIN, top - 42, right)
+    heading = labels["notes_heading"] if is_first_notes_page else labels["notes_continued_heading"]
+    page.text(MARGIN, top - 62, heading, size=10.5, bold=True)
+    page.line(MARGIN, top - 68, right, width=0.4, grey=0.82)
+    return top - _NOTE_PAGE_TOP_OFFSET
+
+
+def _paginate_notes(note_lines: Sequence[str]) -> list[list[str]]:
+    """Split overflow note lines across continuation pages cleanly."""
+    start_y = PAGE_HEIGHT - MARGIN - _NOTE_PAGE_TOP_OFFSET
+    pages: list[list[str]] = []
+    current: list[str] = []
+    y = start_y
+
+    for line in note_lines:
+        if not current and not line:
+            # Never start a continuation page with a leading blank line.
+            continue
+        step = _NOTE_PAGE_LINE_STEP if line else _NOTE_PAGE_BLANK_STEP
+        if current and y - step < _NOTE_PAGE_FLOOR:
+            while current and not current[-1]:
+                current.pop()
+            if current:
+                pages.append(current)
+            current = []
+            y = start_y
+            if not line:
+                continue
+        current.append(line)
+        y -= step
+
+    while current and not current[-1]:
+        current.pop()
+    if current:
+        pages.append(current)
+    return pages
+
+
+@dataclass(frozen=True)
+class _LayoutPlan:
+    line_chunks: list[list[SalesDocumentLine]]
+    note_pages: list[list[str]]
+    foot_height: float
+    overflow_notes: bool
+
+
+def _plan_layout(
+    document: SalesDocument,
+    computed: DocumentTotals,
+    *,
+    logo: LogoImage | None = None,
+    attachment_names: Sequence[str] = (),
+) -> _LayoutPlan:
+    """Paginate line items and decide whether notes stay inline or flow onto page 2+.
+
+    Totals and payment details stay anchored on the final line-item page. If the
+    wrapped note fits in the remaining vertical space above the bottom margin,
+    it renders inline above the payment line; otherwise the final line-item page
+    carries a short 'see page N' pointer and the full notes flow across dedicated
+    continuation pages without ever pushing payment info off page 1 or clipping.
+    """
+    probe = _Page()
+    start = _table_head(
+        probe, document, _header(probe, document, page_no=1, page_count=2, logo=logo)
+    )
+    all_note_lines = _note_lines(document)
+    base_foot_height = _foot_height(
+        document,
+        computed,
+        attachment_names=attachment_names,
+        inline_note_line_count=1 if all_note_lines else 0,
+    )
+    full_foot_height = _foot_height(
+        document,
+        computed,
+        attachment_names=attachment_names,
+        inline_note_line_count=len(all_note_lines),
+    )
+    line_floor = MARGIN + 24
+    foot_floor = MARGIN + base_foot_height
+
+    line_chunks: list[list[SalesDocumentLine]] = [[]]
+    y = start
+    remaining = list(document.lines)
+    while remaining:
+        line = remaining[0]
+        height = _row_height(line)
+        floor = foot_floor if len(remaining) == 1 else line_floor
+        if y - height < floor and line_chunks[-1]:
+            line_chunks.append([])
+            y = start
+            continue
+        line_chunks[-1].append(line)
+        remaining.pop(0)
+        y -= height
+
+    if y - base_foot_height < MARGIN and line_chunks[-1]:
+        line_chunks.append([])
+        y = start
+
+    # Keep short notes inline on the invoice page; move long notes to page 2+
+    # whenever they would not fit cleanly alongside totals and payment details.
+    if all_note_lines and y - full_foot_height < MARGIN:
+        return _LayoutPlan(
+            line_chunks=line_chunks,
+            note_pages=_paginate_notes(all_note_lines),
+            foot_height=base_foot_height,
+            overflow_notes=True,
+        )
+
+    return _LayoutPlan(
+        line_chunks=line_chunks,
+        note_pages=[],
+        foot_height=full_foot_height,
+        overflow_notes=False,
+    )
+
+
 def _paginate(
     document: SalesDocument,
     computed: DocumentTotals,
@@ -872,32 +1065,9 @@ def _paginate(
     attachment_names: Sequence[str] = (),
 ) -> list[list[SalesDocumentLine]]:
     """Split lines across pages so total page count is known before drawing page 1."""
-    probe = _Page()
-    start = _table_head(
-        probe, document, _header(probe, document, page_no=1, page_count=2, logo=logo)
-    )
-    foot_height = _foot_height(document, computed, attachment_names=attachment_names)
-    line_floor = MARGIN + 24
-    foot_floor = MARGIN + foot_height
-
-    pages: list[list[SalesDocumentLine]] = [[]]
-    y = start
-    remaining = list(document.lines)
-    while remaining:
-        line = remaining[0]
-        height = _row_height(line)
-        floor = foot_floor if len(remaining) == 1 else line_floor
-        if y - height < floor and pages[-1]:
-            pages.append([])
-            y = start
-            continue
-        pages[-1].append(line)
-        remaining.pop(0)
-        y -= height
-
-    if y - foot_height < MARGIN and pages[-1]:
-        pages.append([])
-    return pages
+    return _plan_layout(
+        document, computed, logo=logo, attachment_names=attachment_names
+    ).line_chunks
 
 
 def render(
@@ -912,26 +1082,29 @@ def render(
     "utkast" (or "draft" in English) where the number goes.
     """
     computed = totals(document)
+    lang = _lang(document)
     labels = _labels(document)
-    chunks = _paginate(document, computed, logo=logo, attachment_names=attachment_names)
-    foot_height = _foot_height(document, computed, attachment_names=attachment_names)
+    plan = _plan_layout(document, computed, logo=logo, attachment_names=attachment_names)
+    total_pages = len(plan.line_chunks) + len(plan.note_pages)
     pages: list[_Page] = []
 
-    for index, chunk in enumerate(chunks):
+    for index, chunk in enumerate(plan.line_chunks):
         page = _Page()
         pages.append(page)
         y = _table_head(
             page,
             document,
-            _header(page, document, page_no=index + 1, page_count=len(chunks), logo=logo),
+            _header(page, document, page_no=index + 1, page_count=total_pages, logo=logo),
         )
         for line in chunk:
             description = truncate(line.description, 9, COLUMNS["quantity"] - MARGIN - 34)
+            unit_text = truncate(unit_label(line.unit_code, lang=lang, compact=True), 9, 48)
             page.text(COLUMNS["description"], y, description, size=9)
             page.right(COLUMNS["quantity"], y, _quantity(line.quantity), size=9)
-            page.text(COLUMNS["unit"], y, line.unit_code, size=9)
+            page.text(COLUMNS["unit"], y, unit_text, size=9)
             page.right(COLUMNS["price"], y, _kroner(line.unit_price), size=9)
-            page.right(COLUMNS["vat"], y, _vat_label(document, line.tax_rate), size=9)
+            if not document.seller_is_private:
+                page.right(COLUMNS["vat"], y, _vat_label(document, line.tax_rate), size=9)
             page.right(COLUMNS["amount"], y, _kroner(line.net_amount), size=9)
             y -= 14
             if line.discount_rate > ZERO:
@@ -942,14 +1115,38 @@ def render(
                     size=7.5,
                 )
                 y -= 10
-        if index == len(chunks) - 1:
+        if index == len(plan.line_chunks) - 1:
+            foot_note_lines = (
+                [labels["notes_see_page"].format(page=len(plan.line_chunks) + 1)]
+                if plan.overflow_notes
+                else _note_lines(document)
+            )
             _foot(
                 page,
                 document,
                 computed,
-                min(y, MARGIN + foot_height),
+                min(y, MARGIN + plan.foot_height),
                 attachment_names=attachment_names,
+                note_lines=foot_note_lines,
             )
+
+    for note_index, note_chunk in enumerate(plan.note_pages):
+        page = _Page()
+        pages.append(page)
+        page_no = len(plan.line_chunks) + note_index + 1
+        y = _continuation_header(
+            page,
+            document,
+            page_no=page_no,
+            page_count=total_pages,
+            is_first_notes_page=note_index == 0,
+        )
+        for note_line in note_chunk:
+            if note_line:
+                page.text(MARGIN, y, note_line, size=8.5)
+                y -= _NOTE_PAGE_LINE_STEP
+            else:
+                y -= _NOTE_PAGE_BLANK_STEP
 
     return _build_pdf(pages, logo=logo)
 

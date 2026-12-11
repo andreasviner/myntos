@@ -1,10 +1,10 @@
-"""Storage keys — where a document is filed, decided by us and nobody else.
+"""Storage keys: where a document is filed, decided by us and nobody else.
 
 Shared by every backend so that a document moved from local disk to R2 keeps
 its key, and so both backends agree on what a valid key looks like.
 
-The key is generated and opaque. Nothing supplied by the uploader — filename,
-content type, voucher number — takes part in building it: an upload endpoint is
+The key is generated and opaque. Nothing supplied by the uploader (filename,
+content type, voucher number) takes part in building it: an upload endpoint is
 precisely where a ``../../etc`` filename shows up, and a key that cannot express
 a traversal cannot be talked into one. The original filename lives in the
 database instead, for display and for the download header.
@@ -35,7 +35,7 @@ _EXTENSIONS = {
     "image/heic": "heic",
 }
 
-# yyyy/<32 hex chars>.<ext> — exactly what new_key produces, and nothing else.
+# yyyy/<32 hex chars>.<ext>: exactly what new_key produces, and nothing else.
 KEY_PATTERN = re.compile(r"^[0-9]{4}/[0-9a-f]{32}\.[a-z0-9]{1,8}\Z")
 
 # --- Derived copies ---------------------------------------------------------------

@@ -87,7 +87,7 @@ def test_the_table_has_no_column_that_could_name_the_sender() -> None:
     """No automatic identity column exists on the table. Adding one is a design change.
 
     ``contact_email`` is strictly optional and populated only when the sender
-    voluntarily types an e-mail address in the form or API body — never read
+    voluntarily types an e-mail address in the form or API body, never read
     from a session, company, IP address or user agent. If this fails because a
     column was added on purpose, read docs/feedback.md first: everything the
     page and the personvernerklæring promise rests on this list.

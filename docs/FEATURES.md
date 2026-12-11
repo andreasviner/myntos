@@ -74,14 +74,18 @@ Inside a tier, items are ordered by how many customers they touch.
   implementing the 2026 forskuddstrekk reform, AGA zones, tabelltrekk/prosent/
   frikort/kildeskatt, electronic Skattekort, feriepenger (incl. 60+ 6G cap and
   June settlement), OTP, NAV sick/parental refund tracking, payslip &
-  Sammenstillingsoppgave PDFs, A-melding A02/A03/A07 (`/amelding/`), domestic
+  Sammenstillingsoppgave PDFs, A-melding A02/A03/A07 (`/amelding/`) including
+  employee, employment (`arbeidsforhold`), settings and reconciliation
+  bootstrap from Skatteetaten A07 (live API or Altinn JSON/XML upload), domestic
   travel claims, employee outlays and ENK kjørebok (`/reise/`) wired into
   payroll and A02.
 - **Tax, statutory filings & year-end:** MVA-melding (`/mva/`) with two-næring
   support, `omvendtAvgiftsplikt`, deterministic pre-filing deviation checks,
-  `/mva-justeringer/` and production Altinn filing; SAF-T 1.30/1.40 export and
-  import (`/saft/`, `/tidligere-program/`) plus full repatriation ZIP, OOXML
-  Excel workbooks and § 7-5 EEA notice; opening balance (`/inngaende-balanse/`),
+  `/mva-justeringer/`, production Altinn filing, live Altinn/Skatteetaten
+  submission sync and `mvaMeldingDto` XML import with line-by-line ledger
+  comparison; SAF-T 1.30/1.40 export and import (`/saft/`, `/tidligere-program/`)
+  plus flat CSV/Excel sales invoice & expense import (no debit/credit required),
+  full repatriation ZIP, OOXML Excel workbooks and § 7-5 EEA notice; opening balance (`/inngaende-balanse/`),
   fixed-asset register (`/anlegg/`) with saldo groups `a`–`j` + `c2`, monthly
   straight-line depreciation and write-downs, loans & AS dividends (`/laan/`),
   securities & formue valuations (`/verdipapirer/`), year-end closing &
@@ -107,7 +111,7 @@ Inside a tier, items are ordered by how many customers they touch.
 
 ---
 
-## Tier 1 — The law, with a date on it
+## Tier 1: The law, with a date on it
 
 All original AS and ENK statutory items (`#1`–`#8`) are now **built** (see
 [Shipped from this backlog](#shipped-from-this-backlog); remaining operational
@@ -121,7 +125,7 @@ is tracked under `#61`, and RF-1321 / RF-1199 under `#62`.
 
 > **Wave 5–9 code delivery (2026-11-30):** All self-contained product features from Waves 5–9 (`#11`, `#16`, `#17`, `#19`, `#23b`, `#25`, `#26`, `#30`, `#32`, `#40`, `#46`, `#50`, `#51`, `#53`, `#54`, `#56`, `#58`, `#59`, `#60`, `#61`, `#62`, `#66`, `#67`, `#68`, `#69`, `#70`, `#71`, `#72`, `#73`, `#74`, `#76`, `#77`, `#78`, `#79`, `#80`, `#82`, `#83`, `#85`, `#86`, `#88`) are now built in code and moved into [Shipped from this backlog](#shipped-from-this-backlog) below. The items left in the tables below are strictly those that require **external commercial agreements, licensed aggregator/partner credentials, government Maskinporten scope approvals, legal certification, or the separate private `myntos-mobile` repository**.
 
-## Tier 2 — Remaining commercial / external-provider switchers
+## Tier 2: Remaining commercial / external-provider switchers
 
 | # | Feature | What remains (external dependency) | Who has it |
 |---|---|---|---|
@@ -132,7 +136,7 @@ is tracked under `#61`, and RF-1321 / RF-1199 under `#62`.
 
 ---
 
-## Tier 3 & 4 — Remaining partner / government-scope / signing items
+## Tier 3 & 4: Remaining partner / government-scope / signing items
 
 | # | Feature | What remains (external dependency) | Who has it |
 |---|---|---|---|
@@ -146,7 +150,7 @@ is tracked under `#61`, and RF-1321 / RF-1199 under `#62`.
 
 ---
 
-## Tier 5 — Remaining external ecosystem & certified POS modules
+## Tier 5: Remaining external ecosystem & certified POS modules
 
 | # | Feature | What remains (external dependency) | Segment |
 |---|---|---|---|
@@ -261,9 +265,11 @@ comments remain unambiguous):
 - **Deleting a posted voucher.** Tripletex lets the last voucher in a series be
   deleted, permanently. Myntos corrects by reversal only (CLAUDE.md rule 3).
 - **Sending books to non-EEA model providers by default.** Tripletex's
-  Assistant runs on Claude, Gemini and GPT. Myntos uses Løynd in Norway by
-  default, or nothing (ARCHITECTURE § KI); a custom endpoint is strictly opt-in
-  by an owner/admin under `/utvikler/`.
+  Assistant runs on Claude, Gemini and GPT. Myntos runs all built-in KI
+  strictly inside the EEA (Løynd in Norway/France for «Lite», «Medium», «Smart»
+  and all OCR, plus Google Cloud Vertex AI in the EU for optional «Ultra» on KI
+  Pro/Ekspert) or nothing (ARCHITECTURE § KI); a custom endpoint is strictly
+  opt-in by an owner/admin under `/utvikler/`.
 - **ID-porten as the product login.** Digdir's terms for private customers do
   not allow it; BankID comes through a broker instead.
 - **A payslip PDF whose password is the employee's fødselsnummer.** Fiken's
@@ -276,10 +282,10 @@ comments remain unambiguous):
 |---|---|---|---|---|---|
 | Base | 219 kr/mo, one plan | 199 / 299 / 479 / 649 kr/mo (Basis/Smart/Pro/Komplett), 500 vouchers/yr | 425 kr/mo + per voucher; micro 1 195–2 495 kr/yr | 209 / 339 kr/mo | 159 / 279 kr/mo (Faktura free 12 months) |
 | Bank | 69 kr/mo | 49 kr/mo + 4 kr/payment | included | included | Smart only |
-| Payroll | 69 kr/user/mo | 65 kr/user/mo | 195 kr + 35 kr/employee | 49 kr/employee | — |
+| Payroll | 69 kr/user/mo | 65 kr/user/mo | 195 kr + 35 kr/employee | 49 kr/employee | - |
 | Year-end, AS | 1 590 kr/yr | 990 kr/yr | January 2027 | 1 499 kr | 109 kr/mo |
 | EHF out | free | 4 kr | included | from 3.38 kr | 4 kr |
-| Users | unlimited, free | per user | unlimited | — | 89 kr/extra user |
+| Users | unlimited, free | per user | unlimited | - | 89 kr/extra user |
 
 ## Sources
 

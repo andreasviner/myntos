@@ -46,9 +46,11 @@ self-service access on «Min lønn».
    - For `EKOM (telefon / bredbånd, 366 kr/mnd)`, Myntos applies the 2026
      statutory cap of `366,00 kr/mnd` (`4 392 kr/år`) automatically.
    - For `Firmabil (standardregel 30 % / 20 %)`, fill in «Listepris som ny
-     (kr)» and «Førstegangsregistrert (år)» to calculate the 2026 monthly
-     taxable benefit automatically (30 % up to `362 300 kr` + 20 % above,
-     reduced to 75 % basis when older than 3 years on January 1).
+     (kr)» and «Førstegangsregistrert (år)» and leave «Skattepliktig verdi per
+     måned (kr)» blank to calculate the monthly taxable benefit automatically
+     for each payroll year (30 % up to `370 300 kr` in 2026 + 20 % above,
+     automatically reduced to 75 % basis from the income year the car is older
+     than 3 years on January 1).
    - For `Skattepliktig forsikring`, `Fri bolig / losji`, or `Annen
      naturalytelse`, enter «Skattepliktig verdi per måned (kr)».
 3. Fill in «Beskrivelse», «Startdato», and optional «Sluttdato (valgfritt)»,

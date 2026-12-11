@@ -3,8 +3,8 @@
  * to Myntos KI text inputs and rendering read-only file badges inside sent
  * chat messages.
  *
- * All DOM construction uses `document.createElement` and `textContent` — never
- * `innerHTML` — because filenames come directly from user uploads.
+ * All DOM construction uses `document.createElement` and `textContent`, never
+ * `innerHTML`, because filenames come directly from user uploads.
  */
 
 import type { KiChatAttachmentInput, KiChatAttachmentSummary } from './api';

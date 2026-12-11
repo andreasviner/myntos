@@ -12,7 +12,7 @@ posted vouchers in journal ``KJOP`` so reversals stay strictly synchronized with
    Because the 2400 debit carries ``settles_supplier_invoice_pk``,
    :func:`myntos.domain.leverandor.service.settlements` counts the application
    automatically when deriving invoice ``paid_amount``, ``outstanding``, and
-   ``payment_state`` — and reversing the application mirrors the 2400 line with
+   ``payment_state``, and reversing the application mirrors the 2400 line with
    ``settles_supplier_invoice_pk`` intact so the invoice reopens cleanly.
 3. Reverse application or prepayment via :func:`posting.build_reversal` with a
    written reason stored in :class:`VoucherExplanation`. Reversing a prepayment

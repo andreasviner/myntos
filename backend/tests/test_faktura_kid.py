@@ -2,7 +2,7 @@
 
 A KID is only useful if a mistyped one is rejected rather than reconciled
 against the wrong invoice, so most of what is worth testing here is the check
-digit — both schemes, because which one a seller's bank agreed is not something
+digit: both schemes, because which one a seller's bank agreed is not something
 this system is told.
 """
 

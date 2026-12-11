@@ -249,7 +249,7 @@ def validate_and_prepare_attachments(
     """
     if len(files) > rules.max_count:
         raise AltinnAttachmentError(
-            f"{len(files)} attachments — Altinn accepts at most {rules.max_count}"
+            f"{len(files)} attachments, but Altinn accepts at most {rules.max_count}"
         )
 
     sanitized_names: list[str] = []

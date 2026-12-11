@@ -21,8 +21,8 @@ def active_env_files() -> tuple[Path, ...]:
     """Locate the active deployment's ``.env`` file(s) without hardcoding ``REPO_ROOT``.
 
     Allows a sibling product package (installing ``myntos`` as an editable core
-    dependency) to run from its own ``backend/`` directory — or pass
-    ``MYNTOS_ENV_FILE`` when running Alembic across repos — while keeping its
+    dependency) to run from its own ``backend/`` directory (or pass
+    ``MYNTOS_ENV_FILE`` when running Alembic across repos) while keeping its
     own database, storage paths, and secrets strictly isolated.
     """
     explicit = os.environ.get("MYNTOS_ENV_FILE", "").strip()
@@ -105,12 +105,16 @@ class Settings(BaseSettings):
     # safer default.
     session_cookie_domain: str | None = None
     # Absolute cap: a session dies at this age however active it has been.
-    session_lifetime_days: int = 14
+    # Seven days covers a full workweek without mid-week friction while cutting
+    # the maximum exposure window of a browser cookie or mobile bearer token.
+    session_lifetime_days: int = 7
     # Idle cap. A signed-in session can post journal entries and read salary
     # figures, so an unattended browser must not stay usable indefinitely.
+    # Twenty-four hours spans normal overnight gaps between workdays and retires
+    # sessions left idle for a full day or over a weekend.
     session_idle_timeout_hours: int = 24
 
-    # Length only — see myntos.auth.passwords for why composition rules are not
+    # Length only; see myntos.auth.passwords for why composition rules are not
     # used. 10 is above the NIST SP 800-63B minimum of 8, and short enough that
     # people reach for a passphrase rather than a saved-somewhere-else password.
     # Reported by GET /auth/providers so the sign-up form states the same rule.
@@ -134,6 +138,18 @@ class Settings(BaseSettings):
     # the login lockout above, and like it, it bounds one known address rather
     # than a sender (that belongs at the edge).
     account_mail_max_per_hour: int = 3
+    # Minimum gap between interactive verification resends for the same account
+    # so rapid double-clicks do not burn the hourly quota or trigger provider retries.
+    email_verification_cooldown_seconds: int = 60
+    # Per-IP rolling-hour caps for public unauthenticated endpoints that trigger
+    # outbound email (registration and password reset). Set to 0 to disable.
+    auth_register_max_per_ip_per_hour: int = 5
+    auth_password_reset_max_per_ip_per_hour: int = 10
+    # Rolling-hour caps on company invitations so a newly created (especially
+    # unverified) account cannot abuse the sending domain as an open invite relay.
+    invitation_max_per_user_per_hour: int = 30
+    invitation_max_per_company_per_hour: int = 20
+    invitation_unverified_max_per_hour: int = 3
 
     # --- Two-factor authentication (TOTP for password accounts) ---
     # Fernet key (urlsafe base64, 32 bytes) used to encrypt TOTP secrets at rest
@@ -283,6 +299,25 @@ class Settings(BaseSettings):
     cloudflare_account_id: str | None = None
     cloudflare_email_token: SecretStr | None = None
 
+    # --- Outbound mail reputation guard (core/mail_guard.py) ---
+    # Protects the sending domain from bounce spikes, placeholder/reserved
+    # domains (example.com, example.no, *.test, *.invalid), delete-and-re-register
+    # loops, and runaway send bursts.
+    mail_guard_enabled: bool = True
+    mail_check_mx: bool = True
+    mail_max_per_recipient_per_hour: int = 5
+    mail_duplicate_cooldown_seconds: int = 60
+    mail_global_max_per_minute: int = 30
+    mail_global_max_per_hour: int = 250
+    mail_bounce_suppression_hours: int = 24
+
+    # --- Optional Cloudflare Turnstile bot protection (core/turnstile.py) ---
+    # Inactive when unset (self-hosted, development, and tests). Setting both
+    # activates invisible/managed bot verification on public signup and password
+    # reset forms without requiring a frontend rebuild.
+    turnstile_site_key: str | None = None
+    turnstile_secret_key: SecretStr | None = None
+
     # --- Inbound email invoice intake (Mottatt) ---
     # Each company receives a dedicated ``<slug>@<inbound_email_domain>`` address
     # (e.g. ``test@myntos.no``). A Cloudflare Email Worker forwards incoming
@@ -314,15 +349,25 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         """Whether SMTP has both halves it needs: somewhere to send, and as whom."""
-        return bool(self.smtp_host) and bool(self.mail_from)
+        return bool((self.smtp_host or "").strip()) and bool((self.mail_from or "").strip())
 
     @property
     def cloudflare_mail_configured(self) -> bool:
         """Whether Cloudflare Email Sending has an account, a token and a sender."""
         return (
-            bool(self.cloudflare_account_id)
+            bool((self.cloudflare_account_id or "").strip())
             and self.cloudflare_email_token is not None
-            and bool(self.mail_from)
+            and bool(self.cloudflare_email_token.get_secret_value().strip())
+            and bool((self.mail_from or "").strip())
+        )
+
+    @property
+    def turnstile_configured(self) -> bool:
+        """Whether Cloudflare Turnstile site and secret keys are both configured."""
+        return (
+            bool((self.turnstile_site_key or "").strip())
+            and self.turnstile_secret_key is not None
+            and bool(self.turnstile_secret_key.get_secret_value().strip())
         )
 
     @property
@@ -352,7 +397,7 @@ class Settings(BaseSettings):
     microsoft_redirect_uri: str | None = None
     # Which accounts may sign in: "common" (work, school and personal),
     # "organizations", "consumers", or a tenant GUID to allow only your own.
-    # This is an authorization boundary, not a formality — with "common", any
+    # This is an authorization boundary, not a formality: with "common", any
     # Microsoft tenant in the world can start a sign-in.
     microsoft_tenant: str = "common"
     # Derived from the tenant unless set explicitly.
@@ -431,13 +476,13 @@ class Settings(BaseSettings):
     # are set, because a container with an injected secret has no file to read.
     maskinporten_jwk: SecretStr | None = None
     # The key id registered in Samarbeidsportalen. Only needed when the key file
-    # is a PEM, which carries no ``kid`` of its own — a JWK's own ``kid`` wins.
+    # is a PEM, which carries no ``kid`` of its own; a JWK's own ``kid`` wins.
     # Maskinporten looks the signing key up by this value, so a mismatch is an
     # ``invalid_client``, not a signature error.
     maskinporten_kid: str | None = None
     # Acting on a client's behalf (regnskapsfører): the orgnr of the company
     # whose delegation is being used, added to the grant as ``consumer_org``.
-    # Normally left unset and passed per request instead — a deployment that
+    # Normally left unset and passed per request instead: a deployment that
     # keeps books for several companies cannot have one global value.
     maskinporten_consumer_org: str | None = None
 
@@ -450,7 +495,7 @@ class Settings(BaseSettings):
     # requesting one the client does not have fails the whole authorization.
     idporten_scopes: str = ""
     # ID-porten clients authenticate with ``private_key_jwt`` (Digdir's default
-    # and recommendation) — the same key handling as Maskinporten, a separate
+    # and recommendation): the same key handling as Maskinporten, a separate
     # key because it is a separate client. A ``client_secret`` client works too;
     # set the secret instead and leave these unset.
     idporten_jwk_path: Path | None = None
@@ -459,7 +504,7 @@ class Settings(BaseSettings):
     idporten_kid: str | None = None
     idporten_client_secret: SecretStr | None = None
     # Level of assurance demanded of the login. ``idporten-loa-high`` means
-    # BankID/Buypass/Commfides rather than MinID — which is what Skatteetaten
+    # BankID/Buypass/Commfides rather than MinID, which is what Skatteetaten
     # requires for submissions, and what a signature legally attached to a
     # personnummer should demand anyway.
     idporten_acr_values: str = "idporten-loa-high"
@@ -480,13 +525,41 @@ class Settings(BaseSettings):
     # employee creation fails closed (HTTP 503) rather than storing plaintext fnr.
     payroll_pii_encryption_key: str = ""
 
+    # --- Public status monitoring (/api/v1/status & /status/) ---
+    # How often the backend records a zero-PII health snapshot for the 90-day
+    # uptime strip (seconds). Set to 0 to disable periodic recording (e.g. in tests).
+    status_check_interval_seconds: int = 300
+    status_check_retention_days: int = 90
+
+    # --- Application-level document storage encryption (AES-256-GCM) ---
+    # Dedicated 32-byte urlsafe-base64 key (same format as ``Fernet.generate_key()``)
+    # used to derive the AES-256-GCM key-encryption key (KEK) for all bilag files,
+    # attachments, logos, and temporary SAF-T/migration working copies in R2 or on
+    # local disk. When unset, falls back via HKDF-SHA256 domain separation to
+    # ``government_token_key`` if configured. Set ``storage_encryption_required=true``
+    # in production to fail closed if no key is configured. Move retired keys into
+    # ``storage_encryption_legacy_keys`` (comma-separated) during zero-downtime rotation.
+    storage_encryption_key: str = ""
+    storage_encryption_legacy_keys: str = ""
+    storage_encryption_required: bool = False
+
+    # --- Application-level database field encryption (AES-256-GCM) ---
+    # Dedicated 32-byte urlsafe-base64 key for encrypting sensitive non-indexed
+    # database text fields (employee bank accounts and addresses, sick-leave/absence
+    # notes, and statutory MVA/skattemelding/årsregnskap/aksjonær XML payloads).
+    # Falls back via HKDF-SHA256 domain separation to ``storage_encryption_key``,
+    # ``payroll_pii_encryption_key``, or ``government_token_key`` when unset.
+    data_encryption_key: str = ""
+    data_encryption_legacy_keys: str = ""
+    data_encryption_required: bool = False
+
     # --- Altinn (token exchange + instance APIs) ---
     altinn_platform_base_url: str = "https://platform.tt02.altinn.no"
     # Altinn 3 apps, one absolute URL each: the host differs between
     # environments, which is why these are configuration and not constants. The
     # MVA app id is ``…-v1`` in test as well as production; ``…-etm2`` was once
     # documented for test and answers 418 on tt02. The org
-    # prefix is part of the path — ``skd`` for Skatteetaten, ``brg`` for
+    # prefix is part of the path: ``skd`` for Skatteetaten, ``brg`` for
     # Brønnøysundregistrene.
     # Test: https://skd.apps.tt02.altinn.no/skd/formueinntekt-skattemelding-v2
     # Prod: https://skd.apps.altinn.no/skd/formueinntekt-skattemelding-v2
@@ -539,14 +612,14 @@ class Settings(BaseSettings):
     skatteetaten_skattekort_api_base_url: str | None = None
     skatteetaten_amelding_api_base_url: str | None = None
     skatteetaten_amelding_avstemming_api_base_url: str | None = None
-    # ID-porten plane (skattemelding) — test: https://idporten-api-test.sits.no
-    #                                   prod: https://idporten.api.skatteetaten.no
+    # ID-porten plane (skattemelding), test: https://idporten-api-test.sits.no
+    #                                  prod: https://idporten.api.skatteetaten.no
     skatteetaten_idporten_api_base_url: str | None = None
-    # MVA validation — test: https://idporten-api-test.sits.no. Skatteetaten
-    #                  documents idporten-api-sbstest.sits.no, which resets
-    #                  every connection after the TLS handshake (mva.md,
-    #                  Endpoints); the -test host answers the same path.
-    #                  prod: https://idporten.api.skatteetaten.no
+    # MVA validation, test: https://idporten-api-test.sits.no. Skatteetaten
+    #                 documents idporten-api-sbstest.sits.no, which resets
+    #                 every connection after the TLS handshake (mva.md,
+    #                 Endpoints); the -test host answers the same path.
+    #                 prod: https://idporten.api.skatteetaten.no
     skatteetaten_mva_api_base_url: str | None = None
     # Explicit opt-in URLs for Skatteetaten's Maskinporten MVA lookup APIs:
     # mvaregisteravgiftssubjekt and mvameldinginnsendingstatus. When unset, each
@@ -600,6 +673,51 @@ class Settings(BaseSettings):
     # during a restart, a push Ademico gave up on). Not the way events arrive,
     # only the way none is lost; 0 turns it off.
     peppol_sweep_interval_seconds: int = 900
+
+    # --- Open Banking / PSD2 (ZTL Payment V2, optional) ---
+    # Explicit environment selection: credentials, consents, and resource IDs
+    # never cross environments, and production hosts are never derived by
+    # string-editing sandbox URLs.
+    ztl_environment: Literal["sandbox", "production"] = "sandbox"
+    ztl_partner_id: str | None = None
+    ztl_client_id: str | None = None
+    ztl_client_secret: SecretStr | None = None
+    ztl_secret: SecretStr | None = None
+    ztl_secret_key_id: str | None = None
+    ztl_test_partner_id: str | None = None
+    ztl_test_client_id: str | None = None
+    ztl_test_secret: SecretStr | None = None
+    ztl_test_secret_key_id: str | None = None
+    # Optional explicit endpoint overrides; when unset, defaults follow
+    # ``ztl_environment`` cleanly (sandbox vs production).
+    ztl_api_base_url: str | None = None
+    ztl_oidc_base_url: str | None = None
+    ztl_oauth_scope: str | None = None
+    # Inbound ZTL lifecycle webhooks (``POST /api/v1/webhooks/ztl``).
+    # Signing secret is used as raw UTF-8 bytes for HMAC-SHA256 over
+    # ``{timestamp}.{raw_body}`` (never Base64-decoded).
+    ztl_webhook_signing_secret: SecretStr | None = None
+    ztl_webhook_bearer_token: SecretStr | None = None
+    ztl_webhook_tolerance_seconds: int = 300
+    # Paid-plan enforcement for live PSD2 bank integration (which incurs
+    # per-company onboarding/connectivity fees in production). Unset defaults
+    # to ``True`` in production and ``False`` in sandbox.
+    ztl_require_paid_plan: bool | None = None
+
+    @property
+    def ztl_paid_plan_required(self) -> bool:
+        """Whether live ZTL PSD2 operations require a paid subscription tier."""
+        if self.ztl_require_paid_plan is not None:
+            return self.ztl_require_paid_plan
+        return self.ztl_environment == "production"
+
+    @property
+    def ztl_webhook_configured(self) -> bool:
+        """Whether an HMAC signing secret is set for inbound ZTL webhooks."""
+        return bool(
+            self.ztl_webhook_signing_secret is not None
+            and self.ztl_webhook_signing_secret.get_secret_value().strip()
+        )
 
     # --- Enhetsregisteret (Brønnøysundregistrene) ---
     # Open data, no credentials. Configurable only so tests can point it at a
@@ -675,12 +793,23 @@ class Settings(BaseSettings):
     @field_validator(
         "server_error_notify_to",
         "developer_mail",
+        "turnstile_site_key",
         "ademico_api_base_url",
+        "ztl_partner_id",
+        "ztl_client_id",
+        "ztl_secret_key_id",
+        "ztl_test_partner_id",
+        "ztl_test_client_id",
+        "ztl_test_secret_key_id",
+        "ztl_api_base_url",
+        "ztl_oidc_base_url",
+        "ztl_oauth_scope",
+        "ztl_require_paid_plan",
         mode="before",
     )
     @classmethod
     def _blank_address_is_unset(cls, value: object) -> object:
-        """Read blank optional address/URL env vars as unset."""
+        """Read blank optional address/URL/bool env vars as unset."""
         if isinstance(value, str):
             return value.strip() or None
         return value
@@ -772,7 +901,7 @@ def _repo_relative(path: Path | None) -> Path | None:
     """Resolve a configured path against the repository root, not the cwd.
 
     ``.env`` documents ``./secrets/maskinporten.jwk.json``, and the backend is
-    normally started from ``backend/`` — so a relative path read literally would
+    normally started from ``backend/``, so a relative path read literally would
     point at a file that is not there. Anchoring on the repo root makes the
     documented value mean what it looks like it means, and an absolute path
     (what production should use) passes through untouched.

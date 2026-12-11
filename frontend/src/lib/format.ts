@@ -108,15 +108,32 @@ export function formatIban(value: string): string {
 /**
  * An organisasjonsnummer as it is read and printed: `938 193 045`.
  *
- * Nine bare digits everywhere else — that is what is stored, sent and filed —
+ * Nine bare digits everywhere else (that is what is stored, sent and filed),
  * so this is presentation only, and it is the grouping Enhetsregisteret and
  * Altinn both use. Anything that is not nine digits comes back untouched
  * rather than cut into a shape it does not have.
  */
-export function orgnummer(value: string): string {
+export function orgnummer(value: string | null | undefined): string {
+  if (!value) return '';
   const digits = value.replace(/\D+/g, '');
   if (digits.length !== 9) return value;
   return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
+}
+
+/**
+ * Subtitle line for a company header: `Org.nr. 938 193 045` for businesses,
+ * or `Privatperson (uten org.nr.)` for private individuals without an orgnr.
+ */
+export function companyOrgnrLabel(orgnr: string | null | undefined): string {
+  if (!orgnr) return 'Privatperson (uten org.nr.)';
+  return `Org.nr. ${orgnummer(orgnr)}`;
+}
+
+/** Safe filename identifier: 9-digit orgnr when present, else `privat-<id>`. */
+export function companyFileSlug(company: { id: number; orgnr: string | null | undefined }): string {
+  const digits = (company.orgnr ?? '').replace(/\D+/g, '');
+  if (digits.length === 9) return digits;
+  return `privat-${company.id}`;
 }
 
 export function fileSize(bytes: number): string {

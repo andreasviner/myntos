@@ -204,14 +204,119 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
   </section>
 
   {/* Tilleggsfiler gjenkjent automatisk ved opplasting: bilagsarkiv (ZIP), saldobalanse,
-      kunder/leverandører og produkter (CSV/Excel). Ingenting importeres før du trykker. */}
+      salgsfakturaer, utgifter, kunder/leverandører og produkter (CSV/Excel). */}
   <section class="card" id="extra-card" hidden aria-live="polite">
     <h2 class="card-title">Gjenkjente tilleggsfiler</h2>
     <p class="card-hint">
-      Disse filene ble automatisk gjenkjent som bilagsarkiv, saldobalanse eller registre. Forhåndsvis
-      først og importer det du ønsker.
+      Disse filene ble automatisk gjenkjent som bilagsarkiv, saldobalanse, fakturaer, utgifter
+      eller registre. Forhåndsvis først og importer det du ønsker.
     </p>
     <div id="extra-body"></div>
+  </section>
+
+  {/* Enkel import av salgsfakturaer og utgifter fra Excel (.xlsx) eller CSV, uten debet/kredit. */}
+  <section class="card" id="spreadsheet-card" hidden aria-labelledby="spreadsheet-tittel">
+    <h2 class="card-title" id="spreadsheet-tittel">
+      Importer salgsfakturaer eller utgifter fra Excel / CSV
+    </h2>
+    <p class="card-hint">
+      Har du ført fakturaer eller utgifter i Excel, Google Regneark eller et annet system? Last opp
+      filen uten debet og kredit, forhåndsvis beløp og mva, og importer rett inn i Myntos.
+    </p>
+
+    <div class="sheet-toolbar">
+      <div class="sheet-tabs" role="radiogroup" aria-label="Velg hva du vil importere">
+        <label class="sheet-tab" data-active="true">
+          <input type="radio" name="spreadsheet-kind" value="invoices" checked />
+          <span>Salgsfakturaer</span>
+        </label>
+        <label class="sheet-tab" data-active="false">
+          <input type="radio" name="spreadsheet-kind" value="expenses" />
+          <span>Utgifter / leverandørfakturaer</span>
+        </label>
+      </div>
+      <button type="button" class="btn btn-ghost btn-small" id="spreadsheet-template-btn">
+        Last ned mal for salgsfakturaer (.csv)
+      </button>
+    </div>
+
+    <form id="spreadsheet-form" class="sheet-form" novalidate>
+      <label class="field">
+        <span>Velg Excel- eller CSV-fil (.xlsx, .csv)</span>
+        <input
+          type="file"
+          id="spreadsheet-file"
+          accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        />
+        <span class="field-hint" id="spreadsheet-file-hint">
+          Støtter kolonner som Fakturanr, Kunde, Orgnr, Fakturadato, Forfallsdato, Beskrivelse,
+          Antall, Enhetspris eller Beløp inkl. mva, MVA og Betalt_dato. Rader med samme fakturanr
+          samles på samme faktura.
+        </span>
+      </label>
+      <p class="card-hint sheet-picked" id="spreadsheet-picked" hidden></p>
+
+      <div class="sheet-options" id="spreadsheet-invoice-opts">
+        <label class="field">
+          <span>Hvordan skal fakturaene importeres?</span>
+          <select id="spreadsheet-invoice-mode">
+            <option value="utkast">Opprett som utkast (anbefalt)</option>
+            <option value="utstedt">Utsted og bokfør direkte</option>
+          </select>
+        </label>
+        <div class="sheet-checks">
+          <label class="sheet-check">
+            <input type="checkbox" id="spreadsheet-invoice-create-parties" checked />
+            <span>Opprett nye kunder automatisk i kontaktregisteret</span>
+          </label>
+          <label class="sheet-check" id="spreadsheet-invoice-pay-wrap" hidden>
+            <input type="checkbox" id="spreadsheet-invoice-register-payments" />
+            <span>Registrer innbetaling for rader med betalingsdato</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="sheet-options" id="spreadsheet-expense-opts" hidden>
+        <label class="field">
+          <span>Standard status når Status-kolonnen er tom</span>
+          <select id="spreadsheet-expense-status">
+            <option value="betalt">Allerede betalt (bank)</option>
+            <option value="ubetalt">Ubetalt leverandørfaktura (2400)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Standard kategori hvis kolonnen mangler</span>
+          <select id="spreadsheet-expense-category">
+            <option value="annen_kostnad">Annen driftskostnad (7790)</option>
+            <option value="datakostnad">Programvare og IT-tjenester (6810)</option>
+            <option value="kontorrekvisita">Kontorrekvisita (6800)</option>
+            <option value="husleie">Husleie (6300)</option>
+            <option value="telefon_internett">Telefon og internett (6900)</option>
+            <option value="reise">Reisekostnad (7140)</option>
+            <option value="markedsforing">Markedsføring (7320)</option>
+            <option value="fremmed_tjeneste">Regnskap, revisor og konsulent (6700)</option>
+            <option value="varekjop">Varekjøp (4000)</option>
+            <option value="inventar">Inventar og utstyr (6500)</option>
+          </select>
+        </label>
+        <div class="sheet-checks">
+          <label class="sheet-check">
+            <input type="checkbox" id="spreadsheet-expense-create-parties" checked />
+            <span>Opprett nye leverandører automatisk i kontaktregisteret</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button type="submit" class="btn btn-primary" id="spreadsheet-preview-btn">Forhåndsvis</button>
+        <button type="button" class="btn btn-primary" id="spreadsheet-import-btn" hidden>
+          Importer
+        </button>
+      </div>
+      <p class="status" id="spreadsheet-status" hidden></p>
+    </form>
+
+    <div id="spreadsheet-result" aria-live="polite"></div>
   </section>
 
   {/* Innlesingen slik serveren har den: under arbeid, til gjennomgang, ført
@@ -938,6 +1043,167 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     border-color: var(--kronel-indigo-hover);
     color: var(--kronel-fg);
   }
+
+  /* --- Regneark-import (salgsfakturaer og utgifter) ----------------------- */
+  .sheet-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 1rem;
+  }
+  .sheet-tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.25rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg-tint);
+  }
+  .sheet-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.4rem 0.85rem;
+    border-radius: var(--radius-small);
+    border: 1px solid transparent;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    transition:
+      background 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  .sheet-tab input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    cursor: pointer;
+  }
+  .sheet-tab[data-active='true'] {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--fg-strong);
+  }
+  .sheet-tab:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .sheet-form {
+    margin-top: 1rem;
+    display: grid;
+    gap: 0.85rem;
+  }
+  .sheet-form .field {
+    margin: 0;
+  }
+  .sheet-picked {
+    margin: 0;
+  }
+  .sheet-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.85rem 1.5rem;
+    align-items: flex-end;
+  }
+  .sheet-options .field {
+    flex: 1 1 16rem;
+    max-width: 24rem;
+  }
+  .sheet-checks {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding-bottom: 0.2rem;
+  }
+  .sheet-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+  #spreadsheet-card :global(.sheet-summary) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1.5rem;
+    margin: 1rem 0 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #spreadsheet-card :global(.sheet-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+  }
+  #spreadsheet-card :global(.sheet-table th),
+  #spreadsheet-card :global(.sheet-table td) {
+    text-align: left;
+    padding: 0.45rem 0.6rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  #spreadsheet-card :global(.sheet-table th) {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+  #spreadsheet-card :global(.sheet-table tfoot td) {
+    font-weight: 650;
+    border-top: 1.5px solid var(--border-strong);
+    border-bottom: none;
+  }
+  #spreadsheet-card :global(.sheet-table .num) {
+    text-align: right;
+    white-space: nowrap;
+  }
+  #spreadsheet-card :global(.sheet-table tr[data-error='true']) {
+    color: var(--negative);
+  }
+  #spreadsheet-card :global(.sheet-badge) {
+    display: inline-block;
+    margin-left: 0.4rem;
+    padding: 0.05rem 0.45rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.74rem;
+    font-weight: 650;
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  #spreadsheet-card :global(.sheet-badge-lead) {
+    margin-left: 0;
+    margin-right: 0.4rem;
+  }
+  #spreadsheet-card :global(.sheet-badge[data-tone='warn']) {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+    color: var(--fg);
+  }
+  #spreadsheet-card :global(.sheet-badge[data-tone='error']) {
+    border-color: var(--negative);
+    background: transparent;
+    color: var(--negative);
+  }
+  #spreadsheet-card :global(.links),
+  #extra-card :global(.extra-links) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.85rem;
+  }
 </style>
 
 <script>
@@ -977,13 +1243,21 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     type SaftMoveReview,
   } from '../lib/api';
   import {
+    downloadExpensesTemplate,
+    downloadSalesInvoicesTemplate,
     importBilagZip,
+    importExpensesSpreadsheet,
     importPartiesCsv,
     importProductsCsv,
+    importSalesInvoicesSpreadsheet,
+    type ExpenseImportDefaultStatus,
+    type ExpenseSpreadsheetImportResponse,
+    type SalesInvoiceImportMode,
+    type SalesInvoiceSpreadsheetImportResponse,
   } from '../lib/api_skatt_ekstra';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { fileSize, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, fileSize, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import {
     archiveLine,
     currentComparison,
@@ -1045,8 +1319,11 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     file: File;
     detected: DetectedImportFile;
     partyDefault: 'kunde' | 'leverandor';
+    invoiceMode: SalesInvoiceImportMode;
+    expenseStatus: ExpenseImportDefaultStatus;
     statusText: string;
     statusTone: 'ok' | 'error' | '';
+    doneLinks: { href: string; label: string }[];
     busy: boolean;
   }
 
@@ -1622,6 +1899,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     const mayUpload = canInCompany(company, 'ledger:write') && settled;
     show(el('#dump-cards'), mayUpload);
     show(el('#upload-card'), mayUpload);
+    show(el('#spreadsheet-card'), canInCompany(company, 'ledger:write'));
     show(el('#import-card'), job !== null);
     if (job === null) {
       stepper('upload');
@@ -2163,10 +2441,11 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
     const mayWrite = canInCompany(company, 'ledger:write');
     extraBody.replaceChildren(
       ...extraQueue.map((entry, index) => {
+        const route = entry.detected.target_route;
         const wrap = node('div', undefined, 'extra-item');
         const head = node('div', undefined, 'extra-head');
         const title = node('div');
-        const badge = node('span', routeLabel(entry.detected.target_route), 'detect-badge');
+        const badge = node('span', routeLabel(route), 'detect-badge');
         title.append(badge, document.createTextNode(' '), node('strong', entry.file.name));
         title.append(node('span', fileSize(entry.file.size), 'size'));
         head.append(
@@ -2179,7 +2458,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
         wrap.append(head, node('p', entry.detected.summary, 'card-hint'));
 
         const controls = node('div', undefined, 'extra-controls');
-        if (entry.detected.target_route === 'parties') {
+        if (route === 'parties') {
           const select = node('select');
           select.setAttribute('aria-label', 'Standard partstype');
           const optK = node('option', 'Standard: Kunder');
@@ -2192,9 +2471,35 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
             entry.partyDefault = select.value === 'leverandor' ? 'leverandor' : 'kunde';
           });
           controls.append(select);
+        } else if (route === 'invoices_csv') {
+          const select = node('select');
+          select.setAttribute('aria-label', 'Hvordan skal fakturaene importeres?');
+          const optDraft = node('option', 'Opprett som utkast (anbefalt)');
+          optDraft.value = 'utkast';
+          const optIssue = node('option', 'Utsted og bokfør direkte');
+          optIssue.value = 'utstedt';
+          select.append(optDraft, optIssue);
+          select.value = entry.invoiceMode;
+          select.addEventListener('change', () => {
+            entry.invoiceMode = select.value === 'utstedt' ? 'utstedt' : 'utkast';
+          });
+          controls.append(select);
+        } else if (route === 'expenses_csv') {
+          const select = node('select');
+          select.setAttribute('aria-label', 'Standard status når Status-kolonnen er tom');
+          const optPaid = node('option', 'Allerede betalt (bank)');
+          optPaid.value = 'betalt';
+          const optUnpaid = node('option', 'Ubetalt leverandørfaktura (2400)');
+          optUnpaid.value = 'ubetalt';
+          select.append(optPaid, optUnpaid);
+          select.value = entry.expenseStatus;
+          select.addEventListener('change', () => {
+            entry.expenseStatus = select.value === 'ubetalt' ? 'ubetalt' : 'betalt';
+          });
+          controls.append(select);
         }
 
-        if (entry.detected.target_route === 'saldobalanse') {
+        if (route === 'saldobalanse') {
           const previewBtn = button('Forhåndsvis linjer', 'btn btn-ghost btn-small', () => {
             void runExtra(entry, true);
           });
@@ -2204,25 +2509,41 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
             link('/inngaende-balanse/', 'Åpne Inngående balanse', 'btn btn-primary btn-small'),
           );
         } else if (
-          entry.detected.target_route === 'bilag_zip' ||
-          entry.detected.target_route === 'parties' ||
-          entry.detected.target_route === 'products'
+          route === 'bilag_zip' ||
+          route === 'parties' ||
+          route === 'products' ||
+          route === 'invoices_csv' ||
+          route === 'expenses_csv'
         ) {
           const previewBtn = button('Forhåndsvis', 'btn btn-ghost btn-small', () => {
             void runExtra(entry, true);
           });
           previewBtn.disabled = entry.busy || !mayWrite;
           const importLabel =
-            entry.detected.target_route === 'bilag_zip'
+            route === 'bilag_zip'
               ? 'Importer og koble vedlegg'
-              : entry.detected.target_route === 'parties'
+              : route === 'parties'
                 ? 'Importer kontakter'
-                : 'Importer produkter';
+                : route === 'products'
+                  ? 'Importer produkter'
+                  : route === 'invoices_csv'
+                    ? 'Importer salgsfakturaer'
+                    : 'Importer utgifter';
           const importBtn = button(importLabel, 'btn btn-primary btn-small', () => {
             void runExtra(entry, false);
           });
           importBtn.disabled = entry.busy || !mayWrite;
           controls.append(previewBtn, importBtn);
+          if (route === 'invoices_csv' || route === 'expenses_csv') {
+            const openBtn = button('Åpne i tabellvisning', 'btn btn-ghost btn-small', () => {
+              loadIntoSpreadsheetCard(route === 'invoices_csv' ? 'invoices' : 'expenses', entry.file, {
+                invoiceMode: entry.invoiceMode,
+                expenseStatus: entry.expenseStatus,
+              });
+            });
+            openBtn.disabled = entry.busy || !mayWrite;
+            controls.append(openBtn);
+          }
         }
         wrap.append(controls);
 
@@ -2231,15 +2552,24 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
           if (entry.statusTone) st.dataset.tone = entry.statusTone;
           wrap.append(st);
         }
+        if (entry.doneLinks.length > 0) {
+          const linkRow = node('div', undefined, 'extra-links');
+          for (const item of entry.doneLinks) {
+            linkRow.append(link(item.href, item.label, 'btn btn-ghost btn-small'));
+          }
+          wrap.append(linkRow);
+        }
         return wrap;
       }),
     );
   }
 
   async function runExtra(entry: ExtraQueuedFile, dryRun: boolean): Promise<void> {
+    if (!canInCompany(company, 'ledger:write')) return;
     entry.busy = true;
     entry.statusText = dryRun ? 'Forhåndsviser …' : 'Importerer …';
     entry.statusTone = '';
+    entry.doneLinks = [];
     renderExtra();
     try {
       const route = entry.detected.target_route;
@@ -2270,6 +2600,38 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
           ? `Forhåndsvisning (${res.total_rows} rader): ${res.valid_rows} klare, ${res.skipped_count} duplikater, ${res.error_count} feil.`
           : `Ferdig (${res.total_rows} rader): ${res.created_count} opprettet, ${res.skipped_count} duplikater, ${res.error_count} feil.`;
         entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
+      } else if (route === 'invoices_csv') {
+        const res = await importSalesInvoicesSpreadsheet(company.id, entry.file, {
+          mode: entry.invoiceMode,
+          createMissingParties: true,
+          registerPayments: false,
+          dryRun,
+        });
+        entry.statusText = dryRun
+          ? `Forhåndsvisning (${res.total_invoices} fakturaer): ${res.valid_count} klare, ${res.error_count} feil. Samlet beløp ${kroner(res.total_gross)}.`
+          : `Ferdig (${res.total_invoices} fakturaer): ${res.created_count} importert (${res.issued_count} utstedt), ${res.error_count} feil.`;
+        entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
+        if (!dryRun && res.created_count > 0) {
+          entry.doneLinks = [{ href: '/faktura/', label: 'Åpne Faktura' }];
+        }
+      } else if (route === 'expenses_csv') {
+        const res = await importExpensesSpreadsheet(company.id, entry.file, {
+          defaultStatus: entry.expenseStatus,
+          createMissingParties: true,
+          dryRun,
+        });
+        entry.statusText = dryRun
+          ? `Forhåndsvisning (${res.total_rows} rader): ${res.valid_count} klare, ${res.error_count} feil. Samlet beløp ${kroner(res.total_gross)}.`
+          : `Ferdig (${res.total_rows} rader): ${res.booked_paid_count} bokført betalt, ${res.registered_unpaid_count} ubetalt på 2400, ${res.error_count} feil.`;
+        entry.statusTone = res.error_count > 0 ? 'error' : 'ok';
+        if (!dryRun) {
+          const links: { href: string; label: string }[] = [];
+          if (res.booked_paid_count > 0) links.push({ href: '/kontantstrom/', label: 'Åpne Betalinger' });
+          if (res.registered_unpaid_count > 0) {
+            links.push({ href: '/leverandorfaktura/', label: 'Åpne Leverandørfakturaer' });
+          }
+          entry.doneLinks = links;
+        }
       } else if (route === 'saldobalanse') {
         const review = await readSaldobalanse(company.id, entry.file);
         const errors = review.findings.filter((f) => f.severity === 'feil');
@@ -2330,13 +2692,14 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
             choose(detectedProgram);
             notes.push(switchedNote(detectedProgram));
           }
-          if (det.target_route === 'ledger_import') {
+          const route = det.target_route;
+          if (route === 'ledger_import') {
             addUnique(chosen, file);
             if (det.orgnr_matches === false) {
               refused = true;
               notes.push(det.summary);
             }
-          } else if (det.target_route === 'printout_vedlegg') {
+          } else if (route === 'printout_vedlegg') {
             const ttx = programBySlug('tripletex');
             if (ttx !== null && program?.slug !== ttx.slug) {
               choose(ttx);
@@ -2347,10 +2710,12 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
               `«${file.name}» ble gjenkjent som bilagsutskrift fra Tripletex og lagt i «Vedlegg fra Tripletex» under.`,
             );
           } else if (
-            det.target_route === 'bilag_zip' ||
-            det.target_route === 'saldobalanse' ||
-            det.target_route === 'parties' ||
-            det.target_route === 'products'
+            route === 'bilag_zip' ||
+            route === 'saldobalanse' ||
+            route === 'parties' ||
+            route === 'products' ||
+            route === 'invoices_csv' ||
+            route === 'expenses_csv'
           ) {
             if (!extraQueue.some((e) => fileKey(e.file) === fileKey(file))) {
               const suggested = det.details.suggested_party_type;
@@ -2358,16 +2723,19 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
                 file,
                 detected: det,
                 partyDefault: suggested === 'leverandor' ? 'leverandor' : 'kunde',
+                invoiceMode: 'utkast',
+                expenseStatus: 'betalt',
                 statusText: '',
                 statusTone: '',
+                doneLinks: [],
                 busy: false,
               });
             }
             notes.push(`«${file.name}» ble gjenkjent som ${det.export_type_label.toLowerCase()} (se under).`);
-          } else if (det.target_route === 'bank') {
+          } else if (route === 'bank') {
             refused = true;
             notes.push(`«${file.name}»: ${det.summary}`);
-          } else if (det.target_route === 'ehf') {
+          } else if (route === 'ehf') {
             refused = true;
             notes.push(`«${file.name}»: ${det.summary}`);
           } else {
@@ -2468,6 +2836,470 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
         el<HTMLSpanElement>('#upload-bar').style.width = '0';
       });
   });
+
+  // --- Enkel regneark-import (salgsfakturaer og utgifter) ---------------------
+
+  type SpreadsheetKind = 'invoices' | 'expenses';
+
+  const sheetFileInput = el<HTMLInputElement>('#spreadsheet-file');
+  const sheetFileHint = el<HTMLSpanElement>('#spreadsheet-file-hint');
+  const sheetPicked = el<HTMLParagraphElement>('#spreadsheet-picked');
+  const sheetTemplateBtn = el<HTMLButtonElement>('#spreadsheet-template-btn');
+  const sheetInvoiceOpts = el<HTMLDivElement>('#spreadsheet-invoice-opts');
+  const sheetExpenseOpts = el<HTMLDivElement>('#spreadsheet-expense-opts');
+  const sheetInvoiceMode = el<HTMLSelectElement>('#spreadsheet-invoice-mode');
+  const sheetInvoiceCreateParties = el<HTMLInputElement>('#spreadsheet-invoice-create-parties');
+  const sheetInvoicePayWrap = el<HTMLLabelElement>('#spreadsheet-invoice-pay-wrap');
+  const sheetInvoiceRegisterPay = el<HTMLInputElement>('#spreadsheet-invoice-register-payments');
+  const sheetExpenseStatus = el<HTMLSelectElement>('#spreadsheet-expense-status');
+  const sheetExpenseCategory = el<HTMLSelectElement>('#spreadsheet-expense-category');
+  const sheetExpenseCreateParties = el<HTMLInputElement>('#spreadsheet-expense-create-parties');
+  const sheetPreviewBtn = el<HTMLButtonElement>('#spreadsheet-preview-btn');
+  const sheetImportBtn = el<HTMLButtonElement>('#spreadsheet-import-btn');
+  const sheetStatus = el<HTMLParagraphElement>('#spreadsheet-status');
+  const sheetResult = el<HTMLDivElement>('#spreadsheet-result');
+
+  let spreadsheetKind: SpreadsheetKind = 'invoices';
+  let spreadsheetFile: File | null = null;
+  let spreadsheetPreviewReady = false;
+
+  function formatMoney(amount: string, currency: string): string {
+    if (currency === 'NOK') return kroner(amount);
+    const num = Number(amount);
+    if (!Number.isFinite(num)) return `${amount} ${currency}`;
+    return `${num.toLocaleString('nb-NO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+  }
+
+  function invalidateSpreadsheetPreview(): void {
+    spreadsheetPreviewReady = false;
+    show(sheetImportBtn, false);
+    sheetResult.replaceChildren();
+    setStatus(sheetStatus, '');
+  }
+
+  function syncSpreadsheetKindUI(): void {
+    const isInvoices = spreadsheetKind === 'invoices';
+    for (const tab of document.querySelectorAll<HTMLLabelElement>('#spreadsheet-card .sheet-tab')) {
+      const radio = tab.querySelector<HTMLInputElement>('input[type="radio"]');
+      const active = radio?.value === spreadsheetKind;
+      tab.dataset.active = String(active);
+      if (radio !== null) radio.checked = active;
+    }
+    show(sheetInvoiceOpts, isInvoices);
+    show(sheetExpenseOpts, !isInvoices);
+    show(sheetInvoicePayWrap, isInvoices && sheetInvoiceMode.value === 'utstedt');
+    sheetTemplateBtn.textContent = isInvoices
+      ? 'Last ned mal for salgsfakturaer (.csv)'
+      : 'Last ned mal for utgifter (.csv)';
+    sheetFileHint.textContent = isInvoices
+      ? 'Støtter kolonner som Fakturanr, Kunde, Orgnr, Fakturadato, Forfallsdato, Beskrivelse, ' +
+        'Antall, Enhetspris eller Beløp inkl. mva, MVA og Betalt_dato. Rader med samme fakturanr ' +
+        'samles på samme faktura.'
+      : 'Støtter kolonner som Dato, Forfallsdato, Fakturanr, Leverandør, Kategori (eller kontonr), ' +
+        'Beskrivelse, Beløp, MVA og Status (betalt/ubetalt).';
+    if (spreadsheetFile !== null) {
+      sheetPicked.textContent = `Valgt fil: ${spreadsheetFile.name} (${fileSize(spreadsheetFile.size)})`;
+      show(sheetPicked, true);
+    } else {
+      sheetPicked.textContent = '';
+      show(sheetPicked, false);
+    }
+  }
+
+  function loadIntoSpreadsheetCard(
+    kind: SpreadsheetKind,
+    file: File,
+    opts?: { invoiceMode?: SalesInvoiceImportMode; expenseStatus?: ExpenseImportDefaultStatus },
+  ): void {
+    spreadsheetKind = kind;
+    spreadsheetFile = file;
+    sheetFileInput.value = '';
+    if (opts?.invoiceMode) sheetInvoiceMode.value = opts.invoiceMode;
+    if (opts?.expenseStatus) sheetExpenseStatus.value = opts.expenseStatus;
+    syncSpreadsheetKindUI();
+    invalidateSpreadsheetPreview();
+    el('#spreadsheet-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    void runSpreadsheetImport(true);
+  }
+
+  function triggerBlobDownload(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function renderInvoiceSpreadsheetResult(res: SalesInvoiceSpreadsheetImportResponse): void {
+    sheetResult.replaceChildren();
+    const summaryBar = node('div', undefined, 'sheet-summary');
+    summaryBar.append(
+      node('span', `Fakturaer: ${res.total_invoices} (${res.valid_count} klare, ${res.error_count} feil)`),
+      node('span', `Netto: ${kroner(res.total_net)}`),
+      node('span', `MVA: ${kroner(res.total_vat)}`),
+      node('span', `Totalt: ${kroner(res.total_gross)}`),
+    );
+    sheetResult.append(summaryBar);
+
+    const wrap = node('div', undefined, 'table-scroll');
+    const table = node('table', undefined, 'sheet-table');
+    const thead = node('thead');
+    const headRow = node('tr');
+    for (const [label, numeric] of [
+      ['Ref', false],
+      ['Kunde', false],
+      ['Dato', false],
+      ['Linjer', true],
+      ['Netto', true],
+      ['MVA', true],
+      ['Totalt', true],
+      ['Status', false],
+    ] as const) {
+      headRow.append(node('th', label, numeric ? 'num' : undefined));
+    }
+    thead.append(headRow);
+
+    const tbody = node('tbody');
+    for (const inv of res.invoices) {
+      const tr = node('tr');
+      if (inv.status === 'error') tr.dataset.error = 'true';
+      const custCell = node('td', inv.customer_name || '–');
+      if (inv.party_action === 'will_create' || inv.party_action === 'created') {
+        custCell.append(node('span', 'Ny kunde', 'sheet-badge'));
+      }
+      const statusCell = node('td');
+      const statusBadge = node(
+        'span',
+        inv.status === 'error'
+          ? 'Feil'
+          : inv.status === 'issued_and_paid'
+            ? 'Utstedt og betalt'
+            : inv.status === 'issued'
+              ? 'Utstedt'
+              : inv.status === 'draft_created'
+                ? 'Utkast opprettet'
+                : 'Klar',
+        'sheet-badge sheet-badge-lead',
+      );
+      if (inv.status === 'error') statusBadge.dataset.tone = 'error';
+      statusCell.append(statusBadge, document.createTextNode(inv.message));
+
+      tr.append(
+        node('td', inv.document_number ?? inv.invoice_ref),
+        custCell,
+        node('td', inv.invoice_date ? isoDate(inv.invoice_date) : '–'),
+        node('td', String(inv.line_count), 'num'),
+        node('td', formatMoney(inv.net_total, inv.currency), 'num'),
+        node('td', formatMoney(inv.vat_total, inv.currency), 'num'),
+        node('td', formatMoney(inv.gross_total, inv.currency), 'num'),
+        statusCell,
+      );
+      tbody.append(tr);
+    }
+
+    const tfoot = node('tfoot');
+    const footRow = node('tr');
+    footRow.append(
+      node('td', 'Sum'),
+      node('td', ''),
+      node('td', ''),
+      node('td', ''),
+      node('td', kroner(res.total_net), 'num'),
+      node('td', kroner(res.total_vat), 'num'),
+      node('td', kroner(res.total_gross), 'num'),
+      node('td', ''),
+    );
+    tfoot.append(footRow);
+
+    table.append(thead, tbody, tfoot);
+    wrap.append(table);
+    sheetResult.append(wrap);
+
+    if (!res.dry_run && res.created_count > 0) {
+      const links = node('div', undefined, 'links');
+      links.append(link('/faktura/', 'Åpne Faktura', 'btn btn-primary'));
+      if (res.payments_recorded_count > 0) {
+        links.append(link('/kontantstrom/', 'Åpne Betalinger', 'btn btn-ghost'));
+      }
+      sheetResult.append(links);
+    }
+  }
+
+  function renderExpenseSpreadsheetResult(res: ExpenseSpreadsheetImportResponse): void {
+    sheetResult.replaceChildren();
+    const summaryBar = node('div', undefined, 'sheet-summary');
+    summaryBar.append(
+      node('span', `Rader: ${res.total_rows} (${res.valid_count} klare, ${res.error_count} feil)`),
+      node('span', `Netto: ${kroner(res.total_net)}`),
+      node('span', `MVA: ${kroner(res.total_vat)}`),
+      node('span', `Brutto: ${kroner(res.total_gross)}`),
+    );
+    sheetResult.append(summaryBar);
+
+    const wrap = node('div', undefined, 'table-scroll');
+    const table = node('table', undefined, 'sheet-table');
+    const thead = node('thead');
+    const headRow = node('tr');
+    for (const [label, numeric] of [
+      ['Rad', true],
+      ['Dato', false],
+      ['Leverandør', false],
+      ['Beskrivelse', false],
+      ['Kategori', false],
+      ['MVA-kode', false],
+      ['Netto', true],
+      ['MVA', true],
+      ['Brutto', true],
+      ['Type', false],
+      ['Status', false],
+    ] as const) {
+      headRow.append(node('th', label, numeric ? 'num' : undefined));
+    }
+    thead.append(headRow);
+
+    const tbody = node('tbody');
+    for (const row of res.rows) {
+      const tr = node('tr');
+      if (row.status === 'error') tr.dataset.error = 'true';
+      const suppCell = node('td', row.supplier_name || '–');
+      if (row.party_action === 'will_create' || row.party_action === 'created') {
+        suppCell.append(node('span', 'Ny leverandør', 'sheet-badge'));
+      }
+      const modeCell = node('td');
+      const modeBadge = node(
+        'span',
+        row.payment_mode === 'betalt' ? 'Betalt' : 'Ubetalt (2400)',
+        'sheet-badge sheet-badge-lead',
+      );
+      if (row.payment_mode === 'ubetalt') modeBadge.dataset.tone = 'warn';
+      modeCell.append(modeBadge);
+
+      const statusCell = node('td');
+      const statusBadge = node(
+        'span',
+        row.status === 'error'
+          ? 'Feil'
+          : row.status === 'booked_paid'
+            ? 'Bokført'
+            : row.status === 'registered_unpaid'
+              ? 'Registrert (2400)'
+              : 'Klar',
+        'sheet-badge sheet-badge-lead',
+      );
+      if (row.status === 'error') statusBadge.dataset.tone = 'error';
+      statusCell.append(statusBadge, document.createTextNode(row.message));
+
+      tr.append(
+        node('td', String(row.row_number), 'num'),
+        node('td', row.expense_date ? isoDate(row.expense_date) : '–'),
+        suppCell,
+        node('td', row.description || '–'),
+        node('td', `${row.category_label} (${row.account_number})`),
+        node('td', row.tax_code),
+        node('td', formatMoney(row.net_amount, row.currency), 'num'),
+        node('td', formatMoney(row.vat_amount, row.currency), 'num'),
+        node('td', formatMoney(row.gross_amount, row.currency), 'num'),
+        modeCell,
+        statusCell,
+      );
+      tbody.append(tr);
+    }
+
+    const tfoot = node('tfoot');
+    const footRow = node('tr');
+    footRow.append(
+      node('td', 'Sum'),
+      node('td', ''),
+      node('td', ''),
+      node('td', ''),
+      node('td', ''),
+      node('td', ''),
+      node('td', kroner(res.total_net), 'num'),
+      node('td', kroner(res.total_vat), 'num'),
+      node('td', kroner(res.total_gross), 'num'),
+      node('td', ''),
+      node('td', ''),
+    );
+    tfoot.append(footRow);
+
+    table.append(thead, tbody, tfoot);
+    wrap.append(table);
+    sheetResult.append(wrap);
+
+    if (!res.dry_run && (res.booked_paid_count > 0 || res.registered_unpaid_count > 0)) {
+      const links = node('div', undefined, 'links');
+      if (res.booked_paid_count > 0) {
+        links.append(link('/kontantstrom/', 'Åpne Betalinger', 'btn btn-primary'));
+      }
+      if (res.registered_unpaid_count > 0) {
+        links.append(
+          link(
+            '/leverandorfaktura/',
+            'Åpne Leverandørfakturaer',
+            res.booked_paid_count > 0 ? 'btn btn-ghost' : 'btn btn-primary',
+          ),
+        );
+      }
+      sheetResult.append(links);
+    }
+  }
+
+  async function runSpreadsheetImport(dryRun: boolean): Promise<void> {
+    if (!canInCompany(company, 'ledger:write')) return;
+    if (spreadsheetFile === null) {
+      setStatus(sheetStatus, 'Velg en Excel- eller CSV-fil først.');
+      return;
+    }
+    sheetPreviewBtn.disabled = true;
+    sheetImportBtn.disabled = true;
+    setStatus(sheetStatus, dryRun ? 'Forhåndsviser …' : 'Importerer …');
+    try {
+      if (spreadsheetKind === 'invoices') {
+        const mode = sheetInvoiceMode.value === 'utstedt' ? 'utstedt' : 'utkast';
+        const res = await importSalesInvoicesSpreadsheet(company.id, spreadsheetFile, {
+          mode,
+          createMissingParties: sheetInvoiceCreateParties.checked,
+          registerPayments: mode === 'utstedt' && sheetInvoiceRegisterPay.checked,
+          dryRun,
+        });
+        renderInvoiceSpreadsheetResult(res);
+        if (dryRun) {
+          spreadsheetPreviewReady = res.valid_count > 0;
+          show(sheetImportBtn, spreadsheetPreviewReady);
+          sheetImportBtn.textContent =
+            mode === 'utstedt'
+              ? `Utsted og bokfør ${res.valid_count} ${res.valid_count === 1 ? 'faktura' : 'fakturaer'}`
+              : `Importer ${res.valid_count} fakturautkast`;
+          setStatus(
+            sheetStatus,
+            res.valid_count > 0
+              ? `Forhåndsvisning klar: ${res.valid_count} av ${res.total_invoices} fakturaer kan importeres (${res.error_count} feil).`
+              : `Ingen fakturaer kunne importeres (${res.error_count} feil). Rett feilene i filen og prøv igjen.`,
+            res.error_count > 0 ? 'error' : 'ok',
+          );
+        } else {
+          spreadsheetPreviewReady = false;
+          show(sheetImportBtn, false);
+          setStatus(
+            sheetStatus,
+            mode === 'utstedt'
+              ? `Importert ${res.issued_count} utstedte fakturaer (${res.payments_recorded_count} innbetalinger registrert, ${res.error_count} feil).`
+              : `Opprettet ${res.created_count} fakturautkast (${res.error_count} feil).`,
+            res.error_count > 0 ? 'error' : 'ok',
+          );
+        }
+      } else {
+        const defaultStatus = sheetExpenseStatus.value === 'ubetalt' ? 'ubetalt' : 'betalt';
+        const res = await importExpensesSpreadsheet(company.id, spreadsheetFile, {
+          defaultStatus,
+          defaultCategory: sheetExpenseCategory.value || 'annen_kostnad',
+          createMissingParties: sheetExpenseCreateParties.checked,
+          dryRun,
+        });
+        renderExpenseSpreadsheetResult(res);
+        if (dryRun) {
+          spreadsheetPreviewReady = res.valid_count > 0;
+          show(sheetImportBtn, spreadsheetPreviewReady);
+          sheetImportBtn.textContent = `Importer ${res.valid_count} ${res.valid_count === 1 ? 'utgift' : 'utgifter'}`;
+          setStatus(
+            sheetStatus,
+            res.valid_count > 0
+              ? `Forhåndsvisning klar: ${res.valid_count} av ${res.total_rows} rader kan importeres (${res.error_count} feil).`
+              : `Ingen utgifter kunne importeres (${res.error_count} feil). Rett feilene i filen og prøv igjen.`,
+            res.error_count > 0 ? 'error' : 'ok',
+          );
+        } else {
+          spreadsheetPreviewReady = false;
+          show(sheetImportBtn, false);
+          setStatus(
+            sheetStatus,
+            `Importert ${res.booked_paid_count} betalte utgifter og ${res.registered_unpaid_count} ubetalte leverandørfakturaer (${res.error_count} feil).`,
+            res.error_count > 0 ? 'error' : 'ok',
+          );
+        }
+      }
+    } catch (error: unknown) {
+      spreadsheetPreviewReady = false;
+      show(sheetImportBtn, false);
+      sheetResult.replaceChildren();
+      setStatus(sheetStatus, error instanceof ApiError ? error.message : 'Kunne ikke lese regnearket.');
+    } finally {
+      sheetPreviewBtn.disabled = false;
+      sheetImportBtn.disabled = !spreadsheetPreviewReady;
+    }
+  }
+
+  for (const radio of document.querySelectorAll<HTMLInputElement>(
+    '#spreadsheet-card input[name="spreadsheet-kind"]',
+  )) {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      spreadsheetKind = radio.value === 'expenses' ? 'expenses' : 'invoices';
+      spreadsheetFile = null;
+      sheetFileInput.value = '';
+      syncSpreadsheetKindUI();
+      invalidateSpreadsheetPreview();
+    });
+  }
+
+  sheetFileInput.addEventListener('change', () => {
+    spreadsheetFile = sheetFileInput.files?.[0] ?? null;
+    syncSpreadsheetKindUI();
+    invalidateSpreadsheetPreview();
+  });
+
+  for (const control of [
+    sheetInvoiceMode,
+    sheetInvoiceCreateParties,
+    sheetInvoiceRegisterPay,
+    sheetExpenseStatus,
+    sheetExpenseCategory,
+    sheetExpenseCreateParties,
+  ]) {
+    control.addEventListener('change', () => {
+      syncSpreadsheetKindUI();
+      invalidateSpreadsheetPreview();
+    });
+  }
+
+  sheetTemplateBtn.addEventListener('click', () => {
+    sheetTemplateBtn.disabled = true;
+    const isInvoices = spreadsheetKind === 'invoices';
+    void (isInvoices
+      ? downloadSalesInvoicesTemplate(company.id)
+      : downloadExpensesTemplate(company.id)
+    )
+      .then((blob) => {
+        triggerBlobDownload(
+          blob,
+          isInvoices ? 'myntos-mal-salgsfakturaer.csv' : 'myntos-mal-utgifter.csv',
+        );
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          sheetStatus,
+          error instanceof ApiError ? error.message : 'Kunne ikke laste ned malen.',
+        );
+      })
+      .finally(() => {
+        sheetTemplateBtn.disabled = false;
+      });
+  });
+
+  el<HTMLFormElement>('#spreadsheet-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void runSpreadsheetImport(true);
+  });
+
+  sheetImportBtn.addEventListener('click', () => {
+    if (!spreadsheetPreviewReady) return;
+    void runSpreadsheetImport(false);
+  });
+
+  syncSpreadsheetKindUI();
 
   // --- Egne regnskapsdump-skjemaer (Kronel og Myntos) -------------------------
 
@@ -2745,7 +3577,7 @@ import { LEDGER_FORMAT_OPTIONS } from '../lib/uploadkind';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await load();
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet selskapet.');

@@ -8,7 +8,7 @@ web
 
 ## Users
 
-- **Primary (Accounting workspace & public site — `myntos.no`):** Founders and owners of Norwegian aksjeselskaper (AS), enkeltpersonforetak (ENK), holding companies, farms (*landbruk*), and associations (*foreninger*) doing their own bookkeeping, invoicing, payroll, VAT, and annual statutory filings.
+- **Primary (Accounting workspace & public site, `myntos.no`):** Founders and owners of Norwegian aksjeselskaper (AS), enkeltpersonforetak (ENK), holding companies, farms (*landbruk*), and associations (*foreninger*) doing their own bookkeeping, invoicing, payroll, VAT, and annual statutory filings.
 - **Accountants & bureaus (`myntos.no`):** Norwegian *regnskapsførere* managing multiple isolated client companies from one account, switching companies across pages with role-based per-company permissions.
 - **Employees (`ansatt.myntos.no` & `timelister.myntos.no`):** Staff logging hours and live clock-ins, viewing payslips, shifts, vacation balances, and submitting expenses or leave requests strictly isolated from company accounting data.
 
@@ -42,7 +42,7 @@ Myntos is a permanent free Norwegian accounting program (`0 kr` forever) with pu
   - Renaming visible UI labels or steps requires updating matching help articles in `docs/agents/help/`.
   - Signed-in dashboard markup on `/` lives inside `<template id="dashboard-view">` so crawlers index only the public landing page.
 - **Privacy & security:** Zero external third-party font CDNs or trackers on accounting pages; strict CSP (`_headers`); Google Ads Consent Mode v2 only on eligible signed-out marketing pages and stripped at the edge for signed-in sessions.
-- **Copy rules:** Norwegian Bokmål default; never use em dashes (`—`) anywhere in user-facing copy (use commas, colons, periods, parentheses, middle dots `·`, or en dashes `–` for ranges/empty cells); never use stress accents (`én`/`étt`); never use «åpen kildekode» / «open source»; only reference `kontakt@myntos.no` (or `conduct@myntos.no` for Code of Conduct).
+- **Copy rules:** Norwegian Bokmål default; never use em dashes (U+2014) anywhere in user-facing copy (use commas, colons, periods, parentheses, middle dots `·`, or en dashes `–` for ranges/empty cells); never use stress accents (`én`/`étt`); never use «åpen kildekode» / «open source»; only reference `kontakt@myntos.no` (or `conduct@myntos.no` for Code of Conduct).
 - **Explicitly not built yet:** Direct bank API connection (bank statements use `camt.053` / OCR `camt.054` import and `pain.001` export). Never imply direct bank sync exists.
 - **Public repo boundary:** Zero references to private sibling products in `myntos/`.
 
@@ -66,6 +66,7 @@ Myntos is a permanent free Norwegian accounting program (`0 kr` forever) with pu
 2. **Honesty before persuasion:** State `0 kr` clearly, disclose what is not built yet, and let backend validation speak directly instead of hiding friction behind marketing claims.
 3. **One coherent family across all three portals:** A user moving between `myntos.no`, `ansatt.myntos.no`, and `timelister.myntos.no` should feel immediate familiarity in controls, status semantics, and dark/light parity while knowing clearly which boundary they are in.
 4. **Decide where possible, warn only when needed:** Pre-fill known company/registry facts, fold long detail lists, reserve red for irreversible danger, and keep every working page anchored to the active company.
+5. **Simple surface, strict ledger underneath:** Most users are business owners, not accountants. Lead every screen with the everyday action in plain language and handle the compliant Norwegian bookkeeping automatically behind the scenes. Keep statutory paragraph citations (`§`), NS 4102 account numbers, background voucher breakdowns, and optional edge-case overrides inside collapsed `<details>` («Avansert» / «Regnskapsdetaljer») or dedicated ledger views (`/bilag/`, `/regnskap/`), while keeping real consequences and warnings directly visible.
 
 ## Accessibility & Inclusion
 

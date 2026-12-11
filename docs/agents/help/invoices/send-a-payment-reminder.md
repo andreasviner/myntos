@@ -51,12 +51,14 @@ to the customer yourself.
 ## Steps
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. In the list «Fakturaer», find the overdue invoice and press **«Purring / inkassovarsel»**
-   on its row. (On a paid or written-off invoice, press **«Purringer»** to view earlier
-   notices and download their archived PDFs.)
-3. A card titled «Purring og inkassovarsel for faktura …» opens above the list, showing
-   days overdue, remaining principal, maximum legal purregebyr, and the current statutory
-   interest rate.
+2. In the list «Utstedte fakturaer og utkast», find the overdue invoice and
+   press **«Purring»** on its row (or click the invoice to open its detail card
+   and press **«Purring / inkassovarsel»**). On a paid or written-off invoice,
+   click the row to open its detail card and press **«Purringer»** to view
+   earlier notices and download their archived PDFs.
+3. A card titled «Purring og inkassovarsel for faktura …» opens below the
+   compact list, showing days overdue, remaining principal, maximum legal
+   purregebyr, and the current statutory interest rate.
 4. Choose **«Type varsel»**:
    - «Betalingspåminnelse (uten gebyr)»
    - «Purring (med purregebyr)»

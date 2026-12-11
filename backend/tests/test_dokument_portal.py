@@ -1,5 +1,5 @@
 """Comprehensive tests for Batch 1F:
-- EEA outbound document email client (#69) — strict separation from Cloudflare
+- EEA outbound document email client (#69): strict separation from Cloudflare
 - Customer invoice & quote portal (/vis-dokument/), read receipts & online quote acceptance
 - Pakkseddel / Følgeseddel pure-Python A4 PDF generator
 - Invoice extra PDF/image attachments

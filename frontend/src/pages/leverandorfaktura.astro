@@ -1158,7 +1158,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/attestering';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, fileSize, isoDate, kontonummer, kroner, orgnummer, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import {
     canApplyPrepayment,
     canPaySupplierInvoice,
@@ -1738,8 +1739,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         revBtn.type = 'button';
         revBtn.addEventListener('click', () => {
           const ok = window.confirm(
-            `Reversere leverandørfaktura nr. ${invoice.invoice_number} fra ${invoice.supplier_name}?\n\n` +
-              'Det føres et motbilag i samme periode, og opprinnelig bilag blir liggende i regnskapet.',
+            t(
+              `Reversere leverandørfaktura nr. ${invoice.invoice_number} fra ${invoice.supplier_name}?\n\n` +
+                'Det føres et motbilag i samme periode, og opprinnelig bilag blir liggende i regnskapet.',
+              `Reverse supplier invoice no. ${invoice.invoice_number} from ${invoice.supplier_name}?\n\n` +
+                'A reversal voucher will be posted in the same period, and the original voucher will remain in the ledger.',
+            ),
           );
           if (!ok) return;
           revBtn.disabled = true;
@@ -1839,7 +1844,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           revAppBtn.type = 'button';
           revAppBtn.addEventListener('click', () => {
             const reason = window.prompt(
-              `Oppgi begrunnelse for å reversere avregningen mot faktura nr. ${app.supplier_invoice_number} (minst 5 tegn):`,
+              t(
+                `Oppgi begrunnelse for å reversere avregningen mot faktura nr. ${app.supplier_invoice_number} (minst 5 tegn):`,
+                `Enter a reason for reversing the settlement against invoice no. ${app.supplier_invoice_number} (at least 5 characters):`,
+              ),
             );
             if (reason === null) return;
             if (reason.trim().length < 5) {
@@ -1985,7 +1993,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         revBtn.type = 'button';
         revBtn.addEventListener('click', () => {
           const reason = window.prompt(
-            `Oppgi begrunnelse for å reversere forskuddsbetalingen til ${prep.supplier_name} (minst 5 tegn):`,
+            t(
+              `Oppgi begrunnelse for å reversere forskuddsbetalingen til ${prep.supplier_name} (minst 5 tegn):`,
+              `Enter a reason for reversing the prepayment to ${prep.supplier_name} (at least 5 characters):`,
+            ),
           );
           if (reason === null) return;
           if (reason.trim().length < 5) {
@@ -2453,11 +2464,18 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (lastRevaluationPreview === null || lastRevaluationPreview.lines.length === 0) return;
       const preview = lastRevaluationPreview;
       const ok = window.confirm(
-        `Bokføre urealisert valutavurdering per ${isoDate(preview.as_of_date)}?\n\n` +
-          `Urealisert valutagevinst (8060): ${kroner(preview.total_unrealized_gain)}\n` +
-          `Urealisert valutatap (8160): ${kroner(preview.total_unrealized_loss)}\n` +
-          `Sum bilag (debet = kredit): ${kroner(preview.total_debit)}\n\n` +
-          'Bilaget bokføres uten mva i journal BILAG og kan reverseres som vanlig bilag ved behov.',
+        t(
+          `Bokføre urealisert valutavurdering per ${isoDate(preview.as_of_date)}?\n\n` +
+            `Urealisert valutagevinst (8060): ${kroner(preview.total_unrealized_gain)}\n` +
+            `Urealisert valutatap (8160): ${kroner(preview.total_unrealized_loss)}\n` +
+            `Sum bilag (debet = kredit): ${kroner(preview.total_debit)}\n\n` +
+            'Bilaget bokføres uten mva i journal BILAG og kan reverseres som vanlig bilag ved behov.',
+          `Post unrealised FX revaluation as of ${isoDate(preview.as_of_date)}?\n\n` +
+            `Unrealised FX gain (8060): ${kroner(preview.total_unrealized_gain)}\n` +
+            `Unrealised FX loss (8160): ${kroner(preview.total_unrealized_loss)}\n` +
+            `Voucher total (debit = credit): ${kroner(preview.total_debit)}\n\n` +
+            'The voucher is posted without VAT in the BILAG journal and can be reversed like a regular voucher if needed.',
+        ),
       );
       if (!ok) return;
       revalPostBtn.disabled = true;
@@ -2515,7 +2533,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       selskap = current;
-      el('#orgnr').textContent = `${selskap.name} · Org.nr. ${orgnummer(selskap.orgnr)}`;
+      el('#orgnr').textContent = `${selskap.name} · ${companyOrgnrLabel(selskap.orgnr)}`;
 
       const [cat, allParties] = await Promise.all([
         getCompanyCatalogue(selskap.id),

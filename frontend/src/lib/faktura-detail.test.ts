@@ -1,0 +1,358 @@
+import { describe, expect, it } from 'vitest';
+import type { Faktura, Unit } from './api';
+import {
+  canOpenInvoiceDetail,
+  detailHeading,
+  detailStatusTone,
+  findRelatedDocuments,
+  formatBuyerAddress,
+  formatPercent,
+  formatQuantity,
+  hasLineDiscount,
+  hasNonZeroDecimal,
+  hasPositiveDecimal,
+  invoiceBilagHref,
+  listRowShortcuts,
+  unitLabel,
+} from './faktura-detail';
+
+function makeDoc(overrides: Partial<Faktura> = {}): Faktura {
+  return {
+    id: 1,
+    document_type: 'faktura',
+    status: 'utstedt',
+    document_number: '1001',
+    party_id: 10,
+    buyer_name: 'Nordic Test AS',
+    buyer_orgnr: '912345678',
+    buyer_address_line: 'Storgata 1',
+    buyer_postal_code: '0155',
+    buyer_city: 'Oslo',
+    buyer_country: 'NO',
+    buyer_is_business: true,
+    seller_name: 'Selger AS',
+    seller_orgnr: '987654321',
+    seller_vat_registered: true,
+    seller_in_foretaksregisteret: true,
+    seller_bank_account: '15062033158',
+    bank_account_id: 1,
+    issue_date: '2026-12-10',
+    delivery_date: '2026-12-10',
+    delivery_place: 'Oslo',
+    due_date: '2026-12-24',
+    currency_code: 'NOK',
+    buyer_reference: 'Ola Nordmann',
+    order_reference: null,
+    payment_reference: '000010012',
+    payment_reference_auto: true,
+    note: null,
+    reverse_charge: false,
+    lines: [],
+    subtotals: [],
+    net_total: '1000.00',
+    vat_total: '250.00',
+    gross_total: '1250.00',
+    markings: ['Foretaksregisteret'],
+    violations: [],
+    voucher_id: 42,
+    credits_document_id: null,
+    credited_by_document_id: null,
+    credited_by_document_ids: [],
+    has_ehf: true,
+    ehf_sending: null,
+    payment_state: 'ubetalt',
+    paid_amount: '0.00',
+    outstanding: '1250.00',
+    overdue: false,
+    payments: [],
+    ...overrides,
+  };
+}
+
+describe('faktura-detail helpers', () => {
+  it('checks decimal strings without float conversion', () => {
+    expect(hasNonZeroDecimal('0.00')).toBe(false);
+    expect(hasNonZeroDecimal('-0.00')).toBe(false);
+    expect(hasNonZeroDecimal(null)).toBe(false);
+    expect(hasNonZeroDecimal('0.01')).toBe(true);
+    expect(hasNonZeroDecimal('-10.00')).toBe(true);
+
+    expect(hasPositiveDecimal('0.00')).toBe(false);
+    expect(hasPositiveDecimal('-10.00')).toBe(false);
+    expect(hasPositiveDecimal('10.00')).toBe(true);
+  });
+
+  it('formats decimal quantities and percentages cleanly', () => {
+    expect(formatQuantity('10.00')).toBe('10');
+    expect(formatQuantity('2.5000')).toBe('2,5');
+    expect(formatQuantity('1250.75')).toBe('1\u00a0250,75');
+    expect(formatQuantity('0.00')).toBe('0');
+    expect(formatQuantity('-3.50')).toBe('-3,5');
+    expect(formatPercent('25.00')).toBe('25 %');
+    expect(formatPercent('12.50')).toBe('12,5 %');
+    expect(formatPercent('0')).toBe('0 %');
+  });
+
+  it('detects whether any line carries a discount', () => {
+    expect(hasLineDiscount([{ discount_percent: '0' }, { discount_percent: '0.00' }])).toBe(false);
+    expect(hasLineDiscount([{ discount_percent: '0' }, { discount_percent: '10.00' }])).toBe(true);
+  });
+
+  it('resolves UN/ECE unit codes with fallback', () => {
+    const units: Unit[] = [
+      { code: 'EA', label: 'stk' },
+      { code: 'HUR', label: 'timer' },
+    ];
+    expect(unitLabel('HUR', units)).toBe('timer');
+    expect(unitLabel('ea', units)).toBe('stk');
+    expect(unitLabel('DAY', units)).toBe('DAY');
+  });
+
+  it('builds headings for invoices, credit notes, and drafts', () => {
+    expect(detailHeading({ document_type: 'faktura', status: 'utstedt', document_number: '1001' })).toBe(
+      'Faktura 1001',
+    );
+    expect(
+      detailHeading({ document_type: 'kreditnota', status: 'utstedt', document_number: '1002' }),
+    ).toBe('Kreditnota 1002');
+    expect(detailHeading({ document_type: 'faktura', status: 'utkast', document_number: null })).toBe(
+      'Fakturautkast',
+    );
+  });
+
+  it('formats buyer addresses and omits Norway as the domestic default', () => {
+    const country = (code: string) => (code === 'SE' ? 'Sverige' : code);
+    expect(
+      formatBuyerAddress(
+        {
+          buyer_address_line: 'Storgata 1',
+          buyer_postal_code: '0155',
+          buyer_city: 'Oslo',
+          buyer_country: 'NO',
+        },
+        country,
+      ),
+    ).toBe('Storgata 1, 0155 Oslo');
+    expect(
+      formatBuyerAddress(
+        {
+          buyer_address_line: 'Kungsgatan 10',
+          buyer_postal_code: '111 43',
+          buyer_city: 'Stockholm',
+          buyer_country: 'SE',
+        },
+        country,
+      ),
+    ).toBe('Kungsgatan 10, 111 43 Stockholm, Sverige');
+  });
+
+  it('builds /bilag/ search links for both issued invoices and credit notes', () => {
+    expect(
+      invoiceBilagHref({
+        voucher_id: 42,
+        issue_date: '2026-12-10',
+        document_number: '1001',
+        document_type: 'faktura',
+      }),
+    ).toBe('/bilag/?aar=2026&sok=Faktura+1001');
+    expect(
+      invoiceBilagHref({
+        voucher_id: 43,
+        issue_date: '2026-12-11',
+        document_number: '1002',
+        document_type: 'kreditnota',
+      }),
+    ).toBe('/bilag/?aar=2026&sok=Kreditnota+1002');
+    expect(
+      invoiceBilagHref({
+        voucher_id: null,
+        issue_date: null,
+        document_number: null,
+        document_type: 'faktura',
+      }),
+    ).toBeNull();
+  });
+
+  it('resolves related original invoice and deduplicated credit notes', () => {
+    const invoice = makeDoc({
+      id: 10,
+      document_number: '1001',
+      credited_by_document_id: 11,
+      credited_by_document_ids: [11, 12],
+    });
+    const credit1 = makeDoc({
+      id: 11,
+      document_type: 'kreditnota',
+      document_number: '1002',
+      credits_document_id: 10,
+    });
+    const credit2 = makeDoc({
+      id: 12,
+      document_type: 'kreditnota',
+      document_number: '1003',
+      credits_document_id: 10,
+    });
+    const all = [invoice, credit1, credit2];
+
+    const fromInvoice = findRelatedDocuments(invoice, all);
+    expect(fromInvoice.creditsDoc).toBeNull();
+    expect(fromInvoice.creditedByDocs.map((d) => d.id)).toEqual([11, 12]);
+
+    const fromCredit = findRelatedDocuments(credit1, all);
+    expect(fromCredit.creditsDoc?.id).toBe(10);
+    expect(fromCredit.creditedByDocs).toEqual([]);
+  });
+
+  it('determines detail-card eligibility and status tones', () => {
+    expect(canOpenInvoiceDetail({ status: 'utstedt' }, true)).toBe(true);
+    expect(canOpenInvoiceDetail({ status: 'utstedt' }, false)).toBe(true);
+    expect(canOpenInvoiceDetail({ status: 'utkast' }, true)).toBe(false);
+    expect(canOpenInvoiceDetail({ status: 'utkast' }, false)).toBe(true);
+
+    expect(
+      detailStatusTone({
+        status: 'utstedt',
+        document_type: 'faktura',
+        payment_state: 'betalt',
+        overdue: false,
+      }),
+    ).toBe('ok');
+    expect(
+      detailStatusTone({
+        status: 'utstedt',
+        document_type: 'faktura',
+        payment_state: 'ubetalt',
+        overdue: true,
+      }),
+    ).toBe('danger');
+    expect(
+      detailStatusTone({
+        status: 'utstedt',
+        document_type: 'faktura',
+        payment_state: 'delvis_betalt',
+        overdue: false,
+      }),
+    ).toBe('warn');
+    expect(
+      detailStatusTone({
+        status: 'utstedt',
+        document_type: 'faktura',
+        payment_state: 'ubetalt',
+        overdue: false,
+      }),
+    ).toBe('info');
+    expect(
+      detailStatusTone({
+        status: 'utkast',
+        document_type: 'faktura',
+        payment_state: null,
+        overdue: false,
+      }),
+    ).toBe('muted');
+    expect(
+      detailStatusTone({
+        status: 'utstedt',
+        document_type: 'faktura',
+        payment_state: 'kreditert',
+        overdue: false,
+      }),
+    ).toBe('muted');
+    expect(
+      detailStatusTone({
+        status: 'utstedt',
+        document_type: 'kreditnota',
+        payment_state: null,
+        overdue: false,
+      }),
+    ).toBe('muted');
+  });
+
+  it('keeps grid row shortcuts concise and tailored to invoice state', () => {
+    // Paid invoices get only calm PDF + Copy shortcuts (no reminders, EHF send, or credit in grid).
+    expect(
+      listRowShortcuts(
+        makeDoc({ payment_state: 'betalt', overdue: false }),
+        { mayWrite: true, canSendEhf: false },
+      ),
+    ).toEqual([
+      { kind: 'pdf', tone: 'muted' },
+      { kind: 'copy', tone: 'muted' },
+    ]);
+
+    // Unpaid invoice gets Register payment (primary), optional EHF send, and PDF.
+    expect(
+      listRowShortcuts(
+        makeDoc({ payment_state: 'ubetalt', overdue: false }),
+        { mayWrite: true, canSendEhf: true },
+      ),
+    ).toEqual([
+      { kind: 'pay', tone: 'primary' },
+      { kind: 'send-ehf', tone: 'muted' },
+      { kind: 'pdf', tone: 'muted' },
+    ]);
+
+    // Overdue unpaid invoice adds the reminder shortcut without credit or write-off clutter.
+    expect(
+      listRowShortcuts(
+        makeDoc({ payment_state: 'ubetalt', overdue: true }),
+        { mayWrite: true, canSendEhf: false },
+      ),
+    ).toEqual([
+      { kind: 'pay', tone: 'primary' },
+      { kind: 'reminder', tone: 'muted' },
+      { kind: 'pdf', tone: 'muted' },
+    ]);
+
+    // Drafts offer Edit, PDF, Delete to writers; PDF only to readers.
+    expect(
+      listRowShortcuts(
+        makeDoc({ status: 'utkast', payment_state: null }),
+        { mayWrite: true, canSendEhf: false },
+      ),
+    ).toEqual([
+      { kind: 'edit', tone: 'primary' },
+      { kind: 'pdf', tone: 'muted' },
+      { kind: 'delete', tone: 'danger' },
+    ]);
+    expect(
+      listRowShortcuts(
+        makeDoc({ status: 'utkast', payment_state: null }),
+        { mayWrite: false, canSendEhf: false },
+      ),
+    ).toEqual([{ kind: 'pdf', tone: 'muted' }]);
+
+    // Credit notes offer Refund while refundable, optional EHF send, and PDF.
+    expect(
+      listRowShortcuts(
+        makeDoc({
+          document_type: 'kreditnota',
+          payment_state: null,
+          remaining_refundable: '1250.00',
+        }),
+        { mayWrite: true, canSendEhf: true },
+      ),
+    ).toEqual([
+      { kind: 'refund', tone: 'primary' },
+      { kind: 'send-ehf', tone: 'muted' },
+      { kind: 'pdf', tone: 'muted' },
+    ]);
+    expect(
+      listRowShortcuts(
+        makeDoc({
+          document_type: 'kreditnota',
+          payment_state: null,
+          remaining_refundable: '0.00',
+        }),
+        { mayWrite: true, canSendEhf: false },
+      ),
+    ).toEqual([{ kind: 'pdf', tone: 'muted' }]);
+
+    // Read-only roles only see PDF in the grid.
+    expect(
+      listRowShortcuts(
+        makeDoc({ payment_state: 'ubetalt', overdue: true }),
+        { mayWrite: false, canSendEhf: true },
+      ),
+    ).toEqual([{ kind: 'pdf', tone: 'muted' }]);
+  });
+});

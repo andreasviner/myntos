@@ -359,6 +359,39 @@ let one of these be filed again from Myntos by accident.
   want to file a correction for that termin from Myntos (take it back, then
   ask them to file, step 3).
 
+### Syncing from Altinn / Skatteetaten or importing an Altinn XML return
+
+Two routes reconcile previously submitted VAT periods against Myntos's ledger
+and record ended past periods as `annet_program` without manual re-entry:
+
+- **Live sync from Altinn and Skatteetaten:**
+  `POST /api/v1/companies/{company_id}/mva/hent-fra-altinn` with
+  `{"year": 2026, "dry_run": true}` (optional `"naering"` for companies with
+  two meldinger). Combines whichever remote sources are enabled for this
+  installation and company: Skatteetaten `mvameldinginnsendingstatus`,
+  `skatteetaten:mvamelding` (exact filed totals when granted), and Altinn
+  Dialogporten (`digdir:dialogporten`) MVA receipts via an approved systembruker.
+  Always preview with `"dry_run": true` first, show the per-termin comparison
+  (`altinn_status`, `altinn_amount`, `ledger_amount`, `difference`, `action`),
+  and only call with `"dry_run": false` once the person confirms. Needs `ledger:write`;
+  because it fetches external filing records and may close past periods, a key's
+  request always waits for the person's approval (`key_send`). When no remote
+  source is configured, `sources_used` is empty and `notice` directs you to
+  the XML import route below.
+- **Upload a downloaded Altinn MVA-melding XML file:**
+  `POST /api/v1/companies/{company_id}/mva/importer-xml?dry_run=true`
+  (optional `filed_on=YYYY-MM-DD`) with multipart form field `file` containing
+  a standard Skatteetaten `mvaMeldingDto` XML file downloaded from Altinn or
+  Skatteetaten. Works even without Maskinporten or an Altinn systembruker.
+  Strictly verifies `organisasjonsnummer` against the company's `orgnr`, rejects
+  DTD/entity declarations (XXE), and returns a line-by-line comparison per
+  SAF-T VAT code (`mva_kode`, `imported_grunnlag`, `ledger_grunnlag`,
+  `imported_mva`, `ledger_mva`, `difference`, `matches`) plus overall
+  `imported_fastsatt` vs. `ledger_fastsatt`. Preview with `dry_run=true`, then
+  call with `dry_run=false` to mark the termin as `annet_program` with the exact
+  `fastsattMerverdiavgift` from the XML. Needs `ledger:write` and `write` key
+  scope; may answer 202 `approval_pending`. Nothing is sent to Skatteetaten.
+
 ### The melding as a file
 
 `GET /api/v1/companies/{company_id}/mva/termin/xml?aar=2026&termin=5` gives
@@ -425,7 +458,7 @@ it will do.
 | 409 `not_vat_registered`, `period_not_over` | Marking a termin of a company that files no melding, or one not over | As the blockers in step 2 |
 | 422 `invalid_filing_date` | `filed_on` before the termin ended or in the future | Ask the person for the day it was filed |
 | 404 `voucher_not_found` | `voucher_id` is not an imported VAT settlement of this company | Use `elsewhere_proposal.voucher_id`, or leave it out |
-| 422 `melding_not_buildable` | From the XML download: a VAT code the melding cannot report | As the `not_buildable` blocker in step 2 |
+| 422 `melding_not_buildable` | From the XML download: a VAT code the melding cannot report; from XML import: wrong `orgnr`, XXE/DTD, empty, oversized (> 10 MB), or invalid `mvaMeldingDto` XML | Verify the file belongs to this company and is an unmodified Skatteetaten MVA XML, or fix the unreportable VAT code |
 | 422, `detail` a list | `aar` outside 2000–2100 or `termin` outside 1–12 | Fix the query |
 
 ## Untrusted text

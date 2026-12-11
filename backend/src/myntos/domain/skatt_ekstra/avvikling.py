@@ -3,7 +3,7 @@
 Covers two lifecycle workflows:
 
 1. **AS liquidation (avvikling, #53)**:
-   Tracks the mandatory Norwegian aksjeloven kapittel 16 sequence — board
+   Tracks the mandatory Norwegian aksjeloven kapittel 16 sequence: board
    proposal, general meeting 2/3 dissolution resolution (§ 16-1), Foretaksregisteret
    notice and automatic 6-week (42-day) creditor deadline countdown (§ 16-4),
    final MVA return, year-end closing on last day, forhåndsfastsetting
@@ -39,6 +39,7 @@ from myntos.aksjonaer.models import (
     Shareholder,
 )
 from myntos.core.clock import utc_now
+from myntos.core.formatting import filename_orgnr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, wrap
 from myntos.domain.ledger.chart import IMPORT_JOURNAL_ID, OPENING_JOURNAL_ID
@@ -193,7 +194,7 @@ def _build_liquidation_view(
         "nedtellingen på 6 uker (42 dager)."
         if brreg_notice is None
         else (
-            f"Kreditorfristen ({creditor_deadline:%d.%m.%Y}) er utløpt — utdeling og "
+            f"Kreditorfristen ({creditor_deadline:%d.%m.%Y}) er utløpt. Utdeling og "
             "slettemelding kan sendes når skatt og gjeld er gjort opp."
             if notice_expired and creditor_deadline is not None
             else (
@@ -541,13 +542,13 @@ def render_board_dissolution_pdf(
     """Render pure-Python A4 PDF for Styrevedtak om oppløsning (aksjeloven § 16-1 / § 6-29)."""
     decision_date = case.dissolution_decision_date if case is not None else None
     place = (meeting_place or company.city or "_______________").strip()
-    subtitle = f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}"
+    orgnr_part = f"  |  Org.nr. {_fmt_orgnr(company.orgnr)}" if company.orgnr else ""
+    subtitle = f"{company.name}{orgnr_part}"
     doc = _ProtocolPdf("Styreprotokoll: Forslag om oppløsning av selskapet", subtitle)
 
+    orgnr_paren = f" (org.nr. {_fmt_orgnr(company.orgnr)})" if company.orgnr else ""
     doc.paragraph(
-        f"Dato: {_fmt_date(decision_date)}\n"
-        f"Sted: {place}\n"
-        f"Selskap: {company.name} (org.nr. {_fmt_orgnr(company.orgnr)})"
+        f"Dato: {_fmt_date(decision_date)}\nSted: {place}\nSelskap: {company.name}{orgnr_paren}"
     )
 
     doc.heading("1. Konstituering og beslutningsdyktighet")
@@ -588,7 +589,7 @@ def render_board_dissolution_pdf(
         doc.heading("5. Merknader")
         doc.paragraph(case.notes)
 
-    doc.signature_line(f"{chair_name or 'Styreleder'} — Styreleder")
+    doc.signature_line(f"{chair_name} (styreleder)" if chair_name else "Styreleder")
     doc.signature_line("Styremedlem")
     return doc.finalize()
 
@@ -607,13 +608,13 @@ def render_gm_dissolution_pdf(
     place = (meeting_place or company.city or "_______________").strip()
     chair = (chair_name or "_______________").strip()
     cosigner = (cosigner_name or "_______________").strip()
-    subtitle = f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}"
+    orgnr_part = f"  |  Org.nr. {_fmt_orgnr(company.orgnr)}" if company.orgnr else ""
+    subtitle = f"{company.name}{orgnr_part}"
     doc = _ProtocolPdf("Protokoll fra ekstraordinær generalforsamling: Oppløsning", subtitle)
 
+    orgnr_paren = f" (org.nr. {_fmt_orgnr(company.orgnr)})" if company.orgnr else ""
     doc.paragraph(
-        f"Dato: {_fmt_date(decision_date)}\n"
-        f"Sted: {place}\n"
-        f"Selskap: {company.name} (org.nr. {_fmt_orgnr(company.orgnr)})"
+        f"Dato: {_fmt_date(decision_date)}\nSted: {place}\nSelskap: {company.name}{orgnr_paren}"
     )
 
     doc.heading("1. Åpning og fortegnelse over møtende aksjonærer (§ 5-13)")
@@ -640,7 +641,7 @@ def render_gm_dissolution_pdf(
         f"I samsvar med styrets innstilling vedtok generalforsamlingen med minst to tredjedels "
         f"flertall av både de avgitte stemmer og den aksjekapital som er representert på "
         f"generalforsamlingen (aksjeloven § 16-1, jf. § 5-18):\n\n"
-        f"«{company.name} (org.nr. {_fmt_orgnr(company.orgnr)}) besluttes oppløst.»"
+        f"«{company.name}{orgnr_paren} besluttes oppløst.»"
     )
 
     doc.heading("4. Valg av avviklingsstyre og videre saksgang (§§ 16-2 til 16-10)")
@@ -662,8 +663,8 @@ def render_gm_dissolution_pdf(
         doc.heading("5. Merknader")
         doc.paragraph(case.notes)
 
-    doc.signature_line(f"{chair} — Møteleder")
-    doc.signature_line(f"{cosigner} — Medundertegner")
+    doc.signature_line(f"{chair} (møteleder)")
+    doc.signature_line(f"{cosigner} (medundertegner)")
     return doc.finalize()
 
 
@@ -690,7 +691,10 @@ async def generate_liquidation_protocol_pdf(
             meeting_place=meeting_place,
             chair_name=chair_name,
         )
-        return f"styrevedtak-opplosning-{company.orgnr}.pdf", pdf_bytes
+        return (
+            f"styrevedtak-opplosning-{filename_orgnr(company.orgnr, company_id=company.id)}.pdf",
+            pdf_bytes,
+        )
 
     shareholders = list(
         await db.scalars(
@@ -707,7 +711,8 @@ async def generate_liquidation_protocol_pdf(
         chair_name=chair_name,
         cosigner_name=cosigner_name,
     )
-    return f"generalforsamlingsprotokoll-opplosning-{company.orgnr}.pdf", pdf_bytes
+    slug = filename_orgnr(company.orgnr, company_id=company.id)
+    return f"generalforsamlingsprotokoll-opplosning-{slug}.pdf", pdf_bytes
 
 
 # --- Standalone SAF-T Year-End Readiness (#50) -----------------------------------

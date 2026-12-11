@@ -1,5 +1,5 @@
 # Convenience targets. On Windows without make, run the underlying commands
-# directly — they are listed in README.md.
+# directly; they are listed in README.md.
 
 .PHONY: help backend frontend timelister ansatt test lint format deploy
 
@@ -26,9 +26,9 @@ test:
 
 lint:
 	cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy src tests
-	cd frontend && pnpm check && pnpm build && pnpm check:seo
-	cd timelister && pnpm check && pnpm build
-	cd ansatt && pnpm check && pnpm build
+	cd frontend && pnpm check && pnpm build && pnpm check:seo && pnpm check:i18n --strict
+	cd timelister && pnpm check && pnpm build && pnpm check:i18n
+	cd ansatt && pnpm check && pnpm build && pnpm check:i18n
 
 format:
 	cd backend && uv run ruff check --fix . && uv run ruff format .

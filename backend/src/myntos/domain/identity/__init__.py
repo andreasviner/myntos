@@ -1,6 +1,6 @@
 """Application accounts, organizations and access control.
 
-Who is logged into Myntos — as opposed to :mod:`myntos.auth.maskinporten` and
+Who is logged into Myntos, as opposed to :mod:`myntos.auth.maskinporten` and
 :mod:`myntos.auth.idporten`, which establish who we are to Skatteetaten. The
 two planes never substitute for each other: a Myntos session authorises
 bookkeeping in this application, and an ID-porten login is still required
@@ -8,11 +8,11 @@ before anything is submitted to the authorities.
 
 Three layers:
 
-- :mod:`myntos.domain.identity.models` — the tables, and the reasoning behind
+- :mod:`myntos.domain.identity.models`: the tables, and the reasoning behind
   their shape (organization-as-tenant, credentials, revocable sessions).
-- :mod:`myntos.domain.identity.access` — the role → permission table. Pure.
-- :mod:`myntos.domain.identity.service` — the operations: register, sign in,
-  invite, change roles.
+- :mod:`myntos.domain.identity.access`: the role → permission table. Pure.
+- :mod:`myntos.domain.identity.service`: the operations (register, sign in,
+  invite, change roles).
 """
 
 from myntos.domain.identity.access import (

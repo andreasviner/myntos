@@ -519,6 +519,10 @@ async def upload_files(
             "selskapet har allerede 10 aktive eller upostede importer. "
             "Slett eller fullfør en eksisterende import før du laster opp en ny."
         )
+    # Release the database connection before reading up to 2 GB of multipart
+    # upload data and writing working copies to storage.
+    await db.commit()
+    await db.close()
     async with request.form(max_files=200, max_fields=20) as form:
         fields = _fields(form)
         purpose = ImportPurpose.SAMMENLIGNING if fields.sammenlign else ImportPurpose.IMPORT
@@ -546,13 +550,19 @@ async def upload_files(
             user_id=user.id,
             key_id=context.agent_key.id if context.agent_key is not None else None,
         )
+        # Build the response before committing and closing so ``_response``
+        # does not open a fresh transaction that sits idle while
+        # ``BackgroundTasks`` runs ``jobs.read`` ahead of ``get_session``
+        # teardown.
+        response = await _response(db, context, job)
         # Committed before the answer, so the work below finds the row it reads.
         await db.commit()
+        await db.close()
     except Exception:
         await jobs.forget(working, [file.key for file in kept])
         raise
     background.add_task(jobs.read, sessions, working, job.id)
-    return await _response(db, context, job)
+    return response
 
 
 @router.get("/companies/{company_id}/saft/innlesing", openapi_extra=KEY_READ)
@@ -654,9 +664,11 @@ async def post_import(
         key_id=context.agent_key.id if context.agent_key is not None else None,
         may_chart=has_permission(context.membership.role, Permission.LEDGER_CHART),
     )
+    response = await _response(db, context, job)
     await db.commit()
+    await db.close()
     background.add_task(jobs.post, sessions, working, job.id, storage)
-    return await _response(db, context, job)
+    return response
 
 
 @router.delete(
@@ -676,6 +688,7 @@ async def discard_import(
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     keys = await jobs.discard(db, company=context.company, import_pk=import_id)
     await db.commit()
+    await db.close()
     await jobs.forget(working, keys)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

@@ -29,6 +29,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.konsern import avanser_skatt, service
@@ -60,7 +61,7 @@ class GroupMemberResponse(BaseModel):
     group_id: int
     member_company_id: int
     member_company_name: str
-    member_orgnr: str
+    member_orgnr: str | None
     ownership_percent: Decimal
     role: str
 
@@ -126,7 +127,7 @@ class ConsolidatedLineResponse(BaseModel):
 class ConsolidatedMemberSummaryResponse(BaseModel):
     company_id: int
     company_name: str
-    orgnr: str
+    orgnr: str | None
     role: str
     ownership_percent: Decimal
     driftsinntekter: Decimal
@@ -170,7 +171,7 @@ class SimpleLineResponse(BaseModel):
 class MellombalanseResponse(BaseModel):
     company_id: int
     company_name: str
-    orgnr: str
+    orgnr: str | None
     start_date: date
     as_of_date: date
     voucher_count: int
@@ -603,10 +604,11 @@ async def download_konsern_consolidation_pdf(
         financial_year=year,
     )
     pdf_bytes = konsern_export.render_consolidated_pdf(context.company, rep)
+    slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)
     return file_response(
         pdf_bytes,
         media_type=PDF_CONTENT_TYPE,
-        filename=f"konsernregnskap_{context.company.orgnr}_{year}.pdf",
+        filename=f"konsernregnskap_{slug}_{year}.pdf",
     )
 
 
@@ -636,10 +638,11 @@ async def download_konsern_consolidation_csv(
         financial_year=year,
     )
     csv_bytes = konsern_export.render_consolidated_csv(context.company, rep)
+    slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)
     return file_response(
         csv_bytes,
         media_type=CSV_CONTENT_TYPE,
-        filename=f"konsernregnskap_{context.company.orgnr}_{year}.csv",
+        filename=f"konsernregnskap_{slug}_{year}.csv",
     )
 
 
@@ -738,7 +741,10 @@ async def download_mellombalanse_pdf(
     return file_response(
         pdf_bytes,
         media_type=PDF_CONTENT_TYPE,
-        filename=f"mellombalanse_{context.company.orgnr}_{cutoff.isoformat()}.pdf",
+        filename=(
+            f"mellombalanse_{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
+            f"_{cutoff.isoformat()}.pdf"
+        ),
     )
 
 
@@ -809,7 +815,10 @@ async def download_rf1321_xml(
     return file_response(
         xml_bytes,
         media_type=XML_CONTENT_TYPE,
-        filename=f"rf1321_{context.company.orgnr}_{year}.xml",
+        filename=(
+            f"rf1321_{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
+            f"_{year}.xml"
+        ),
     )
 
 

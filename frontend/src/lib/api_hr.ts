@@ -13,11 +13,13 @@ import {
   request,
   requestBlob,
   type Employee,
+  type PayrollDraftLineOverridePayload,
   type PayrollPreview,
   type PayrollPreviewLine,
   type PayrollRun,
   type PayrollRunInputPayload,
   type PayrollRunLine,
+  type UpdatePayrollRunDraftPayload,
 } from './api';
 
 // --- Extended payroll depth types (keeps shared api.ts untouched) ---------------
@@ -47,6 +49,12 @@ export interface ExtendedPayrollVariableLinePayload {
 
 export interface ExtendedPayrollRunInputPayload
   extends Omit<PayrollRunInputPayload, 'variable_lines'> {
+  variable_lines?: ExtendedPayrollVariableLinePayload[];
+}
+
+export interface ExtendedUpdatePayrollRunDraftPayload
+  extends Omit<UpdatePayrollRunDraftPayload, 'variable_lines'> {
+  overrides?: PayrollDraftLineOverridePayload[];
   variable_lines?: ExtendedPayrollVariableLinePayload[];
 }
 
@@ -91,6 +99,17 @@ export const createPayrollRunExtended = (
   payload: ExtendedPayrollRunInputPayload,
 ): Promise<ExtendedPayrollRun> =>
   json<ExtendedPayrollRun>(`/api/v1/companies/${companyId}/lonn/kjoringer`, 'POST', payload);
+
+export const updatePayrollRunExtended = (
+  companyId: number,
+  payrollRunId: number,
+  payload: ExtendedUpdatePayrollRunDraftPayload,
+): Promise<ExtendedPayrollRun> =>
+  json<ExtendedPayrollRun>(
+    `/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}`,
+    'PATCH',
+    payload,
+  );
 
 // --- Payroll depth (naturalytelser, trekk, lønnsarter, brukerkobling) -----------
 
@@ -226,6 +245,7 @@ export const updateEmployeeBenefit = (
   benefitId: number,
   payload: Partial<CreateEmployeeBenefitPayload> & {
     recalculate_value?: boolean;
+    year?: number;
     clear_end_date?: boolean;
   },
 ): Promise<EmployeeBenefit> =>

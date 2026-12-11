@@ -1002,3 +1002,145 @@ def test_delete_unposted_claim_and_gdpr_has_books_for_draft_claim(client: TestCl
     preview_after = client.get(f"/api/v1/companies/{cid}/sletting")
     assert preview_after.status_code == 200
     assert preview_after.json()["outcome"] == "deleted"
+
+
+def test_travel_pdf_uses_claim_year_rate_table_labels_and_km_rate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify domain/reise/pdf.py resolves diett labels and ENK km rate via rates_for_year."""
+    import io
+    from dataclasses import replace
+    from datetime import UTC, date, datetime
+
+    from pypdf import PdfReader
+
+    from myntos.domain.ledger.models import Company
+    from myntos.domain.reise import pdf as reise_pdf
+    from myntos.domain.reise import rates as reise_rates
+    from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind
+    from myntos.domain.reise.service import ClaimItemView, ClaimView
+
+    diett_2027 = dict(reise_rates.RATES_2026.diett)
+    diett_2027[DiettType.DAG_6_12] = replace(
+        diett_2027[DiettType.DAG_6_12],
+        label="Dagsreise 6 til 12 timer (2027-etikett)",
+    )
+    rates_2027 = replace(
+        reise_rates.RATES_2026,
+        year=2027,
+        provisional=False,
+        km_tax_free=Decimal("3.85"),
+        diett=diett_2027,
+    )
+    monkeypatch.setitem(reise_rates.RATES_BY_YEAR, 2027, rates_2027)
+
+    company = Company(name="Reise Test AS", orgnr="910000004")
+
+    # 1) Diett label comes from 2027 rate table, not hardcoded RATES_2026.
+    diett_claim = ClaimView(
+        id=1,
+        company_id=1,
+        claim_number=1,
+        claim_type=ClaimType.REISEREGNING,
+        status=ClaimStatus.GODKJENT,
+        journal="REISE",
+        employee_id=None,
+        payroll_run_id=None,
+        claimant_name="Kari Nordmann",
+        title="Kundemøte Bergen",
+        purpose="Møte",
+        departure_at=None,
+        return_at=None,
+        destination="Bergen",
+        rate_scheme=RateScheme.SKATTEETATEN_TREKKFRI,
+        total_amount=Decimal("200.00"),
+        tax_free_amount=Decimal("200.00"),
+        taxable_amount=Decimal("0.00"),
+        transaction_id=None,
+        voucher_no=None,
+        payout_transaction_id=None,
+        payout_voucher_no=None,
+        reversal_transaction_id=None,
+        reversal_voucher_no=None,
+        payout_reversal_transaction_id=None,
+        payout_reversal_voucher_no=None,
+        approved_by_id=None,
+        approved_by_name=None,
+        approved_at=None,
+        created_by_id=None,
+        created_by_name=None,
+        created_at=datetime(2027, 2, 10, 12, 0, tzinfo=UTC),
+        items=[
+            ClaimItemView(
+                id=1,
+                line_no=1,
+                item_kind=ItemKind.DIETT,
+                occurred_on=date(2027, 2, 10),
+                description="Diett",
+                from_place=None,
+                to_place=None,
+                vehicle_reg=None,
+                km=None,
+                passengers=0,
+                trailer=False,
+                off_road=False,
+                diett_type=DiettType.DAG_6_12,
+                country_code=None,
+                quantity=1,
+                breakfast_covered=False,
+                lunch_covered=False,
+                dinner_covered=False,
+                gross_amount=Decimal("200.00"),
+                currency="NOK",
+                foreign_amount=None,
+                exchange_rate=None,
+                tax_code="0",
+                account_number="7140",
+                tax_free_amount=Decimal("200.00"),
+                taxable_amount=Decimal("0.00"),
+            ),
+        ],
+        attachments=[],
+    )
+    diett_pdf = reise_pdf.render(company, diett_claim)
+    diett_text = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(diett_pdf)).pages)
+    assert "Dagsreise 6 til 12 timer (2027-etikett)" in diett_text
+
+    # 2) ENK kjørebok footer pulls km_tax_free from 2027 rate table (3,85 kr/km).
+    kb_claim = replace(
+        diett_claim,
+        claim_type=ClaimType.KJOREBOK,
+        items=[
+            ClaimItemView(
+                id=2,
+                line_no=1,
+                item_kind=ItemKind.KJORING,
+                occurred_on=date(2027, 2, 11),
+                description="Kundebesøk",
+                from_place="Oslo",
+                to_place="Drammen",
+                vehicle_reg="EL12345",
+                km=Decimal("40.00"),
+                passengers=0,
+                trailer=False,
+                off_road=False,
+                diett_type=None,
+                country_code=None,
+                quantity=1,
+                breakfast_covered=False,
+                lunch_covered=False,
+                dinner_covered=False,
+                gross_amount=Decimal("154.00"),
+                currency="NOK",
+                foreign_amount=None,
+                exchange_rate=None,
+                tax_code="0",
+                account_number="7080",
+                tax_free_amount=Decimal("154.00"),
+                taxable_amount=Decimal("0.00"),
+            ),
+        ],
+    )
+    kb_pdf = reise_pdf.render(company, kb_claim)
+    kb_text = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(kb_pdf)).pages)
+    assert "3,85 kr/km" in kb_text

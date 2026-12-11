@@ -1,6 +1,6 @@
 """What an invoice line may say: the sellable VAT codes and the units.
 
-Pure data, validated at import against the seeded kontoplan — the same guard
+Pure data, validated at import against the seeded kontoplan. It is the same guard
 :mod:`myntos.domain.ledger.cashflow` applies, and for the same reason: a typo in
 an account number here would otherwise surface as a 500 the first time somebody
 picks that particular VAT code, long after the deploy that introduced it.
@@ -9,7 +9,7 @@ The VAT code decides two things at once, which is why they live in one row:
 
 1. **Which income account** the revenue lands on, and through that account which
    næringsspesifikasjon post it reaches. 25 % goes to 3000, 15 % to 3010, and
-   omsetning outside the VAT act to 3100 — the split exists because the
+   omsetning outside the VAT act to 3100; the split exists because the
    skattemelding wants it, not because the accounts look tidy.
 2. **How the line is presented** on the document and in the e-invoice
    (:mod:`myntos.domain.faktura.vat`).
@@ -98,31 +98,83 @@ SALES_TAX_OPTIONS_BY_CODE: dict[str, SalesTaxOption] = {
 
 @dataclass(frozen=True)
 class Unit:
-    """A UN/ECE Rec 20 unit code and what to call it in Norwegian."""
+    """A UN/ECE Rec 20 unit code and its human-readable labels."""
 
     code: str
     label: str
+    label_en: str = ""
+    compact_nb: str | None = None
+    compact_en: str | None = None
 
 
 UNITS: tuple[Unit, ...] = (
-    Unit("EA", "stk"),
-    Unit("HUR", "time"),
-    Unit("DAY", "dag"),
-    Unit("WEE", "uke"),
-    Unit("MON", "måned"),
-    Unit("ANN", "år"),
-    Unit("KGM", "kg"),
-    Unit("TNE", "tonn"),
-    Unit("LTR", "liter"),
-    Unit("MTR", "meter"),
-    Unit("MTK", "kvadratmeter"),
-    Unit("MTQ", "kubikkmeter"),
-    Unit("KMT", "kilometer"),
-    Unit("SET", "sett"),
-    Unit("PR", "par"),
+    Unit("EA", "stk", "pcs"),
+    Unit("HUR", "time", "hour"),
+    Unit("DAY", "dag", "day"),
+    Unit("WEE", "uke", "week"),
+    Unit("MON", "måned", "month"),
+    Unit("ANN", "år", "year"),
+    Unit("KGM", "kg", "kg"),
+    Unit("TNE", "tonn", "tonne"),
+    Unit("LTR", "liter", "litre"),
+    Unit("MTR", "meter", "metre"),
+    Unit("MTK", "kvadratmeter", "sq m", compact_nb="m²", compact_en="m²"),
+    Unit("MTQ", "kubikkmeter", "cu m", compact_nb="m³", compact_en="m³"),
+    Unit("KMT", "kilometer", "km", compact_nb="km", compact_en="km"),
+    Unit("SET", "sett", "set"),
+    Unit("PR", "par", "pair"),
 )
 
 UNIT_CODES: frozenset[str] = frozenset(unit.code for unit in UNITS)
+UNITS_BY_CODE: dict[str, Unit] = {unit.code: unit for unit in UNITS}
+
+# Extra UN/ECE Rec 20 codes commonly sent by external suppliers in incoming EHF
+# invoices (not part of Myntos's sellable catalogue, but worth translating on
+# human-readable PDFs so buyers never read raw code letters like "C62" or "HUR").
+_EXTRA_UNIT_LABELS: dict[str, tuple[str, str]] = {
+    "C62": ("stk", "pcs"),
+    "H87": ("stk", "pcs"),
+    "NAR": ("stk", "pcs"),
+    "PCE": ("stk", "pcs"),
+    "XPP": ("stk", "pcs"),
+    "MIN": ("min", "min"),
+    "SEC": ("sek", "sec"),
+    "GRM": ("g", "g"),
+    "CMT": ("cm", "cm"),
+    "MMT": ("mm", "mm"),
+    "KWH": ("kWh", "kWh"),
+    "MWH": ("MWh", "MWh"),
+    "LS": ("sum", "sum"),
+}
+
+
+def unit_label(code: str, *, lang: str = "nb", compact: bool = False) -> str:
+    """Human-readable label for a UN/ECE Rec 20 unit code.
+
+    EHF XML always carries the standard UN/ECE code (``HUR``, ``EA``, …) as
+    required by EN 16931; human-readable PDFs and portals use this helper so a
+    recipient sees ``time`` / ``hour`` or ``stk`` / ``pcs`` instead of ``HUR``.
+    Pass ``compact=True`` for narrow table columns where ``m²`` / ``m³`` / ``km``
+    fit better than ``kvadratmeter`` / ``kubikkmeter`` / ``kilometer``.
+    """
+    cleaned = code.strip()
+    if not cleaned:
+        return ""
+    key = cleaned.upper()
+    is_en = lang.strip().lower() == "en"
+    unit = UNITS_BY_CODE.get(key)
+    if unit is not None:
+        if is_en:
+            if compact and unit.compact_en:
+                return unit.compact_en
+            return unit.label_en or unit.label
+        if compact and unit.compact_nb:
+            return unit.compact_nb
+        return unit.label
+    extra = _EXTRA_UNIT_LABELS.get(key)
+    if extra is not None:
+        return extra[1] if is_en else extra[0]
+    return cleaned
 
 
 def income_account_for(tax_code: str) -> str:

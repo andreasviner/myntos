@@ -36,6 +36,7 @@ from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, St
 from myntos.api.files import FILE_SECURITY_HEADERS, content_disposition, file_response
 from myntos.core.clock import utc_now
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.saft import dump_export, export, repatriation, service, xlsx_export
 from myntos.saft.check import Finding, Severity
 from myntos.saft.errors import UnsupportedSaftVersionError
@@ -189,16 +190,23 @@ async def download_year(
     if blocking:
         # Answered here rather than raised: the generic handler renders a
         # message and a code, and what the person needs is the list.
+        detail = (
+            "SAF-T Financial XML krever et 9-sifret organisasjonsnummer. "
+            "Bruk portabel regnskapsdump (ZIP) eller Excel-eksport (.xlsx) i stedet."
+            if not context.company.has_orgnr
+            else "SAF-T-filen ville ikke holdt ved et bokettersyn. Se funnene."
+        )
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
-                "detail": "SAF-T-filen ville ikke holdt ved et bokettersyn. Se funnene.",
+                "detail": detail,
                 "code": "saft_not_exportable",
                 "findings": [f.model_dump() for f in _findings(blocking)],
             },
         )
+    orgnr = require_company_orgnr(context.company, feature="SAF-T Financial XML")
     content = export.build_xml(snapshot.audit, version)
-    name = export.filename(context.company.orgnr, created_at)
+    name = export.filename(orgnr, created_at)
     return file_response(
         content,
         media_type="application/xml",
@@ -399,7 +407,9 @@ async def download_section_7_5_letter(
     (any role) and ``read`` scope for agent keys.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
-    name = repatriation.section_7_5_filename(context.company.orgnr, fmt)
+    name = repatriation.section_7_5_filename(
+        context.company.orgnr, fmt, company_id=context.company.id
+    )
     if fmt == "txt":
         body = repatriation.render_section_7_5_text(context.company).encode("utf-8")
         return file_response(
@@ -458,7 +468,9 @@ async def download_excel_workbook(
         created_at=utc_now(),
     )
     content = xlsx_export.build_workbook(snapshot.audit)
-    name = xlsx_export.workbook_filename(context.company.orgnr, target_year)
+    name = xlsx_export.workbook_filename(
+        context.company.orgnr, target_year, company_id=context.company.id
+    )
     return file_response(
         content,
         media_type=xlsx_export.XLSX_MEDIA_TYPE,

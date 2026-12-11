@@ -92,9 +92,11 @@ attachments to imported vouchers, and unmatched files are archived safely.
    - Tripletex's PDF printout of vouchers goes automatically to «Vedlegg fra
      Tripletex» further down.
    - Additional files (a generic bilag ZIP archive, a saldobalanse CSV/Excel,
-     customer/supplier list, or product list) appear in «Gjenkjente
-     tilleggsfiler» below the upload card, where the person can preview
-     («Forhåndsvis») and import them directly.
+     plain-language sales invoice or expense spreadsheets, customer/supplier
+     list, or product list) appear in «Gjenkjente tilleggsfiler» below the
+     upload card, where the person can preview («Forhåndsvis») and import them
+     directly, or click «Åpne i tabellvisning» to inspect every invoice or
+     expense row before importing.
    - Files meant for another page (bank statements `camt.053`, EHF invoices) are
      left out with a line pointing to Bank or Innkommende.
 4. Press «Last opp og les filene». A bar shows the upload; keep the page open
@@ -146,6 +148,37 @@ attachments to imported vouchers, and unmatched files are archived safely.
     [Find the documents from Fiken's complete export](https://myntos.no/llms/help/opening-balance-and-year-end/find-the-documents-from-fikens-export.md).
 
 «Forkast» throws away files read by mistake, before anything is posted.
+
+## Importing sales invoices or expenses from Excel or CSV (no debits/credits)
+
+If the person tracked invoices or expenses in Excel, Google Sheets, or a simple
+list instead of a double-entry ledger, use the card **«Importer salgsfakturaer
+eller utgifter fra Excel / CSV»** on `https://myntos.no/tidligere-program/`:
+
+1. Choose **«Salgsfakturaer»** or **«Utgifter / leverandørfakturaer»**.
+2. Optionally press **«Last ned mal for salgsfakturaer (.csv)»** or **«Last ned
+   mal for utgifter (.csv)»** to get a ready-to-edit CSV template with Norwegian
+   column headers.
+3. Choose the `.xlsx` or `.csv` file under **«Velg Excel- eller CSV-fil (.xlsx,
+   .csv)»**.
+4. Choose import options:
+   - For **Salgsfakturaer**: under «Hvordan skal fakturaene importeres?», pick
+     **«Opprett som utkast (anbefalt)»** (editable drafts under «Faktura») or
+     **«Utsted og bokfør direkte»** (issues compliant invoices immediately, with
+     an optional «Registrer innbetaling for rader med betalingsdato» tickbox).
+     Rows sharing the same invoice number are grouped onto one invoice.
+   - For **Utgifter / leverandørfakturaer**: under «Standard status når
+     Status-kolonnen er tom», pick **«Allerede betalt (bank)»** (books directly
+     in Betalinger) or **«Ubetalt leverandørfaktura (2400)»** (registers open
+     supplier bills under «Leverandørfakturaer» so payment can be registered
+     against each bill). Categories (e.g. Programvare, Kontorrekvisita, Husleie)
+     or 4-digit NS 4102 account numbers are matched automatically, with a
+     fallback chosen under «Standard kategori hvis kolonnen mangler».
+5. Press **«Forhåndsvis»** to inspect net, VAT, gross, categories, new
+   customers/suppliers, and any row errors without saving anything.
+6. Press the confirm button (**«Importer … fakturautkast»**, **«Utsted og bokfør
+   … fakturaer»**, or **«Importer … utgifter»**), then follow **«Åpne Faktura»**,
+   **«Åpne Betalinger»**, or **«Åpne Leverandørfakturaer»**.
 
 ## The notes Myntos may show
 

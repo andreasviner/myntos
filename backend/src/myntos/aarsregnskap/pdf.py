@@ -149,8 +149,9 @@ class _DocWriter:
 
 def render_aarsregnskap_pdf(company: Company, computed: ComputedAarsregnskap) -> bytes:
     """Render the full annual accounts (resultatregnskap, balanse, noter) as PDF."""
+    orgnr_part = f"  |  Org.nr. {_fmt_orgnr(company.orgnr)}" if company.orgnr else ""
     subtitle = (
-        f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}  |  "
+        f"{company.name}{orgnr_part}  |  "
         f"Regnskapsår {computed.year} ({_fmt_date(computed.start_date)} - "
         f"{_fmt_date(computed.end_date)})"
     )
@@ -338,16 +339,14 @@ def render_aarsregnskap_pdf(company: Company, computed: ComputedAarsregnskap) ->
 def render_styreprotokoll_pdf(company: Company, computed: ComputedAarsregnskap) -> bytes:
     """Render a board meeting minutes template (styreprotokoll, aksjeloven § 6-29)."""
     draft = computed.draft
-    subtitle = f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}"
+    orgnr_part = f"  |  Org.nr. {_fmt_orgnr(company.orgnr)}" if company.orgnr else ""
+    subtitle = f"{company.name}{orgnr_part}"
     doc = _DocWriter(f"Styreprotokoll - Årsregnskap {computed.year}", subtitle)
 
     place = draft.board_place or "_______________"
     m_date = _fmt_date(draft.board_meeting_date)
-    doc.paragraph(
-        f"Dato: {m_date}\n"
-        f"Sted: {place}\n"
-        f"Selskap: {company.name} (org.nr. {_fmt_orgnr(company.orgnr)})"
-    )
+    orgnr_paren = f" (org.nr. {_fmt_orgnr(company.orgnr)})" if company.orgnr else ""
+    doc.paragraph(f"Dato: {m_date}\nSted: {place}\nSelskap: {company.name}{orgnr_paren}")
     doc.gap(6)
 
     doc.heading("1. Tilstede")
@@ -441,7 +440,8 @@ def render_styreprotokoll_pdf(company: Company, computed: ComputedAarsregnskap) 
 def render_generalforsamling_pdf(company: Company, computed: ComputedAarsregnskap) -> bytes:
     """Render an ordinary general meeting minutes template (aksjeloven § 5-5 / § 5-16)."""
     draft = computed.draft
-    subtitle = f"{company.name}  |  Org.nr. {_fmt_orgnr(company.orgnr)}"
+    orgnr_part = f"  |  Org.nr. {_fmt_orgnr(company.orgnr)}" if company.orgnr else ""
+    subtitle = f"{company.name}{orgnr_part}"
     doc = _DocWriter(f"Protokoll fra ordinær generalforsamling {computed.year + 1}", subtitle)
 
     place = draft.general_meeting_place or draft.board_place or "_______________"
@@ -449,11 +449,8 @@ def render_generalforsamling_pdf(company: Company, computed: ComputedAarsregnska
     chair = draft.general_meeting_chair or draft.confirming_representative or "_______________"
     cosigner = draft.general_meeting_cosigner or "_______________"
 
-    doc.paragraph(
-        f"Dato: {gm_date}\n"
-        f"Sted: {place}\n"
-        f"Selskap: {company.name} (org.nr. {_fmt_orgnr(company.orgnr)})"
-    )
+    orgnr_paren = f" (org.nr. {_fmt_orgnr(company.orgnr)})" if company.orgnr else ""
+    doc.paragraph(f"Dato: {gm_date}\nSted: {place}\nSelskap: {company.name}{orgnr_paren}")
     doc.gap(6)
 
     doc.heading("1. Åpning og fortegnelse over møtende aksjonærer")

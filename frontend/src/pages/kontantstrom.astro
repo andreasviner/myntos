@@ -15,8 +15,29 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <p class="eyebrow" id="company-name">Kontantstrøm</p>
       <h1>Inn og ut</h1>
     </div>
+    <div class="head-actions">
+      <button
+        type="button"
+        class="btn btn-ghost bulk-head-btn"
+        id="bulk-import-toggle"
+        aria-expanded="false"
+        aria-controls="bulk-import-card"
+        hidden
+      >
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            d="M3.5 5.5A1.5 1.5 0 0 1 5 4h10a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16H5a1.5 1.5 0 0 1-1.5-1.5v-9ZM3.5 8.25h13M8 8.25V16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"></path>
+        </svg>
+        <span>Importer fra Excel</span>
+      </button>
+    </div>
     {/* Registeret er ett selskaps. Hvilket, svarer selskapsvelgeren i toppen
-        på — ett sted, ikke ett per side. */}
+        på: samme sted på hver side. */}
   </header>
 
   <p class="status" id="page-status" hidden></p>
@@ -32,6 +53,149 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </p>
     <button type="button" class="btn btn-ghost btn-small" id="inbox-tip-copy">Kopier</button>
   </div>
+
+  {/* Masseimport fra Excel (.xlsx) eller CSV: skjult som standard for å holde
+      enkel bilagsføring rolig, men tilgjengelig med ett klikk i topplinjen
+      eller rett under bilagsopplastingen. */}
+  <section
+    class="card bulk-import-card"
+    id="bulk-import-card"
+    aria-labelledby="bulk-import-title"
+    hidden
+  >
+    <div class="bulk-head">
+      <h2 class="card-title" id="bulk-import-title" tabindex="-1">
+        Importer betalinger fra Excel
+      </h2>
+      <button type="button" class="btn btn-ghost btn-small" id="bulk-import-close">Lukk</button>
+    </div>
+
+    <div class="bulk-template-bar">
+      <p class="bulk-template-text">
+        Last ned Excel-malen, fyll inn både inn- og utbetalinger (bank, kredittkort eller kontant),
+        og last den opp under. Etter opplasting kan du forhåndsvise og tilpasse hver enkelt rad før
+        du bokfører. Ikke endre kolonneoverskriftene i rad 3, ellers kan importen feile.
+      </p>
+      <button type="button" class="btn btn-ghost bulk-template-btn" id="bulk-template-btn">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
+          <path
+            d="M10 3.5v9m0 0-3.25-3.25M10 12.5l3.25-3.25M3.5 14.5v1A1.5 1.5 0 0 0 5 17h10a1.5 1.5 0 0 0 1.5-1.5v-1"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"></path>
+        </svg>
+        <span id="bulk-template-label">Last ned importmal (.xlsx)</span>
+      </button>
+    </div>
+
+    <div class="dropzone bulk-dropzone" id="bulk-dropzone">
+      <input
+        class="visually-hidden"
+        type="file"
+        id="bulk-file-input"
+        accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+      />
+      <label class="dropzone-cta bulk-dropzone-cta" for="bulk-file-input">
+        <svg class="dropzone-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path
+            d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"></path>
+        </svg>
+        <strong>Velg eller dra Excel- eller CSV-fil hit</strong>
+        <span class="dropzone-hint">
+          Støtter .xlsx og .csv (maks 5 MB, inntil 500 rader per opplasting).
+        </span>
+      </label>
+    </div>
+
+    <div class="bulk-options-row">
+      <label class="bulk-check">
+        <input type="checkbox" id="bulk-create-parties" checked />
+        <span>Opprett nye motparter automatisk i kontaktregisteret</span>
+      </label>
+      <p class="bulk-picked" id="bulk-picked" hidden></p>
+    </div>
+
+    <details class="bulk-help">
+      <summary>Støttede kolonner og tips</summary>
+      <p>
+        Malen inneholder kolonnene Dato, Retning (Inn/Ut), Kategori, Beskrivelse, Beløp inkl. mva,
+        MVA-kode, MVA-beløp (valgfritt), Motpart og Betalt via (Bankkonto, Kredittkort eller
+        Kontant), samt egne faner med selskapets aktive kategorier og mva-koder. La MVA-beløp stå
+        tomt for automatisk beregning, eller oppgi faktisk mva ved delvis mva (for eksempel på
+        mobilregninger), så deler Myntos bilaget automatisk. Kjøp betalt med Kredittkort føres mot
+        konto 2385, og selve kortregningen gjøres opp med kategorien «Betaling av kredittkort» fra
+        Bankkonto. Slett eksempelradene før du laster opp.
+      </p>
+    </details>
+
+    <p class="status" id="bulk-status" role="status" hidden></p>
+
+    <div class="bulk-preview" id="bulk-preview" hidden>
+      <div class="bulk-summary" id="bulk-summary"></div>
+      <p class="bulk-notice bulk-notice-warn" id="bulk-dup-note" hidden></p>
+      <p class="bulk-bilag-note" id="bulk-bilag-note" hidden></p>
+
+      <div class="bulk-filter-bar" id="bulk-filter-bar" role="group" aria-label="Filtrer rader" hidden>
+        <button type="button" class="bulk-filter-btn" data-filter="all" aria-pressed="true">
+          Alle
+        </button>
+        <button type="button" class="bulk-filter-btn" data-filter="ready" aria-pressed="false">
+          Klare
+        </button>
+        <button type="button" class="bulk-filter-btn" data-filter="error" aria-pressed="false">
+          Feil
+        </button>
+      </div>
+
+      <div class="bulk-table-wrap">
+        <table class="bulk-table">
+          <thead>
+            <tr>
+              <th class="bulk-col-check" id="bulk-col-check">
+                <input
+                  type="checkbox"
+                  id="bulk-select-all"
+                  checked
+                  aria-label="Velg eller fjern alle rader"
+                />
+              </th>
+              <th class="num">Rad</th>
+              <th>Dato</th>
+              <th>Kategori</th>
+              <th>Beskrivelse</th>
+              <th>Betalt via</th>
+              <th>MVA</th>
+              <th class="num">Beløp</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="bulk-rows"></tbody>
+        </table>
+      </div>
+
+      <div class="bulk-actions" id="bulk-actions">
+        <button type="button" class="btn btn-primary" id="bulk-post-btn" hidden>
+          Bokfør betalinger
+        </button>
+        <button type="button" class="btn btn-primary" id="bulk-again-btn" hidden>
+          Importer en fil til
+        </button>
+        <button type="button" class="btn btn-ghost" id="bulk-pick-other-btn">Velg ny fil</button>
+        <button type="button" class="btn btn-ghost" id="bulk-cancel-btn">Avbryt</button>
+      </div>
+      <p class="bulk-legal-note" id="bulk-legal-note" hidden>
+        Bokførte betalinger kan ikke slettes (bokføringsloven), bare reverseres eller rettes i
+        registeret under.
+      </p>
+    </div>
+  </section>
 
   <div class="split" id="content" hidden>
     <!-- ---------------------------------------------------------------- -->
@@ -97,8 +261,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
           Så feltene er skjult til det finnes noe å fylle dem med. To ting
           åpner dem: en PDF som er lest, eller knappen for å fylle inn selv.
-          Den andre veien er ikke en nødløsning — en kontantutgift uten
-          kvittering skal føres uten omveier — men den er den mindre vanlige,
+          Den andre veien er ikke en nødløsning (en kontantutgift uten
+          kvittering skal føres uten omveier), men den er den mindre vanlige,
           og står deretter.
         */}
         {/*
@@ -239,7 +403,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         {/*
           Flere filer, fordi et bilag ofte ikke er én fil. Et kjøp fra en privat
           selger på FINN er annonsen, meldingene der prisen ble avtalt,
-          kvitteringen og linja på kontoutskriften — ingen av de fire er bilaget
+          kvitteringen og linja på kontoutskriften. Ingen av de fire er bilaget
           alene. Bilder er med for samme grunn: de fleste kvitteringer i et lite
           selskap finnes bare som et skjermbilde eller et kamerabilde.
         */}
@@ -303,6 +467,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <p class="manual" id="manual-row">
           <button type="button" class="btn-link" id="manual-entry">
             Fyll inn detaljer manuelt
+          </button>
+          <span class="manual-sep" aria-hidden="true">·</span>
+          <button type="button" class="btn-link" id="bulk-import-inline-open">
+            Importer mange fra Excel
           </button>
         </p>
 
@@ -456,12 +624,37 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             </label>
             <label class="field">
               <span>Betalt via</span>
-              <select name="payment_method">
+              <select name="payment_method" id="payment-method-select">
                 <option value="bank">Bankkonto</option>
+                <option value="kredittkort">Kredittkort</option>
                 <option value="kontant">Kontant</option>
               </select>
             </label>
           </div>
+
+          {/* Valgfri overstyring for bilag med delvis mva (for eksempel mobilregninger der
+              bare deler av totalbeløpet har 25 % mva). Foldet bort som standard for å holde
+              hverdagsføringen rolig. */}
+          <details class="partial-vat-details" id="partial-vat-details" hidden>
+            <summary>Delvis mva på fakturaen?</summary>
+            <label class="field partial-vat-field">
+              <span>Faktisk mva-beløp (valgfritt)</span>
+              <input
+                type="number"
+                name="vat_amount"
+                id="vat-amount-input"
+                step="0.01"
+                min="0"
+                inputmode="decimal"
+                placeholder="Beregnes automatisk"
+              />
+              <span class="field-hint">
+                La feltet stå tomt for full mva. Oppgi mva-beløpet fra fakturaen (for eksempel på
+                mobilregninger) hvis bare deler av beløpet har mva, så deler Myntos bilaget
+                automatisk i mva-pliktig og avgiftsfri del.
+              </span>
+            </label>
+          </details>
 
           {/* Avdeling, prosjekt eller driftsgren: ett valg per dimensjon, bygget
               fra selskapets egne under /avdelinger/. Skjult når selskapet ikke
@@ -496,7 +689,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       Ikke en gjentakelse av forsiden. Det som er verdt å vite mens du fører,
       er ikke det samme som det som er verdt å vite når du logger inn: her er
       det saldoen føringen din er i ferd med å endre, avgiften som bygger seg
-      opp, og — den eneste som ber om noe — føringene som mangler bilag.
+      opp, og føringene som mangler bilag (den eneste som ber om noe).
       Dokumentasjonskravet i bokføringsloven § 10 er det letteste å bryte ved
       et uhell, fordi ingenting går galt før noen spør.
     */}
@@ -509,6 +702,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <div class="figure figure-lead">
             <dt>Kasse og bank</dt>
             <dd id="fig-cash">-</dd>
+          </div>
+          <div class="figure" id="fig-card-row" hidden>
+            <dt>Kredittkortgjeld</dt>
+            <dd id="fig-card">-</dd>
           </div>
           <div class="figure">
             <dt>Inn</dt>
@@ -527,6 +724,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             <dd id="fig-vat">-</dd>
           </div>
         </dl>
+
+        <p class="side-card-action" id="pay-card-wrap" hidden>
+          <button type="button" class="btn btn-ghost btn-small" id="pay-card-btn">
+            Betal kredittkortregning
+          </button>
+        </p>
 
         <p class="side-flag" id="missing-docs" hidden></p>
 
@@ -859,7 +1062,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* Filer som ikke ga tekst. Ikke en feil — bilaget er lastet opp og lagres —
+  /* Filer som ikke ga tekst. Ikke en feil (bilaget er lastet opp og lagres),
      men brukeren må se hvilken av seks som ikke ble lest, ikke bare at én ikke
      ble det. */
   .dropzone-files :global(li[data-unread] .file-name) {
@@ -1208,6 +1411,476 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     margin: 0;
     text-align: center;
     font-size: 0.88rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem 0.6rem;
+  }
+  .manual-sep {
+    color: var(--muted);
+    user-select: none;
+  }
+
+  /* --- Masseimport fra Excel (.xlsx / .csv) -------------------------------- */
+
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .bulk-head-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .bulk-head-btn[aria-expanded='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .bulk-import-card {
+    margin-bottom: 1.5rem;
+  }
+  .bulk-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .bulk-head .card-title {
+    margin: 0;
+  }
+  .bulk-head .card-title:focus {
+    outline: none;
+  }
+  .bulk-template-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding: 0.85rem 1rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .bulk-template-text {
+    margin: 0;
+    flex: 1 1 20rem;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--fg);
+  }
+  .bulk-template-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    white-space: nowrap;
+    background: var(--surface);
+  }
+  .bulk-dropzone {
+    margin-bottom: 0.85rem;
+  }
+  .bulk-dropzone-cta {
+    padding: 0.95rem 0.9rem;
+  }
+  .bulk-options-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.65rem;
+  }
+  .bulk-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.88rem;
+    color: var(--fg);
+    cursor: pointer;
+    min-height: 2.25rem;
+  }
+  .bulk-check input {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--accent);
+    margin: 0;
+  }
+  .bulk-picked {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .bulk-help {
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-bottom: 0.5rem;
+  }
+  .bulk-help summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .bulk-help summary:hover {
+    color: var(--fg);
+  }
+  .bulk-help p {
+    margin: 0.5rem 0 0;
+    line-height: 1.55;
+    max-width: 72ch;
+  }
+  .bulk-preview {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+  .bulk-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.25rem;
+    padding: 0.75rem 0.95rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+    font-size: 0.88rem;
+    margin-bottom: 0.85rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .bulk-summary :global(.bulk-stat) {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.35rem;
+  }
+  .bulk-summary :global(.bulk-stat-label) {
+    color: var(--muted);
+  }
+  .bulk-summary :global(.bulk-stat-val) {
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .bulk-summary :global(.bulk-stat-in) {
+    color: var(--accent);
+  }
+  .bulk-summary :global(.bulk-stat-err) {
+    color: var(--danger);
+  }
+  .bulk-notice {
+    margin: 0 0 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: var(--radius-small);
+    font-size: 0.86rem;
+    line-height: 1.5;
+  }
+  .bulk-notice-warn {
+    background: var(--gold-soft);
+    border: 1px solid var(--gold-line);
+    color: var(--gold-ink);
+  }
+  .bulk-bilag-note {
+    margin: 0 0 0.75rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .bulk-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 0.75rem;
+  }
+  .bulk-filter-btn {
+    padding: 0.32rem 0.72rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease;
+  }
+  .bulk-filter-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--fg);
+  }
+  .bulk-filter-btn[aria-pressed='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+  .bulk-filter-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .bulk-table-wrap {
+    overflow: auto;
+    max-height: 36rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+  .bulk-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+  }
+  .bulk-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    padding: 0.55rem 0.65rem;
+    text-align: left;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .bulk-table th.bulk-col-check {
+    width: 2.25rem;
+    text-align: center;
+  }
+  .bulk-table th.bulk-col-check input,
+  .bulk-table :global(td.bulk-col-check input) {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+  }
+  .bulk-table :global(td.bulk-col-check) {
+    text-align: center;
+    vertical-align: middle;
+  }
+  .bulk-table th.num {
+    text-align: right;
+  }
+  .bulk-table :global(td) {
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    color: var(--fg);
+  }
+  .bulk-table :global(tbody tr:last-child td) {
+    border-bottom: none;
+  }
+  .bulk-table :global(tr[data-error='true'] td) {
+    background: var(--danger-bg);
+  }
+  .bulk-table :global(tr[data-excluded='true'] td) {
+    opacity: 0.52;
+  }
+  .bulk-table :global(tr[data-editing='true'] td) {
+    background: var(--surface-2);
+    border-bottom-color: transparent;
+  }
+  .bulk-table :global(td.num) {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .bulk-table :global(.bulk-dir-in) {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .bulk-table :global(.bulk-dir-out) {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .bulk-table :global(.bulk-sub) {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-top: 0.12rem;
+  }
+  .bulk-table :global(.bulk-status-cell) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.4rem 0.6rem;
+  }
+  .bulk-table :global(.bulk-status-main) {
+    flex: 1 1 9rem;
+    line-height: 1.4;
+  }
+  .bulk-table :global(.bulk-row-edit-btn) {
+    flex: 0 0 auto;
+    padding: 0.24rem 0.6rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.79rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    min-height: 2rem;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease;
+  }
+  .bulk-table :global(.bulk-row-edit-btn:hover) {
+    border-color: var(--accent-line);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .bulk-table :global(.bulk-row-edit-btn:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .bulk-table :global(tr.bulk-edit-row td) {
+    padding: 0.85rem 0.9rem 1rem;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border-strong);
+  }
+  .bulk-table :global(.bulk-edit-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.7rem 0.85rem;
+  }
+  .bulk-table :global(.bulk-edit-field) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .bulk-table :global(.bulk-edit-field-wide) {
+    grid-column: span 2;
+  }
+  .bulk-table :global(.bulk-edit-field input),
+  .bulk-table :global(.bulk-edit-field select) {
+    width: 100%;
+    padding: 0.45rem 0.55rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.86rem;
+    font-weight: 400;
+    min-height: 2.25rem;
+  }
+  .bulk-table :global(.bulk-edit-field input:focus-visible),
+  .bulk-table :global(.bulk-edit-field select:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .bulk-table :global(.bulk-edit-hint) {
+    font-size: 0.76rem;
+    font-weight: 400;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .bulk-table :global(.bulk-edit-bar) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    margin-top: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+  .bulk-table :global(.bulk-edit-bar-group) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .bulk-table :global(.bulk-badge) {
+    display: inline-block;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    margin-right: 0.35rem;
+    background: var(--accent-soft);
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  .bulk-table :global(.bulk-badge[data-tone='error']) {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  .bulk-table :global(.bulk-badge[data-tone='warn']) {
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+  }
+  .bulk-table :global(.bulk-badge[data-tone='neutral']) {
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .bulk-table :global(.bulk-empty-cell) {
+    text-align: center;
+    padding: 1.25rem;
+    color: var(--muted);
+  }
+  .bulk-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 1rem;
+  }
+  .bulk-legal-note {
+    margin: 0.6rem 0 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .partial-vat-details {
+    margin: -0.35rem 0 0.95rem;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  .partial-vat-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--accent);
+    display: inline-block;
+    padding: 0.15rem 0;
+  }
+  .partial-vat-details summary:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .partial-vat-field {
+    margin-top: 0.6rem;
+    padding: 0.75rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-2);
+  }
+  .side-card-action {
+    margin: 0.85rem 0 0;
+  }
+  @media (max-width: 42rem) {
+    .bulk-template-bar {
+      align-items: stretch;
+    }
+    .bulk-template-btn {
+      justify-content: center;
+    }
+    .bulk-table :global(.bulk-edit-field-wide) {
+      grid-column: span 1;
+    }
   }
 
   .fields {
@@ -1447,17 +2120,25 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     listCashFlow,
     listParties,
     createParty,
+    downloadCashFlowImportTemplate,
     downloadMvaDocument,
     COMPOSITE_TYPE,
     INVOICE_PAYMENT_TYPE,
     editCashFlow,
     editComposite,
+    importCashFlowRows,
+    previewCashFlowImport,
+    previewCashFlowImportRows,
     recordCashFlow,
     recordComposite,
     reverseCashFlow,
     uploadDocument,
     type CashFlowEntry,
+    type CashFlowImportResponse,
+    type CashFlowImportRow,
+    type CashFlowImportRowInput,
     type CashFlowPart,
+    type CashFlowPaymentMethod,
     type CompositeEntry,
     type CashFlowType,
     type CompanyCatalogue,
@@ -1499,6 +2180,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/cashflow-form';
   import { el, setStatus, show } from '../lib/dom';
   import { isKiAvailable } from '../lib/features';
+  import { currentLanguage, t } from '../lib/i18n';
   import { forwardFilesToInput, mountKiInputs, pastedFiles } from '../lib/kiinput';
   import { consumeKiHandoff } from '../lib/kirouter';
   import { netOf } from '../lib/lines';
@@ -1531,6 +2213,69 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const content = el<HTMLDivElement>('#content');
   const typeSelect = el<HTMLSelectElement>('#type-select');
   const taxSelect = el<HTMLSelectElement>('#tax-select');
+  const paymentMethodSelect = el<HTMLSelectElement>('#payment-method-select');
+  const partialVatDetails = el<HTMLDetailsElement>('#partial-vat-details');
+  const vatAmountInput = el<HTMLInputElement>('#vat-amount-input');
+
+  function paymentMethodLabel(accountNumber: string): string {
+    if (accountNumber === '1900') return 'Kontant';
+    if (accountNumber === '2385') return 'Kredittkort (2385)';
+    return 'Bankkonto';
+  }
+
+  function paymentMethodOptionLabel(method: CashFlowPaymentMethod): string {
+    if (method === 'kontant') return 'Kontant';
+    if (method === 'kredittkort') return 'Kredittkort';
+    return 'Bankkonto';
+  }
+
+  function paymentMethodFromAccount(accountNumber: string): CashFlowPaymentMethod {
+    if (accountNumber === '1900') return 'kontant';
+    if (accountNumber === '2385') return 'kredittkort';
+    return 'bank';
+  }
+
+  function parsePaymentMethod(raw: FormDataEntryValue | null): CashFlowPaymentMethod {
+    if (raw === 'kontant') return 'kontant';
+    if (raw === 'kredittkort') return 'kredittkort';
+    return 'bank';
+  }
+
+  function supportsPartialVatOverride(taxCode: string): boolean {
+    if (!catalogue || !taxCode) return false;
+    const found = catalogue.tax_codes.find((c) => c.code === taxCode);
+    if (found === undefined) return false;
+    if (Number(found.rate_percent) <= 0) return false;
+    if (found.kind === 'omvendt') return false;
+    if (found.code === '14' || found.code === '15') return false;
+    return true;
+  }
+
+  function syncPaymentMethodGuard(): void {
+    const isCardSettlement = typeSelect.value === 'kredittkort_oppgjor';
+    const cardOpt = paymentMethodSelect.querySelector<HTMLOptionElement>('option[value="kredittkort"]');
+    if (cardOpt !== null) {
+      cardOpt.disabled = isCardSettlement;
+      cardOpt.hidden = isCardSettlement;
+    }
+    if (isCardSettlement && paymentMethodSelect.value === 'kredittkort') {
+      paymentMethodSelect.value = 'bank';
+    }
+  }
+
+  function syncPartialVatVisibility(): void {
+    const allowed = !splitting && supportsPartialVatOverride(taxSelect.value);
+    show(partialVatDetails, allowed);
+    vatAmountInput.disabled = !allowed;
+    if (!allowed) {
+      vatAmountInput.value = '';
+      partialVatDetails.open = false;
+    }
+  }
+
+  taxSelect.addEventListener('change', () => {
+    syncPartialVatVisibility();
+  });
   const accountSelect = el<HTMLSelectElement>('#account-select');
   const partyInput = el<HTMLInputElement>('#party-input');
   const partyToggle = el<HTMLButtonElement>('#party-toggle');
@@ -2066,6 +2811,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     } else {
       show(el('#account-field'), false);
     }
+    syncPartialVatVisibility();
   }
 
   /** Linjene som det API-et vil ha dem, eller en setning om hva som mangler. */
@@ -2252,6 +2998,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     if (entry !== undefined) taxSelect.value = entry.default_tax_code;
     narrowTaxSelect(taxSelect, entry?.books_as ?? null);
     fillAccounts(entry);
+    syncPaymentMethodGuard();
+    syncPartialVatVisibility();
   }
 
   /**
@@ -2458,7 +3206,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
     // Null when the bilag is in a foreign currency: the ledger is in kroner, and
     // the total on the document is not that number. It is in the warnings below
-    // instead, where it belongs — next to the sentence saying why the field is
+    // instead, where it belongs, next to the sentence saying why the field is
     // the one thing the user has to look up.
     if (proposes('gross_amount') && suggestion.gross_amount !== null) {
       const amount = form.querySelector<HTMLInputElement>('input[name="gross_amount"]');
@@ -2469,7 +3217,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     // authoritative one: the reference goes in front of the sentence, and a
     // printed item line beats a composed one. Usually that means a prefix
     // appearing. Skipped entirely when the read was caused by the user editing
-    // this field — then their sentence is the input, not the output.
+    // this field: then their sentence is the input, not the output.
     if (!keepDescription && suggestion.description !== null) {
       descriptionBox.value = suggestion.description;
       written = suggestion.description;
@@ -2579,7 +3327,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * `reads` counts them so a late answer from an abandoned read can be
    * recognised and dropped. Two are genuinely in flight whenever somebody adds
    * a file while the previous read is still going, or edits the description
-   * twice — and a stale answer painting the form is worse than no answer,
+   * twice. And a stale answer painting the form is worse than no answer,
    * because it looks like a correct one.
    *
    * `written` is what has arrived so far in the current read, kept separately
@@ -2592,7 +3340,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * What the description held when the last read finished.
    *
    * Compared against on the way out of the field, so that tabbing through the
-   * box, or clicking into it and out again, is not mistaken for an edit — the
+   * box, or clicking into it and out again, is not mistaken for an edit; the
    * model's own sentence would otherwise read as something the user had typed
    * and trigger a read of the bilag with it.
    */
@@ -3029,7 +3777,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    * output: it is sent to the model as context and left alone afterwards. That
    * is obviously right when the read was caused by the user editing it, and it
    * defaults to the same thing whenever the box holds anything the model did
-   * not write itself — text typed before a file was even chosen, or an answer
+   * not write itself: text typed before a file was even chosen, or an answer
    * to a question, both of which would otherwise be overwritten by the reply
    * they were meant to inform. `ownDescription` says which it is.
    *
@@ -3339,7 +4087,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         pair('Type', `Sammensatt bilag, ${entry.parts.length} linjer`),
         pair('Netto', kroner(entry.net_amount)),
         pair('Mva', entry.vat_amount === '0.00' ? 'ingen' : kroner(entry.vat_amount)),
-        pair('Betalt via', entry.payment_account === '1900' ? 'Kontant' : 'Bankkonto'),
+        pair('Betalt via', paymentMethodLabel(entry.payment_account)),
         pair('Ført av', authorOf(entry)),
         partList(entry.parts),
       );
@@ -3355,8 +4103,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       pair('Netto', kroner(entry.net_amount)),
       pair('Mva', entry.vat_amount === '0.00' ? 'ingen' : kroner(entry.vat_amount)),
       pair('Mva-kode', entry.tax_code ?? '-'),
-      // 1900 er kontantkassen og 1920 bankkontoen.
-      pair('Betalt via', entry.payment_account === '1900' ? 'Kontant' : 'Bankkonto'),
+      // 1900 er kontantkassen, 2385 kredittkortgjelden og 1920 bankkontoen.
+      pair('Betalt via', paymentMethodLabel(entry.payment_account)),
       // Alltid her, også når bare én person fører: den som åpner detaljene har
       // spurt om denne føringen, og da er «hvem førte den» et av svarene.
       // Merket oppe på raden er det som kommer og går.
@@ -3636,7 +4384,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   /**
    * En sammenslått rad: hendelsen som står, med bilagene den brukte opp under.
    *
-   * Den synlige linjen er en ekte føring og ikke et sammendrag — den rettede
+   * Den synlige linjen er en ekte føring og ikke et sammendrag: den rettede
    * ved en retting, den motposterte ved en ren reversering. Historikken er ett
    * klikk unna og forsvinner ikke fra regnskapet; den slutter bare å ta plass i
    * registeret på linje med betalinger som faktisk står ved lag.
@@ -3733,6 +4481,45 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   // --- Oversikten -------------------------------------------------------------
 
+  let lastCreditCardBalance = '0.00';
+
+  function fillCreditCardSettlement(balance: string): void {
+    if (!canInCompany(company, 'ledger:write')) return;
+    endEdit();
+    closeSplit();
+    clearMarks();
+    clearFile();
+    warningList.replaceChildren();
+    warningList.hidden = true;
+    revealFields();
+
+    const outRadio = form.querySelector<HTMLInputElement>('input[name="direction"][value="ut"]');
+    if (outRadio !== null) outRadio.checked = true;
+    fillTypes();
+    fillParties();
+    if ([...typeSelect.options].some((opt) => opt.value === 'kredittkort_oppgjor')) {
+      typeSelect.value = 'kredittkort_oppgjor';
+      applyType();
+    }
+    taxSelect.value = '0';
+    paymentMethodSelect.value = 'bank';
+    el<HTMLInputElement>('#date-input').value = todayIso();
+    const amount = form.querySelector<HTMLInputElement>('input[name="gross_amount"]');
+    if (amount !== null) amount.value = balance;
+    descriptionBox.value = 'Betaling av kredittkortregning';
+    readWith = descriptionBox.value;
+    syncAiFillButton();
+    syncPaymentMethodGuard();
+    syncPartialVatVisibility();
+    syncSubmitLabel();
+    formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    amount?.focus({ preventScroll: true });
+  }
+
+  el<HTMLButtonElement>('#pay-card-btn').addEventListener('click', () => {
+    fillCreditCardSettlement(lastCreditCardBalance);
+  });
+
   /** Tallene ved siden av skjemaet, og det ene av dem som ber om noe. */
   function renderSummary(summary: Summary, rows: RegisterRow[]): void {
     const count = summary.entry_count;
@@ -3740,6 +4527,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       `${count} ${count === 1 ? 'føring' : 'føringer'} i ${summary.financial_year}`;
 
     el('#fig-cash').textContent = kroner(summary.cash_position);
+    lastCreditCardBalance = summary.credit_card_balance ?? '0.00';
+    const cardBalanceNum = Number(lastCreditCardBalance);
+    show(el('#fig-card-row'), cardBalanceNum !== 0);
+    if (cardBalanceNum !== 0) {
+      el('#fig-card').textContent = kroner(lastCreditCardBalance);
+    }
+    show(el('#pay-card-wrap'), cardBalanceNum > 0 && mayWrite);
     el('#fig-in').textContent = kroner(summary.total_in);
     el('#fig-out').textContent = kroner(summary.total_out);
 
@@ -3853,10 +4647,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   async function undo(entry: CashFlowEntry): Promise<void> {
     const confirmed = window.confirm(
-      `Betalingen på bilag ${entry.voucher_no} skjedde ikke, og skal ut av regnskapet?\n\n` +
-        'Den opprinnelige føringen blir stående og en motsatt føring legges ved siden av, ' +
-        'slik bokføringsloven krever. Skal betalingen bli stående, men med andre opplysninger, ' +
-        'bruk «Rediger» i stedet.',
+      t(
+        `Betalingen på bilag ${entry.voucher_no} skjedde ikke, og skal ut av regnskapet?\n\n` +
+          'Den opprinnelige føringen blir stående og en motsatt føring legges ved siden av, ' +
+          'slik bokføringsloven krever. Skal betalingen bli stående, men med andre opplysninger, ' +
+          'bruk «Rediger» i stedet.',
+        `Did the payment on voucher ${entry.voucher_no} not happen and should be removed from the books?\n\n` +
+          'The original entry remains in the ledger and an offsetting reversal is posted alongside it, ' +
+          'as required by the Norwegian Bookkeeping Act. If the payment did take place with different details, ' +
+          'use "Edit" instead.',
+      ),
     );
     if (!confirmed) return;
     try {
@@ -3886,7 +4686,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
    *
    * Nothing happens to the books here. The old flow reversed on click, which
    * meant opening the editor and changing your mind left a reversed entry
-   * behind — a destructive read. Now the reversal and the corrected posting
+   * behind: a destructive read. Now the reversal and the corrected posting
    * happen together, on save, in one request (`editCashFlow`), so backing out
    * costs nothing and a dropped connection cannot leave a reversal with no
    * replacement.
@@ -4013,9 +4813,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     setPartyText(party?.name ?? '', party);
 
     const method = form.querySelector<HTMLSelectElement>('select[name="payment_method"]');
-    // 1900 is the cash account and 1920 the bank one; anything else is a
-    // company with a kontoplan of its own, and bank is the safer assumption.
-    if (method !== null) method.value = entry.payment_account === '1900' ? 'kontant' : 'bank';
+    // 1900 er kontantkassen, 2385 kredittkortgjelden og 1920 bankkontoen.
+    if (method !== null) method.value = paymentMethodFromAccount(entry.payment_account);
+    vatAmountInput.value = '';
+    partialVatDetails.open = false;
+    syncPaymentMethodGuard();
+    syncPartialVatVisibility();
     dimensionSelects(dimensionFields, entry.dimension_value_ids);
 
     // A composite entry comes back as its lines. The account and the text of a
@@ -4368,9 +5171,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // instead would make "(valgfritt)" a label over a field that blocks you.
       description: String(data.get('description') ?? '').trim() || describedByType(),
       tax_code: String(data.get('tax_code') ?? ''),
-      payment_method: (data.get('payment_method') === 'kontant' ? 'kontant' : 'bank') as
-        | 'bank'
-        | 'kontant',
+      vat_amount:
+        !splitting && vatAmountInput.value.trim() !== ''
+          ? (normaliseAmount(vatAmountInput.value) ?? vatAmountInput.value.trim())
+          : null,
+      payment_method: parsePaymentMethod(data.get('payment_method')),
       // Filled in below: the one choice that is not a row in the register has
       // to become one before the voucher can point at it.
       party_id: null as number | null,
@@ -4461,15 +5266,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         endEdit();
         closeSplit();
         form.reset();
+        vatAmountInput.value = '';
+        partialVatDetails.open = false;
         clearFile();
         descriptionBox.value = '';
         syncAiFillButton();
         el<HTMLInputElement>('#date-input').value = todayIso();
         fillTypes();
         fillParties();
+        syncPaymentMethodGuard();
+        syncPartialVatVisibility();
         // Skjemaet lukker seg igjen etter en vellykket føring, slik at det er
         // umiddelbart synlig at registreringen er ferdig og klar for neste
-        // bilag — i stedet for at feltene bare tømmes nederst på skjermen.
+        // bilag, i stedet for at feltene bare tømmes nederst på skjermen.
         formFields.hidden = true;
         manualRow.hidden = false;
         // Ledig før registeret er hentet: betalingen er ført, og neste bilag
@@ -4506,6 +5315,1075 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     submitForm();
   });
 
+  // --- Masseimport fra Excel (.xlsx / .csv) -----------------------------------
+
+  const bulkCard = el<HTMLElement>('#bulk-import-card');
+  const bulkTitle = el<HTMLHeadingElement>('#bulk-import-title');
+  const bulkToggle = el<HTMLButtonElement>('#bulk-import-toggle');
+  const bulkInlineOpen = el<HTMLButtonElement>('#bulk-import-inline-open');
+  const bulkClose = el<HTMLButtonElement>('#bulk-import-close');
+  const bulkTemplateBtn = el<HTMLButtonElement>('#bulk-template-btn');
+  const bulkTemplateLabel = el<HTMLSpanElement>('#bulk-template-label');
+  const bulkDropzone = el<HTMLDivElement>('#bulk-dropzone');
+  const bulkFileInput = el<HTMLInputElement>('#bulk-file-input');
+  const bulkCreateParties = el<HTMLInputElement>('#bulk-create-parties');
+  const bulkPicked = el<HTMLParagraphElement>('#bulk-picked');
+  const bulkStatus = el<HTMLParagraphElement>('#bulk-status');
+  const bulkPreview = el<HTMLDivElement>('#bulk-preview');
+  const bulkSummary = el<HTMLDivElement>('#bulk-summary');
+  const bulkDupNote = el<HTMLParagraphElement>('#bulk-dup-note');
+  const bulkBilagNote = el<HTMLParagraphElement>('#bulk-bilag-note');
+  const bulkFilterBar = el<HTMLDivElement>('#bulk-filter-bar');
+  const bulkColCheck = el<HTMLTableCellElement>('#bulk-col-check');
+  const bulkSelectAll = el<HTMLInputElement>('#bulk-select-all');
+  const bulkRowsBody = el<HTMLTableSectionElement>('#bulk-rows');
+  const bulkPostBtn = el<HTMLButtonElement>('#bulk-post-btn');
+  const bulkAgainBtn = el<HTMLButtonElement>('#bulk-again-btn');
+  const bulkPickOtherBtn = el<HTMLButtonElement>('#bulk-pick-other-btn');
+  const bulkCancelBtn = el<HTMLButtonElement>('#bulk-cancel-btn');
+  const bulkLegalNote = el<HTMLParagraphElement>('#bulk-legal-note');
+
+  type BulkFilter = 'all' | 'ready' | 'error';
+
+  interface BulkDraftRow {
+    key: number;
+    included: boolean;
+    row_number: number;
+    occurred_on: string;
+    direction: Direction | '';
+    type_code: string;
+    account_number: string;
+    tax_code: string;
+    description: string;
+    party_name: string;
+    payment_method: CashFlowPaymentMethod;
+    gross_amount: string;
+    explicit_vat_amount: string;
+    outcome: CashFlowImportRow;
+  }
+
+  let bulkResult: CashFlowImportResponse | null = null;
+  let bulkDrafts: BulkDraftRow[] = [];
+  let bulkNextKey = 1;
+  let bulkEditingKey: number | null = null;
+  let bulkFilter: BulkFilter = 'all';
+  let bulkBusy = false;
+
+  function bulkCell(text: string, className?: string): HTMLTableCellElement {
+    const td = document.createElement('td');
+    if (className !== undefined) td.className = className;
+    td.textContent = text;
+    return td;
+  }
+
+  function bulkStat(label: string, value: string, tone?: 'in' | 'err'): HTMLSpanElement {
+    const wrap = document.createElement('span');
+    wrap.className = 'bulk-stat';
+    const l = document.createElement('span');
+    l.className = 'bulk-stat-label';
+    if (value === '' && tone === 'err') l.classList.add('bulk-stat-err');
+    if (value === '' && tone === undefined) l.classList.add('bulk-stat-val');
+    l.textContent = label;
+    wrap.append(l);
+    if (value !== '') {
+      const v = document.createElement('span');
+      v.className =
+        tone === 'in'
+          ? 'bulk-stat-val bulk-stat-in'
+          : tone === 'err'
+            ? 'bulk-stat-val bulk-stat-err'
+            : 'bulk-stat-val';
+      v.textContent = value;
+      wrap.append(v);
+    }
+    return wrap;
+  }
+
+  function toOre(value: string | null | undefined): number {
+    if (!value) return 0;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? Math.round(parsed * 100) : 0;
+  }
+
+  function oreToDecimalString(ore: number): string {
+    return (ore / 100).toFixed(2);
+  }
+
+  function draftFromOutcome(row: CashFlowImportRow, existing?: BulkDraftRow): BulkDraftRow {
+    const grossText =
+      row.gross_amount && Number(row.gross_amount) > 0
+        ? row.gross_amount
+        : (existing?.gross_amount ?? '');
+    return {
+      key: existing?.key ?? bulkNextKey++,
+      included: existing?.included ?? true,
+      row_number: row.row_number,
+      occurred_on: row.occurred_on ?? existing?.occurred_on ?? '',
+      direction: row.direction ?? existing?.direction ?? '',
+      type_code: row.type_code ?? existing?.type_code ?? '',
+      account_number: row.account_number ?? existing?.account_number ?? '',
+      tax_code: row.tax_code ?? existing?.tax_code ?? '',
+      description: row.description || existing?.description || '',
+      party_name: row.party_name ?? existing?.party_name ?? '',
+      payment_method: row.payment_method,
+      gross_amount: grossText,
+      explicit_vat_amount:
+        row.explicit_vat_amount !== null
+          ? row.explicit_vat_amount
+          : (existing?.explicit_vat_amount ?? ''),
+      outcome: row,
+    };
+  }
+
+  function draftToRowInput(draft: BulkDraftRow): CashFlowImportRowInput {
+    const normGross =
+      draft.gross_amount.trim() === ''
+        ? null
+        : (normaliseAmount(draft.gross_amount) ?? draft.gross_amount.trim());
+    const normVat =
+      draft.explicit_vat_amount.trim() === ''
+        ? null
+        : (normaliseAmount(draft.explicit_vat_amount) ?? draft.explicit_vat_amount.trim());
+    const ownType = catalogue?.types.find((t) => t.code === draft.type_code);
+    const customAccount =
+      draft.account_number.trim() !== '' &&
+      (ownType === undefined || ownType.account_number !== draft.account_number.trim())
+        ? draft.account_number.trim()
+        : null;
+    return {
+      row_number: draft.row_number,
+      occurred_on: draft.occurred_on.trim() || null,
+      direction: draft.direction === '' ? null : draft.direction,
+      type_code: draft.type_code.trim() || null,
+      account_number: customAccount,
+      tax_code: draft.tax_code.trim() || null,
+      description: draft.description.trim(),
+      party_name: draft.party_name.trim() || null,
+      payment_method: draft.payment_method,
+      gross_amount: normGross,
+      explicit_vat_amount: normVat,
+    };
+  }
+
+  function fillBulkCategorySelect(select: HTMLSelectElement, direction: Direction | ''): void {
+    select.replaceChildren();
+    const waiting = option('', 'Velg kategori');
+    select.append(waiting);
+    if (!catalogue) return;
+    if (direction === '') {
+      const groups: [string, CashFlowType[]][] = [
+        ['Penger ut', catalogue.types.filter((t) => t.direction === 'ut' && t.reverses === null)],
+        ['Penger inn', catalogue.types.filter((t) => t.direction === 'inn' && t.reverses === null)],
+        [
+          REVERSAL_GROUP.inn,
+          catalogue.types.filter((t) => t.direction === 'inn' && t.reverses !== null),
+        ],
+        [
+          REVERSAL_GROUP.ut,
+          catalogue.types.filter((t) => t.direction === 'ut' && t.reverses !== null),
+        ],
+      ];
+      for (const [label, entries] of groups) {
+        if (entries.length === 0) continue;
+        const group = document.createElement('optgroup');
+        group.label = label;
+        for (const entry of entries) {
+          group.append(
+            option(
+              entry.code,
+              entry.reverses === null
+                ? entry.label
+                : capitalised(entry.label.replace(REVERSAL_PREFIX, '')),
+            ),
+          );
+        }
+        select.append(group);
+      }
+      return;
+    }
+    const entries = catalogue.types.filter((t) => t.direction === direction);
+    const reversals = entries.filter((entry) => entry.reverses !== null);
+    for (const entry of entries) {
+      if (entry.reverses === null) select.append(option(entry.code, entry.label));
+    }
+    if (reversals.length > 0) {
+      const group = document.createElement('optgroup');
+      group.label = REVERSAL_GROUP[direction];
+      for (const entry of reversals) {
+        group.append(option(entry.code, capitalised(entry.label.replace(REVERSAL_PREFIX, ''))));
+      }
+      select.append(group);
+    }
+  }
+
+  function resetBulkState(): void {
+    bulkResult = null;
+    bulkDrafts = [];
+    bulkEditingKey = null;
+    bulkFilter = 'all';
+    bulkFileInput.value = '';
+    bulkPicked.textContent = '';
+    show(bulkPicked, false);
+    setStatus(bulkStatus, '');
+    show(bulkPreview, false);
+    show(bulkDupNote, false);
+    show(bulkBilagNote, false);
+    show(bulkFilterBar, false);
+    show(bulkPostBtn, false);
+    show(bulkAgainBtn, false);
+    show(bulkLegalNote, false);
+    show(bulkPickOtherBtn, true);
+    show(bulkCancelBtn, true);
+    show(bulkColCheck, true);
+    bulkSelectAll.checked = true;
+    bulkSelectAll.indeterminate = false;
+    bulkRowsBody.replaceChildren();
+    bulkSummary.replaceChildren();
+  }
+
+  function setBulkPanelOpen(open: boolean, focusHeading = false): void {
+    if (open && !canInCompany(company, 'ledger:write')) return;
+    show(bulkCard, open);
+    bulkToggle.setAttribute('aria-expanded', String(open));
+    if (open) {
+      bulkCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (focusHeading) bulkTitle.focus({ preventScroll: true });
+    }
+  }
+
+  function isBulkPreviewMode(): boolean {
+    return bulkResult !== null && bulkResult.dry_run;
+  }
+
+  function filteredBulkDrafts(): BulkDraftRow[] {
+    return bulkDrafts.filter((draft) => {
+      if (bulkFilter === 'ready') return draft.outcome.status !== 'error';
+      if (bulkFilter === 'error') return draft.outcome.status === 'error';
+      return true;
+    });
+  }
+
+  function renderBulkSummaryAndActions(): void {
+    if (bulkResult === null) return;
+    const isPreview = bulkResult.dry_run;
+    show(bulkColCheck, isPreview);
+
+    if (!isPreview) {
+      const cardOre = toOre(bulkResult.total_credit_card);
+      bulkSummary.replaceChildren(
+        bulkStat('Bokført', String(bulkResult.booked_count)),
+        ...(bulkResult.error_count > 0
+          ? [bulkStat(`${bulkResult.error_count} rader har feil`, '', 'err')]
+          : []),
+        bulkStat('Inn', kroner(bulkResult.total_in), 'in'),
+        bulkStat('Ut', kroner(bulkResult.total_out)),
+        bulkStat('Netto', kroner(bulkResult.net)),
+        bulkStat('Mva', kroner(bulkResult.total_vat)),
+        ...(cardOre !== 0 ? [bulkStat('Kredittkort', kroner(bulkResult.total_credit_card))] : []),
+      );
+      show(bulkDupNote, false);
+      if (bulkResult.missing_bilag_count > 0) {
+        const n = bulkResult.missing_bilag_count;
+        bulkBilagNote.textContent =
+          `${n} ${n === 1 ? 'betaling' : 'betalinger'} krever bilag etter bokføringsloven. ` +
+          'Du kan legge ved kvitteringer på hvert bilag i registeret etterpå.';
+        show(bulkBilagNote, true);
+      } else {
+        show(bulkBilagNote, false);
+      }
+      show(bulkPostBtn, false);
+      show(bulkAgainBtn, true);
+      show(bulkPickOtherBtn, false);
+      show(bulkCancelBtn, true);
+      bulkCancelBtn.textContent = 'Lukk';
+      show(bulkLegalNote, false);
+      return;
+    }
+
+    const included = bulkDrafts.filter((d) => d.included);
+    const ready = included.filter((d) => d.outcome.status !== 'error');
+    const errors = included.filter((d) => d.outcome.status === 'error');
+    const dupCount = ready.filter((d) => d.outcome.possible_duplicate).length;
+    const missingBilagCount = ready.filter((d) => d.outcome.requires_bilag).length;
+
+    let inOre = 0;
+    let outOre = 0;
+    let vatOre = 0;
+    let cardOre = 0;
+    for (const d of ready) {
+      const g = toOre(d.outcome.gross_amount);
+      vatOre += toOre(d.outcome.vat_amount);
+      if (d.outcome.direction === 'inn') {
+        inOre += g;
+        if (d.outcome.payment_method === 'kredittkort') cardOre -= g;
+      } else {
+        outOre += g;
+        if (d.outcome.payment_method === 'kredittkort') cardOre += g;
+      }
+    }
+
+    bulkSummary.replaceChildren(
+      bulkStat(`${ready.length} av ${included.length} rader klare`, ''),
+      ...(errors.length > 0 ? [bulkStat(`${errors.length} rader har feil`, '', 'err')] : []),
+      bulkStat('Inn', kroner(oreToDecimalString(inOre)), 'in'),
+      bulkStat('Ut', kroner(oreToDecimalString(outOre))),
+      bulkStat('Netto', kroner(oreToDecimalString(inOre - outOre))),
+      bulkStat('Mva', kroner(oreToDecimalString(vatOre))),
+      ...(cardOre !== 0 ? [bulkStat('Kredittkort', kroner(oreToDecimalString(cardOre)))] : []),
+    );
+
+    if (dupCount > 0) {
+      bulkDupNote.textContent =
+        `${dupCount} ${dupCount === 1 ? 'rad' : 'rader'} ligner allerede bokførte betalinger på samme dato og beløp. ` +
+        'Fjern avkrysningen på duplikater eller kontroller før du bokfører.';
+      show(bulkDupNote, true);
+    } else {
+      show(bulkDupNote, false);
+    }
+
+    if (missingBilagCount > 0) {
+      bulkBilagNote.textContent =
+        `${missingBilagCount} ${missingBilagCount === 1 ? 'betaling' : 'betalinger'} krever bilag etter bokføringsloven. ` +
+        'Du kan legge ved kvitteringer på hvert bilag i registeret etterpå.';
+      show(bulkBilagNote, true);
+    } else {
+      show(bulkBilagNote, false);
+    }
+
+    const allErrorCount = bulkDrafts.filter((d) => d.outcome.status === 'error').length;
+    const allValidCount = bulkDrafts.length - allErrorCount;
+    const showFilters = allErrorCount > 0 && allValidCount > 0;
+    show(bulkFilterBar, showFilters);
+    if (showFilters) {
+      for (const btn of bulkFilterBar.querySelectorAll<HTMLButtonElement>('.bulk-filter-btn')) {
+        const f = btn.dataset.filter;
+        btn.setAttribute('aria-pressed', String(f === bulkFilter));
+        if (f === 'all') btn.textContent = `Alle (${bulkDrafts.length})`;
+        if (f === 'ready') btn.textContent = `Klare (${allValidCount})`;
+        if (f === 'error') btn.textContent = `Feil (${allErrorCount})`;
+      }
+    } else if (bulkFilter !== 'all') {
+      bulkFilter = 'all';
+    }
+
+    bulkSelectAll.checked = included.length === bulkDrafts.length && bulkDrafts.length > 0;
+    bulkSelectAll.indeterminate = included.length > 0 && included.length < bulkDrafts.length;
+
+    const canPostCount = ready.length;
+    show(bulkPostBtn, canPostCount > 0);
+    bulkPostBtn.disabled = bulkBusy || canPostCount === 0;
+    bulkPostBtn.textContent = `Bokfør ${canPostCount} ${canPostCount === 1 ? 'betaling' : 'betalinger'}`;
+    show(bulkAgainBtn, false);
+    show(bulkPickOtherBtn, true);
+    show(bulkCancelBtn, true);
+    show(bulkLegalNote, canPostCount > 0);
+  }
+
+  function buildBulkEditRow(draft: BulkDraftRow, visibleList: BulkDraftRow[]): HTMLTableRowElement {
+    const tr = document.createElement('tr');
+    tr.className = 'bulk-edit-row';
+    const td = document.createElement('td');
+    td.colSpan = 9;
+
+    const grid = document.createElement('div');
+    grid.className = 'bulk-edit-grid';
+
+    // 1. Dato
+    const dateField = document.createElement('label');
+    dateField.className = 'bulk-edit-field';
+    dateField.textContent = 'Dato';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.value = draft.occurred_on;
+    dateInput.addEventListener('change', () => {
+      draft.occurred_on = dateInput.value;
+    });
+    dateField.append(dateInput);
+
+    // 2. Retning
+    const dirField = document.createElement('label');
+    dirField.className = 'bulk-edit-field';
+    dirField.textContent = 'Retning';
+    const dirSelect = document.createElement('select');
+    dirSelect.append(option('ut', 'Penger ut'), option('inn', 'Penger inn'));
+    dirSelect.value = draft.direction === 'inn' ? 'inn' : 'ut';
+    dirField.append(dirSelect);
+
+    // 3. Kategori
+    const catField = document.createElement('label');
+    catField.className = 'bulk-edit-field bulk-edit-field-wide';
+    catField.textContent = 'Kategori';
+    const catSelect = document.createElement('select');
+    fillBulkCategorySelect(catSelect, draft.direction === 'inn' ? 'inn' : 'ut');
+    catSelect.value = draft.type_code;
+    catField.append(catSelect);
+
+    // 4. Beskrivelse
+    const descField = document.createElement('label');
+    descField.className = 'bulk-edit-field bulk-edit-field-wide';
+    descField.textContent = 'Beskrivelse';
+    const descInput = document.createElement('input');
+    descInput.type = 'text';
+    descInput.maxLength = 255;
+    descInput.value = draft.description;
+    descInput.addEventListener('input', () => {
+      draft.description = descInput.value;
+    });
+    descField.append(descInput);
+
+    // 5. Beløp inkl. mva
+    const amountField = document.createElement('label');
+    amountField.className = 'bulk-edit-field';
+    amountField.textContent = 'Beløp inkl. mva';
+    const amountInput = document.createElement('input');
+    amountInput.type = 'text';
+    amountInput.inputMode = 'decimal';
+    amountInput.placeholder = '1250.00';
+    amountInput.value = draft.gross_amount;
+    amountInput.addEventListener('input', () => {
+      draft.gross_amount = amountInput.value;
+    });
+    amountField.append(amountInput);
+
+    // 6. MVA-kode
+    const vatCodeField = document.createElement('label');
+    vatCodeField.className = 'bulk-edit-field';
+    vatCodeField.textContent = 'MVA-kode';
+    const vatCodeSelect = document.createElement('select');
+    if (catalogue) {
+      fillTaxSelect(vatCodeSelect, catalogue.tax_codes);
+    }
+    const chosenType = catalogue?.types.find((t) => t.code === draft.type_code);
+    narrowTaxSelect(vatCodeSelect, chosenType?.books_as ?? null);
+    vatCodeSelect.value = draft.tax_code || chosenType?.default_tax_code || '0';
+    vatCodeField.append(vatCodeSelect);
+
+    // 7. MVA-beløp (valgfritt, for delvis mva)
+    const vatAmtField = document.createElement('label');
+    vatAmtField.className = 'bulk-edit-field';
+    vatAmtField.textContent = 'MVA-beløp (valgfritt)';
+    const vatAmtInput = document.createElement('input');
+    vatAmtInput.type = 'text';
+    vatAmtInput.inputMode = 'decimal';
+    vatAmtInput.placeholder = 'Beregnes automatisk';
+    vatAmtInput.value = draft.explicit_vat_amount;
+    const vatAmtHint = document.createElement('span');
+    vatAmtHint.className = 'bulk-edit-hint';
+    const updateVatAmtHint = (): void => {
+      if (Number(draft.outcome.vat_free_amount) > 0 && draft.explicit_vat_amount.trim() !== '') {
+        vatAmtHint.textContent = `Delvis mva: ${kroner(draft.outcome.vat_amount)} mva og ${kroner(draft.outcome.vat_free_amount)} uten mva.`;
+      } else {
+        vatAmtHint.textContent =
+          'La feltet stå tomt for full mva, eller oppgi faktisk mva (f.eks. på mobilregning).';
+      }
+    };
+    updateVatAmtHint();
+    vatAmtInput.addEventListener('input', () => {
+      draft.explicit_vat_amount = vatAmtInput.value;
+      updateVatAmtHint();
+    });
+    vatAmtField.append(vatAmtInput, vatAmtHint);
+
+    // 8. Motpart
+    const partyField = document.createElement('label');
+    partyField.className = 'bulk-edit-field';
+    partyField.textContent = 'Motpart (valgfritt)';
+    const partyFieldInput = document.createElement('input');
+    partyFieldInput.type = 'text';
+    partyFieldInput.maxLength = 255;
+    partyFieldInput.value = draft.party_name;
+    partyFieldInput.addEventListener('input', () => {
+      draft.party_name = partyFieldInput.value;
+    });
+    partyField.append(partyFieldInput);
+
+    // 9. Betalt via
+    const methodField = document.createElement('label');
+    methodField.className = 'bulk-edit-field';
+    methodField.textContent = 'Betalt via';
+    const methodSelect = document.createElement('select');
+    methodSelect.append(
+      option('bank', 'Bankkonto'),
+      option('kredittkort', 'Kredittkort'),
+      option('kontant', 'Kontant'),
+    );
+    methodSelect.value = draft.payment_method;
+    const syncRowCardOption = (): void => {
+      const isSettlement = catSelect.value === 'kredittkort_oppgjor';
+      const cardOpt = methodSelect.querySelector<HTMLOptionElement>('option[value="kredittkort"]');
+      if (cardOpt !== null) {
+        cardOpt.disabled = isSettlement;
+        cardOpt.hidden = isSettlement;
+      }
+      if (isSettlement && methodSelect.value === 'kredittkort') {
+        methodSelect.value = 'bank';
+        draft.payment_method = 'bank';
+      }
+    };
+    syncRowCardOption();
+    methodSelect.addEventListener('change', () => {
+      draft.payment_method = parsePaymentMethod(methodSelect.value);
+    });
+    methodField.append(methodSelect);
+
+    // Koblinger mellom Retning, Kategori og MVA-kode i radredigereren
+    dirSelect.addEventListener('change', () => {
+      const nextDir: Direction = dirSelect.value === 'inn' ? 'inn' : 'ut';
+      draft.direction = nextDir;
+      fillBulkCategorySelect(catSelect, nextDir);
+      const stillMatches = catalogue?.types.some(
+        (t) => t.code === draft.type_code && t.direction === nextDir,
+      );
+      if (!stillMatches) {
+        draft.type_code = '';
+        draft.account_number = '';
+        catSelect.value = '';
+        narrowTaxSelect(vatCodeSelect, null);
+      } else {
+        catSelect.value = draft.type_code;
+      }
+      syncRowCardOption();
+    });
+
+    catSelect.addEventListener('change', () => {
+      draft.type_code = catSelect.value;
+      const picked = catalogue?.types.find((t) => t.code === catSelect.value);
+      if (picked !== undefined) {
+        draft.direction = picked.direction;
+        dirSelect.value = picked.direction;
+        draft.account_number = picked.account_number;
+        narrowTaxSelect(vatCodeSelect, picked.books_as);
+        vatCodeSelect.value = picked.default_tax_code;
+        draft.tax_code = picked.default_tax_code;
+        if (!supportsPartialVatOverride(picked.default_tax_code)) {
+          draft.explicit_vat_amount = '';
+          vatAmtInput.value = '';
+        }
+      }
+      syncRowCardOption();
+      updateVatAmtHint();
+    });
+
+    vatCodeSelect.addEventListener('change', () => {
+      draft.tax_code = vatCodeSelect.value;
+      if (!supportsPartialVatOverride(vatCodeSelect.value)) {
+        draft.explicit_vat_amount = '';
+        vatAmtInput.value = '';
+      }
+      updateVatAmtHint();
+    });
+
+    grid.append(
+      dateField,
+      dirField,
+      catField,
+      descField,
+      amountField,
+      vatCodeField,
+      vatAmtField,
+      partyField,
+      methodField,
+    );
+
+    const bar = document.createElement('div');
+    bar.className = 'bulk-edit-bar';
+
+    const leftGroup = document.createElement('div');
+    leftGroup.className = 'bulk-edit-bar-group';
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'btn btn-primary btn-small';
+    applyBtn.textContent = 'Kontroller endringer';
+    applyBtn.disabled = bulkBusy;
+    applyBtn.addEventListener('click', () => {
+      void recheckBulkDrafts(draft.key);
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn btn-ghost btn-small';
+    closeBtn.textContent = 'Ferdig';
+    closeBtn.disabled = bulkBusy;
+    closeBtn.addEventListener('click', () => {
+      void recheckBulkDrafts(null);
+    });
+    leftGroup.append(applyBtn, closeBtn);
+
+    const navGroup = document.createElement('div');
+    navGroup.className = 'bulk-edit-bar-group';
+    const currentIdx = visibleList.findIndex((d) => d.key === draft.key);
+    const prevDraft = currentIdx > 0 ? visibleList[currentIdx - 1] : null;
+    const nextDraft =
+      currentIdx >= 0 && currentIdx < visibleList.length - 1 ? visibleList[currentIdx + 1] : null;
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'btn btn-ghost btn-small';
+    prevBtn.textContent = 'Forrige rad';
+    prevBtn.disabled = bulkBusy || prevDraft === null;
+    prevBtn.addEventListener('click', () => {
+      if (prevDraft !== null) void recheckBulkDrafts(prevDraft.key);
+    });
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'btn btn-ghost btn-small';
+    nextBtn.textContent = 'Neste rad';
+    nextBtn.disabled = bulkBusy || nextDraft === null;
+    nextBtn.addEventListener('click', () => {
+      if (nextDraft !== null) void recheckBulkDrafts(nextDraft.key);
+    });
+    navGroup.append(prevBtn, nextBtn);
+
+    bar.append(leftGroup, navGroup);
+    td.append(grid, bar);
+    tr.append(td);
+    return tr;
+  }
+
+  function renderBulkRows(): void {
+    bulkRowsBody.replaceChildren();
+    if (bulkResult === null) return;
+    const isPreview = isBulkPreviewMode();
+    const visible = filteredBulkDrafts();
+    const colSpan = isPreview ? 9 : 8;
+
+    if (visible.length === 0) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = colSpan;
+      td.className = 'bulk-empty-cell';
+      td.textContent = 'Ingen rader i dette filteret.';
+      tr.append(td);
+      bulkRowsBody.append(tr);
+      return;
+    }
+
+    for (const draft of visible) {
+      const row = draft.outcome;
+      const isEditing = isPreview && bulkEditingKey === draft.key;
+      const tr = document.createElement('tr');
+      if (row.status === 'error') tr.dataset.error = 'true';
+      if (isPreview && !draft.included) tr.dataset.excluded = 'true';
+      if (isEditing) tr.dataset.editing = 'true';
+
+      if (isPreview) {
+        const checkTd = document.createElement('td');
+        checkTd.className = 'bulk-col-check';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = draft.included;
+        cb.setAttribute('aria-label', `Ta med rad ${draft.row_number}`);
+        cb.addEventListener('change', () => {
+          draft.included = cb.checked;
+          renderBulkSummaryAndActions();
+          renderBulkRows();
+        });
+        checkTd.append(cb);
+        tr.append(checkTd);
+      }
+
+      const catCell = document.createElement('td');
+      if (row.direction === 'inn' || row.direction === 'ut') {
+        const dirBadge = document.createElement('span');
+        dirBadge.className = 'bulk-badge';
+        if (row.direction === 'ut') dirBadge.dataset.tone = 'neutral';
+        dirBadge.textContent = row.direction === 'inn' ? 'Inn' : 'Ut';
+        catCell.append(dirBadge);
+      }
+      const catLabel = document.createElement('span');
+      catLabel.textContent = row.type_label ?? '–';
+      if (row.direction === 'inn') catLabel.className = 'bulk-dir-in';
+      catCell.append(catLabel);
+      if (row.account_number !== null) {
+        const sub = document.createElement('span');
+        sub.className = 'bulk-sub';
+        sub.textContent = row.account_number;
+        catCell.append(sub);
+      }
+
+      const descCell = document.createElement('td');
+      descCell.textContent = row.description || '–';
+      if (row.party_name !== null && row.party_name !== '') {
+        const partySub = document.createElement('span');
+        partySub.className = 'bulk-sub';
+        partySub.textContent = row.party_name;
+        if (row.party_action === 'will_create' || row.party_action === 'created') {
+          const badge = document.createElement('span');
+          badge.className = 'bulk-badge';
+          badge.dataset.tone = 'neutral';
+          badge.textContent = 'Ny motpart';
+          partySub.prepend(badge);
+        }
+        descCell.append(partySub);
+      }
+
+      const methodCell = bulkCell(paymentMethodOptionLabel(row.payment_method));
+      if (row.payment_method === 'kredittkort') {
+        const sub = document.createElement('span');
+        sub.className = 'bulk-sub';
+        sub.textContent = '2385';
+        methodCell.append(sub);
+      }
+
+      const vatCell = document.createElement('td');
+      vatCell.textContent = row.tax_code ?? '–';
+      if (row.status !== 'error' && Number(row.vat_amount) !== 0) {
+        const vatSub = document.createElement('span');
+        vatSub.className = 'bulk-sub';
+        vatSub.textContent = kroner(row.vat_amount);
+        vatCell.append(vatSub);
+      }
+      if (row.status !== 'error' && Number(row.vat_free_amount) > 0) {
+        const splitBadge = document.createElement('span');
+        splitBadge.className = 'bulk-badge';
+        splitBadge.dataset.tone = 'neutral';
+        splitBadge.textContent = 'Delvis mva';
+        vatCell.append(splitBadge);
+      }
+
+      const amountCell = bulkCell(
+        row.gross_amount && Number(row.gross_amount) > 0 ? kroner(row.gross_amount) : '–',
+        'num',
+      );
+      if (row.direction === 'inn' && row.status !== 'error') {
+        amountCell.classList.add('bulk-dir-in');
+      }
+
+      const statusCell = document.createElement('td');
+      const statusWrap = document.createElement('div');
+      statusWrap.className = 'bulk-status-cell';
+      const statusMain = document.createElement('div');
+      statusMain.className = 'bulk-status-main';
+
+      const badge = document.createElement('span');
+      badge.className = 'bulk-badge';
+      if (isPreview && !draft.included) {
+        badge.dataset.tone = 'neutral';
+        badge.textContent = 'Hoppes over';
+      } else if (row.status === 'error') {
+        badge.dataset.tone = 'error';
+        badge.textContent = 'Feil';
+      } else if (row.status === 'booked') {
+        badge.textContent = row.voucher_no ? `Bilag ${row.voucher_no}` : 'Bokført';
+      } else if (row.possible_duplicate) {
+        badge.dataset.tone = 'warn';
+        badge.textContent = 'Mulig duplikat';
+      } else {
+        badge.textContent = 'Klar';
+      }
+      statusMain.append(badge);
+      if (row.status !== 'booked' && (!isPreview || draft.included)) {
+        statusMain.append(document.createTextNode(row.message));
+      }
+      statusWrap.append(statusMain);
+
+      if (isPreview) {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'bulk-row-edit-btn';
+        editBtn.textContent = isEditing ? 'Lukk' : row.status === 'error' ? 'Rett' : 'Tilpass';
+        editBtn.setAttribute('aria-expanded', String(isEditing));
+        editBtn.disabled = bulkBusy;
+        editBtn.addEventListener('click', () => {
+          if (isEditing) {
+            void recheckBulkDrafts(null);
+          } else if (bulkEditingKey !== null) {
+            void recheckBulkDrafts(draft.key);
+          } else {
+            bulkEditingKey = draft.key;
+            renderBulkRows();
+          }
+        });
+        statusWrap.append(editBtn);
+      }
+
+      statusCell.append(statusWrap);
+
+      tr.append(
+        bulkCell(String(row.row_number), 'num'),
+        bulkCell(row.occurred_on ? isoDate(row.occurred_on) : '–'),
+        catCell,
+        descCell,
+        methodCell,
+        vatCell,
+        amountCell,
+        statusCell,
+      );
+      bulkRowsBody.append(tr);
+
+      if (isEditing) {
+        bulkRowsBody.append(buildBulkEditRow(draft, visible));
+      }
+    }
+  }
+
+  function applyBulkResult(
+    res: CashFlowImportResponse,
+    options: { preserveDraftMeta?: boolean; nextEditingKey?: number | null } = {},
+  ): void {
+    bulkResult = res;
+    if (options.preserveDraftMeta && bulkDrafts.length === res.rows.length) {
+      bulkDrafts = res.rows.map((row, idx) => draftFromOutcome(row, bulkDrafts[idx]));
+    } else {
+      bulkDrafts = res.rows.map((row) => draftFromOutcome(row));
+      bulkFilter = 'all';
+    }
+    bulkEditingKey = res.dry_run ? (options.nextEditingKey ?? null) : null;
+    renderBulkSummaryAndActions();
+    renderBulkRows();
+    show(bulkPreview, true);
+  }
+
+  async function recheckBulkDrafts(nextEditingKey: number | null): Promise<void> {
+    if (!canInCompany(company, 'ledger:write') || bulkDrafts.length === 0 || bulkBusy) return;
+    bulkBusy = true;
+    bulkPostBtn.disabled = true;
+    setStatus(bulkStatus, 'Kontrollerer endringene …');
+    try {
+      const res = await previewCashFlowImportRows(company.id, {
+        create_missing_parties: bulkCreateParties.checked,
+        rows: bulkDrafts.map(draftToRowInput),
+      });
+      applyBulkResult(res, { preserveDraftMeta: true, nextEditingKey });
+      const included = bulkDrafts.filter((d) => d.included);
+      const readyCount = included.filter((d) => d.outcome.status !== 'error').length;
+      const errCount = included.length - readyCount;
+      if (readyCount === 0 && errCount > 0) {
+        setStatus(
+          bulkStatus,
+          `Ingen valgte rader kan bokføres (${errCount} feil). Klikk «Rett» på en rad for å justere den.`,
+          'error',
+        );
+      } else if (errCount > 0) {
+        setStatus(
+          bulkStatus,
+          `Oppdatert: ${readyCount} av ${included.length} valgte rader kan bokføres (${errCount} feil).`,
+          'error',
+        );
+      } else {
+        setStatus(
+          bulkStatus,
+          `Oppdatert: ${readyCount} av ${included.length} valgte rader er klare for bokføring.`,
+          'ok',
+        );
+      }
+    } catch (error: unknown) {
+      setStatus(
+        bulkStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke kontrollere endringene.',
+        'error',
+      );
+    } finally {
+      bulkBusy = false;
+      renderBulkSummaryAndActions();
+      renderBulkRows();
+    }
+  }
+
+  async function runBulkPreview(file: File): Promise<void> {
+    if (!canInCompany(company, 'ledger:write') || bulkBusy) return;
+    bulkPicked.textContent = `Valgt fil: ${file.name} (${fileSize(file.size)})`;
+    show(bulkPicked, true);
+    bulkBusy = true;
+    bulkPostBtn.disabled = true;
+    bulkCancelBtn.textContent = 'Avbryt';
+    setStatus(bulkStatus, 'Kontrollerer filen …');
+    try {
+      const res = await previewCashFlowImport(company.id, file, {
+        createMissingParties: bulkCreateParties.checked,
+      });
+      applyBulkResult(res);
+      if (res.valid_count === 0) {
+        setStatus(
+          bulkStatus,
+          `Ingen rader kan bokføres ennå (${res.error_count} feil). Klikk «Rett» på en rad for å tilpasse den direkte her, eller last opp en ny fil.`,
+          'error',
+        );
+      } else if (res.error_count > 0) {
+        setStatus(
+          bulkStatus,
+          `Forhåndsvisning klar: ${res.valid_count} av ${res.total_rows} rader kan bokføres (${res.error_count} feil). Klikk «Rett» eller «Tilpass» på hver rad.`,
+          'error',
+        );
+      } else {
+        setStatus(
+          bulkStatus,
+          `Forhåndsvisning klar: ${res.valid_count} av ${res.total_rows} rader kan bokføres. Klikk «Tilpass» hvis du vil justere en rad før bokføring.`,
+          'ok',
+        );
+      }
+    } catch (error: unknown) {
+      bulkResult = null;
+      bulkDrafts = [];
+      bulkEditingKey = null;
+      show(bulkPreview, false);
+      setStatus(
+        bulkStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke lese regnearket.',
+        'error',
+      );
+    } finally {
+      bulkBusy = false;
+      renderBulkSummaryAndActions();
+    }
+  }
+
+  async function runBulkPost(): Promise<void> {
+    if (!canInCompany(company, 'ledger:write') || bulkBusy) return;
+    const selected = bulkDrafts.filter((d) => d.included);
+    if (selected.length === 0) return;
+    bulkBusy = true;
+    bulkPostBtn.disabled = true;
+    bulkPickOtherBtn.disabled = true;
+    setStatus(bulkStatus, 'Bokfører betalingene …');
+    try {
+      const res = await importCashFlowRows(company.id, {
+        create_missing_parties: bulkCreateParties.checked,
+        rows: selected.map(draftToRowInput),
+      });
+      applyBulkResult(res);
+      setStatus(
+        bulkStatus,
+        res.error_count > 0
+          ? `Bokførte ${res.booked_count} ${res.booked_count === 1 ? 'betaling' : 'betalinger'} i registeret (${res.error_count} rader ble hoppet over pga. feil).`
+          : `Bokførte ${res.booked_count} ${res.booked_count === 1 ? 'betaling' : 'betalinger'} i registeret.`,
+        res.booked_count > 0 ? 'ok' : 'error',
+      );
+      if (res.booked_count > 0) {
+        const createdAnyParty = res.rows.some((r) => r.party_action === 'created');
+        const reloads: Promise<unknown>[] = [refresh()];
+        if (createdAnyParty) {
+          reloads.push(
+            listParties(company.id).then((loaded) => {
+              parties = loaded;
+              fillParties();
+            }),
+          );
+        }
+        await Promise.allSettled(reloads);
+      }
+    } catch (error: unknown) {
+      setStatus(
+        bulkStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke bokføre betalingene.',
+        'error',
+      );
+    } finally {
+      bulkBusy = false;
+      bulkPickOtherBtn.disabled = false;
+      renderBulkSummaryAndActions();
+    }
+  }
+
+  bulkSelectAll.addEventListener('change', () => {
+    if (!isBulkPreviewMode()) return;
+    const checked = bulkSelectAll.checked;
+    for (const draft of bulkDrafts) {
+      draft.included = checked;
+    }
+    renderBulkSummaryAndActions();
+    renderBulkRows();
+  });
+
+  bulkToggle.addEventListener('click', () => {
+    setBulkPanelOpen(bulkCard.hidden, true);
+  });
+
+  bulkInlineOpen.addEventListener('click', () => {
+    setBulkPanelOpen(true, true);
+  });
+
+  bulkClose.addEventListener('click', () => {
+    setBulkPanelOpen(false);
+  });
+
+  bulkCancelBtn.addEventListener('click', () => {
+    resetBulkState();
+    setBulkPanelOpen(false);
+  });
+
+  bulkPickOtherBtn.addEventListener('click', () => {
+    bulkFileInput.value = '';
+    bulkFileInput.click();
+  });
+
+  bulkAgainBtn.addEventListener('click', () => {
+    resetBulkState();
+    bulkFileInput.click();
+  });
+
+  bulkPostBtn.addEventListener('click', () => {
+    void runBulkPost();
+  });
+
+  bulkTemplateBtn.addEventListener('click', async () => {
+    if (bulkTemplateBtn.disabled) return;
+    bulkTemplateBtn.disabled = true;
+    bulkTemplateLabel.textContent = 'Laster ned mal …';
+    try {
+      const lang = currentLanguage();
+      const blob = await downloadCashFlowImportTemplate(company.id, lang);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download =
+        lang === 'en' ? 'myntos-in-and-out-template.xlsx' : 'myntos-inn-og-ut-mal.xlsx';
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error: unknown) {
+      setStatus(
+        bulkStatus,
+        error instanceof ApiError ? error.message : 'Kunne ikke laste ned importmalen.',
+        'error',
+      );
+    } finally {
+      bulkTemplateBtn.disabled = false;
+      bulkTemplateLabel.textContent = 'Last ned importmal (.xlsx)';
+    }
+  });
+
+  bulkFileInput.addEventListener('change', () => {
+    const picked = bulkFileInput.files?.[0] ?? null;
+    if (picked !== null) void runBulkPreview(picked);
+  });
+
+  bulkCreateParties.addEventListener('change', () => {
+    if (isBulkPreviewMode() && bulkDrafts.length > 0) {
+      void recheckBulkDrafts(bulkEditingKey);
+    }
+  });
+
+  bulkDropzone.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    bulkDropzone.dataset.drag = 'true';
+  });
+
+  bulkDropzone.addEventListener('dragleave', () => {
+    delete bulkDropzone.dataset.drag;
+  });
+
+  bulkDropzone.addEventListener('drop', (event) => {
+    event.preventDefault();
+    delete bulkDropzone.dataset.drag;
+    const dropped = event.dataTransfer?.files?.[0] ?? null;
+    if (dropped !== null) void runBulkPreview(dropped);
+  });
+
+  for (const btn of bulkFilterBar.querySelectorAll<HTMLButtonElement>('.bulk-filter-btn')) {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.filter;
+      if (next !== 'all' && next !== 'ready' && next !== 'error') return;
+      bulkFilter = next;
+      for (const other of bulkFilterBar.querySelectorAll<HTMLButtonElement>('.bulk-filter-btn')) {
+        other.setAttribute('aria-pressed', String(other === btn));
+      }
+      renderBulkRows();
+    });
+  }
+
   void loadSession().then(async (session) => {
     if (session === null) {
       redirectToLogin();
@@ -4534,6 +6412,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       // (2026-10-23).
       mayWrite = canInCompany(company, 'ledger:write');
       show(el('#form-card'), mayWrite);
+      show(bulkToggle, mayWrite);
       show(el('#readonly'), !mayWrite);
       // Hvilke KI-nivåer selskapet har nå. Ikke ventet på: lesingen virker på
       // «Lite» til svaret kommer.
@@ -4697,6 +6576,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         }
       }
       if (mayWrite && Number.isInteger(filingId) && filingId > 0) await fillFromMva(filingId);
+
+      const importParam = params.get('import');
+      if (params.has('import')) {
+        params.delete('import');
+        const rest = params.toString();
+        history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`,
+        );
+      }
+      if (mayWrite && importParam === 'excel') {
+        setBulkPanelOpen(true, true);
+      }
 
       const handoff = consumeKiHandoff('kontantstrom_fyll', company.id);
       if (mayWrite && handoff !== null) {

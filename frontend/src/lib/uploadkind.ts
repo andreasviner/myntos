@@ -69,10 +69,18 @@ export function routeLabel(route: ImportTargetRoute): string {
       return 'Kunder / leverandører';
     case 'products':
       return 'Produkter';
+    case 'invoices_csv':
+      return 'Salgsfakturaer';
+    case 'expenses_csv':
+      return 'Utgifter';
     case 'bank':
       return 'Bank (camt.053)';
     case 'ehf':
       return 'EHF-faktura';
+    case 'mva':
+      return 'Mva-melding';
+    case 'amelding':
+      return 'A-melding (A07)';
     case 'unsupported':
       return 'Ikke gjenkjent';
   }

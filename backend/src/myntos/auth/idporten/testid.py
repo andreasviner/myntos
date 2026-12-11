@@ -6,13 +6,13 @@ browser and no interaction. One extra parameter on the authorization request::
     login_hint=testid:<synthetic pid>_idporten-loa-high
 
 and it authenticates immediately, redirecting straight back with a code. The
-tokens that come out are ordinary ones — refreshable, introspectable — marked
+tokens that come out are ordinary ones (refreshable, introspectable), marked
 ``amr=TestID`` so a token from this path is recognisable as one.
 
 Digdir built this for exactly the use this module puts it to: making an
 API-level submission chain testable end to end. Without it, every step past
 "the credentials load" would wait on a human with a BankID, which means in
-practice that it would go untested — and the chain past that point is the part
+practice that it would go untested, and the chain past that point is the part
 with legal consequences.
 
 **Test only, and enforced rather than trusted.** :func:`headless_login` refuses
@@ -24,7 +24,7 @@ carry +80 on the month digits, which is checked here, so a real number cannot be
 passed in even by accident.
 
 Test data comes from Tenor Testdatasøk. A person existing in the synthetic
-Folkeregister is not enough to fetch a skattemelding — they also need synthetic
+Folkeregister is not enough to fetch a skattemelding; they also need synthetic
 tax data for the income year (Tenor's ``skattemelding`` relation), and
 ``test_data/README.md`` records which of ours have it.
 """
@@ -76,8 +76,8 @@ async def headless_login(
 ) -> GovernmentLogin:
     """Log in as a synthetic test person, and return the resulting tokens.
 
-    The flow is the real one — the same authorization request, the same PKCE,
-    the same ``private_key_jwt`` token call, the same ID-token verification —
+    The flow is the real one (the same authorization request, the same PKCE,
+    the same ``private_key_jwt`` token call, the same ID-token verification),
     with the single difference that ID-porten authenticates from the
     ``login_hint`` instead of asking somebody. That is what makes it worth
     using: what it exercises is the production code path, including the ``kid``,
@@ -126,8 +126,8 @@ def _code_from(response: httpx.Response, *, redirect_uri: str, state: str) -> st
     """The authorization code out of ID-porten's redirect.
 
     A login page instead of a redirect means the ``login_hint`` was not accepted
-    — a non-synthetic pid, an assurance level the client may not ask for, or a
-    test facility that is switched off — and saying so beats leaving the caller
+    (a non-synthetic pid, an assurance level the client may not ask for, or a
+    test facility that is switched off), and saying so beats leaving the caller
     to wonder why an automated login is showing them HTML.
     """
     location = response.headers.get("location", "")

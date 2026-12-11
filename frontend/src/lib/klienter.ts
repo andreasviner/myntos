@@ -74,7 +74,9 @@ export function filterClients(
 
     if (needle === '') return true;
     if (client.name.toLowerCase().includes(needle)) return true;
-    if (digitsNeedle !== '' && client.orgnr.includes(digitsNeedle)) return true;
+    if (digitsNeedle !== '' && client.orgnr !== null && client.orgnr.includes(digitsNeedle)) {
+      return true;
+    }
     if (client.organisation_form !== null && client.organisation_form.toLowerCase().includes(needle)) {
       return true;
     }
@@ -141,7 +143,7 @@ export function summarizeClients(clients: readonly ClientOverviewRow[]): ClientP
   for (const client of clients) {
     overdueDeadlinesTotal += client.overdue_deadlines_count;
     unbookedIncomingTotal += client.unbooked_incoming_count;
-    if (!client.verified) unverifiedCompaniesCount += 1;
+    if (client.orgnr !== null && !client.verified) unverifiedCompaniesCount += 1;
   }
 
   return {

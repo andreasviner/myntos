@@ -55,6 +55,21 @@ export class ApiError extends Error {
   get isUnauthenticated(): boolean {
     return this.status === 401;
   }
+
+  /**
+   * True when the request failed before the backend could give a real answer
+   * (network outage, timeout, 5xx gateway/restart error, or non-JSON proxy page).
+   *
+   * Never true for `WrongCompanyError`, which uses status 0 with code
+   * `wrong-company` to refuse a client-side tenant mismatch.
+   */
+  get isTransient(): boolean {
+    return (
+      (this.status === 0 && this.code === 'network') ||
+      this.status >= 500 ||
+      this.code === 'invalid_json'
+    );
+  }
 }
 
 interface ValidationIssue {
@@ -371,10 +386,76 @@ export interface Providers {
    * can carry, and a button that can only fail is worse than none.
    */
   email_delivery: boolean;
+  /** Public Cloudflare Turnstile site key when bot protection is active, else null. */
+  turnstile_site_key?: string | null;
 }
 
 export const getHealth = (): Promise<HealthStatus> =>
   request<HealthStatus>('/api/v1/health', { credentials: 'omit' });
+
+export type ServiceHealth = 'operational' | 'degraded' | 'outage' | 'maintenance';
+export type DailyHealth = ServiceHealth | 'no_data';
+export type StatusIncidentState =
+  | 'investigating'
+  | 'identified'
+  | 'monitoring'
+  | 'resolved'
+  | 'scheduled';
+export type StatusIncidentImpact = 'none' | 'minor' | 'major' | 'maintenance';
+
+export interface StatusComponentView {
+  id: string;
+  status: ServiceHealth;
+  latency_ms: number | null;
+}
+
+export interface DailyUptimeView {
+  date: string;
+  status: DailyHealth;
+  uptime_percent: number | null;
+  checks_total: number;
+  checks_ok: number;
+  avg_latency_ms: number | null;
+}
+
+export interface PublicIncidentView {
+  id: number;
+  title: string;
+  body: string;
+  status: StatusIncidentState;
+  impact: StatusIncidentImpact;
+  affected_components: string[];
+  started_at: string;
+  resolved_at: string | null;
+  updated_at: string;
+}
+
+export interface EncryptionPostureView {
+  transport_tls: boolean;
+  documents_at_rest: boolean;
+  working_files_at_rest: boolean;
+  sensitive_fields_at_rest: boolean;
+  payroll_pii: boolean;
+  government_tokens: boolean;
+  totp_secrets: boolean;
+  webhook_secrets: boolean;
+}
+
+export interface PublicStatusResponse {
+  source?: 'origin' | 'edge_monitor';
+  status: ServiceHealth;
+  checked_at: string;
+  uptime_90d_percent: number | null;
+  checks_90d_total: number;
+  components: StatusComponentView[];
+  daily_history: DailyUptimeView[];
+  active_incidents: PublicIncidentView[];
+  recent_incidents: PublicIncidentView[];
+  encryption: EncryptionPostureView | null;
+}
+
+export const getPublicStatus = (): Promise<PublicStatusResponse> =>
+  request<PublicStatusResponse>('/api/v1/status', { credentials: 'omit' });
 
 export const getSession = (): Promise<Session> => request<Session>('/api/v1/auth/me');
 
@@ -410,6 +491,7 @@ export const registerAccount = (payload: {
   full_name: string;
   organization_name?: string | null;
   preferred_language?: AppLanguage;
+  turnstile_token?: string;
 }): Promise<Session> =>
   json<Session>(
     '/api/v1/auth/register',
@@ -478,8 +560,12 @@ export const sendVerificationMail = (): Promise<{ sent: boolean }> =>
  * Ask for a reset link. The answer is the same 202 whether or not the address
  * has an account, so the page must say the same thing either way.
  */
-export const forgotPassword = (email: string): Promise<void> =>
-  json<void>('/api/v1/auth/password/forgot', 'POST', { email });
+export const forgotPassword = (email: string, turnstileToken?: string): Promise<void> =>
+  json<void>(
+    '/api/v1/auth/password/forgot',
+    'POST',
+    turnstileToken ? { email, turnstile_token: turnstileToken } : { email },
+  );
 
 /**
  * Set a new password with a reset link. Ends every session of that account.
@@ -825,7 +911,7 @@ export const closeCompany = (
  */
 export interface ClosedCompany {
   id: number;
-  orgnr: string;
+  orgnr: string | null;
   name: string;
   closed_at: string;
   /** Deleted for good the day after. */
@@ -866,7 +952,8 @@ export type DataSharingLevel = 'none' | 'usage' | 'anonymised' | 'everything';
 export interface Company {
   id: number;
   organization_id: number;
-  orgnr: string;
+  orgnr: string | null;
+  is_private?: boolean;
   name: string;
   address_line: string | null;
   postal_code: string | null;
@@ -989,7 +1076,8 @@ export const listCompanies = (): Promise<Company[]> => request<Company[]>('/api/
 
 export const createCompany = (payload: {
   organization_id: number;
-  orgnr: string;
+  orgnr?: string | null;
+  is_private?: boolean;
   name: string;
   first_financial_year?: number;
   address_line?: string | null;
@@ -1013,7 +1101,7 @@ export const createCompany = (payload: {
 export const updateCompany = (
   companyId: number,
   payload: {
-    orgnr?: string;
+    orgnr?: string | null;
     name?: string;
     address_line?: string | null;
     postal_code?: string | null;
@@ -1044,7 +1132,7 @@ export const updateCompany = (
  * with accounts and no default has nowhere for its next invoice to be paid.
  *
  * Answers with the whole company, like the other two below, because promoting
- * an account changes another account's row as well — "the account that changed"
+ * an account changes another account's row as well; "the account that changed"
  * was never one row. Hand the answer to `setActiveCompany` the same way an
  * `updateCompany` answer is handled.
  */
@@ -1100,10 +1188,10 @@ export const deleteBankAccount = (companyId: number, bankAccountId: number): Pro
  * Requires the ID-porten login, and reads the same list `listAuthorizedParties`
  * does. Three rejections worth branching on, by `code` and status:
  *
- * - **409, no code** — no usable government login. Offer the ID-porten button.
- * - **403 `not_authorized_for_party`** — Altinn does not list this orgnr for
+ * - **409, no code**: no usable government login. Offer the ID-porten button.
+ * - **403 `not_authorized_for_party`**: Altinn does not list this orgnr for
  *   this person. Rights are granted in Altinn, not here.
- * - **409 `company_already_claimed`** — another account confirmed this orgnr
+ * - **409 `company_already_claimed`**: another account confirmed this orgnr
  *   first. Ask the person whether to go on, and call again with `evenIfClaimed`
  *   if they say yes. `confirmOwnership` in `lib/ownership.ts` does both; go
  *   through it rather than calling this directly.
@@ -1162,7 +1250,7 @@ export interface RegisteredUnit {
   municipality: string | null;
   municipality_number: string | null;
   country: string | null;
-  /** Only set when it differs from the business address — usually a postboks. */
+  /** Only set when it differs from the business address, usually a postboks. */
   postal_address_line: string | null;
   postal_address_postal_code: string | null;
   postal_address_city: string | null;
@@ -1291,8 +1379,8 @@ export interface CompanyRefresh extends RegisterAnswer {
 /**
  * What the register last said, without asking it again.
  *
- * `null` when nothing has been stored yet — a company set up while Brønnøysund
- * was down — or when everything stored describes an orgnr the company no longer
+ * `null` when nothing has been stored yet (a company set up while Brønnøysund
+ * was down) or when everything stored describes an orgnr the company no longer
  * has. This is what a page load should use; `refreshCompany` is how you ask for
  * a fresh answer, and it needs the permission that editing the company needs.
  */
@@ -1303,7 +1391,7 @@ export const getCompanyRegister = (companyId: number): Promise<RegisterAnswer | 
  * Re-read everything Enhetsregisteret says about this company.
  *
  * Businesses move, cross the VAT threshold and change their næring, and none of
- * those tells Myntos anything — this is how the stored copy catches up. The
+ * those tells Myntos anything; this is how the stored copy catches up. The
  * name is deliberately never overwritten: a name somebody edited on purpose and
  * one that has gone stale are indistinguishable from the server.
  *
@@ -1390,7 +1478,7 @@ export interface AuthorizedParty {
  * The companies the person may report for, from Altinn's access management.
  *
  * Requires the ID-porten login, and does not spend it. Rejects with 409 when
- * there is none — check `getGovernmentLoginStatus()` first; the 409 is the
+ * there is none. Check `getGovernmentLoginStatus()` first; the 409 is the
  * answer to a login that expired between the two calls, not the normal path.
  */
 export const listAuthorizedParties = (): Promise<AuthorizedParty[]> =>
@@ -1962,7 +2050,7 @@ export interface CashFlowEntry {
    *
    * `null` for an entry made before the backend recorded this, and for one
    * whose author has since been erased: the entry outlives the account, which
-   * is bokføringsloven working as intended. Both cases read as «ukjent» — see
+   * is bokføringsloven working as intended. Both cases read as «ukjent». See
    * `lib/authors.ts`, which is also where the rule about *when* to show the
    * mark lives.
    *
@@ -2020,11 +2108,14 @@ export const COMPOSITE_TYPE = 'sammensatt';
  */
 export const INVOICE_PAYMENT_TYPE = 'innbetaling_faktura';
 
+/** Where the payment moved through in In and out (`1920`, `2385`, or `1900`). */
+export type CashFlowPaymentMethod = 'bank' | 'kredittkort' | 'kontant';
+
 /** What a composite entry is posted with. */
 export interface CompositeEntry {
   occurred_on: string;
   description: string;
-  payment_method: 'bank' | 'kontant';
+  payment_method: CashFlowPaymentMethod;
   party_id?: number | null;
   lines: {
     type_code: string;
@@ -2063,6 +2154,8 @@ export interface Summary {
   vat_settled: string;
   /** What the bank accounts and the cash box hold, across every year. */
   cash_position: string;
+  /** Open balance on 2385 Kredittkortgjeld across every year (positive = owed). */
+  credit_card_balance: string;
   /** The date of the last voucher in the books, any year, or null when nothing is posted. */
   books_through: string | null;
   /**
@@ -2412,7 +2505,7 @@ export interface SuggestionAnswer {
 export interface DocumentRead {
   filename: string;
   content_type: string;
-  /** Zero means nothing was read from this one — a blurred photo, a blank page. */
+  /** Zero means nothing was read from this one: a blurred photo, a blank page. */
   chars: number;
 }
 
@@ -2430,7 +2523,7 @@ export const getCompanyCatalogue = (
  * Takes a list because a bilag is often not one file. A purchase from a private
  * seller on FINN is documented by the advert, the chat where the price was
  * agreed, the receipt and the line on the bank statement, and no one of the four
- * is the bilag — together they are. There is deliberately no limit on how many.
+ * is the bilag; together they are. There is deliberately no limit on how many.
  *
  * `forklaring` is the sentence the user typed about the payment, for the bilag
  * the documents cannot settle on their own: three thousand kroner arriving from
@@ -2523,14 +2616,14 @@ export interface InterpretHandlers {
  * The same proposal as `interpretDocument`, reported as it is worked out.
  *
  * Reading a bilag is not a uniform wait: a PDF's text layer is milliseconds,
- * and a photographed receipt is a vision model looking at a page — nine
+ * and a photographed receipt is a vision model looking at a page. Nine
  * screenshots take about a minute and a half. Spending that on a spinner and
  * then filling the whole form at once is the worst arrangement of the same
  * time. So the file list arrives as soon as the text does, and the description
  * is typed out as it is written.
  *
  * Resolves with the finished suggestion, which is exactly what the plain route
- * returns — a caller that passes no handlers has simply chosen not to watch.
+ * returns; a caller that passes no handlers has simply chosen not to watch.
  * Anything the server can refuse it refuses before the stream opens, so a bad
  * upload is still an `ApiError` with a status rather than a frame.
  */
@@ -2808,7 +2901,8 @@ export const recordCashFlow = (
     gross_amount: string;
     description: string;
     tax_code?: string | null;
-    payment_method: 'bank' | 'kontant';
+    vat_amount?: string | null;
+    payment_method: CashFlowPaymentMethod;
     party_id?: number | null;
     account_number?: string | null;
     dimension_value_ids?: number[];
@@ -2855,7 +2949,8 @@ export const editCashFlow = (
     gross_amount: string;
     description: string;
     tax_code?: string | null;
-    payment_method: 'bank' | 'kontant';
+    vat_amount?: string | null;
+    payment_method: CashFlowPaymentMethod;
     party_id?: number | null;
     account_number?: string | null;
     dimension_value_ids?: number[];
@@ -2867,6 +2962,128 @@ export const reverseCashFlow = (companyId: number, voucherId: number): Promise<C
   request<CashFlowEntry>(`/api/v1/companies/${companyId}/cashflow/${voucherId}/reversal`, {
     method: 'POST',
   });
+
+export interface CashFlowImportRow {
+  row_number: number;
+  occurred_on: string | null;
+  direction: Direction | null;
+  type_code: string | null;
+  type_label: string | null;
+  account_number: string | null;
+  tax_code: string | null;
+  description: string;
+  party_name: string | null;
+  party_action: string;
+  payment_method: CashFlowPaymentMethod;
+  net_amount: string;
+  vat_amount: string;
+  gross_amount: string;
+  explicit_vat_amount: string | null;
+  vat_free_amount: string;
+  requires_bilag: boolean;
+  possible_duplicate: boolean;
+  status: string;
+  message: string;
+  voucher_id: number | null;
+  voucher_no: string | null;
+}
+
+export interface CashFlowImportResponse {
+  company_id: number;
+  dry_run: boolean;
+  total_rows: number;
+  valid_count: number;
+  booked_count: number;
+  error_count: number;
+  duplicate_warning_count: number;
+  missing_bilag_count: number;
+  total_in: string;
+  total_out: string;
+  net: string;
+  total_vat: string;
+  total_credit_card: string;
+  rows: CashFlowImportRow[];
+}
+
+export interface CashFlowImportRowInput {
+  row_number: number;
+  occurred_on?: string | null;
+  direction?: Direction | null;
+  type_code?: string | null;
+  account_number?: string | null;
+  tax_code?: string | null;
+  description?: string;
+  party_name?: string | null;
+  orgnr?: string | null;
+  payment_method?: CashFlowPaymentMethod;
+  gross_amount?: string | null;
+  explicit_vat_amount?: string | null;
+}
+
+export interface CashFlowImportRowsPayload {
+  create_missing_parties: boolean;
+  rows: CashFlowImportRowInput[];
+}
+
+export const downloadCashFlowImportTemplate = (
+  companyId: number,
+  lang?: 'nb' | 'en',
+): Promise<Blob> => {
+  const qs = lang ? `?lang=${encodeURIComponent(lang)}` : '';
+  return requestBlob(`/api/v1/companies/${companyId}/cashflow/import/mal.xlsx${qs}`);
+};
+
+export const previewCashFlowImport = (
+  companyId: number,
+  file: File,
+  options: { createMissingParties?: boolean } = {},
+): Promise<CashFlowImportResponse> => {
+  const qs = new URLSearchParams({
+    create_missing_parties: options.createMissingParties === false ? 'false' : 'true',
+  });
+  const form = new FormData();
+  form.append('file', file);
+  return request<CashFlowImportResponse>(
+    `/api/v1/companies/${companyId}/cashflow/import/kontroll?${qs.toString()}`,
+    { method: 'POST', body: form },
+  );
+};
+
+export const importCashFlowSpreadsheet = (
+  companyId: number,
+  file: File,
+  options: { createMissingParties?: boolean } = {},
+): Promise<CashFlowImportResponse> => {
+  const qs = new URLSearchParams({
+    create_missing_parties: options.createMissingParties === false ? 'false' : 'true',
+  });
+  const form = new FormData();
+  form.append('file', file);
+  return request<CashFlowImportResponse>(
+    `/api/v1/companies/${companyId}/cashflow/import?${qs.toString()}`,
+    { method: 'POST', body: form },
+  );
+};
+
+export const previewCashFlowImportRows = (
+  companyId: number,
+  payload: CashFlowImportRowsPayload,
+): Promise<CashFlowImportResponse> =>
+  json<CashFlowImportResponse>(
+    `/api/v1/companies/${companyId}/cashflow/import/rader/kontroll`,
+    'POST',
+    payload,
+  );
+
+export const importCashFlowRows = (
+  companyId: number,
+  payload: CashFlowImportRowsPayload,
+): Promise<CashFlowImportResponse> =>
+  json<CashFlowImportResponse>(
+    `/api/v1/companies/${companyId}/cashflow/import/rader`,
+    'POST',
+    payload,
+  );
 
 export const uploadDocument = (
   companyId: number,
@@ -3025,6 +3242,8 @@ export interface FakturaCatalogue {
   ai_available: boolean;
   /** The longest text `draftFaktura` and `draftFakturaLines` accept. */
   ai_max_chars: number;
+  /** Non-null during the first 15 Norwegian business days of a month (§ 5-1-3). */
+  previous_month_end_lawful_date?: string | null;
 }
 
 export interface InvoiceLine {
@@ -3098,7 +3317,7 @@ export interface Faktura {
   buyer_is_business: boolean;
 
   seller_name: string;
-  seller_orgnr: string;
+  seller_orgnr: string | null;
   seller_vat_registered: boolean;
   seller_in_foretaksregisteret: boolean;
   /** What the document *says*, snapshotted at issue. Eleven digits, or null. */
@@ -3359,6 +3578,7 @@ export interface FakturaPayload {
   buyer_city?: string | null;
   buyer_country?: string | null;
   buyer_is_business?: boolean;
+  issue_date?: string | null;
   delivery_date?: string | null;
   delivery_place?: string | null;
   due_date?: string | null;
@@ -3550,10 +3770,102 @@ export interface FakturaDraft {
 }
 
 /** The number and KID the next issued invoice would get. Reserves nothing. */
+export interface ChangeInvoiceDatePayload {
+  issue_date: string;
+  due_date?: string | null;
+  delivery_date?: string | null;
+  note?: string | null;
+}
+
+export interface ChangeInvoiceDatePreview {
+  original_document_number: string;
+  original_issue_date: string;
+  new_issue_date: string;
+  new_due_date: string | null;
+  new_delivery_date: string | null;
+  credit_note_date: string;
+  credit_note_same_period: boolean;
+  previous_month_end_lawful_date?: string | null;
+  next_credit_note_number: string;
+  next_invoice_number: string;
+  was_sent_to_customer: boolean;
+  sent_channels: string[];
+  payments_to_transfer_count: number;
+  payments_to_transfer_amount: string;
+  payments_to_transfer_nok: string;
+  payment_transfer_date: string | null;
+  currency_code: string;
+  warnings: Violation[];
+  blocking: Violation[];
+  can_proceed: boolean;
+}
+
+export interface ChangeInvoiceDateResponse {
+  original: Faktura;
+  credit_note: Faktura;
+  replacement: Faktura;
+  payment_transfer_voucher_id: number | null;
+  payment_transfer_voucher_no: string | null;
+  transferred_payment_amount: string;
+  transferred_payment_nok: string;
+  credit_note_date: string;
+  credit_note_same_period: boolean;
+  was_sent_to_customer: boolean;
+  sent_channels: string[];
+  warnings: Violation[];
+}
+
 export interface NextNumber {
   document_number: string;
   /** The issue date (YYYYMMDD), invoice number and a check digit, the same whoever it is to. */
   payment_reference: string;
+}
+
+export type InvoiceNumberFormat = 'year_sequence' | 'sequential';
+export type InvoiceYearSeparator = '-' | '';
+
+/** Company invoice numbering configuration, preview, and § 5-1-3 bounds. */
+export interface InvoiceNumberSeries {
+  number_format: InvoiceNumberFormat;
+  sequence_digits: number;
+  year_digits: number;
+  year_separator: InvoiceYearSeparator;
+  sequential_digits: number;
+  current_year: number;
+  next_number: number;
+  next_document_number: string;
+  next_payment_reference: string;
+  minimum_next_number: number;
+  highest_issued_number: number | null;
+  sequential_next_number: number;
+  sequential_minimum_next_number: number;
+  sequential_highest_issued: number | null;
+  year_next_number: number;
+  year_minimum_next_number: number;
+  year_highest_issued: number | null;
+  issued_count: number;
+}
+
+export interface UpdateInvoiceNumberSeriesPayload {
+  number_format?: InvoiceNumberFormat;
+  next_number?: number;
+  year?: number;
+  sequence_digits?: number;
+  year_separator?: InvoiceYearSeparator;
+}
+
+export interface FakturaListQuery {
+  status?: 'utkast' | 'utstedt';
+  document_type?: DocumentType;
+  party_id?: number;
+  payment_state?: PaymentState;
+  overdue_only?: boolean;
+  exclude_credited?: boolean;
+  fra?: string;
+  til?: string;
+  sok?: string;
+  limit?: number;
+  offset?: number;
 }
 
 /**
@@ -3562,8 +3874,19 @@ export interface NextNumber {
  * A preview and not a reservation: an invoice issued in between moves the
  * series on, so the interface labels it rather than presenting it as settled.
  */
-export const getNextFakturaNumber = (companyId: number): Promise<NextNumber> =>
-  request<NextNumber>(`/api/v1/companies/${companyId}/faktura/neste-nummer`);
+export const getNextFakturaNumber = (companyId: number, on?: string): Promise<NextNumber> => {
+  const query = on ? `?on=${encodeURIComponent(on)}` : '';
+  return request<NextNumber>(`/api/v1/companies/${companyId}/faktura/neste-nummer${query}`);
+};
+
+export const getInvoiceNumberSeries = (companyId: number): Promise<InvoiceNumberSeries> =>
+  request<InvoiceNumberSeries>(`/api/v1/companies/${companyId}/faktura/nummerserie`);
+
+export const updateInvoiceNumberSeries = (
+  companyId: number,
+  payload: UpdateInvoiceNumberSeriesPayload,
+): Promise<InvoiceNumberSeries> =>
+  json<InvoiceNumberSeries>(`/api/v1/companies/${companyId}/faktura/nummerserie`, 'PUT', payload);
 
 export const getFakturaCatalogue = (): Promise<FakturaCatalogue> =>
   request<FakturaCatalogue>('/api/v1/faktura/katalog');
@@ -3589,8 +3912,31 @@ export const draftFaktura = (
 ): Promise<FakturaDraft> =>
   json<FakturaDraft>(`/api/v1/companies/${companyId}/faktura/forslag`, 'POST', { text, level });
 
-export const listFaktura = (companyId: number, limit = 100): Promise<Faktura[]> =>
-  request<Faktura[]>(`/api/v1/companies/${companyId}/faktura?limit=${limit}`);
+export const listFaktura = (
+  companyId: number,
+  limitOrQuery: number | FakturaListQuery = 100,
+): Promise<Faktura[]> => {
+  if (typeof limitOrQuery === 'number') {
+    return request<Faktura[]>(`/api/v1/companies/${companyId}/faktura?limit=${limitOrQuery}`);
+  }
+  const params = new URLSearchParams();
+  if (limitOrQuery.status !== undefined) params.set('status', limitOrQuery.status);
+  if (limitOrQuery.document_type !== undefined)
+    params.set('document_type', limitOrQuery.document_type);
+  if (limitOrQuery.party_id !== undefined) params.set('party_id', String(limitOrQuery.party_id));
+  if (limitOrQuery.payment_state !== undefined)
+    params.set('payment_state', limitOrQuery.payment_state);
+  if (limitOrQuery.overdue_only) params.set('overdue_only', 'true');
+  if (limitOrQuery.exclude_credited) params.set('exclude_credited', 'true');
+  if (limitOrQuery.fra !== undefined && limitOrQuery.fra !== '') params.set('fra', limitOrQuery.fra);
+  if (limitOrQuery.til !== undefined && limitOrQuery.til !== '') params.set('til', limitOrQuery.til);
+  if (limitOrQuery.sok !== undefined && limitOrQuery.sok.trim() !== '')
+    params.set('sok', limitOrQuery.sok.trim());
+  params.set('limit', String(limitOrQuery.limit ?? 100));
+  if (limitOrQuery.offset !== undefined && limitOrQuery.offset > 0)
+    params.set('offset', String(limitOrQuery.offset));
+  return request<Faktura[]>(`/api/v1/companies/${companyId}/faktura?${params.toString()}`);
+};
 
 export const getFaktura = (companyId: number, documentId: number): Promise<Faktura> =>
   request<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}`);
@@ -3610,6 +3956,12 @@ export const deleteFaktura = (companyId: number, documentId: number): Promise<vo
     method: 'DELETE',
   });
 
+/** Create a fresh unnumbered draft copied from an existing invoice, draft, or credit note. */
+export const copyFaktura = (companyId: number, documentId: number): Promise<Faktura> =>
+  request<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}/kopier`, {
+    method: 'POST',
+  });
+
 /**
  * What still stands between this draft and a lawful invoice.
  *
@@ -3620,10 +3972,38 @@ export const checkFaktura = (companyId: number, documentId: number): Promise<Vio
   request<Violation[]>(`/api/v1/companies/${companyId}/faktura/${documentId}/kontroll`);
 
 /** Irreversible: numbers the document, posts it, freezes its EHF, files its PDF. */
-export const issueFaktura = (companyId: number, documentId: number): Promise<Faktura> =>
-  request<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}/utsted`, {
-    method: 'POST',
-  });
+export const issueFaktura = (
+  companyId: number,
+  documentId: number,
+  payload?: { issue_date?: string | null },
+): Promise<Faktura> =>
+  payload?.issue_date
+    ? json<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}/utsted`, 'POST', payload)
+    : request<Faktura>(`/api/v1/companies/${companyId}/faktura/${documentId}/utsted`, {
+        method: 'POST',
+      });
+
+export const previewChangeFakturaDate = (
+  companyId: number,
+  documentId: number,
+  payload: ChangeInvoiceDatePayload,
+): Promise<ChangeInvoiceDatePreview> =>
+  json<ChangeInvoiceDatePreview>(
+    `/api/v1/companies/${companyId}/faktura/${documentId}/endre-dato/forhandsvis`,
+    'POST',
+    payload,
+  );
+
+export const changeFakturaDate = (
+  companyId: number,
+  documentId: number,
+  payload: ChangeInvoiceDatePayload,
+): Promise<ChangeInvoiceDateResponse> =>
+  json<ChangeInvoiceDateResponse>(
+    `/api/v1/companies/${companyId}/faktura/${documentId}/endre-dato`,
+    'POST',
+    payload,
+  );
 
 export const creditFaktura = (
   companyId: number,
@@ -4547,7 +4927,7 @@ export interface MvaPeriod {
   end: string;
   deadline: string;
   category: string;
-  orgnr: string;
+  orgnr: string | null;
   lines: MvaLine[];
   output_vat: string;
   input_vat: string;
@@ -4796,7 +5176,7 @@ export const downloadMvaDocument = (
 
 export interface MvaRegisterStatus {
   company_id: number;
-  orgnr: string;
+  orgnr: string | null;
   kilde: 'skatteetaten' | 'lokal';
   oppslag_status: 'hentet' | 'ikke_konfigurert' | 'utilgjengelig';
   melding: string | null;
@@ -4823,7 +5203,7 @@ export interface MvaTermSubmissionStatus {
 
 export interface MvaSubmissionStatus {
   company_id: number;
-  orgnr: string;
+  orgnr: string | null;
   year: number;
   kilde: 'skatteetaten' | 'lokal';
   oppslag_status: 'hentet' | 'ikke_konfigurert' | 'utilgjengelig';
@@ -6544,9 +6924,15 @@ export type ExportType =
   | 'parties_xlsx'
   | 'products_csv'
   | 'products_xlsx'
+  | 'invoices_csv'
+  | 'invoices_xlsx'
+  | 'expenses_csv'
+  | 'expenses_xlsx'
   | 'bilag_zip'
   | 'bank_camt'
   | 'ehf_invoice'
+  | 'mva_melding_xml'
+  | 'a07_avstemming'
   | 'unsupported';
 
 export type ImportTargetRoute =
@@ -6556,8 +6942,12 @@ export type ImportTargetRoute =
   | 'saldobalanse'
   | 'parties'
   | 'products'
+  | 'invoices_csv'
+  | 'expenses_csv'
   | 'bank'
   | 'ehf'
+  | 'mva'
+  | 'amelding'
   | 'unsupported';
 
 export interface DetectedImportFile {
@@ -8568,6 +8958,50 @@ export const setServerErrorStatus = (
 ): Promise<ServerErrorEntry> =>
   operatorJson<ServerErrorEntry>(key, `${DRIFT}/feil/${number}/status`, 'PUT', { status });
 
+export interface OperatorStatusIncident extends PublicIncidentView {
+  created_at: string;
+}
+
+export interface OperatorStatusIncidentCreate {
+  title: string;
+  body: string;
+  status: StatusIncidentState;
+  impact: StatusIncidentImpact;
+  affected_components: string[];
+}
+
+export interface OperatorStatusIncidentUpdate {
+  title?: string;
+  body?: string;
+  status?: StatusIncidentState;
+  impact?: StatusIncidentImpact;
+  affected_components?: string[];
+}
+
+export const listOperatorStatusIncidents = (key: string): Promise<OperatorStatusIncident[]> =>
+  request<OperatorStatusIncident[]>(`${DRIFT}/status/hendelser`, asOperator(key));
+
+export const createOperatorStatusIncident = (
+  key: string,
+  payload: OperatorStatusIncidentCreate,
+): Promise<OperatorStatusIncident> =>
+  operatorJson<OperatorStatusIncident>(key, `${DRIFT}/status/hendelser`, 'POST', payload);
+
+export const updateOperatorStatusIncident = (
+  key: string,
+  incidentId: number,
+  payload: OperatorStatusIncidentUpdate,
+): Promise<OperatorStatusIncident> =>
+  operatorJson<OperatorStatusIncident>(
+    key,
+    `${DRIFT}/status/hendelser/${incidentId}`,
+    'PATCH',
+    payload,
+  );
+
+export const deleteOperatorStatusIncident = (key: string, incidentId: number): Promise<void> =>
+  request<void>(`${DRIFT}/status/hendelser/${incidentId}`, asOperator(key, { method: 'DELETE' }));
+
 // --- KI: levels, plans, subscriptions, invoices, file reading, and chat -----------
 
 /**
@@ -10187,7 +10621,7 @@ export interface RegisterPrefill {
 export interface AksjonaerYear {
   company_id: number;
   company_name: string;
-  orgnr: string;
+  orgnr: string | null;
   organisation_form: string | null;
   year: number;
   submission_available: boolean;
@@ -10605,7 +11039,7 @@ export interface AarsregnskapFiling {
 
 export interface AarsregnskapOverview {
   company_id: number;
-  orgnr: string;
+  orgnr: string | null;
   company_name: string;
   organisation_form: string | null;
   year: number;
@@ -11319,7 +11753,7 @@ export interface ClientDeadline {
 export interface ClientOverviewRow {
   company_id: number;
   name: string;
-  orgnr: string;
+  orgnr: string | null;
   organisation_form: string | null;
   role: string;
   verified: boolean;
@@ -12431,6 +12865,7 @@ export interface PayrollSettings {
   otp_provider_name: string | null;
   otp_provider_orgnr: string | null;
   default_payday_day: number;
+  show_manual_tax_withholding?: boolean;
   skatteetaten_payment_account: string;
   pii_configured: boolean;
   skattekort_available: boolean;
@@ -12447,6 +12882,7 @@ export interface UpdatePayrollSettingsPayload {
   otp_provider_name?: string | null;
   otp_provider_orgnr?: string | null;
   default_payday_day: number;
+  show_manual_tax_withholding?: boolean;
 }
 
 export interface Employment {
@@ -12488,6 +12924,8 @@ export interface Employee {
   skattekort_frikort_brukt: string;
   skattekort_source: string | null;
   skattekort_fetched_at: string | null;
+  extra_tax_amount?: string | null;
+  extra_tax_min_percent?: string | null;
   is_active: boolean;
   employments: Employment[];
 }
@@ -12504,6 +12942,8 @@ export interface CreateEmployeePayload {
   city?: string | null;
   country_code?: string;
   feriepenger_rate?: string | null;
+  extra_tax_amount?: string | null;
+  extra_tax_min_percent?: string | null;
 }
 
 export interface UpdateEmployeePayload {
@@ -12518,6 +12958,10 @@ export interface UpdateEmployeePayload {
   country_code?: string | null;
   feriepenger_rate?: string | null;
   clear_feriepenger_rate?: boolean;
+  extra_tax_amount?: string | null;
+  clear_extra_tax_amount?: boolean;
+  extra_tax_min_percent?: string | null;
+  clear_extra_tax_min_percent?: boolean;
   is_active?: boolean | null;
 }
 
@@ -12553,6 +12997,7 @@ export interface CreateEmploymentPayload {
 }
 
 export interface UpdateEmploymentPayload {
+  start_date?: string | null;
   monthly_salary?: string | null;
   fte_percent?: string | null;
   hours_per_week?: string | null;
@@ -12570,6 +13015,24 @@ export interface PayrollLineOverridePayload {
   other_taxable?: string;
   vacation_deduction?: string;
   holiday_pay_payout?: string | null;
+  extra_tax_amount?: string | null;
+  extra_tax_min_percent?: string | null;
+  target_forskuddstrekk?: string | null;
+}
+
+export interface PayrollDraftLineOverridePayload {
+  employee_id: number;
+  base_salary?: string | null;
+  bonus?: string | null;
+  other_taxable?: string | null;
+  vacation_deduction?: string | null;
+  holiday_pay_payout?: string | null;
+  extra_tax_amount?: string | null;
+  extra_tax_min_percent?: string | null;
+  clear_extra_tax_amount_override?: boolean;
+  clear_extra_tax_min_percent_override?: boolean;
+  target_forskuddstrekk?: string | null;
+  clear_target_forskuddstrekk_override?: boolean;
 }
 
 export type PayrollVariableKind =
@@ -12647,6 +13110,15 @@ export interface PayrollRunInputPayload {
   travel_claim_ids?: number[];
 }
 
+export interface UpdatePayrollRunDraftPayload {
+  payday?: string | null;
+  is_june_settlement?: boolean;
+  halv_skatt?: boolean;
+  overrides?: PayrollDraftLineOverridePayload[];
+  variable_lines?: PayrollVariableLinePayload[];
+  travel_claim_ids?: number[];
+}
+
 export interface PlannedVoucherLine {
   account_number: string;
   description: string;
@@ -12673,6 +13145,10 @@ export interface PayrollRunLine {
   net_deduction: string;
   gross_salary: string;
   forskuddstrekk: string;
+  extra_forskuddstrekk?: string;
+  extra_tax_override_amount?: string | null;
+  extra_tax_override_min_percent?: string | null;
+  target_forskuddstrekk_override?: string | null;
   net_pay: string;
   feriepenger_basis: string;
   feriepenger_rate: string;
@@ -12704,6 +13180,10 @@ export interface PayrollPreviewLine {
   net_deduction: string;
   gross_salary: string;
   forskuddstrekk: string;
+  extra_forskuddstrekk?: string;
+  extra_tax_override_amount?: string | null;
+  extra_tax_override_min_percent?: string | null;
+  target_forskuddstrekk_override?: string | null;
   net_pay: string;
   feriepenger_basis: string;
   feriepenger_rate: string;
@@ -12928,6 +13408,17 @@ export const createPayrollRun = (
 ): Promise<PayrollRun> =>
   json<PayrollRun>(`/api/v1/companies/${companyId}/lonn/kjoringer`, 'POST', payload);
 
+export const updatePayrollRun = (
+  companyId: number,
+  payrollRunId: number,
+  payload: UpdatePayrollRunDraftPayload,
+): Promise<PayrollRun> =>
+  json<PayrollRun>(
+    `/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}`,
+    'PATCH',
+    payload,
+  );
+
 export const deletePayrollRun = (companyId: number, payrollRunId: number): Promise<void> =>
   request<void>(`/api/v1/companies/${companyId}/lonn/kjoringer/${payrollRunId}`, {
     method: 'DELETE',
@@ -13041,7 +13532,7 @@ export interface AmeldingPreview {
   year: number;
   month: number;
   period: string;
-  opplysningspliktig_orgnr: string;
+  opplysningspliktig_orgnr: string | null;
   virksomhet_orgnr: string | null;
   run_ids: number[];
   submittable: boolean;
@@ -13512,14 +14003,33 @@ export interface KontohjelpQueryParams {
   selskapsform?: 'AS' | 'ENK';
 }
 
+export const MAX_KONTOHJELP_QUERY_LENGTH = 500;
+export const MAX_KONTOHJELP_ROUTE_LENGTH = 120;
+
+export function truncateKontohjelpQuery(
+  raw: string,
+  maxLength = MAX_KONTOHJELP_QUERY_LENGTH,
+): string {
+  const trimmed = raw.trim();
+  if (trimmed.length <= maxLength) return trimmed;
+  const sliced = trimmed.slice(0, maxLength);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const bounded = lastSpace >= Math.floor(maxLength * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+  return bounded.trimEnd();
+}
+
 function buildKontohjelpQuery(params: KontohjelpQueryParams = {}): string {
   const query = new URLSearchParams();
-  if (params.q !== undefined && params.q.trim() !== '') query.set('q', params.q.trim());
+  if (params.q !== undefined) {
+    const q = truncateKontohjelpQuery(params.q);
+    if (q !== '') query.set('q', q);
+  }
   if (params.kategori !== undefined && params.kategori !== 'alle') {
     query.set('kategori', params.kategori);
   }
   if (params.side !== undefined && params.side.trim() !== '') {
-    query.set('side', params.side.trim());
+    const side = params.side.trim();
+    query.set('side', side.length <= MAX_KONTOHJELP_ROUTE_LENGTH ? side : '/');
   }
   if (params.selskapsform !== undefined) {
     query.set('selskapsform', params.selskapsform);

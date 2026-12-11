@@ -29,7 +29,7 @@ from myntos.core.formatting import format_kroner as _fmt_kr
 from myntos.core.formatting import format_orgnr as _fmt_orgnr
 from myntos.domain.faktura.pdf import MARGIN, PAGE_HEIGHT, PAGE_WIDTH, _build_pdf, _Page, truncate
 from myntos.domain.ledger.posting import ZERO, quantize_money
-from myntos.domain.lonn.feriepenger import six_g_cap
+from myntos.domain.lonn.feriepenger import six_g_cap_on
 
 INNTEKTSMELDING_NAMESPACE = "http://seres.no/xsd/NAV/Inntektsmelding_M/20181211"
 RIGHT_X = PAGE_WIDTH - MARGIN
@@ -63,7 +63,7 @@ class InntektsmeldingRenderData:
 
     draft_id: int
     company_name: str
-    company_orgnr: str
+    company_orgnr: str | None
     underenhet_orgnr: str | None
     company_address: str | None
     employee_name: str
@@ -90,7 +90,7 @@ class InntektsmeldingRenderData:
 
     @property
     def monthly_6g_cap(self) -> Decimal:
-        return quantize_money(six_g_cap(self.first_absence_day.year) / Decimal("12"))
+        return quantize_money(six_g_cap_on(self.first_absence_day) / Decimal("12"))
 
 
 def _sub(parent: ET.Element, tag: str, text: str | None = None) -> ET.Element:
@@ -152,6 +152,8 @@ def build_inntektsmelding_xml(
 
     arbeidsgiver = _sub(skjema, "arbeidsgiver")
     virksomhetsnr = data.underenhet_orgnr or data.company_orgnr
+    if not virksomhetsnr:
+        raise ValueError("NAV Inntektsmelding krever et 9-sifret organisasjonsnummer.")
     _sub(arbeidsgiver, "virksomhetsnummer", virksomhetsnr)
     kontakt = _sub(arbeidsgiver, "kontaktinformasjon")
     _sub(kontakt, "kontaktinformasjonNavn", data.company_name[:120])
@@ -224,11 +226,14 @@ def render_inntektsmelding_pdf(data: InntektsmeldingRenderData) -> bytes:
     page.text(MARGIN, y, truncate(data.company_name, 10, 320), size=10, bold=True)
     page.right(RIGHT_X, y, f"Ytelse: {ytelse_label}", size=9.5, bold=True)
     y -= 13
-    org_text = f"Org.nr. {_fmt_orgnr(data.company_orgnr)}"
+    org_parts: list[str] = []
+    if data.company_orgnr:
+        org_parts.append(f"Org.nr. {_fmt_orgnr(data.company_orgnr)}")
     if data.underenhet_orgnr:
-        org_text += f"   |   Virksomhetsnr. (underenhet): {_fmt_orgnr(data.underenhet_orgnr)}"
-    page.text(MARGIN, y, org_text, size=8.5)
-    y -= 12
+        org_parts.append(f"Virksomhetsnr. (underenhet): {_fmt_orgnr(data.underenhet_orgnr)}")
+    if org_parts:
+        page.text(MARGIN, y, "   |   ".join(org_parts), size=8.5)
+        y -= 12
     if data.company_address:
         page.text(MARGIN, y, truncate(data.company_address, 8.5, 340), size=8.5)
         y -= 12
@@ -325,9 +330,9 @@ def render_inntektsmelding_pdf(data: InntektsmeldingRenderData) -> bytes:
 
     cap_monthly = data.monthly_6g_cap
     cap_note = (
-        f"Merk: NAV dekker maksimalt 6G i årsinntekt ({_fmt_kr(cap_monthly)} kr/mnd i "
-        f"{data.first_absence_day.year}, folketrygdloven § 8-10). Arbeidsgiver skal likevel "
-        "innrapportere faktisk avtalt/beregnet månedsinntekt."
+        f"Merk: NAV dekker maksimalt 6G i årsinntekt ({_fmt_kr(cap_monthly)} kr/mnd per "
+        f"{_fmt_date(data.first_absence_day)}, folketrygdloven § 8-10). Arbeidsgiver skal "
+        "likevel innrapportere faktisk avtalt/beregnet månedsinntekt."
     )
     y -= 4
     for line in _wrap_text(cap_note, max_chars=92):

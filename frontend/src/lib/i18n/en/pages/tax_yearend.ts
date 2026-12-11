@@ -7,6 +7,58 @@
 
 import type { PatternRule, TranslationBundle } from '../../types';
 
+const NB_MONTHS_SHORT: Record<string, string> = {
+  'jan.': 'Jan',
+  'feb.': 'Feb',
+  'mar.': 'Mar',
+  'apr.': 'Apr',
+  mai: 'May',
+  'jun.': 'Jun',
+  'jul.': 'Jul',
+  'aug.': 'Aug',
+  'sep.': 'Sep',
+  'okt.': 'Oct',
+  'nov.': 'Nov',
+  'des.': 'Dec',
+};
+
+function translateDateSegment(text: string): string {
+  return text
+    .replace(/\b31\.\s*desember\b/gi, '31 December')
+    .replace(
+      /\b(\d{1,2})\.\s+(jan\.|feb\.|mar\.|apr\.|mai|jun\.|jul\.|aug\.|sep\.|okt\.|nov\.|des\.)\s+(\d{4})\b/gi,
+      (_m, d, mon, y) => `${d} ${NB_MONTHS_SHORT[mon.toLowerCase()] ?? mon} ${y}`,
+    );
+}
+
+function translateRegisterFacts(factsStr: string): string {
+  return factsStr
+    .split(' · ')
+    .map((part) => {
+      if (part.startsWith('Aksjekapital ')) return `Share capital ${part.slice(13)}`;
+      const shares = /^(.+?) aksjer$/.exec(part);
+      if (shares) return `${shares[1]} shares`;
+      const par = /^Pålydende (.+?)( \(snitt\))?$/.exec(part);
+      if (par) return `Par value ${par[1]}${par[2] ? ' (avg.)' : ''}`;
+      if (part.startsWith('Stiftet ')) return `Incorporated ${translateDateSegment(part.slice(8))}`;
+      return part;
+    })
+    .join(' · ');
+}
+
+const VAT_PERIOD_LOWER_EN: Record<string, string> = {
+  månedlig: 'monthly',
+  'annenhver måned (vanlig)': 'bi-monthly (standard)',
+  'kvartalsvis (omvendt avgiftsplikt)': 'quarterly (reverse charge)',
+  årlig: 'annual',
+};
+
+const VAT_CATEGORY_EN: Record<string, string> = {
+  Primærnæring: 'Primary industry',
+  'Alminnelig næring': 'General business',
+  Alminnelig: 'General',
+};
+
 const PATTERNS: readonly PatternRule[] = [
   // Shared dynamic identifiers, years, vouchers & audit metadata
   {
@@ -96,24 +148,38 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Period $1 $2',
   },
   {
+    pattern: /^Kontrollert (.+?), sendt (.+?)(?: av (.+))?$/,
+    replace: (_m, valAt, subAt, who) =>
+      `Validated ${translateDateSegment(valAt)}, submitted ${translateDateSegment(subAt)}${who ? ` by ${who}` : ''}`,
+  },
+  {
     pattern: /^Kontrollert (.+)$/,
-    replace: 'Validated $1',
+    replace: (_m, d) => `Validated ${translateDateSegment(d)}`,
   },
   {
     pattern: /^Sendt (\d{4}-.+|\d{1,2}\..+)$/,
-    replace: 'Submitted $1',
+    replace: (_m, d) => `Submitted ${translateDateSegment(d)}`,
   },
   {
     pattern: /^sendt (.+)$/,
-    replace: 'submitted $1',
+    replace: (_m, d) => `submitted ${translateDateSegment(d)}`,
   },
   {
     pattern: /^av (.+)$/,
     replace: 'by $1',
   },
   {
+    pattern: /^Opprettet 01 Ordinære aksjer fra Brønnøysund: (.+)\.$/,
+    replace: (_m, facts) =>
+      `Created 01 Ordinary shares from Brønnøysund: ${translateRegisterFacts(facts)}.`,
+  },
+  {
+    pattern: /^Oppdatert fra Brønnøysund: (.+)\.$/,
+    replace: (_m, facts) => `Updated from Brønnøysund: ${translateRegisterFacts(facts)}.`,
+  },
+  {
     pattern: /^Opprettet (.+)$/,
-    replace: 'Created $1',
+    replace: (_m, d) => `Created ${translateDateSegment(d)}`,
   },
   {
     pattern: /^Signert av (.+)$/,
@@ -168,13 +234,20 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Period $1',
   },
   {
-    pattern:
-      /^(\d{4}-\d{2}-\d{2}) til (\d{4}-\d{2}-\d{2})\. Frist for melding og betaling (\d{4}-\d{2}-\d{2})\.$/,
-    replace: '$1 to $2. Filing and payment deadline: $3.',
+    pattern: /^(.+?), ([^,]+?), fra og med (.+?)\.$/,
+    replace: (_m, label, period, fromD) =>
+      `${VAT_CATEGORY_EN[label] ?? label}, ${VAT_PERIOD_LOWER_EN[period] ?? period}, effective from ${translateDateSegment(fromD)}.`,
   },
   {
-    pattern: /^(\d{4}-\d{2}-\d{2}) til (\d{4}-\d{2}-\d{2})$/,
-    replace: '$1 to $2',
+    pattern:
+      /^(.+?) til (.+?)\. Frist for melding og betaling (.+?)\.$/,
+    replace: (_m, d1, d2, dl) =>
+      `${translateDateSegment(d1)} to ${translateDateSegment(d2)}. Filing and payment deadline: ${translateDateSegment(dl)}.`,
+  },
+  {
+    pattern:
+      /^((?:\d{1,2}\.?\s+(?:jan\.?|feb\.?|mar\.?|apr\.?|mai|may|jun\.?|jul\.?|aug\.?|sep\.?|okt\.?|oct\.?|nov\.?|des\.?|dec\.?)\s+\d{4}|\d{4}-\d{2}-\d{2})) til (.+)$/i,
+    replace: (_m, d1, d2) => `${translateDateSegment(d1)} to ${translateDateSegment(d2)}`,
   },
   {
     pattern: /^(.+?) å betale$/,
@@ -214,25 +287,47 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Local filing status for $1 from Myntos',
   },
   {
+    pattern: /^Kode (\d+): (.+)$/,
+    replace: 'Code $1: $2',
+  },
+  {
     pattern: /^Kode (\d+):$/,
     replace: 'Code $1:',
+  },
+  {
+    pattern:
+      /^((?:Beløp |frist |til konto |KID ).+?)\.(?: (Betalingen føres som «Oppgjør av mva-melding til Skatteetaten»\.))?$/,
+    replace: (_m, list, tail) => {
+      const trList = list
+        .split(', ')
+        .map((part: string) => {
+          if (part.startsWith('Beløp ')) return `Amount ${part.slice(6)}`;
+          if (part.startsWith('frist ')) return `due ${translateDateSegment(part.slice(6))}`;
+          if (part.startsWith('til konto ')) return `to account ${part.slice(10)}`;
+          return part;
+        })
+        .join(', ');
+      return tail
+        ? `${trList}. The payment is posted as "VAT return settlement to Skatteetaten".`
+        : `${trList}.`;
+    },
   },
   {
     pattern: /^Beløp (.+)$/,
     replace: 'Amount $1',
   },
   {
-    pattern: /^frist (\d{4}-\d{2}-\d{2})$/,
-    replace: 'due $1',
+    pattern: /^frist (.+)$/,
+    replace: (_m, d) => `due ${translateDateSegment(d)}`,
   },
   {
     pattern: /^til konto (.+)$/,
     replace: 'to account $1',
   },
   {
-    pattern: /^(Betalt|Tilbakebetalt) (\d{4}-\d{2}-\d{2}), bilag (.+)\.$/,
+    pattern: /^(Betalt|Tilbakebetalt) (.+?), bilag (.+)\.$/,
     replace: (_m, verb, date, vno) =>
-      `${verb === 'Betalt' ? 'Paid' : 'Refunded'} ${date}, voucher ${vno}.`,
+      `${verb === 'Betalt' ? 'Paid' : 'Refunded'} ${translateDateSegment(date)}, voucher ${vno}.`,
   },
   {
     pattern:
@@ -242,25 +337,52 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Sendt fra et annet program (\d{4}-\d{2}-\d{2}), merket (.+?), angret (.+)$/,
-    replace:
-      'Filed from another program $1, marked $2, undone $3',
+      /^Sendt fra et annet program (.+?), merket (.+?), angret (.+)$/,
+    replace: (_m, filed, marked, undone) =>
+      `Filed from another program ${translateDateSegment(filed)}, marked ${translateDateSegment(marked)}, undone ${translateDateSegment(undone)}`,
   },
   {
-    pattern: /^Sendt fra et annet program (\d{4}-\d{2}-\d{2}), merket (.+)$/,
-    replace: 'Filed from another program $1, marked $2',
+    pattern: /^Sendt fra et annet program (.+?), merket (.+)$/,
+    replace: (_m, filed, marked) =>
+      `Filed from another program ${translateDateSegment(filed)}, marked ${translateDateSegment(marked)}`,
   },
   {
     pattern:
-      /^Merket som sendt fra et annet program (\d{4}-\d{2}-\d{2}), (.+?) (å betale|til gode)\.$/,
+      /^Merket som sendt fra et annet program (.+?)(?:, (.+?) (å betale|til gode))?\. Myntos kontrollerer og sender ikke terminen mens merkingen står\.$/,
+    replace: (_m, date, amt, dir) => {
+      const base = amt
+        ? `Marked as filed from another program ${translateDateSegment(date)}, ${amt} ${dir === 'å betale' ? 'payable' : 'refundable'}.`
+        : `Marked as filed from another program ${translateDateSegment(date)}.`;
+      return `${base} Myntos does not validate or submit the period while this mark is active.`;
+    },
+  },
+  {
+    pattern:
+      /^Merket som sendt fra et annet program (.+?), (.+?) (å betale|til gode)\.$/,
     replace: (_m, date, amt, dir) =>
-      `Marked as filed from another program ${date}, ${amt} ${
+      `Marked as filed from another program ${translateDateSegment(date)}, ${amt} ${
         dir === 'å betale' ? 'payable' : 'refundable'
       }.`,
   },
   {
-    pattern: /^Merket som sendt fra et annet program (\d{4}-\d{2}-\d{2})\.$/,
-    replace: 'Marked as filed from another program $1.',
+    pattern: /^Merket som sendt fra et annet program (.+?)\.$/,
+    replace: (_m, date) => `Marked as filed from another program ${translateDateSegment(date)}.`,
+  },
+  {
+    pattern:
+      /^Myntos kommer til (.+?) (å betale|til gode), (.+?) (mer|mindre) enn det som ble sendt\. Se etter bilag som mangler eller er ført ulikt i de to programmene\.$/,
+    replace: (_m, amt, dir, diff, cmp) =>
+      `Myntos calculates ${amt} ${dir === 'å betale' ? 'payable' : 'refundable'}, ${diff} ${cmp === 'mer' ? 'more' : 'less'} than what was submitted. Check for missing vouchers or vouchers posted differently in the two systems.`,
+  },
+  {
+    pattern:
+      /^Det forrige programmet førte et mva-oppgjør for terminen \(bilag (.+?), (.+?)\): utgående (.+?), inngående (.+?), (.+?) (å betale|til gode)\. (Det stemmer med Myntos\. Ble terminen sendt derfra, merk den\.|Det stemmer ikke helt med Myntos\. Ble terminen sendt derfra, merk den, og se på forskjellen\.)$/,
+    replace: (_m, vno, dt, outVat, inVat, amt, dir, tail) => {
+      const enTail = tail.startsWith('Det stemmer med Myntos')
+        ? 'This matches Myntos. If the period was filed from there, mark it.'
+        : 'This does not quite match Myntos. If the period was filed from there, mark it and review the difference.';
+      return `The previous system posted a VAT settlement for this period (voucher ${vno}, ${translateDateSegment(dt)}): output ${outVat}, input ${inVat}, ${amt} ${dir === 'å betale' ? 'payable' : 'refundable'}. ${enTail}`;
+    },
   },
   {
     pattern:
@@ -269,12 +391,43 @@ const PATTERNS: readonly PatternRule[] = [
       'Skatteetaten reports "$1". The return can be submitted, but may be subject to follow-up.',
   },
   {
-    pattern: /^registrert (\d{4}-\d{2}-\d{2})$/,
-    replace: 'registered $1',
+    pattern: /^(Registrert|Ikke registrert) i Merverdiavgiftsregisteret · (.+)$/,
+    replace: (_m, status, rest) => {
+      const enStatus =
+        status === 'Registrert'
+          ? 'Registered in the VAT Register'
+          : 'Not registered in the VAT Register';
+      const enRest = rest
+        .split(' · ')
+        .map((part: string) => {
+          if (part.startsWith('registrert ')) {
+            return `registered ${translateDateSegment(part.slice(11))}`;
+          }
+          if (part.startsWith('slettet ')) {
+            return `deregistered ${translateDateSegment(part.slice(8))}`;
+          }
+          if (part.startsWith('kategori: ')) {
+            const cat = part.slice(10);
+            return `category: ${VAT_CATEGORY_EN[cat] ?? cat}`;
+          }
+          if (part.startsWith('termin: ')) {
+            const per = part.slice(8);
+            const enPer = per.replace(/\b(\d+) måneder\b/, '$1 months').replace(/\b1 måned\b/, '1 month');
+            return `period: ${VAT_PERIOD_LOWER_EN[per.toLowerCase()] ?? enPer}`;
+          }
+          return part;
+        })
+        .join(' · ');
+      return `${enStatus} · ${enRest}`;
+    },
   },
   {
-    pattern: /^slettet (\d{4}-\d{2}-\d{2})$/,
-    replace: 'deregistered $1',
+    pattern: /^registrert (.+)$/,
+    replace: (_m, d) => `registered ${translateDateSegment(d)}`,
+  },
+  {
+    pattern: /^slettet (.+)$/,
+    replace: (_m, d) => `deregistered ${translateDateSegment(d)}`,
   },
   {
     pattern: /^termin: (.+)$/,
@@ -285,12 +438,12 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'category: $1',
   },
   {
-    pattern: /^(\d+) advarsl(?:er)? og (\d+) merknad(?:er)?$/,
+    pattern: /^(\d+) advars(?:el|ler) og (\d+) merknad(?:er)?$/,
     replace: (_m, w, n) =>
       `${w} ${w === '1' ? 'warning' : 'warnings'} and ${n} ${n === '1' ? 'note' : 'notes'}`,
   },
   {
-    pattern: /^(\d+) advarsl(?:er)?$/,
+    pattern: /^(\d+) advars(?:el|ler)$/,
     replace: (_m, w) => `${w} ${w === '1' ? 'warning' : 'warnings'}`,
   },
   {
@@ -330,6 +483,59 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Jeg har gått gjennom meldingen og vil sende den inn for (.+)$/,
     replace: 'I have reviewed the VAT return and want to submit it for $1',
+  },
+  {
+    pattern: /^Kilder: (.+)$/,
+    replace: 'Sources: $1',
+  },
+  {
+    pattern: /^Merk (\d+) (termin|terminer) som levert fra annet program$/,
+    replace: (_m, count) =>
+      `Mark ${count} ${count === '1' ? 'period' : 'periods'} as filed from another program`,
+  },
+  {
+    pattern: /^Sjekker leverte terminer i Altinn for (\d{4}) …$/,
+    replace: 'Checking submitted VAT periods in Altinn for $1 …',
+  },
+  {
+    pattern: /^Merker leverte terminer for (\d{4}) …$/,
+    replace: 'Marking submitted VAT periods for $1 …',
+  },
+  {
+    pattern: /^Kode (\d+)$/,
+    replace: 'Code $1',
+  },
+  {
+    pattern: /^(.+): XML viser (.+), Myntos viser (.+)\.$/,
+    replace: '$1: XML shows $2, Myntos shows $3.',
+  },
+  {
+    pattern: /^Sendt dato (.+?)\. Beløpene stemmer overens\.$/,
+    replace: (_m, d) => `Submission date ${translateDateSegment(d)}. The amounts match.`,
+  },
+  {
+    pattern: /^Sendt dato (.+?)\. Avvik på (.+) mellom XML og Myntos\.$/,
+    replace: (_m, d, diff) =>
+      `Submission date ${translateDateSegment(d)}. Discrepancy of ${diff} between XML and Myntos.`,
+  },
+  {
+    pattern:
+      /^Fant (\d+) leverte? (termin|terminer) i Altinn for (\d{4}) som kan merkes som sendt fra et annet program\.$/,
+    replace: (_m, count, _unit, yr) =>
+      `Found ${count} submitted ${count === '1' ? 'period' : 'periods'} in Altinn for ${yr} that can be marked as filed from another program.`,
+  },
+  {
+    pattern: /^Merket (\d+) (termin|terminer) for (\d{4}) som sendt fra et annet program\.$/,
+    replace: (_m, count, _unit, yr) =>
+      `Marked ${count} ${count === '1' ? 'period' : 'periods'} for ${yr} as filed from another program.`,
+  },
+  {
+    pattern: /^Alle leverte terminer(?: i Altinn)? for (\d{4}) er allerede lukket i Myntos\.$/,
+    replace: 'All submitted VAT periods in Altinn for $1 are already closed in Myntos.',
+  },
+  {
+    pattern: /^Ingen leverte mva-meldinger funnet i Altinn for (\d{4})\.$/,
+    replace: 'No submitted VAT returns found in Altinn for $1.',
   },
 
   // --- /toll-og-mva/ ---
@@ -403,9 +609,26 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
+      /^Skatteetaten fylte inn (\d+) verdier selv, som summer og resultater\. Det er som det skal være: Myntos sender aldri det Skatteetaten regner ut\.$/,
+    replace:
+      'Skatteetaten populated $1 derived values itself, such as totals and net income. This is expected: Myntos never submits values that Skatteetaten calculates.',
+  },
+  {
+    pattern:
       /^Skatteetaten fylte inn (\d+) verdier selv, som summer og resultater\.$/,
     replace:
       'Skatteetaten populated $1 derived values itself, such as totals and net income.',
+  },
+  {
+    pattern:
+      /^Skatteetaten ville avvist skattemeldingen(?: \((.+)\))?\. Rett det kontrollen peker på, og kontroller på nytt\.$/,
+    replace: (_m, reasons) =>
+      `Skatteetaten would reject the tax return${reasons ? ` (${reasons})` : ''}. Fix what the validation flagged and validate again.`,
+  },
+  {
+    pattern: /^(.+?): sendt (.+?), Skatteetaten kom til (.+)$/,
+    replace: (_m, head, rec, comp) =>
+      `${head}: sent ${rec === 'ingenting' ? 'nothing' : rec}, Skatteetaten calculated ${comp === 'ingenting' ? 'nothing' : comp}`,
   },
   {
     pattern: /^Skjermingsfradrag \((.+) %\)$/,
@@ -414,6 +637,12 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^(.+) \(trekkes fra\)$/,
     replace: '$1 (deducted)',
+  },
+  {
+    pattern:
+      /^Næringsspesifikasjonen for (\d{4}) er sendt til din personlige skattemelding\. Åpne skattemeldingen på skatteetaten\.no for å se over lønn, bank, lån og private fradrag, og trykk «Lever» der for å fullføre innleveringen\.$/,
+    replace:
+      'The business specification for $1 has been sent to your personal tax return. Open your tax return at skatteetaten.no to review salary, bank, loans, and personal deductions, then click "Submit" there to complete filing.',
   },
   {
     pattern:
@@ -427,14 +656,33 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Året er ikke over\. Skattemeldingen kan kontrolleres fra (\d{4}-\d{2}-\d{2})\.$/,
-    replace: 'The year has not ended yet. The tax return can be validated from $1.',
+      /^Året er ikke over\. Skattemeldingen kan kontrolleres fra (.+?)\.$/,
+    replace: (_m, d) =>
+      `The year has not ended yet. The tax return can be validated from ${translateDateSegment(d)}.`,
+  },
+  {
+    pattern:
+      /^Skatteetaten kontrollerer den store skattemeldingen asynkront \(jobb (.+?), status: (.+?)\)\. Siden oppdaterer seg automatisk når svaret er klart\.$/,
+    replace:
+      'Skatteetaten is validating this large tax return asynchronously (job $1, status: $2). The page will refresh automatically once the response is ready.',
   },
   {
     pattern:
       /^Skatteetaten kontrollerer den store skattemeldingen asynkront \(jobb (.+), status: (.+)\)\.$/,
     replace:
       'Skatteetaten is validating this large tax return asynchronously (job $1, status: $2).',
+  },
+  {
+    pattern:
+      /^Selskapet har ikke noe regnskapsår for (\d{4}) i Myntos ennå\. Velg et annet inntektsår for å se skattemeldingen\.$/,
+    replace:
+      'This company does not have a financial year for $1 in Myntos yet. Select another income year to view the tax return.',
+  },
+  {
+    pattern:
+      /^Verdiene i balansen per (.+?), i hele kroner\. Fast eiendom og aksjer registreres med skattemessig formuesverdi under$/,
+    replace: (_m, d) =>
+      `Balance sheet values as of ${translateDateSegment(d)}, in whole NOK. Real property and shares are recorded at tax wealth value under`,
   },
   {
     pattern:
@@ -456,9 +704,9 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Selskapet er oppløst, og regnskapet sluttet (\d{4}-\d{2}-\d{2})\. Skattemeldingen for (\d{4}) sendes nå, merket som fullt avviklet i inntektsåret, med det aksjonærene fikk utbetalt\.$/,
-    replace:
-      'The company is dissolved, and the accounts ended on $1. The tax return for $2 is submitted now, marked as fully liquidated in the income year, including the payout to shareholders.',
+      /^Selskapet er oppløst, og regnskapet sluttet (.+?)\. Skattemeldingen for (\d{4}) sendes nå, merket som fullt avviklet i inntektsåret, med det aksjonærene fikk utbetalt\.$/,
+    replace: (_m, d, yr) =>
+      `The company is dissolved, and the accounts ended on ${translateDateSegment(d)}. The tax return for ${yr} is submitted now, marked as fully liquidated in the income year, including the payout to shareholders.`,
   },
   {
     pattern:
@@ -538,19 +786,35 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Regnskapet slutter (\d{4}-\d{2}-\d{2})\. Avslutt året, og send så skattemeldingen som forhåndsfastsetting\.$/,
-    replace:
-      'The accounts end on $1. Close the year, then submit the tax return as an advance assessment.',
+      /^Regnskapet slutter (.+?)\. Avslutt året, og send så skattemeldingen som forhåndsfastsetting\.$/,
+    replace: (_m, d) =>
+      `The accounts end on ${translateDateSegment(d)}. Close the year, then submit the tax return as an advance assessment.`,
   },
   {
     pattern:
-      /^Selskapet er oppløst, og regnskapet slutter (\d{4}-\d{2}-\d{2})\. Ingenting kan føres etter det, og det åpnes ikke noe nytt år\.$/,
-    replace:
-      'The company is dissolved, and the accounts end on $1. Nothing can be posted after that date, and no new financial year will be opened.',
+      /^Selskapet er oppløst, og regnskapet slutter (.+?)\. Ingenting kan føres etter det, og det åpnes ikke noe nytt år\.$/,
+    replace: (_m, d) =>
+      `The company is dissolved, and the accounts end on ${translateDateSegment(d)}. Nothing can be posted after that date, and no new financial year will be opened.`,
   },
   {
-    pattern: /^Dette blir ført per (.+)\.$/,
-    replace: 'This will be posted as of $1.',
+    pattern: /^Dette blir ført per (.+?)\.?$/,
+    replace: (_m, d) => `This will be posted as of ${translateDateSegment(d)}`,
+  },
+  {
+    pattern: /^(.+?): avsluttet, årsresultat (.+)$/,
+    replace: '$1: closed, net profit $2',
+  },
+  {
+    pattern: /^(.+?): gjenåpnet\. «(.*)»$/,
+    replace: '$1: reopened. "$2"',
+  },
+  {
+    pattern: /^(.+?): regnskapet avsluttet ved oppløsning\.(?: (.*))?$/,
+    replace: (_m, w, r) => `${w}: accounts closed upon dissolution.${r ? ` ${r}` : ''}`,
+  },
+  {
+    pattern: /^(.+?): avslutningen ved oppløsning angret\.(?: (.*))?$/,
+    replace: (_m, w, r) => `${w}: dissolution closing undone.${r ? ` ${r}` : ''}`,
   },
 
   // --- /aksjonaer/ ---
@@ -706,10 +970,14 @@ const PATTERNS: readonly PatternRule[] = [
 
   // --- /aarsregnskap/ ---
   {
+    pattern: /^Kontomapping til Brønnøysund-linjer \(RR-0002-U\) \((\d+) tilpasset\)$/,
+    replace: 'Account mapping to Brønnøysund lines (RR-0002-U) ($1 customised)',
+  },
+  {
     pattern:
-      /^Periode (\d{4}-\d{2}-\d{2}) til (\d{4}-\d{2}-\d{2}) \((avsluttet regnskapsår|åpent regnskapsår)\)\.$/,
+      /^Periode (.+?) til (.+?) \((avsluttet regnskapsår|åpent regnskapsår)\)\.$/,
     replace: (_m, from, to, state) =>
-      `Period ${from} to ${to} (${
+      `Period ${translateDateSegment(from)} to ${translateDateSegment(to)} (${
         state === 'avsluttet regnskapsår' ? 'closed financial year' : 'open financial year'
       }).`,
   },
@@ -735,6 +1003,12 @@ const PATTERNS: readonly PatternRule[] = [
       /^Årsregnskapet er klargjort i Altinn \((.*)\)\. Signer med ID-porten under Innsendinger for å sende inn\.$/,
     replace:
       'The annual accounts are prepared in Altinn ($1). Sign with ID-porten under Submissions to file.',
+  },
+  {
+    pattern:
+      /^Varige driftsmidler balanseført 31\.12: (.+?) kr \(årets avskrivning (.+?) kr\)\. Immaterielle eiendeler 31\.12: (.+?) kr\.$/,
+    replace:
+      'Property, plant & equipment carried at 31 Dec: NOK $1 (depreciation for the year: NOK $2). Intangible assets at 31 Dec: NOK $3.',
   },
   {
     pattern:
@@ -773,8 +1047,8 @@ const PATTERNS: readonly PatternRule[] = [
     replace: '$1 days ago',
   },
   {
-    pattern: /^Opprinnelig (\d{4}-\d{2}-\d{2})$/,
-    replace: 'Original $1',
+    pattern: /^Opprinnelig (.+)$/,
+    replace: (_m, d) => `Original ${translateDateSegment(d)}`,
   },
   {
     pattern: /^Aktivert (.+)$/,
@@ -792,9 +1066,15 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Regnskapet slutter (\d{4}-\d{2}-\d{2})\. Skattemeldingen for det siste året sendes før$/,
-    replace:
-      'The accounts end on $1. The tax return for the final year must be submitted before',
+      /^Regnskapet slutter (.+?)\. Skattemeldingen for det siste året sendes før selskapet slettes, uten en fast dato, og står derfor ikke i listen\. Den sendes under$/,
+    replace: (_m, d) =>
+      `The accounts end on ${translateDateSegment(d)}. The tax return for the final year is submitted before the company is struck off, with no fixed deadline, and is therefore not in this list. It is submitted under`,
+  },
+  {
+    pattern:
+      /^Om årsregnskapet er mottatt, ser Myntos i Enhetsregisteret, sist (.+?)\.$/,
+    replace: (_m, d) =>
+      `Myntos checks Enhetsregisteret for whether the annual accounts have been received, last checked ${translateDateSegment(d)}.`,
   },
   {
     pattern: /^Viser (\d+) meldinger \((\d+) uleste\)\.$/,
@@ -809,8 +1089,20 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Of which $1 overdue',
   },
   {
-    pattern: /^Frist (\d{4}-\d{2}-\d{2})$/,
-    replace: 'Due $1',
+    pattern: /^(.+?) · Frist (.+)$/,
+    replace: (_m, head, d) => `${translateDateSegment(head)} · Due ${translateDateSegment(d)}`,
+  },
+  {
+    pattern: /^Frist (.+)$/,
+    replace: (_m, d) => `Due ${translateDateSegment(d)}`,
+  },
+  {
+    pattern: /^(\d+) (?:dag|dager) igjen av kreditorvarselet$/,
+    replace: (_m, n) => `${n} ${n === '1' ? 'day' : 'days'} left of the creditor notice period`,
+  },
+  {
+    pattern: /^Passert for (\d+) (?:dag|dager) siden$/,
+    replace: (_m, n) => `Passed ${n} ${n === '1' ? 'day' : 'days'} ago`,
   },
   {
     pattern: /^Renter (.+)$/,
@@ -870,9 +1162,21 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
+      /^Skattedirektoratet har ikke publisert takseringsreglene for (\d{4}) ennå \(de kommer i desember\)\. Kategoriene er fra (\d{4})\. Linjer med gjennomsnitt og kostpris kan kontrolleres nå; normalverdiene kommer med reglene\.$/,
+    replace:
+      'The Directorate of Taxes has not yet published the valuation rules for $1 (they are released in December). Categories are from $2. Lines using average and cost price can be verified now; standard values arrive with the rules.',
+  },
+  {
+    pattern:
       /^Skattedirektoratet har ikke publisert takseringsreglene for (\d{4}) ennå \(de kommer i desember\)\.$/,
     replace:
       'The Directorate of Taxes has not yet published the valuation rules for $1 (they are released in December).',
+  },
+  {
+    pattern:
+      /^Skattedirektoratet har ikke publisert normene for (\d{4}) ennå \(de kommer i desember\)\. Produkter uten norm, som kjøtt og egg, kan føres nå\.$/,
+    replace:
+      'The Directorate of Taxes has not yet published the standard rates for $1 (they are released in December). Products without a standard rate, such as meat and eggs, can be recorded now.',
   },
   {
     pattern:
@@ -911,16 +1215,48 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Spouse share ($1%)',
   },
   {
+    pattern:
+      /^Lovfestet sats for (\d{4}): minst (.+?) % ved positivt grunnlag \(tillatt (.+?)–(.+?) %\)\. Regnskapsresultat: (.+)\.$/,
+    replace: (_m, yr, minR, lo, hi, res) =>
+      `Statutory rate for ${yr}: at least ${minR.replace(',', '.')}% on positive basis (permitted ${lo.replace(',', '.')}–${hi.replace(',', '.')}%). Accounting profit: ${res}.`,
+  },
+  {
+    pattern:
+      /^Tillatt sats ved dette grunnlaget: (.+?)–(.+?) % \(minst 20 % ved grunnlag fra 30 000 kr; 100 % hvis positivt grunnlag er under 30 000 kr\)\.$/,
+    replace: (_m, lo, hi) =>
+      `Permitted rate for this basis: ${lo.replace(',', '.')}–${hi.replace(',', '.')}% (at least 20% for a basis from NOK 30,000; 100% if a positive basis is under NOK 30,000).`,
+  },
+  {
+    pattern:
+      /^(.+?): bunnfradrag (.+?) \+ (.+?) % av overskytende, maksimalt (.+?)\. Beregnet grunnlag fra regnskapet: (.+)\.$/,
+    replace: (_m, src, base, pct, maxD, basis) =>
+      `${src}: basic allowance ${base} + ${pct.replace(',', '.')}% of excess, maximum ${maxD}. Calculated basis from the accounts: ${basis}.`,
+  },
+  {
     pattern: /^Tillatt sats ved dette grunnlaget: (.+)–(.+) %$/,
     replace: 'Permitted rate for this basis: $1–$2%',
   },
   {
-    pattern: /^bilag (.+), (\d{4}-\d{2}-\d{2})$/,
-    replace: 'voucher $1, $2',
+    pattern:
+      /^(.+?): (Trukket tilbake|Rettet telling|Telling|Rettet liste|Uttak)(?:, bilag ([^,]+))?(?:, (.+))?$/,
+    replace: (_m, dt, what, vno, total) => {
+      const whatMap: Record<string, string> = {
+        'Trukket tilbake': 'Withdrawn',
+        'Rettet telling': 'Corrected count',
+        Telling: 'Count',
+        'Rettet liste': 'Corrected list',
+        Uttak: 'Withdrawals',
+      };
+      return `${translateDateSegment(dt)}: ${whatMap[what] ?? what}${vno ? `, voucher ${vno}` : ''}${total ? `, ${total}` : ''}`;
+    },
   },
   {
-    pattern: /^uten bilag, (\d{4}-\d{2}-\d{2})$/,
-    replace: 'no voucher, $1',
+    pattern: /^bilag (.+?), (.+)$/,
+    replace: (_m, vno, d) => `voucher ${vno}, ${translateDateSegment(d)}`,
+  },
+  {
+    pattern: /^uten bilag, (.+)$/,
+    replace: (_m, d) => `no voucher, ${translateDateSegment(d)}`,
   },
   {
     pattern: /^Last ned dump for (\d{4}) \(ZIP\)$/,
@@ -930,7 +1266,7 @@ const PATTERNS: readonly PatternRule[] = [
 
 const EXACT: Record<string, string> = {
   // =========================================================================
-  // /aarsregnskap/ — Annual accounts (RR-0002)
+  // /aarsregnskap/: Annual accounts (RR-0002)
   // =========================================================================
   'Årsregnskap til Regnskapsregisteret (RR-0002)':
     'Annual accounts to the Register of Company Accounts (RR-0002)',
@@ -1127,7 +1463,7 @@ const EXACT: Record<string, string> = {
     'Neither Altinn system user nor ID-porten is available in this installation.',
 
   // =========================================================================
-  // /aksjonaer/ — Shareholder register return (RF-1086)
+  // /aksjonaer/: Shareholder register return (RF-1086)
   // =========================================================================
   'Aksjonærregisteroppgave (RF-1086)': 'Shareholder register return (RF-1086)',
   'Aksjeeierbok og aksjonærregisteroppgave (RF-1086) til Skatteetaten. Frist 31. januar.':
@@ -1319,7 +1655,7 @@ const EXACT: Record<string, string> = {
   'Mangler org.nr.': 'Missing org. no.',
 
   // =========================================================================
-  // /arsavslutning/ — Year-end closing
+  // /arsavslutning/: Year-end closing
   // =========================================================================
   'Disponér årets resultat mot egenkapitalen og lås regnskapsåret med full forhåndsvisning før du bekrefter.':
     'Allocate net profit or loss for the year to equity and lock the financial year with a full preview before confirming.',
@@ -1400,7 +1736,7 @@ const EXACT: Record<string, string> = {
     'after that date, and no new financial year will be opened.',
 
   // =========================================================================
-  // /buskap/ — Livestock and farm inventory
+  // /buskap/: Livestock and farm inventory
   // =========================================================================
   'Buskap og lager | Myntos': 'Livestock and inventory | Myntos',
   'Tell dyr, fôr og korn per 31. desember, så beregner Myntos verdien etter takseringsreglene og fører endringen som ett bilag.':
@@ -1504,7 +1840,7 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke trukket tilbake tellingen.': 'Could not withdraw the count.',
 
   // =========================================================================
-  // /frister/ — Deadlines
+  // /frister/: Deadlines
   // =========================================================================
   'Hent frister fra Skatteetaten': 'Fetch deadlines from Skatteetaten',
   'Meldinger og krav →': 'Messages & tax claims →',
@@ -1574,7 +1910,7 @@ const EXACT: Record<string, string> = {
   'Til årsregnskapet': 'Go to annual accounts',
 
   // =========================================================================
-  // /meldinger/ — Altinn messages & Skatteetaten claims
+  // /meldinger/: Altinn messages & Skatteetaten claims
   // =========================================================================
   'Meldinger, kvitteringer og skatteoppgjør fra Altinn (Dialogporten), samt oversikt over krav, betalinger og tilgodebeløp hos Skatteetaten for dette selskapet.':
     'Messages, receipts, and tax assessments from Altinn (Dialogporten), plus an overview of claims, payments, and refunds at Skatteetaten for this company.',
@@ -1634,7 +1970,7 @@ const EXACT: Record<string, string> = {
   Åpent: 'Open',
 
   // =========================================================================
-  // /mva/ — VAT return (MVA-melding)
+  // /mva/: VAT return (MVA-melding)
   // =========================================================================
   'Kontroller og send mva-meldingen linje for linje til Skatteetaten. Uttak, tap på krav og justeringer føres under':
     'Review and submit your VAT return line by line to Skatteetaten. Withdrawals, bad debt write-offs, and adjustments are recorded under',
@@ -1793,9 +2129,73 @@ const EXACT: Record<string, string> = {
   Fritatt: 'Exempt',
   Advarsel: 'Warning',
   'Åpne Mottatt': 'Open Inbox',
+  'Hent tidligere mva-meldinger fra Altinn': 'Import previous VAT returns from Altinn',
+  'Bytter du til Myntos midt i året, eller vil avstemme historiske terminer? Synkroniser leverte terminer for':
+    'Switching to Myntos mid-year or reconciling historical periods? Sync submitted periods for',
+  'fra Altinn og Skatteetaten, eller last opp en mva-melding (XML) du har lastet ned fra Altinn.':
+    'from Altinn and Skatteetaten, or upload a VAT return (XML) downloaded from Altinn.',
+  'Synkroniser fra Altinn og Skatteetaten': 'Sync from Altinn and Skatteetaten',
+  'Henter leverte terminer fra Skatteetaten og Altinn Dialogporten og sammenligner med tallene i Myntos.':
+    'Fetches submitted VAT periods from Skatteetaten and Altinn Dialogporten and compares them against Myntos.',
+  'Sjekk leverte terminer i Altinn': 'Check submitted periods in Altinn',
+  'Merk terminer som levert fra annet program': 'Mark periods as filed from another program',
+  'Last opp mva-melding (XML) fra Altinn': 'Upload VAT return (XML) from Altinn',
+  'Fungerer uten Altinn-systembruker. Last opp mva-meldingen (mvaMeldingDto XML) for å sammenligne mva-kode for mva-kode mot regnskapet.':
+    'Works without an Altinn system user. Upload the VAT return (mvaMeldingDto XML) to compare code by code against the ledger.',
+  'Mva-melding (XML)': 'VAT return (XML)',
+  'Valgfritt. Hentes fra XML eller terminens frist hvis feltet står tomt.':
+    'Optional. Read from the XML or defaulted to the period deadline if left blank.',
+  'Forhåndsvis XML mot regnskapet': 'Preview XML against ledger',
+  'Merk termin som sendt fra annet program': 'Mark period as filed from another program',
+  'Skatteetaten (innsendingsstatus)': 'Skatteetaten (submission status)',
+  'Skatteetaten (mva-melding)': 'Skatteetaten (VAT return)',
+  'Altinn Dialogporten': 'Altinn Dialogporten',
+  'Allerede lukket i Myntos': 'Already closed in Myntos',
+  'Klar for merking': 'Ready to mark',
+  'Ikke levert i Altinn': 'Not submitted in Altinn',
+  'Ikke utløpt': 'Not ended yet',
+  'Altinn-status': 'Altinn status',
+  'Beløp i Altinn': 'Amount in Altinn',
+  'Beløp i Myntos': 'Amount in Myntos',
+  'Mva-kode': 'VAT code',
+  'Grunnlag i XML': 'Basis in XML',
+  'Mva i XML': 'VAT in XML',
+  'Mva i Myntos': 'VAT in Myntos',
+  Avvik: 'Difference',
+  'Ikke hentet': 'Not fetched',
+  'Merket nå': 'Marked now',
+  'Avvik mot Myntos': 'Discrepancy vs. Myntos',
+  'Velg en XML-fil (.xml) fra Altinn først.': 'Choose an XML file (.xml) from Altinn first.',
+  'Leser og sammenligner XML-filen mot regnskapet …':
+    'Reading and comparing the XML file against the ledger …',
+  'Merker terminen som sendt fra annet program …':
+    'Marking the period as filed from another program …',
+  'Terminen er merket som sendt fra et annet program med beløpet fra XML-filen.':
+    'The period has been marked as filed from another program with the amount from the XML file.',
+  'Klarte ikke å sjekke leverte terminer i Altinn.':
+    'Could not check submitted VAT periods in Altinn.',
+  'Klarte ikke å merke terminene fra Altinn.': 'Could not mark the VAT periods from Altinn.',
+  'Klarte ikke å lese mva-meldingen fra XML.': 'Could not read the VAT return from XML.',
+  'Klarte ikke å merke terminen fra XML.': 'Could not mark the VAT period from XML.',
+  'Ingen mva-linjer i meldingen eller regnskapet for denne terminen.':
+    'No VAT lines in the return or the ledger for this period.',
+  'Beløpene stemmer overens.': 'The amounts match.',
+  Stemmer: 'Matches',
+  'Allerede sendt fra Myntos': 'Already filed from Myntos',
+  'Allerede merket som annet program': 'Already marked as another program',
+  'Ingen automatisk Altinn- eller Skatteetaten-kilde for MVA-synkronisering er aktivert i denne installasjonen (eller selskapet mangler godkjent Altinn-systembruker). Du kan laste opp en tidligere mva-melding (XML) fra Altinn under for å sammenligne mot regnskapet og merke terminen.':
+    'No automatic Altinn or Skatteetaten source for VAT sync is enabled in this installation (or the company lacks an approved Altinn system user). You can upload a previous VAT return (XML) from Altinn below to compare against the ledger and mark the period.',
+  'Ingen automatisk Altinn- eller Skatteetaten-kilde for MVA-synkronisering er tilgjengelig for dette selskapet ennå (krever Maskinporten-tilgang eller godkjent Altinn-systembruker). Du kan laste opp en tidligere mva-melding (XML) fra Altinn rett ved siden av for å sammenligne mot regnskapet og merke terminen.':
+    'No automatic Altinn or Skatteetaten source for VAT sync is available for this company yet (requires Maskinporten access or an approved Altinn system user). You can upload a previous VAT return (XML) from Altinn right alongside to compare against the ledger and mark the period.',
+  'Skatteetatens API for innsendingsstatus svarte ikke.':
+    'Skatteetaten’s submission status API did not respond.',
+  'Altinn Dialogporten svarte ikke akkurat nå.':
+    'Altinn Dialogporten did not respond right now.',
+  'Klarte ikke å hente innsendte beløp fra Skatteetaten MVA-melding.':
+    'Could not fetch submitted amounts from the Skatteetaten VAT return API.',
 
   // =========================================================================
-  // /mva-justeringer/ — VAT withdrawals & adjustments
+  // /mva-justeringer/: VAT withdrawals & adjustments
   // =========================================================================
   'Uttak og justering | Myntos': 'VAT withdrawals & adjustments | Myntos',
   '· Uttak og justering': '· Withdrawals & adjustments',
@@ -1893,7 +2293,7 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke hentet føringene.': 'Could not load entries.',
 
   // =========================================================================
-  // /private-uttak/ — Private farm withdrawals
+  // /private-uttak/: Private farm withdrawals
   // =========================================================================
   'Private uttak | Myntos': 'Private withdrawals | Myntos',
   'Registrer varer og produkter husholdningen tar ut fra gården, så beregner Myntos verdi og mva etter takseringsreglene.':
@@ -1935,7 +2335,7 @@ const EXACT: Record<string, string> = {
   'Ikke mva-registrert': 'Not VAT-registered',
 
   // =========================================================================
-  // /saft/ — SAF-T Financial export
+  // /saft/: SAF-T Financial export
   // =========================================================================
   'SAF-T | Myntos': 'SAF-T Financial | Myntos',
   'Kontroller og last ned SAF-T Financial (XML) og komplett dokumentarkiv til bokettersyn eller flytting.':
@@ -1972,7 +2372,7 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke kontrollert året.': 'Could not validate the year.',
 
   // =========================================================================
-  // /skattemelding/ — Tax return & business specification
+  // /skattemelding/: Tax return & business specification
   // =========================================================================
   'Lag, valider og send skattemeldingen med næringsspesifikasjon direkte til Skatteetaten.':
     'Build, validate, and submit your tax return with business specification directly to Skatteetaten.',
@@ -2198,7 +2598,7 @@ const EXACT: Record<string, string> = {
     'Open the tax return on skatteetaten.no to review salary, bank accounts, loans, and personal deductions, and click "Submit" there to complete filing.',
 
   // =========================================================================
-  // /toll-og-mva/ — Customs, proportional VAT, OSS/VOEC & fisheries
+  // /toll-og-mva/: Customs, proportional VAT, OSS/VOEC & fisheries
   // =========================================================================
   'Toll, forholdsmessig mva og fiskeri | Myntos':
     'Customs, proportional VAT & fisheries | Myntos',
@@ -2418,7 +2818,7 @@ const EXACT: Record<string, string> = {
   'Fradragsprosent må være mellom 0 og 100.':
     'Deductible percentage must be between 0 and 100.',
 
-  // /saft/ — Regnskapsdump & Kronel export banner
+  // /saft/: Regnskapsdump & Kronel export banner
   'Kontroller og last ned SAF-T Financial (XML), portabel regnskapsdump med PDF-er og bilder, eller komplett dokumentarkiv til bokettersyn eller flytting.':
     'Validate and download SAF-T Financial (XML), a portable accounting dump with PDFs and images, or a complete document archive for audits or migration.',
   'Regnskapsdump (PDF, bilder og data)': 'Accounting dump (PDF, images, and data)',
@@ -2435,7 +2835,7 @@ const EXACT: Record<string, string> = {
   ', er 100 % gratis, manuelt og helt uten kunstig intelligens. Regnskapsdumpen over leses rett inn i Kronel under «Flytt fra Myntos» med alle bilagsbilder og PDF-er.':
     ', is 100% free, manual, and completely without artificial intelligence. The accounting dump above imports directly into Kronel under "Move from Myntos" with every receipt image and PDF.',
 
-  // /aarsregnskap/ — prior-year file import & custom Brønnøysund account mapping
+  // /aarsregnskap/: prior-year file import & custom Brønnøysund account mapping
   'Tall i hele norske kroner (RR-0002-U). Fjorårstall hentes automatisk hvis forrige år er ført i Myntos, eller kan hentes fra Brønnøysund, importeres fra fil eller redigeres manuelt.':
     'Amounts in whole Norwegian kroner (RR-0002-U). Prior-year figures are loaded automatically if the previous year is kept in Myntos, or can be fetched from Brønnøysund, imported from a file, or edited manually.',
   'Importer XML/CSV': 'Import XML/CSV',
@@ -2454,7 +2854,7 @@ const EXACT: Record<string, string> = {
   'Lagre kontomapping': 'Save account mapping',
   'Tilbakestill til standard': 'Reset to default',
 
-  // /aksjonaer/ — RF-1086 restructuring & event-detail fields
+  // /aksjonaer/: RF-1086 restructuring & event-detail fields
   'Stiftelse (kontant, tingsinnskudd NF, omdanning T)':
     'Incorporation (cash, contribution in kind NF, conversion T)',
   'Nyemisjon (kontant, tingsinnskudd, fordring)':
@@ -2508,7 +2908,7 @@ const EXACT: Record<string, string> = {
   'Pålydende per vederlagsaksje i morselskap (kr)':
     'Par value per consideration share in parent (NOK)',
 
-  // /skattemelding/ — prior-year carry-forward values & temporary differences
+  // /skattemelding/: prior-year carry-forward values & temporary differences
   'Endring midlertidige forskjeller': 'Change in temporary differences',
   'Fremførbart underskudd fra tidligere år': 'Tax loss carryforward from prior years',
   'Fjorårets verdier, underskudd og midlertidige forskjeller':
@@ -2536,6 +2936,28 @@ const EXACT: Record<string, string> = {
   'Ingen midlertidige forskjeller registrert for dette inntektsåret.':
     'No temporary differences recorded for this income year.',
   'Lagre fjorårsverdier': 'Save prior-year values',
+  'SAF-T Financial XML krever et 9-sifret organisasjonsnummer. Bruk Excel-arbeidsboken eller portabel regnskapsdump (ZIP) under i stedet.':
+    'SAF-T Financial XML requires a 9-digit organisation number. Use the Excel workbook or portable accounting dump (ZIP) below instead.',
+  'Kari Nordmann, Styreleder Ola Hansen, Styremedlem':
+    'Alex Smith, Chair of the Board\nTaylor Reed, Board Member',
+
+  // --- Dynamic UI strings across tax, VAT, shareholder & year-end pages ---
+  'Antall aksjer (for utbyttet)': 'Number of shares (for the dividend)',
+  'Overkurs (kr, valgfri)': 'Share premium (NOK, optional)',
+  'Oppdatert fra Brønnøysund.': 'Updated from Brønnøysund.',
+  'Opprettet 01 Ordinære aksjer fra Brønnøysund.':
+    'Created 01 Ordinary shares from Brønnøysund.',
+  'Skattefri fusjon (tilgang / overtakende)': 'Tax-free merger (acquisition / acquiring)',
+  'Skattefri fisjon (tilgang / overtakende)': 'Tax-free demerger (acquisition / acquiring)',
+  'Skattefri fisjon med sletting (avgang)': 'Tax-free demerger with cancellation (disposal)',
+  'Skattefri utfisjonering (redusert pålydende)': 'Tax-free spin-off (reduced par value)',
+  'Sammenslåing/deling/korrigering av aksjeklasse':
+    'Consolidation/split/correction of share class',
+  'Endret etter innsending': 'Modified after submission',
+  'Ser ut til å være sendt fra et annet program':
+    'Appears to have been filed from another program',
+  '(trekkes fra)': '(deducted)',
+  'Passert for 1 dag siden': 'Passed 1 day ago',
 };
 
 const bundle: TranslationBundle = {

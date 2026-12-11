@@ -2,7 +2,7 @@
 
 The ledger reasons in Norwegian VAT codes (:mod:`myntos.domain.ledger.chart`),
 which map to SAF-T standard tax codes and drive the MVA-melding. An e-invoice
-reasons in **EN 16931 category codes** (UNCL 5305) — a much smaller vocabulary
+reasons in **EN 16931 category codes** (UNCL 5305), a much smaller vocabulary
 that the receiving system in another country also understands. The two have to
 be reconciled somewhere, and one table beats the alternative of every exporter
 inventing its own.
@@ -18,7 +18,7 @@ category here and not an optional extra the exporter may forget.
 **Category ``O`` cannot be mixed.** BR-O-11 forbids an invoice that carries a
 "not subject to VAT" breakdown from carrying any other breakdown. Norwegian
 practice reaches for ``O`` to mean *unntatt fra merverdiavgiftsloven*, which is
-easy to combine with an ordinary taxable line by accident — so ``6`` maps to
+easy to combine with an ordinary taxable line by accident, so ``6`` maps to
 ``E`` instead, which is mixable and which Norwegian EHF guidance accepts for
 unntatt omsetning. ``O`` stays available for the case it is actually meant for.
 
@@ -68,7 +68,7 @@ class VatTreatment:
 
     category: VatCategory
     # Norwegian prose. Shown on the PDF and carried as TaxExemptionReason in the
-    # XML, so the recipient — and an auditor — can see why no VAT was charged.
+    # XML, so the recipient, and an auditor, can see why no VAT was charged.
     reason: str | None = None
 
     def __post_init__(self) -> None:
@@ -99,7 +99,7 @@ _SALES_TREATMENTS: dict[str, VatTreatment] = {
     ),
     # Not "no VAT treatment" here but "the seller charges none": this is the code
     # a business below the registration threshold uses, and the reason has to say
-    # so — a customer who sees 0 % without an explanation will ask whether the
+    # so: a customer who sees 0 % without an explanation will ask whether the
     # invoice is wrong.
     "0": VatTreatment(
         VatCategory.EXEMPT,

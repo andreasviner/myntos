@@ -2,7 +2,7 @@
 
 Several ways in, one account model behind them: an email/password pair, a
 Google or Microsoft account, or BankID through a broker. Every way ends with a
-session cookie and a membership in at least one organization — signing up
+session cookie and a membership in at least one organization: signing up
 creates one, and an invitation link joins an existing one.
 
 This is Myntos' own login. It says nothing to Skatteetaten: submitting an
@@ -58,7 +58,7 @@ from myntos.api.deps import (
     started_here,
 )
 from myntos.api.errors import error_code
-from myntos.auth import agent_keys, idempotency
+from myntos.auth import agent_keys, idempotency, rate_limit
 from myntos.auth.oidc import (
     AppleIdentityVerifier,
     OidcClient,
@@ -84,6 +84,7 @@ from myntos.core.clock import as_utc, utc_now
 from myntos.core.config import get_settings
 from myntos.core.i18n import Language, current_language, normalize_language
 from myntos.core.mail import Delivery, Mail, Mailer
+from myntos.core.turnstile import verify_turnstile
 from myntos.domain.identity import (
     biometric_service,
     email_tokens,
@@ -212,10 +213,18 @@ class RegisterRequest(BaseModel):
         description="Optional preferred language (`nb` or `en`); defaults to request language.",
     )
     issue_bearer_token: bool = False
+    turnstile_token: str | None = Field(
+        default=None,
+        max_length=4096,
+        description="Optional Cloudflare Turnstile token, required when Turnstile is configured.",
+    )
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    # Email syntax is validated in domain/identity/service.py so user input
+    # mistakes on novalidate login forms return localized 422 domain refusals
+    # (WARNING) instead of English Pydantic 422s logged at ERROR on /drift/.
+    email: str = Field(max_length=320, json_schema_extra={"format": "email"})
     password: str = Field(max_length=1024)
     issue_bearer_token: bool = False
 
@@ -260,7 +269,7 @@ class InvitationLookupResponse(BaseModel):
     # it.
     company_name: str
     # The address the invitation was sent to. Shown so the recipient knows which
-    # account to sign in with — the acceptance is refused for any other.
+    # account to sign in with; the acceptance is refused for any other.
     email: EmailStr
     role: str
     expires_at: datetime
@@ -293,6 +302,9 @@ class ProvidersResponse(BaseModel):
     # interface offers neither when this is false, rather than offering a
     # button that can only fail.
     email_delivery: bool = False
+    # Cloudflare Turnstile public site key when bot protection is enabled on
+    # this deployment; None when inactive.
+    turnstile_site_key: str | None = None
 
 
 class EmailTokenRequest(BaseModel):
@@ -300,7 +312,16 @@ class EmailTokenRequest(BaseModel):
 
 
 class ForgotPasswordRequest(BaseModel):
-    email: EmailStr
+    # Email syntax is validated in domain/identity/email_tokens.py so user
+    # input mistakes on the novalidate password-reset form return localized
+    # 422 domain refusals (WARNING) instead of English Pydantic 422s logged at
+    # ERROR on /drift/.
+    email: str = Field(max_length=320, json_schema_extra={"format": "email"})
+    turnstile_token: str | None = Field(
+        default=None,
+        max_length=4096,
+        description="Optional Cloudflare Turnstile token, required when Turnstile is configured.",
+    )
 
 
 class ResetPasswordRequest(BaseModel):
@@ -377,9 +398,10 @@ async def providers(post: OutgoingMail) -> ProvidersResponse:
     Deliberately unauthenticated: the login page has to render before anyone is
     signed in. It reveals only which buttons exist, never a client id.
     """
+    settings = get_settings()
     return ProvidersResponse(
         password=True,
-        password_min_length=get_settings().password_min_length,
+        password_min_length=settings.password_min_length,
         providers=[
             ProviderResponse(code=provider.value, label=label)
             for provider, label in configured_providers()
@@ -387,6 +409,7 @@ async def providers(post: OutgoingMail) -> ProvidersResponse:
         # Asked of the mailer the endpoints will actually use, not of the
         # settings, so this can never promise a button the send then refuses.
         email_delivery=post.configured,
+        turnstile_site_key=settings.turnstile_site_key if settings.turnstile_configured else None,
     )
 
 
@@ -438,6 +461,11 @@ async def register(
     account works either way (see :mod:`myntos.domain.identity.email_tokens`
     for what confirming changes).
     """
+    rate_limit.check_register_rate_limit(request)
+    await verify_turnstile(
+        payload.turnstile_token,
+        remote_ip=rate_limit.client_ip(request),
+    )
     chosen_lang = payload.preferred_language or current_language()
     user, _ = await service.register_with_password(
         db,
@@ -770,7 +798,7 @@ async def send_verification(
     """
     if not post.configured:
         raise EmailDeliveryUnavailableError("denne installasjonen sender ikke e-post")
-    link = await email_tokens.issue_verification_link(db, user)
+    link = await email_tokens.issue_verification_link(db, user, enforce_cooldown=True)
     delivery = await post.send(_verification_message(link))
     return MailSentResponse(sent=delivery.sent)
 
@@ -782,6 +810,7 @@ async def send_verification(
 )
 async def forgot_password(
     payload: ForgotPasswordRequest,
+    request: Request,
     db: DbSession,
     post: OutgoingMail,
     background: BackgroundTasks,
@@ -808,6 +837,11 @@ async def forgot_password(
     """
     if not post.configured:
         raise EmailDeliveryUnavailableError("denne installasjonen sender ikke e-post")
+    rate_limit.check_password_reset_rate_limit(request)
+    await verify_turnstile(
+        payload.turnstile_token,
+        remote_ip=rate_limit.client_ip(request),
+    )
     link = await email_tokens.request_password_reset(db, email=payload.email)
     if link is None:
         return Response(status_code=status.HTTP_202_ACCEPTED)
@@ -1014,7 +1048,7 @@ def _safe_redirect_path(candidate: str | None) -> str | None:
     ``/dashboard`` and ``https://timelister.myntos.no/`` (when configured) are
     fine; ``https://evil.example`` and ``//evil.example`` are not. Without this
     the sign-in endpoint would be an open redirect that borrows our domain's
-    credibility — and one that carries a fresh session cookie at the moment it
+    credibility, and one that carries a fresh session cookie at the moment it
     fires.
     """
     if candidate is None:
@@ -1048,7 +1082,7 @@ async def provider_start(
 
     The browser is sent to the provider; ``state``, ``nonce`` and the PKCE
     verifier are parked in the database so the callback can be matched to this
-    attempt — and to this provider, so a callback cannot be replayed against a
+    attempt, and to this provider, so a callback cannot be replayed against a
     different one.
 
     When ``mobile_challenge`` (an RFC 7636 S256 PKCE challenge) is provided for
@@ -1558,7 +1592,7 @@ async def _complete_provider_callback(
         )
         return _fail("innlogging_feilet")
     except IdentityError as rejected:
-        # A refusal the user needs to understand — an unverified provider email
+        # A refusal the user needs to understand: an unverified provider email
         # on an address that already has an account, a Google login whose
         # address is a BankID account's, a BankID that belongs to somebody
         # else, or a deactivated account. The marker is our own error code, so
@@ -1656,7 +1690,9 @@ async def apple_form_post_callback(
     signed_in: User | None = None
     cookie_token = request.cookies.get(get_settings().session_cookie_name)
     if cookie_token:
-        current = await resolve_session(db, cookie_token)
+        current = await resolve_session(
+            db, cookie_token, user_agent=request.headers.get("User-Agent")
+        )
         if current is not None:
             candidate = await db.get(User, current.user_id)
             if candidate is not None and candidate.is_active:
@@ -2009,13 +2045,22 @@ class ProviderSignupLookupResponse(BaseModel):
 
 class CompleteProviderSignupRequest(BaseModel):
     token: str = Field(min_length=1, max_length=256)
-    email: EmailStr
+    # Email syntax is validated in domain/identity/provider_signup.py so user
+    # input mistakes on the novalidate provider-signup form return localized
+    # 422 domain refusals (WARNING) instead of English Pydantic 422s logged at
+    # ERROR on /drift/.
+    email: str = Field(max_length=320, json_schema_extra={"format": "email"})
     organization_name: str | None = Field(default=None, max_length=255)
     preferred_language: Language | None = Field(
         default=None,
         description="Optional preferred language (`nb` or `en`); defaults to request language.",
     )
     issue_bearer_token: bool = False
+    turnstile_token: str | None = Field(
+        default=None,
+        max_length=4096,
+        description="Optional Cloudflare Turnstile token, required when Turnstile is configured.",
+    )
 
 
 @router.post("/provider-signup/lookup")
@@ -2055,6 +2100,11 @@ async def complete_provider_signup(
     from /konto/, never by typing its address here. The confirmation mail goes
     out exactly as it does for a password signup.
     """
+    rate_limit.check_register_rate_limit(request)
+    await verify_turnstile(
+        payload.turnstile_token,
+        remote_ip=rate_limit.client_ip(request),
+    )
     chosen_lang = payload.preferred_language or current_language()
     user = await provider_signup.complete_signup(
         db,

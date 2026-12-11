@@ -4,8 +4,8 @@
  * The field is one box: type a name, or pick one of the parties the company
  * already has. It used to be a list with a separate text box under it for a
  * name not yet registered, which put the same name on screen twice and made
- * the ordinary correction — the bilag named the wrong party, the right one is
- * printed further down the page — a matter of finding the second box.
+ * the ordinary correction (the bilag named the wrong party, the right one is
+ * printed further down the page) a matter of finding the second box.
  *
  * One box means the text has to be read back into a choice, and that reading
  * is a rule, so it lives here where it can be asserted. A name that is
@@ -27,8 +27,8 @@ function normalised(name: string): string {
  *
  * Exact after normalising, never a prefix: "Telenor" must not quietly become
  * "Telenor Norge AS", because the user typing a name is the user saying who it
- * is. When two parties share the name — a customer and a supplier both called
- * Telenor is ordinary — the one on the side the money is going wins, which is
+ * is. When two parties share the name (a customer and a supplier both called
+ * Telenor is ordinary), the one on the side the money is going wins, which is
  * the same side the list puts first.
  */
 export function resolveParty(text: string, parties: Party[], prefer: PartyType): Party | null {

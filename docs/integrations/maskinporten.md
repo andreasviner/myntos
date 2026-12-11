@@ -3,12 +3,12 @@
 Machine-to-machine auth for Norwegian government APIs. Verified against
 official sources 2026-07-18. The code contract is
 `myntos.auth.maskinporten.client.TokenProvider`, and
-`JwtGrantTokenProvider` in the same module implements it — what the
+`JwtGrantTokenProvider` in the same module implements it; what the
 deployment owner supplies is the client registration and the key, not code.
 
 > **Scope of what Maskinporten buys you (2026):** retrieval and information
 > APIs only. Validation and **submission** of MVA-melding and skattemelding
-> require **ID-porten** (a person). Don't design headless submission — see
+> require **ID-porten** (a person). Don't design headless submission; see
 > [ARCHITECTURE.md](../ARCHITECTURE.md#the-two-auth-planes-this-is-the-part-everyone-gets-wrong).
 
 ## Endpoints (verified live)
@@ -21,7 +21,7 @@ deployment owner supplies is the client registration and the key, not code.
 
 Fetch issuer/token endpoint from the well-known document at runtime (Digdir's
 recommendation) rather than hardcoding. `ver2.maskinporten.no` is dead
-(since 2024-06-10) — distrust old docs that mention it.
+(since 2024-06-10); distrust old docs that mention it.
 
 ## The JWT grant (RFC 7523)
 
@@ -31,20 +31,21 @@ POST `application/x-www-form-urlencoded` to the token endpoint with
 
 | Claim / header | Value | Sharp edge |
 | --- | --- | --- |
-| `aud` | The issuer string | **Must match exactly, trailing slash included, single value** — else `invalid_grant` |
+| `aud` | The issuer string | **Must match exactly, trailing slash included, single value**, else `invalid_grant` |
 | `iss` | Your `client_id` | |
 | `scope` | Whitespace-separated scopes | |
-| `iat`/`exp` | UTC | `exp − iat ≤ 120 s`; `iat` checked against Maskinporten's clock with ~10 s tolerance — server clock skew is a real failure mode |
+| `iat`/`exp` | UTC | `exp − iat ≤ 120 s`; `iat` checked against Maskinporten's clock with ~10 s tolerance; server clock skew is a real failure mode |
 | `jti` | UUID per request | Grants are **single-use**: never retry with the same assertion, regenerate |
 | header `kid` **or** `x5c` | Pre-registered JWK id, or full virksomhetssertifikat chain | |
 | Signing | RS256/RS384/RS512 | |
 
 Response: `access_token` (self-contained JWT, **non-revocable**),
-`expires_in`, `scope`. Treat the token as opaque; cache in memory keyed by
-`(scope, organization, systemuser_org, external_ref)` — the sorted scopes, the
+`expires_in`, `scope`. Treat the token as opaque; cache in memory until
+`expires_in − 30 s`, keyed by
+`(scope, organization, systemuser_org, external_ref)`: the sorted scopes, the
 delegating organization, and the system user's customer and `externalRef`
 (`auth/maskinporten/client.py`), because a token carries its authority in its
-claims — until `expires_in − 30 s`. Actual lifetimes vary
+claims. Actual lifetimes vary
 per scope (some 10 min, Skatteetaten's skattemelding scope issues 8 h tokens).
 
 ## Client registration & keys
@@ -56,7 +57,7 @@ per scope (some 10 min, Skatteetaten's skattemelding scope issues 8 h tokens).
 
 ### Scopes to put on the Maskinporten client
 
-The scope picker is filtered by API provider — select **Skatteetaten** and
+The scope picker is filtered by API provider: select **Skatteetaten** and
 **Digitaliseringsdirektoratet/Altinn**, not the hundreds of unrelated ones.
 
 | Scope | Why |
@@ -64,9 +65,9 @@ The scope picker is filtered by API provider — select **Skatteetaten** and
 | `altinn:instances.read` | Read Altinn 3 app instances (skattemelding, MVA, brreg årsregnskap) |
 | `altinn:instances.write` | Create instances and upload data |
 | `skatteetaten:formueinntekt/skattemelding` | Fetch/validate skattemelding + næringsspesifikasjon |
-| `skatteetaten:formueinntekt/skattemelding/eiendom` | Optional — property valuation data |
+| `skatteetaten:formueinntekt/skattemelding/eiendom` | Optional: property valuation data |
 
-**Do not** add: `altinn:serviceowner/*` (service owners only — fails
+**Do not** add: `altinn:serviceowner/*` (service owners only; fails
 delegation checks for end-user systems), KRR scopes (contact register,
 irrelevant), or `skatteetaten:mvameldingvalidering`, which is an **ID-porten**
 scope and belongs on the separate ID-porten client, since MVA validation and
@@ -77,8 +78,8 @@ and no code path asks Maskinporten for it. (`skatteetaten:mvameldinginnsending`
 is retired altogether; see mva.md.)
 
 The Altinn scopes are available immediately. Skatteetaten's scopes can be
-*added* to the client in both environments, but they stay inert — the portal
-marks them **"Tilgang mangler"** — until Skatteetaten grants your
+*added* to the client in both environments, but they stay inert (the portal
+marks them **"Tilgang mangler"**) until Skatteetaten grants your
 organization access. **This applies to the test environment too**, so
 skattemelding work is gated on the application (ekstern-Jira form + accepting
 the bruksvilkår), not just production. Leaving ungranted scopes registered is
@@ -91,11 +92,11 @@ blocked by Skatteetaten onboarding.
 
 Naming: include the environment in the display name (e.g.
 `Myntos (test)`), because test and prod are separate registrations and
-you will have both. Keep the description specific — Digdir and the API
+you will have both. Keep the description specific: Digdir and the API
 providers read it when reviewing access requests.
-- **Default: per-installation self-generated RSA JWK** (`kid` header) —
+- **Default: per-installation self-generated RSA JWK** (`kid` header).
   Digdir explicitly recommends this over spreading virksomhetssertifikat.
-  Registered keys **expire after max 1 year** — build a rotation runbook or
+  Registered keys **expire after max 1 year**; build a rotation runbook or
   production silently breaks on the anniversary.
 - Optionally support `x5c` with a Buypass/Commfides virksomhetssertifikat for
   enterprises that have one. Suppliers must never hold customers'
@@ -110,12 +111,12 @@ providers read it when reviewing access requests.
 ## Altinn token exchange
 
 For Altinn 3 apps (skattemelding, MVA) the Maskinporten/ID-porten token is
-not the final credential — exchange it:
+not the final credential; exchange it:
 `GET {altinn_platform}/authentication/api/v1/exchange/{maskinporten|id-porten}`
 (test `platform.tt02.altinn.no`, prod `platform.altinn.no`). The returned
 Altinn JWT is what the app APIs accept. End-user systems use scopes
 `altinn:instances.read` / `altinn:instances.write` (the
-`altinn:serviceowner/*` family is for service owners — requesting the wrong
+`altinn:serviceowner/*` family is for service owners; requesting the wrong
 one fails delegation checks).
 
 Two things this fails on, both verified 2026-08-24:
@@ -125,7 +126,7 @@ Two things this fails on, both verified 2026-08-24:
   `myntos.integrations.altinn.tokens` derives it from the platform host, so it
   cannot be forgotten when environments change.
 - **The ID-porten client needs an Altinn scope of its own.** The exchange is
-  refused **403** for a token carrying only `openid` — which is what an
+  refused **403** for a token carrying only `openid`, which is what an
   ID-porten client registered with no Altinn scope issues: `scope: "openid"` and
   **no `aud` claim at all**, so there is nothing for Altinn to authorize.
 
@@ -579,13 +580,13 @@ No maintained Python library exists, so this is a thin module over `PyJWT`
 
 Key handling: the private key is read from `MASKINPORTEN_JWK_PATH` (or an
 injected secret env var); never from the repo; never logged, and neither are
-tokens. Both encodings are accepted — a JWK document or a PEM private key —
+tokens. Both encodings are accepted (a JWK document or a PEM private key)
 because a key from `openssl genrsa` is as registrable as one from Digdir's
 self-service.
 
 **The `kid` is the trap.** Digdir looks the signing key up by the `kid` in the
 JWT header, and a value that matches no registered key is answered with
-`invalid_client` — which says nothing about key ids. A JWK carries its own and
+`invalid_client`, which says nothing about key ids. A JWK carries its own and
 that one is used; a PEM carries none, so `MASKINPORTEN_KID` (or `IDPORTEN_KID`)
 is required for one. To see what to register and what to set:
 

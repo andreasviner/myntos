@@ -10,7 +10,9 @@ skill: myntos-analyse
 Under the standard figures and charts on «Analyse» (`https://myntos.no/analyse/`),
 the **«Gå dypere»** card offers **«KI-revisor»**: an AI review of the chosen
 period that combines ten deterministic accounting checks with a review by
-Myntos's own KI (Løynd). It links every finding to the exact vouchers involved
+Myntos's built-in KI (Løynd in Norway/France, or Google Cloud Vertex AI in the
+EU for «Ultra» on KI Pro/Ekspert; or an opt-in custom backend under
+`/utvikler/`). It links every finding to the exact vouchers involved
 and lets a person mark false positives as «Dette er riktig».
 
 **Fixed disclaimer shown on the card and on every report:**
@@ -32,7 +34,8 @@ and lets a person mark false positives as «Dette er riktig».
 - To start or cancel a run: a role that may write in the books («Eier»,
   «Administrator» or «Medlem»). A person with «Leser» cannot start a new
   review, but can open and read finished reports under «Tidligere analyser».
-- For «Medium» or «Smart»: an active KI plan with weekly quota left
+- For «Medium», «Smart», or «Ultra»: an active KI plan with weekly quota left
+  («Ultra» requires KI Pro or KI Ekspert)
   ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)).
   «Lite» works for every company with KI on, with no plan needed.
 
@@ -131,7 +134,7 @@ voucher from the period (capped at five).
   reverse it where it belongs.
 - Reading unread vouchers first always runs at «Lite» in Norway and counts
   against no KI plan. Only the review step itself counts against the weekly
-  quota at «Medium» or «Smart».
+  quota at «Medium», «Smart», or «Ultra».
 - Findings dismissed with «Dette er riktig» are excluded from later KI-revisor
   prompts so the company does not see or pay for the same dismissed item again.
 

@@ -3,8 +3,8 @@
 Public Myntos holds the accounting engine, tax and VAT logic, SAF-T, Peppol/EHF,
 bank reconciliation, payroll/A-melding, and every government integration
 (Maskinporten, ID-porten, Altinn, Skatteetaten, Brønnøysund). Proprietary or
-deployment-specific capabilities — such as Myntos's built-in KI assistant,
-document intelligence, KI-revisor, and commercial plan quotas — plug into the
+deployment-specific capabilities (such as Myntos's built-in KI assistant,
+document intelligence, KI-revisor, and commercial plan quotas) plug into the
 same FastAPI process through Python's standard ``importlib.metadata`` entry
 points under group ``"myntos.plugins"``.
 
@@ -129,6 +129,23 @@ class EhfPlanPolicy:
 
 
 @dataclass(frozen=True)
+class OpenBankingPlanPolicy:
+    """Subscription policy for live PSD2 Open Banking access.
+
+    Self-hosted core installations without a commercial plan plugin default to
+    ``allowed=True`` so operators supplying their own ZTL credentials can
+    connect freely. Commercial deployments with a plan plugin can restrict
+    production PSD2 access to paid tiers because aggregator onboarding carries
+    a recurring per-company fee.
+    """
+
+    allowed: bool = True
+    plan_code: str | None = None
+    plan_label: str | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
 class OperatorTierCount:
     """Open companies grouped under one tier in ``GET /api/v1/drift/statistikk``."""
 
@@ -229,6 +246,10 @@ class MyntosPlugin(Protocol):
     async def ehf_plan_policy(
         self, db: AsyncSession, company_id: int, *, now: datetime
     ) -> EhfPlanPolicy | None: ...
+
+    async def open_banking_plan_policy(
+        self, db: AsyncSession, company_id: int, *, now: datetime
+    ) -> OpenBankingPlanPolicy | None: ...
 
     async def record_peppol_ehf_usage(self, db: AsyncSession, *, company_id: int) -> None: ...
 
@@ -346,6 +367,12 @@ class BaseMyntosPlugin:
     async def ehf_plan_policy(
         self, db: AsyncSession, company_id: int, *, now: datetime
     ) -> EhfPlanPolicy | None:
+        del db, company_id, now
+        return None
+
+    async def open_banking_plan_policy(
+        self, db: AsyncSession, company_id: int, *, now: datetime
+    ) -> OpenBankingPlanPolicy | None:
         del db, company_id, now
         return None
 
@@ -528,6 +555,16 @@ async def ehf_plan_policy(db: AsyncSession, company_id: int, *, now: datetime) -
         if policy is not None:
             return policy
     return EhfPlanPolicy()
+
+
+async def open_banking_plan_policy(
+    db: AsyncSession, company_id: int, *, now: datetime
+) -> OpenBankingPlanPolicy:
+    for plugin in loaded_plugins():
+        policy = await plugin.open_banking_plan_policy(db, company_id, now=now)
+        if policy is not None:
+            return policy
+    return OpenBankingPlanPolicy()
 
 
 async def record_peppol_ehf_usage(db: AsyncSession, *, company_id: int) -> None:

@@ -465,7 +465,7 @@ export interface OAuthAuthorizeResponse {
 export interface SandboxCompany {
   company_id: number;
   name: string;
-  orgnr: string;
+  orgnr: string | null;
   template: string;
   agent_access_enabled: boolean;
   created_at: string;

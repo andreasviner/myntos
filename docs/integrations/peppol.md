@@ -262,7 +262,7 @@ status `ny`, `bokfort` or `avvist`. Nothing is ever deleted (bokføringsloven
 
 ## Configuration
 
-Preferred (OAuth2 client credentials — caches the 1-hour Bearer JWT in memory,
+Preferred (OAuth2 client credentials: caches the 1-hour Bearer JWT in memory,
 refreshes 60 s before expiry and once automatically on HTTP 401):
 
 ```
@@ -322,7 +322,7 @@ refused and left to the sweep.
 3. **Signed DPA (*databehandleravtale*) with Ademico Software** and EEA hosting
    confirmation before serving third-party customer companies (required by
    `/personvern/` § 6 and CLAUDE.md rule 5).
-4. **PROD + TEST OAuth2 credentials:** **done (2026-12-01)** — client
+4. **PROD + TEST OAuth2 credentials:** **done (2026-12-01)**. Client
    credentials wired into `ademico.py`, PROD configured in `.env`, TEST in
    `secrets/ademico-test.env`.
 

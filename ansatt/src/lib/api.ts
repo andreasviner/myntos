@@ -2,7 +2,7 @@
  * Typed API client for ansatt.myntos.no.
  *
  * Calls strictly self-scoped `/min-lonn/*`, `/ansatt/*`, and `/ansatt/ki/*`
- * routes — zero accounting endpoints anywhere in this portal. Enforces the
+ * routes: zero accounting endpoints anywhere in this portal. Enforces the
  * outward and inward `WrongCompanyError` tenant wall on every request.
  */
 
@@ -41,6 +41,15 @@ export class ApiError extends Error {
 
   get isUnauthenticated(): boolean {
     return this.status === 401;
+  }
+
+  /** True for network failures, 5xx errors, or proxy HTML pages (not 401). */
+  get isTransient(): boolean {
+    return (
+      (this.status === 0 && this.code === 'network') ||
+      this.status >= 500 ||
+      this.code === 'invalid_json'
+    );
   }
 }
 
@@ -307,6 +316,7 @@ export interface PortalPayslipSummary {
   taxable_benefits: string;
   holiday_pay_payout: string;
   forskuddstrekk: string;
+  extra_forskuddstrekk?: string;
   garnishment_deduction: string;
   net_deduction: string;
   net_pay: string;
@@ -331,6 +341,8 @@ export interface PortalProfile {
   skattekort_frikort_belop: string | null;
   skattekort_frikort_brukt: string;
   skattekort_source: string | null;
+  extra_tax_amount?: string | null;
+  extra_tax_min_percent?: string | null;
   employments: {
     id: number;
     arbeidsforhold_id: string;

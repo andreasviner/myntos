@@ -58,7 +58,7 @@ const NAMED_ENTITIES = {
   apos: "'",
   nbsp: '\u00a0',
   ndash: '–',
-  mdash: '—',
+  mdash: '\u2014',
   laquo: '«',
   raquo: '»',
   hellip: '…',
@@ -112,6 +112,8 @@ function bundleForPath(pathname) {
     path === '/datadeling/' ||
     path === '/personvern/' ||
     path === '/databehandleravtale/' ||
+    path === '/sikkerhet/' ||
+    path === '/status/' ||
     path === '/vilkar/' ||
     path === '/ansvar/' ||
     path === '/tilbakemelding/' ||
@@ -392,9 +394,7 @@ const NEUTRAL_EXACT = new Set([
   'Scope 3',
   'ISO 20022',
   'GDPR',
-  'EØS',
   'EU',
-  'Norge',
   'Oslo',
   'About Myntos (in English)',
   'Send',
@@ -469,15 +469,15 @@ function isNeutralText(text) {
   if (NEUTRAL_EXACT.has(text)) return true;
   // Pure punctuation, numbers, currency amounts, dates, codes, arrows, shortcuts, symbols
   if (!/[a-zA-ZæøåÆØÅ]/.test(text)) return true;
-  if (text.length <= 2 && /^[A-Z0-9§+%#?×\-–—·]+$/i.test(text) && !['KI', 'Ny', 'Ja', 'Av', 'På', 'Ut', 'År', 'Må', 'Se', 'Gi'].includes(text)) {
+  if (text.length <= 2 && /^[A-Z0-9§+%#?×\-\u2013\u2014·]+$/i.test(text) && !['KI', 'Ny', 'Ja', 'Av', 'På', 'Ut', 'År', 'Må', 'Se', 'Gi'].includes(text)) {
     return true;
   }
   if (/^https?:\/\//i.test(text) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) return true;
   // Domain / URL path segments (e.g. `bnbank.no/`, `prisliste-bedrift`, `no/`)
   if (/^[a-z0-9-]+(?:\.[a-z]{2,})\/$/i.test(text) || /^[a-z0-9-]+\/$/i.test(text)) return true;
-  if (/^[\d\s.,+\-–—/%()×:kr]+$/i.test(text)) return true;
-  if (/^(?:19|20)\d{2}(?:[-–—](?:19|20)?\d{2})?$/.test(text)) return true;
-  if (/^\d{4}\s*[-–—]\s*\d{4}$/.test(text)) return true;
+  if (/^[\d\s.,+\-\u2013\u2014/%()×:kr]+$/i.test(text)) return true;
+  if (/^(?:19|20)\d{2}(?:[-\u2013\u2014](?:19|20)?\d{2})?$/.test(text)) return true;
+  if (/^\d{4}\s*[-\u2013\u2014]\s*\d{4}$/.test(text)) return true;
   // Pure example placeholders like "912 345 678", "1234.56.78901", "NO912345678MVA"
   if (/^(?:NO)?\d[\d\s.\-/]+(?:MVA)?$/.test(text)) return true;
   return false;
@@ -526,17 +526,35 @@ function extractStringsFromHtml(html) {
     }
 
     const parentSkipped = skipStack.length > 0 && skipStack[skipStack.length - 1];
-    const selfSkipped =
+    const hasNoTranslateAttr = /\b(?:data-no-translate|data-session-company|data-session-name)\b/.test(
+      attrsRaw,
+    );
+    const selfSkipped = parentSkipped || SKIP_TAGS.has(tag) || hasNoTranslateAttr;
+    const attrsSkipped =
       parentSkipped ||
-      SKIP_TAGS.has(tag) ||
-      /\b(?:data-no-translate|data-session-company|data-session-name)\b/.test(attrsRaw);
+      hasNoTranslateAttr ||
+      (SKIP_TAGS.has(tag) && tag !== 'textarea');
 
-    if (!selfSkipped && attrsRaw) {
+    if (!attrsSkipped && attrsRaw) {
       for (const attrName of TRANSLATABLE_ATTRS) {
         const attrRe = new RegExp(`\\b${attrName}\\s*=\\s*"([^"]*)"`, 'i');
         const am = attrRe.exec(attrsRaw);
         if (am) {
           const val = normalizeTextKey(decodeHtml(am[1]));
+          if (!isNeutralText(val)) strings.add(val);
+        }
+      }
+      if (tag === 'optgroup') {
+        const lm = /\blabel\s*=\s*"([^"]*)"/i.exec(attrsRaw);
+        if (lm) {
+          const val = normalizeTextKey(decodeHtml(lm[1]));
+          if (!isNeutralText(val)) strings.add(val);
+        }
+      }
+      if (tag === 'input' && /\btype\s*=\s*"(?:submit|button)"/i.test(attrsRaw)) {
+        const vm = /\bvalue\s*=\s*"([^"]*)"/i.exec(attrsRaw);
+        if (vm) {
+          const val = normalizeTextKey(decodeHtml(vm[1]));
           if (!isNeutralText(val)) strings.add(val);
         }
       }
@@ -556,13 +574,18 @@ function translateText(raw, bundle) {
   const direct = bundle.exact[key];
   if (direct !== undefined) return direct;
 
-  if (key.length > 2) {
-    const last = key[key.length - 1];
-    if (last === ':' || last === '.' || last === '?' || last === '!' || last === '…') {
-      const stem = key.slice(0, -1).trim();
-      const stemHit = bundle.exact[stem];
-      if (stemHit !== undefined) return `${stemHit}${last}`;
-    }
+  const punctMatch = /^([\s\S]+?)([:!?…]|\s*…|\s*→|\s*↗)$/.exec(key);
+  if (punctMatch !== null) {
+    const [, stem = '', suffix = ''] = punctMatch;
+    const stemHit = bundle.exact[stem.trim()];
+    if (stemHit !== undefined) return `${stemHit}${suffix}`;
+  }
+
+  const arrowMatch = /^(←\s*)([\s\S]+)$/.exec(key);
+  if (arrowMatch !== null) {
+    const [, prefix = '', rest = ''] = arrowMatch;
+    const restHit = bundle.exact[rest.trim()];
+    if (restHit !== undefined) return `${prefix}${restHit}`;
   }
 
   if (bundle.patterns) {
@@ -765,8 +788,24 @@ async function main() {
     console.log(`\nExtracted untranslated string inventories to ${extractDir}`);
   }
 
-  if (strict && overallPct < 98.0) {
-    console.error(`\nFAIL: Coverage ${overallPct.toFixed(1)}% is below strict threshold 98.0%.`);
+  if (strict && (totalTranslated < totalUnique || missingCommon.length > 0)) {
+    console.error(
+      `\nFAIL: ${totalUnique - totalTranslated} untranslated string(s) and ${missingCommon.length} shared-missing string(s) remain (100% required).`,
+    );
+    if (missingCommon.length > 0) {
+      console.error('  Add to src/lib/i18n/en/common.ts (used across multiple bundles):');
+      for (const s of missingCommon.sort()) console.error(`    - ${JSON.stringify(s)}`);
+    }
+    const commonSet = new Set(missingCommon);
+    for (const bName of bundleNames) {
+      for (const [page, list] of Object.entries(missingByBundle[bName])) {
+        const unique = list.filter((s) => !commonSet.has(s));
+        if (unique.length > 0) {
+          console.error(`  Add to src/lib/i18n/en/pages/${bName}.ts (${page}):`);
+          for (const s of unique) console.error(`    - ${JSON.stringify(s)}`);
+        }
+      }
+    }
     process.exit(1);
   }
 }

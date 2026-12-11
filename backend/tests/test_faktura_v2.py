@@ -581,7 +581,7 @@ def test_company_logo_upload_validation_pdf_embedding_and_delete(client: TestCli
 
 def test_multi_company_selector_logos_endpoint_and_isolation(client: TestClient) -> None:
     """``GET /api/v1/companies/logos`` serves only the caller's open companies with logos."""
-    # Another user's company with a logo — must NEVER be visible to our user.
+    # Another user's company with a logo: must NEVER be visible to our user.
     stranger_session = register(client, "stranger@example.no", full_name="Fremmed Eier")
     stranger_org = stranger_session["memberships"][0]["organization_id"]
     stranger_company = make_company(client, stranger_org, orgnr="915933149", name="Hemmelig AS")

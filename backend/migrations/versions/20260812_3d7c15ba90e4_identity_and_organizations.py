@@ -9,7 +9,7 @@ set of books for the same client and a global constraint lets whichever added it
 first block the other.
 
 ``organization_id`` is added ``NOT NULL`` without a default, which only works
-against an empty ``company`` table. That is the case here — revision
+against an empty ``company`` table. That is the case here: revision
 9f2a1c4b7e30 is pre-release and has never held production data. A deployment
 that does have companies must instead add the column nullable, backfill it with
 the organization that should own each company, and only then set NOT NULL.
@@ -18,7 +18,7 @@ the organization that should own each company, and only then set NOT NULL.
 ``op.alter_column``: SQLite cannot drop a constraint or add a foreign key in
 place, so Alembic recreates the table there. ``copy_from`` supplies the current
 shape instead of letting Alembic reflect it, which is what keeps the recreated
-table's constraint names identical to the ones the models declare — a reflected
+table's constraint names identical to the ones the models declare: a reflected
 CHECK name run back through ``NAMING_CONVENTION`` would come out as
 ``ck_company_ck_company_…``.
 
@@ -80,7 +80,7 @@ COMPANY_BEFORE = sa.Table(
     sa.UniqueConstraint("orgnr", name="uq_company_orgnr"),
 )
 
-# The same table after this revision — the downgrade needs it for the same
+# The same table after this revision. The downgrade needs it for the same
 # reason the upgrade needs COMPANY_BEFORE.
 COMPANY_AFTER = sa.Table(
     "company",

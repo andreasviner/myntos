@@ -41,7 +41,7 @@ export function sourceLabel(frist: Frist): string {
 }
 
 /**
- * Explanation shown when a deadline moved off its ordinary statutory date —
+ * Explanation shown when a deadline moved off its ordinary statutory date:
  * either because the statutory date fell on a weekend/public holiday, or
  * because Skatteetaten granted an extension.
  */

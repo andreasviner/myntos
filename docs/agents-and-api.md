@@ -138,7 +138,7 @@ secret store. The design therefore makes the pasted key worthless the moment
 it has been used:
 
 - **What the person copies is a connection key** (`myntos_ck_…`): single use,
-  valid for 24 hours, good for exactly one thing — being exchanged.
+  valid for 24 hours, good for exactly one thing: being exchanged.
 - **The agent's first action is the exchange** (`POST /api/v1/agent/token`):
   it gets a short-lived access token (15 minutes) and a refresh token. The
   connection key is now spent; the copy in the chat history opens nothing.
@@ -305,8 +305,11 @@ channel built in.
 
 ### 8. Data fetched with a key is the company's choice, not Myntos's AI
 
-Myntos's own AI features still use Løynd and nothing else
-(ARCHITECTURE.md § KI is unchanged). A key is different: the company is
+Myntos's own built-in AI features run strictly inside the EEA: Løynd (own
+servers in Norway + OVHcloud AI Endpoints in France) for «Lite», «Medium»,
+«Smart» and all image/PDF OCR, plus Google Cloud Vertex AI in the EU
+(`eu` multi-region, text-only, ephemeral RAM cache, zero training) for optional
+«Ultra» on KI Pro and KI Ekspert (see ARCHITECTURE.md § KI). A key is different: the company is
 fetching its own books with a tool it chose, the way an export is. Myntos
 sends nothing to that tool's model provider; the agent comes and gets it.
 
@@ -336,8 +339,9 @@ key, Løynd on-prem deployment, or any public HTTPS OpenAI-compatible endpoint
 for «Medium» and «Smart» (and optionally «Lite» in Advanced settings), after
 explicitly accepting privacy and EEA responsibility. Image/PDF OCR remains on
 built-in Løynd in Norway, all four `/companies/{id}/ki/backend*` routes are
-strictly closed to agent and integration keys (rule 5), and built-in Løynd in
-the EEA remains the default for every company. See ARCHITECTURE.md § KI.
+strictly closed to agent and integration keys (rule 5), and built-in EEA KI
+(Løynd, plus Vertex AI EU for «Ultra» on eligible plans) remains the default for
+every company. See ARCHITECTURE.md § KI.
 
 ### 9. The walls are the same walls
 

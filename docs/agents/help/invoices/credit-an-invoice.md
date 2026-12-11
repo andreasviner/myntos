@@ -34,8 +34,8 @@ customer's accounting system updates the balance immediately.
 ## Steps
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. In the list «Fakturaer» below the form, find the invoice (status
-   «Utstedt») and press «Krediter».
+2. In the list «Utstedte fakturaer og utkast», click the issued invoice to open
+   its detail card, then press «Krediter».
 3. The «Kreditnota» card opens, showing the original amount, any amount already
    credited and remaining creditable amount. Choose one of the two modes:
    - **«Full kreditnota (reverser hele fakturaen)»**: reverses the entire
@@ -60,7 +60,7 @@ customer's accounting system updates the balance immediately.
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No «Krediter» on the row | The invoice is a draft, already credited in full, is itself a credit note, or their role is «Leser» | A draft is deleted instead: [Delete a draft invoice](https://myntos.no/llms/help/invoices/delete-a-draft-invoice.md) |
+| No «Krediter» in the detail card | The invoice is a draft, already credited in full, is itself a credit note, or their role is «Leser» | A draft is deleted instead: [Delete a draft invoice](https://myntos.no/llms/help/invoices/delete-a-draft-invoice.md) |
 | «fakturaen er allerede kreditert» | The invoice has already been credited in full | Nothing more to do |
 | Message saying the credited amount exceeds the remaining creditable balance | The partial credit note lines total more than what remains uncredited on the invoice | Reduce quantities or prices so the gross total stays within the remaining balance |
 | «Krediteringen feilet.» or another message at the top | It could not be issued | Reload the page and try again |

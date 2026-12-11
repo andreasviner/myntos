@@ -70,9 +70,14 @@ def render_audit_csv(
     category: AuditCategory | None = None,
 ) -> bytes:
     """Render the filtered audit log as Norwegian Excel-compatible CSV bytes."""
+    company_row = (
+        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr]
+        if company.orgnr
+        else ["Navn", _safe_text(company.name)]
+    )
     rows: list[list[str]] = [
         ["Hendelseslogg"],
-        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr],
+        company_row,
         ["Periode", _period_label(fra, til)],
         [
             "Kategori",

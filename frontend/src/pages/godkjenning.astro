@@ -100,7 +100,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/approvals';
   import { currentCompany, loadCompanies, showWaitingCount } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { fileSize, isoDate, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, fileSize, isoDate } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -417,7 +417,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await refresh();
       // Lenkene fra API-et og e-postene peker på én forespørsel.
       const target = window.location.hash.slice(1);

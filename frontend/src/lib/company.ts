@@ -98,7 +98,7 @@ export function loadCompanies(force = false): Promise<Company[]> {
  * /companies needs the session cookie, which the browser attaches by itself; it
  * does not need /auth/me to have answered first. Waiting for it anyway made
  * every signed-in page start with two full round trips in single file before a
- * single figure could be requested — and on this deployment one round trip is a
+ * single figure could be requested, and on this deployment one round trip is a
  * TLS hop to the API plus half a dozen queries to a database in Frankfurt.
  *
  * Gated on the signed-in hint rather than fired unconditionally, because a
@@ -523,7 +523,7 @@ function companyRow(
   // The same dot the header carries, meaning the same thing: nobody has proved
   // in Altinn that they may act for this company. Repeated per row because the
   // point of the list is comparing companies.
-  if (!company.verified) {
+  if (!company.verified && company.orgnr !== null) {
     const dot = document.createElement('span');
     dot.className = 'nav-dot';
     dot.setAttribute('role', 'img');
@@ -534,7 +534,7 @@ function companyRow(
 
   const orgnr = document.createElement('span');
   orgnr.className = 'nav-selskap-orgnr';
-  orgnr.textContent = orgnummer(company.orgnr);
+  orgnr.textContent = company.orgnr ? orgnummer(company.orgnr) : 'Privatperson';
 
   text.append(name, orgnr);
   row.append(text);
@@ -605,8 +605,8 @@ export function currentCompany(companies: Company[]): Company | undefined {
 //
 // They are gone because the question they asked now has one place to be
 // answered: the company menu in the header, on every page. Five controls for
-// one fact is five controls that can disagree, and on a page like /ki/ — where
-// the answer decides whether documents leave the building — disagreeing is not
+// one fact is five controls that can disagree, and on a page like /ki/, where
+// the answer decides whether documents leave the building, disagreeing is not
 // a cosmetic problem. It also read wrong: a settings page opening with "which
 // company?" asks you to choose before it lets you act, when you had already
 // chosen by being on the page.

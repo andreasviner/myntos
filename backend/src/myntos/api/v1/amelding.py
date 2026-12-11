@@ -15,6 +15,12 @@
   ``LONN`` ledger accounts ``5000``, ``2600``, ``2770``.
 - ``POST /companies/{company_id}/amelding/avstemming/hent``: fetch official A07 report from
   Skatteetaten and reconcile against ``LONN`` ledger (``key_send``).
+- ``POST /companies/{company_id}/amelding/import-a07/hent``: fetch detailed A07 with
+  ``inntektsmottakere`` from Skatteetaten and bootstrap employees, employments, payroll
+  settings, and an optional read-only A07 reconciliation snapshot (``key_send``).
+- ``POST /companies/{company_id}/amelding/import-a07/fil``: parse an uploaded A07 JSON or
+  XML file from Altinn and bootstrap employees, employments, settings, and an optional
+  read-only A07 reconciliation snapshot (``key_post``).
 - ``GET  /companies/{company_id}/amelding/sammenstilling``: annual employee summary list.
 - ``GET  /companies/{company_id}/amelding/sammenstilling/{employee_id}/pdf``: annual
   Sammenstillingsoppgave PDF (skatteforvaltningsloven § 7-12, zero fnr printed).
@@ -26,10 +32,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, File, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
-from myntos.amelding import service
+from myntos.amelding import a07_import, service
+from myntos.amelding.a07_import import A07ImportResult
 from myntos.amelding.models import AmeldingReconciliation, AmeldingSubmission
 from myntos.amelding.reconcile import ReconciliationResult
 from myntos.api.deps import (
@@ -38,6 +45,7 @@ from myntos.api.deps import (
     CurrentUser,
     DbSession,
     Storage,
+    key_post,
     key_send,
 )
 from myntos.api.files import file_response
@@ -46,6 +54,7 @@ from myntos.domain.bilag.models import PDF_CONTENT_TYPE
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.lonn import aga
 from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten.amelding import MAX_A07_FILE_BYTES
 
 router = APIRouter(tags=["amelding"])
 
@@ -147,7 +156,7 @@ class AmeldingPreviewResponse(BaseModel):
     year: int
     month: int
     period: str
-    opplysningspliktig_orgnr: str
+    opplysningspliktig_orgnr: str | None
     virksomhet_orgnr: str | None
     run_ids: list[int]
     submittable: bool
@@ -175,6 +184,71 @@ class FetchA07Request(BaseModel):
     year: int = Field(ge=2020, le=2100)
     month_from: int = Field(default=1, ge=1, le=12)
     month_to: int = Field(default=12, ge=1, le=12)
+
+
+class ImportA07FetchRequest(BaseModel):
+    year: int = Field(ge=2020, le=2100)
+    month_from: int = Field(default=1, ge=1, le=12)
+    month_to: int = Field(default=12, ge=1, le=12)
+    save_reconciliation: bool = True
+    import_ytd_payroll: bool = False
+    dry_run: bool = True
+
+
+class A07ImportEmploymentResponse(BaseModel):
+    arbeidsforhold_id: str
+    employment_type: str
+    start_date: date
+    end_date: date | None
+    occupation_code: str
+    fte_percent: Decimal
+    hours_per_week: Decimal
+    action: str
+
+
+class A07ImportRecipientResponse(BaseModel):
+    fnr_masked: str
+    full_name: str
+    action: str
+    employee_id: int | None
+    employments: list[A07ImportEmploymentResponse]
+    new_employments_count: int
+    gross_total: Decimal
+    feriepenger_basis: Decimal
+    forskuddstrekk: Decimal
+    otp_amount: Decimal
+
+
+class A07ImportResponse(BaseModel):
+    company_id: int
+    source: str
+    dry_run: bool
+    a07_reference: str | None
+    opplysningspliktig_orgnr: str | None
+    virksomhet_orgnr: str | None
+    aga_zone: str | None
+    year: int | None
+    month_from: int | None
+    month_to: int | None
+    will_update_settings: bool
+    settings_updated: bool
+    employees_created: int
+    employees_existing: int
+    employments_created: int
+    employments_existing: int
+    invalid_recipients_skipped: int
+    sum_gross: Decimal
+    sum_forskuddstrekk: Decimal
+    sum_aga: Decimal
+    sum_aga_basis: Decimal
+    existing_salary_in_ledger: Decimal
+    ledger_already_has_salary: bool
+    ytd_payroll_imported: bool
+    payroll_run_id: int | None
+    voucher_number: str | None
+    reconciliation_id: int | None
+    warnings: list[str]
+    recipients: list[A07ImportRecipientResponse]
 
 
 class ReconciliationResponse(BaseModel):
@@ -276,6 +350,66 @@ def _reconciliation_response(
         diff_aga=result.diff_aga,
         is_balanced=result.is_balanced,
         discrepancies=list(result.discrepancies),
+    )
+
+
+def _a07_import_response(result: A07ImportResult) -> A07ImportResponse:
+    return A07ImportResponse(
+        company_id=result.company_id,
+        source=result.source,
+        dry_run=result.dry_run,
+        a07_reference=result.a07_reference,
+        opplysningspliktig_orgnr=result.opplysningspliktig_orgnr,
+        virksomhet_orgnr=result.virksomhet_orgnr,
+        aga_zone=result.aga_zone,
+        year=result.year,
+        month_from=result.month_from,
+        month_to=result.month_to,
+        will_update_settings=result.will_update_settings,
+        settings_updated=result.settings_updated,
+        employees_created=result.employees_created,
+        employees_existing=result.employees_existing,
+        employments_created=result.employments_created,
+        employments_existing=result.employments_existing,
+        invalid_recipients_skipped=result.invalid_recipients_skipped,
+        sum_gross=result.sum_gross,
+        sum_forskuddstrekk=result.sum_forskuddstrekk,
+        sum_aga=result.sum_aga,
+        sum_aga_basis=result.sum_aga_basis,
+        existing_salary_in_ledger=result.existing_salary_in_ledger,
+        ledger_already_has_salary=result.ledger_already_has_salary,
+        ytd_payroll_imported=result.ytd_payroll_imported,
+        payroll_run_id=result.payroll_run_id,
+        voucher_number=result.voucher_number,
+        reconciliation_id=result.reconciliation_id,
+        warnings=list(result.warnings),
+        recipients=[
+            A07ImportRecipientResponse(
+                fnr_masked=rec.fnr_masked,
+                full_name=rec.full_name,
+                action=rec.action,
+                employee_id=rec.employee_id,
+                employments=[
+                    A07ImportEmploymentResponse(
+                        arbeidsforhold_id=af.arbeidsforhold_id,
+                        employment_type=af.employment_type,
+                        start_date=af.start_date,
+                        end_date=af.end_date,
+                        occupation_code=af.occupation_code,
+                        fte_percent=af.fte_percent,
+                        hours_per_week=af.hours_per_week,
+                        action=af.action,
+                    )
+                    for af in rec.employments
+                ],
+                new_employments_count=rec.new_employments_count,
+                gross_total=rec.gross_total,
+                feriepenger_basis=rec.feriepenger_basis,
+                forskuddstrekk=rec.forskuddstrekk,
+                otp_amount=rec.otp_amount,
+            )
+            for rec in result.recipients
+        ],
     )
 
 
@@ -590,6 +724,100 @@ async def fetch_a07_reconciliation(
         user_id=user.id,
     )
     return _reconciliation_response(result, row)
+
+
+@router.post(
+    "/companies/{company_id}/amelding/import-a07/hent",
+    openapi_extra=key_send("hente og importere ansatte og arbeidsforhold fra A07 hos Skatteetaten"),
+)
+async def import_a07_from_skatteetaten(
+    payload: ImportA07FetchRequest,
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+) -> A07ImportResponse:
+    """Fetch detailed A07 from Skatteetaten to bootstrap employees, employments, and settings.
+
+    Orders Skatteetaten's official A07 avstemmingsrapport with
+    ``utenInntektsmottakere=false`` through the company's approved Altinn 3
+    systembruker (``ske-avstemmingsinformasjon-amelding``). With
+    ``dry_run=true`` (default), returns a full structured preview without
+    writing anything to the database. With ``dry_run=false``, idempotently
+    creates missing employees (encrypting fødselsnummer with Fernet) and
+    employments (preserving exact ``arbeidsforhold_id`` values), fills missing
+    payroll settings (``underenhet_orgnr`` and ``aga_zone``), and when
+    ``save_reconciliation=true`` (default) stores a read-only A07 reconciliation
+    snapshot for the period. Never creates a ``PayrollRun``, payslip, or general
+    ledger voucher (historical accounting balances belong in SAF-T or opening
+    balances; passing ``import_ytd_payroll=true`` is refused with 422
+    ``invalid_amelding_data``). Never returns plaintext fødselsnummer (only
+    ``fnr_masked``). Contacts Skatteetaten, so agent keys wait on
+    ``/godkjenning/`` (``key_send``). Needs ``ledger:write``.
+    Refusals: 422 ``invalid_amelding_data``, 502 ``amelding_remote``, 503
+    ``amelding_not_available`` or ``payroll_pii_not_available``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    result = await a07_import.import_a07_from_skatteetaten(
+        db,
+        company=context.company,
+        year=payload.year,
+        month_from=payload.month_from,
+        month_to=payload.month_to,
+        save_reconciliation=payload.save_reconciliation,
+        import_ytd_payroll=payload.import_ytd_payroll,
+        dry_run=payload.dry_run,
+        user_id=user.id,
+    )
+    return _a07_import_response(result)
+
+
+@router.post(
+    "/companies/{company_id}/amelding/import-a07/fil",
+    openapi_extra=key_post("importere ansatte og arbeidsforhold fra A07-fil fra Altinn"),
+)
+async def import_a07_from_file(
+    context: CurrentCompany,
+    user: CurrentUser,
+    db: DbSession,
+    file: Annotated[UploadFile, File()],
+    year: Annotated[int | None, Query(ge=2020, le=2100)] = None,
+    month_from: Annotated[int | None, Query(ge=1, le=12)] = None,
+    month_to: Annotated[int | None, Query(ge=1, le=12)] = None,
+    save_reconciliation: Annotated[bool, Query()] = True,
+    import_ytd_payroll: Annotated[bool, Query()] = False,
+    dry_run: Annotated[bool, Query()] = True,
+) -> A07ImportResponse:
+    """Import employees, employments, settings, and A07 reconciliation data from an Altinn file.
+
+    Accepts a ``multipart/form-data`` upload in the ``file`` field containing an
+    Altinn A07 avstemmingsinformasjon report in JSON or XML format (max 25 MB;
+    XML is parsed with an XXE-hardened Expat parser refusing DTDs and entities).
+    Works without an Altinn systembruker. Refuses any file whose
+    ``opplysningspliktig`` organisation number does not match this company
+    (422 ``invalid_amelding_data``). Pass ``dry_run=true`` (default) to preview
+    employees, employments, settings changes, and reported A07 totals before
+    applying with ``dry_run=false``. When ``save_reconciliation=true`` (default),
+    applying also stores a read-only A07 reconciliation snapshot without creating
+    any ``PayrollRun``, payslip, or ledger voucher (passing
+    ``import_ytd_payroll=true`` is refused with 422 ``invalid_amelding_data``).
+    Never returns plaintext fødselsnummer (only ``fnr_masked``). Needs
+    ``ledger:write``; agent keys need ``post``.
+    """
+    require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    raw_bytes = await file.read(MAX_A07_FILE_BYTES + 1)
+    result = await a07_import.import_a07_from_file(
+        db,
+        company=context.company,
+        raw_bytes=raw_bytes,
+        year=year,
+        month_from=month_from,
+        month_to=month_to,
+        save_reconciliation=save_reconciliation,
+        import_ytd_payroll=import_ytd_payroll,
+        dry_run=dry_run,
+        user_id=user.id,
+    )
+    return _a07_import_response(result)
 
 
 @router.get("/companies/{company_id}/amelding/sammenstilling", openapi_extra=KEY_READ)

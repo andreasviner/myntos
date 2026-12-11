@@ -26,21 +26,26 @@ in [`myntos.ext`](backend/src/myntos/ext.py).
 > SAF-T Financial, and the public REST API / MCP server.
 >
 > **Not live yet:** direct automated bank feeds and direct bank-API payment
-> transmission — bank statements are imported as `camt.053` / OCR `camt.054`
+> transmission; bank statements are imported as `camt.053` / OCR `camt.054`
 > files and payment batches are exported as ISO 20022 `pain.001` (the PSD2 Open
 > Banking connector framework is built and awaits commercial aggregator
 > agreements). See [docs/ROADMAP.md](docs/ROADMAP.md).
+>
+> **Spot a bug, something strange, or a security issue?** Email
+> [kontakt@myntos.no](mailto:kontakt@myntos.no) (for non-security bugs you can
+> also open a GitHub issue; for security issues please report privately via
+> email or [SECURITY.md](SECURITY.md)).
 
 ## Features
 
 | Area | Capabilities |
 | --- | --- |
-| Accounts, access & portals | Email and password with optional TOTP two-factor authentication and recovery codes, WebAuthn passkeys, mandatory per-company 2FA policies, and federated OIDC sign-in (**Google**, **Microsoft**, **Apple**, and **BankID** through an OIDC broker — exclusive sign-in per BankID's terms; see [docs/ARCHITECTURE.md § Federated providers](docs/ARCHITECTURE.md#federated-providers)). Session management and GDPR account erasure at `/konto/` ([docs/gdpr.md](docs/gdpr.md)). Norwegian Bokmål default with full English opt-in across UI and API (`Accept-Language: en`). One account holds as many companies as needed, with **per-company access** (`owner`, `admin`, `member`, `viewer`, read-only `revisor`, and zero-books `ansatt`), multi-client `/klienter/` overview with Altinn client delegations, accounting bureau workspace (`/byraa/`: AML/KYC/PEP, GRFS `oppdragsavtale` PDFs, checklists, voucher comments), and standalone employee portals ([`timelister/`](timelister/) and [`ansatt/`](ansatt/)) |
+| Accounts, access & portals | Email and password with optional TOTP two-factor authentication and recovery codes, WebAuthn passkeys, mandatory per-company 2FA policies, and federated OIDC sign-in (**Google**, **Microsoft**, **Apple**, and **BankID** through an OIDC broker, with exclusive sign-in per BankID's terms; see [docs/ARCHITECTURE.md § Federated providers](docs/ARCHITECTURE.md#federated-providers)). Session management and GDPR account erasure at `/konto/` ([docs/gdpr.md](docs/gdpr.md)). Norwegian Bokmål default with full English opt-in across UI and API (`Accept-Language: en`). One account holds as many companies as needed, with **per-company access** (`owner`, `admin`, `member`, `viewer`, read-only `revisor`, and zero-books `ansatt`), multi-client `/klienter/` overview with Altinn client delegations, accounting bureau workspace (`/byraa/`: AML/KYC/PEP, GRFS `oppdragsavtale` PDFs, checklists, voucher comments), and standalone employee portals ([`timelister/`](timelister/) and [`ansatt/`](ansatt/)) |
 | Double-entry ledger & bilag archive | SAF-T-aligned hovedbok (`Decimal` end to end), cash-flow register (`/kontantstrom/`) with gross-to-net splitting and composite multi-line entries, manual vouchers (`/manuelt-bilag/`), analytical dimensions (`/avdelinger/`), monthly accruals (`/periodisering/`), monthly period locks and exportable chronological event log (`/perioder/`). Posted vouchers are immutable and corrected only by reversal. Append-only bilag archive (PDF, PNG, JPEG, WebP, GIF, HEIC) with magic-number checks, SHA-256 digests and EXIF/GPS-stripped thumbnails; local filesystem for development, Cloudflare R2 (`jurisdiction=eu`) for production |
 | Sales invoicing & EHF (Peppol) | Sales documents checked against bokføringsforskriften § 5-1 before issue (each finding naming its paragraph), gapless machine numbering, Enhetsregisteret lookup and KID generation; products register (`/produkter/`), quotes and order confirmations (`/tilbud/`), recurring templates, line and document discounts, full and partial credit notes (`delkreditnota`), credit-note refunds, overpayments (`2900`), foreign-currency invoicing (Norges Bank midkurs, § 5-1-1 nr. 6 NOK VAT restatement, IBAN/BIC, agio/disagio), English PDFs, company logo, extra EHF/PDF attachments, delivery notes (`pakkseddel`), customer groups, batch mass invoicing, shareable customer invoice/quote links (`fakturalenke`, `/vis-dokument/`), EEA outbound document mail (`/massefakturering/`), statutory reminders (`betalingspåminnelse`, `purring`, `inkassovarsel`, `forsinkelsesrente`), scheduled auto-purring, inkasso export, and bad-debt write-off (`7830`). EHF / Peppol BIS Billing 3.0 is frozen at issue (ahead of the 2027-01-01 requirement in lov 19. juni 2026 nr. 39) and sent/received over Peppol via Ademico Software (Belgium, EEA); see [docs/integrations/efaktura.md](docs/integrations/efaktura.md) and [docs/integrations/peppol.md](docs/integrations/peppol.md) |
 | Supplier invoices, approvals & Mottatt | Accounts payable on account `2400` (`leverandørreskontro`, `/leverandorfaktura/`) in NOK and foreign currencies with year-end FX revaluation and supplier prepayments; configurable single-step and two-person approval flows (`attestering`, `/attestering/`); unified **Mottatt** inbox (`/innkommende/`) combining incoming Peppol EHF invoices and per-company `@myntos.no` email intake with SPF/DKIM/DMARC verification and allowlists ([docs/integrations/mottak.md](docs/integrations/mottak.md)); opt-in automatic posting rules (`/autopost/`); and free Brreg/MVA counterparty register warnings (`/parter/`) |
 | Bank, payments & settlements | `camt.053` bank statement import (NOK and foreign currencies) mapped per bank account (`1920`, `1921`, `2390` driftskreditt) with closing-balance verification, deduplication, bank rules, 1-to-many invoice matching, many-to-one voucher splits and composite splits (`/bank/`, [docs/integrations/bank.md](docs/integrations/bank.md)); ISO 20022 `pain.001` payment batches with four-eyes approval, `pain.002` status feedback, Nets OCR / `camt.054` incoming KID matching, and PSD2 Open Banking consent framework (`/betalinger/`); corporate credit cards (`/firmakort/`); and payment-service CSV settlements (Vipps, Stripe, Klarna, Zettle, SumUp, Shopify Payments) plus daily cash Z-reports (`/oppgjor/`) |
-| Payroll, A-melding, time, travel & HR | Norwegian payroll (`/lonn/`) implementing the 2026 forskuddstrekk reform (direct payment to Skatteetaten without `1950`), AGA zones, feriepenger, OTP, variable lines, benefits in kind (`naturalytelser`), garnishments (`utleggstrekk`), custom `lønnsarter`, `styrehonorar`/`frilanser`/`kår`, electronic Skattekort, payslip PDFs and NAV refunds; A-melding (`A02`/`A03`/`A07` reconciliation and annual Sammenstillingsoppgave, `/amelding/`); time tracking, project accounting (`prosjektregnskap`, fixed-price/a-konto/WIP), weekly timesheets and live `stempling` (`/timer/`, `/timelister/`, [`timelister/`](timelister/)); travel claims, outlays and ENK kjørebok (`/reise/`, 2026 rates, foreign per diem, AutoPASS CSV); vacation/sick leave and NAV Inntektsmelding XML/PDF (`/fravaer/`); HR personnel files and aml. § 14-6 employment contract PDFs (`/hr/`); shift scheduling (`/vaktplan/`); and employee self-service (`/min-lonn/`, [`ansatt/`](ansatt/)) |
+| Payroll, A-melding, time, travel & HR | Norwegian payroll (`/lonn/`) implementing the 2026 forskuddstrekk reform (direct payment to Skatteetaten without `1950`), official 2025–2027 Skatteetaten trekktabeller, AGA zones, feriepenger, OTP, variable lines, benefits in kind (`naturalytelser`), garnishments (`utleggstrekk`), custom `lønnsarter`, `styrehonorar`/`frilanser`/`kår`, electronic Skattekort, payslip PDFs and NAV refunds; A-melding (`A02` XML validated against `a-meldingen_v2_3.xsd`, `A03`/`A07` reconciliation and annual Sammenstillingsoppgave, `/amelding/`); time tracking, project accounting (`prosjektregnskap`, fixed-price/a-konto/WIP), weekly timesheets and live `stempling` (`/timer/`, `/timelister/`, [`timelister/`](timelister/)); travel claims, outlays and ENK kjørebok (`/reise/`, 2026 rates, foreign per diem, AutoPASS CSV); vacation/sick leave and NAV Inntektsmelding XML/PDF (`/fravaer/`); HR personnel files and aml. § 14-6 employment contract PDFs (`/hr/`); shift scheduling (`/vaktplan/`); and employee self-service (`/min-lonn/`, [`ansatt/`](ansatt/)) |
 | Reports, budgets, forecast & reconciliation | Statutory reports (`resultatregnskap`, `balanse`, `saldobalanse`, `hovedbok`, aged `kunde-`/`leverandørreskontro`, `MVA-spesifikasjon`) in JSON, PDF and Excel CSV (`/regnskap/`); P&L, balance, liquidity and dimension budgets with scenarios (`/budsjett/`); live 30/60/90/180-day cash flow forecast (`/likviditet/`); loans and AS dividends (`/laan/`); 6-area reconciliation center with auditor documentation ZIP and guided `forskuddsskatt`/`skatteoppgjør` booking (`/avstemming/`); interactive Kontohjelp and contextual help drawer (`/kontohjelp/`); and per-year chart of accounts management (`/kontoplan/`) |
 | MVA (VAT) & customs | Date-effective SAF-T VAT codes, MVA-melding per period built from the ledger, validated by Skatteetaten and filed through Altinn on ID-porten (or downloaded as XML, `/mva/`, [docs/integrations/mva.md](docs/integrations/mva.md)); `omvendtAvgiftsplikt` for non-registered companies, dual returns (`alminnelig` + `primærnæring`), Maskinporten register/submission lookups, adjustments (`uttak`, `tap på krav`, `justering`, `tilbakeføring`), `terminflytting` and pre-registration code 6 reclassification (`/mva-justeringer/`); plus customs declarations (`81`–`85`), proportional input VAT, `momskompensasjon` and OSS/VOEC (`/toll-og-mva/`) |
 | Opening balance, migration & year-end | Opening balance import (`/inngaende-balanse/`), multi-format migration from Fiken, Tripletex, SIE4, GBAT10, SAF-T, CSV/Excel and portable `regnskapsdump` ZIPs (`/tidligere-program/`), fixed-asset register with tax `saldoavskrivning` and accounting depreciation (`/anlegg/`, [docs/anlegg.md](docs/anlegg.md)), owned securities and tax `formue` valuations (`/verdipapirer/`), year-end closing with deferred tax (`utsatt skatt`) and logged reopening (`/arsavslutning/`), and guided AS liquidation (`/avvikling/`) |
@@ -53,10 +58,10 @@ in [`myntos.ext`](backend/src/myntos/ext.py).
 
 ## Tech stack
 
-- **Frontends:** [Astro](https://astro.build) 7 + TypeScript on Cloudflare Workers — main accounting app ([`frontend/`](frontend/)), employee timesheet portal ([`timelister/`](timelister/)), and employee self-service portal ([`ansatt/`](ansatt/))
-- **Backend:** Python 3.12 + [FastAPI](https://fastapi.tiangolo.com) + SQLAlchemy (async), self-hosted in Norway (uvicorn under systemd, Caddy for TLS) ([`backend/`](backend/))
+- **Frontends:** [Astro](https://astro.build) 7 + TypeScript on Cloudflare Workers: main accounting app ([`frontend/`](frontend/)), employee timesheet portal ([`timelister/`](timelister/)), and employee self-service portal ([`ansatt/`](ansatt/))
+- **Backend:** Python 3.12 + [FastAPI](https://fastapi.tiangolo.com) + SQLAlchemy (async), hosted in Norway (Gigahost AS, Sandefjord; uvicorn under systemd, Caddy for TLS) ([`backend/`](backend/))
 - **Edge & storage:** Cloudflare R2 (`jurisdiction=eu`) for bilag storage and Cloudflare Email Worker for per-company `@myntos.no` invoice intake ([`infra/cloudflare/email-worker/`](infra/cloudflare/email-worker/))
-- **Database:** PostgreSQL in an EEA region (migrations via Alembic); see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the legal storage rules
+- **Database:** PostgreSQL (Neon in Frankfurt, EEA, with continuous point-in-time recovery in production; migrations via Alembic); see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the legal storage rules
 - **Package managers:** [uv](https://docs.astral.sh/uv/) (Python), [pnpm](https://pnpm.io) (Node)
 
 ## Repository layout
@@ -89,7 +94,7 @@ myntos/
 ├── docs/                    # Architecture, roadmap, integration guides, agent skills & help articles
 ├── infra/                   # Cloudflare Workers notes, R2, email sending & inbound email worker
 ├── Makefile                 # Convenience targets for local dev, tests and lint
-└── .github/                 # CI, dependabot, PR template, CODEOWNERS
+└── .github/                 # CI, PR & issue templates, CODEOWNERS
 ```
 
 ## Getting started
@@ -180,10 +185,12 @@ security is a design constraint, not an afterthought:
 
 - No secrets in the repo, enforced by `.gitignore` + gitleaks in pre-commit and CI.
 - Maskinporten and ID-porten private keys live outside the repo (or in the gitignored `secrets/`).
-- Dependencies are locked (`uv.lock`, `pnpm-lock.yaml`), audited in CI (`pip-audit`, `pnpm audit --prod`), and watched by Dependabot.
+- Dependencies are locked (`uv.lock`, `pnpm-lock.yaml`), audited in CI (`pip-audit`, `pnpm audit --prod`), and monitored by GitHub Dependabot security alerts.
 - Security headers, origin-checked cookie writes, and least-privilege API scopes by default.
 
-Found a vulnerability? Please report it responsibly; see [SECURITY.md](SECURITY.md).
+Found a vulnerability or something that looks wrong? Please report it privately
+by emailing [kontakt@myntos.no](mailto:kontakt@myntos.no) or using GitHub's
+private vulnerability reporting; see [SECURITY.md](SECURITY.md).
 
 ## Legal context
 
@@ -200,7 +207,8 @@ Two Norwegian legal requirements shape the architecture:
 
 ## Contributing
 
-Bug reports and discussion are welcome. Code contributions need a signed CLA or
+Bug reports, questions and discussion are welcome: open a GitHub issue or email
+[kontakt@myntos.no](mailto:kontakt@myntos.no). Code contributions need a signed CLA or
 copyright assignment first, because the licensor must hold the rights to
 everything it licenses, and code somebody else holds the copyright to could not
 be licensed on the terms below. See

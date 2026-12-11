@@ -28,7 +28,7 @@ function verifiedLastmod(pathname) {
 
 /**
  * `site` is what makes the sitemap emit absolute URLs, so it has to match the
- * canonical host exactly — a mismatch there is silently accepted by the build
+ * canonical host exactly; a mismatch there is silently accepted by the build
  * and rejected by Search Console.
  */
 export default defineConfig({

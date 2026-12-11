@@ -2,8 +2,8 @@
 
 Argon2id, via ``argon2-cffi``, at the library's default parameters (t=3,
 m=64 MiB, p=4). Those exceed the OWASP floor of 19 MiB and are chosen here
-rather than tuned because the honest tuning input — how much memory the
-production container has — is not known yet; the cost is one 64 MiB allocation
+rather than tuned because the honest tuning input (how much memory the
+production container has) is not known yet; the cost is one 64 MiB allocation
 per login attempt, and the parameters are recorded inside each hash, so raising
 them later re-hashes users transparently on their next sign-in
 (:func:`needs_rehash`).
@@ -50,7 +50,7 @@ def validate_password(password: str) -> None:
     """Raise :class:`WeakPasswordError` if the password is unacceptable.
 
     Length only. Composition rules ("one digit, one symbol") push users towards
-    predictable substitutions without adding entropy — NIST SP 800-63B advises
+    predictable substitutions without adding entropy; NIST SP 800-63B advises
     against them and recommends length instead.
     """
     if len(password) > MAX_RAW_PASSWORD_LENGTH:
@@ -84,7 +84,7 @@ def verify_password(password: str, password_hash: str | None) -> bool:
     ``password_hash`` is ``None`` for accounts that only sign in through a
     provider, and for the "user does not exist" case at the call site. Both
     still perform a full Argon2 verification against a decoy, so response time
-    does not reveal whether an address has an account or has a password — then
+    does not reveal whether an address has an account or has a password, and then
     return ``False``.
     """
     if password_hash is None or len(password) > MAX_RAW_PASSWORD_LENGTH:

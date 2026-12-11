@@ -47,6 +47,7 @@ from myntos.domain.faktura import service as faktura_service
 from myntos.domain.faktura.errors import FakturaError
 from myntos.domain.faktura.models import (
     DocumentSeries,
+    DocumentYearSeries,
     InvoiceStatus,
     SalesDocument,
     SalesDocumentLine,
@@ -1828,7 +1829,7 @@ class SandboxSummary:
 
     company_id: int
     name: str
-    orgnr: str
+    orgnr: str | None
     template: str
     agent_access_enabled: bool
     created_at: datetime
@@ -2078,9 +2079,18 @@ async def create_sandbox_company(
         )
 
     org = await _find_user_organization(db, user)
-    taken_orgnrs = set(
-        (await db.scalars(select(Company.orgnr).where(Company.organization_id == org.id))).all()
-    )
+    taken_orgnrs: set[str] = {
+        value
+        for value in (
+            await db.scalars(
+                select(Company.orgnr).where(
+                    Company.organization_id == org.id,
+                    Company.orgnr.is_not(None),
+                )
+            )
+        ).all()
+        if value is not None
+    }
     # Reserve party demo orgnrs too so company orgnr never matches a demo counterparty.
     taken_orgnrs.update({"999000029", "999000037", "999000045"})
     orgnr = _next_synthetic_orgnr(taken_orgnrs)
@@ -2158,6 +2168,7 @@ async def _clear_sandbox_transactional_data(db: AsyncSession, company_id: int) -
             delete(SalesDocumentLine).where(SalesDocumentLine.document_pk.in_(doc_ids))
         )
         await db.execute(delete(SalesDocument).where(SalesDocument.id.in_(doc_ids)))
+    await db.execute(delete(DocumentYearSeries).where(DocumentYearSeries.company_id == company_id))
     await db.execute(delete(DocumentSeries).where(DocumentSeries.company_id == company_id))
     await db.execute(delete(Product).where(Product.company_id == company_id))
 

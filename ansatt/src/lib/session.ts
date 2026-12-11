@@ -208,13 +208,39 @@ export interface PortalContext {
   company: Company | null;
 }
 
+const SESSION_RETRY_MAX_ELAPSED_MS = 4000;
+const SESSION_RETRY_DELAY_MS = 1200;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function fetchPortalSession(): Promise<Session> {
+  const startedAt = Date.now();
+  try {
+    return await api.me();
+  } catch (err) {
+    if (
+      err instanceof ApiError &&
+      err.isTransient &&
+      Date.now() - startedAt < SESSION_RETRY_MAX_ELAPSED_MS
+    ) {
+      await sleep(SESSION_RETRY_DELAY_MS);
+      return await api.me();
+    }
+    throw err;
+  }
+}
+
 export async function requirePortalContext(): Promise<PortalContext | null> {
   let session: Session;
   try {
-    session = await api.me();
+    session = await fetchPortalSession();
   } catch (err) {
-    forgetActiveCompanyName();
     if (err instanceof ApiError && err.isUnauthenticated) {
+      forgetActiveCompanyName();
       const next = `${window.location.pathname}${window.location.search}`;
       window.location.replace(`/logg-inn/?neste=${encodeURIComponent(next)}`);
       return null;

@@ -1,8 +1,8 @@
 """Year-end unrealized foreign-currency revaluation (valutavurdering, regnskapsloven § 5-9).
 
-Norwegian accounting law requires open monetary items in foreign currency —
-open customer receivables on ``1500 Kundefordringer`` and open supplier payables
-on ``2400 Leverandørgjeld`` — to be restated at the closing-date exchange rate
+Norwegian accounting law requires open monetary items in foreign currency
+(open customer receivables on ``1500 Kundefordringer`` and open supplier payables
+on ``2400 Leverandørgjeld``) to be restated at the closing-date exchange rate
 (typically Norges Bank's midkurs on ``YYYY-12-31``):
 
 - **Receivable (1500)** or **supplier credit note (2400 debit)**:

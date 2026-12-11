@@ -40,7 +40,12 @@ from myntos.domain.faktura.pdf import (
 from myntos.domain.ledger.models import Company
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind
-from myntos.domain.reise.rates import FOREIGN_DIETT_BY_CODE, RATES_2026, RateScheme
+from myntos.domain.reise.rates import (
+    FOREIGN_DIETT_BY_CODE,
+    LATEST_CONFIRMED_YEAR,
+    RateScheme,
+    rates_for_year,
+)
 from myntos.domain.reise.service import ClaimItemView, ClaimView
 
 CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN
@@ -112,9 +117,10 @@ def _item_detail(item: ClaimItemView) -> str:
             bits.append(item.description)
         return " | ".join(bits)
     if item.item_kind is ItemKind.DIETT:
+        item_rates = rates_for_year(item.occurred_on.year)
         base = (
-            RATES_2026.diett[item.diett_type].label
-            if item.diett_type is not None and item.diett_type in RATES_2026.diett
+            item_rates.diett[item.diett_type].label
+            if item.diett_type is not None and item.diett_type in item_rates.diett
             else item.description
         )
         if item.country_code and item.country_code in FOREIGN_DIETT_BY_CODE:
@@ -155,7 +161,8 @@ def _draw_header(
     page.right(right, top - 4, _TITLES[claim.claim_type], size=14, bold=True)
 
     y = top - 20
-    page.text(MARGIN, y, f"Org.nr. {company.orgnr}", size=8.5)
+    if company.orgnr:
+        page.text(MARGIN, y, f"Org.nr. {company.orgnr}", size=8.5)
     page.right(
         right, y, f"Nr. {claim.claim_number}  |  {_STATUS_LABELS[claim.status]}", size=9, bold=True
     )
@@ -250,11 +257,19 @@ def _draw_footer(page: _Page, claim: ClaimView, y: float) -> None:
 
     if claim.claim_type is ClaimType.KJOREBOK:
         total_km = sum((item.km or ZERO for item in claim.items), start=ZERO)
+        claim_year = (
+            claim.items[0].occurred_on.year
+            if claim.items
+            else (claim.departure_at.year if claim.departure_at else LATEST_CONFIRMED_YEAR)
+        )
+        claim_rates = rates_for_year(claim_year)
+        km_rate_str = f"{claim_rates.km_tax_free:.2f}".replace(".", ",")
+        cap_km_str = f"{int(claim_rates.enk_km_cap):,}".replace(",", " ")
         page.text(
             MARGIN,
             y,
-            f"ENK kjørebok: totalt {total_km:.2f} km etter 3,50 kr/km "
-            "(grense < 6 000 km/år per bil, bokføres konto 7080 mot 2060 Privatkonto).",
+            f"ENK kjørebok: totalt {total_km:.2f} km etter {km_rate_str} kr/km "
+            f"(grense < {cap_km_str} km/år per bil, bokføres konto 7080 mot 2060 Privatkonto).",
             size=7.5,
         )
         y -= 12

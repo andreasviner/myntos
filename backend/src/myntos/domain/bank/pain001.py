@@ -279,10 +279,11 @@ def build_pain001_xml(
     _sub(grp_hdr, "CtrlSum", f"{ctrl_sum:.2f}")
     initg_pty = _sub(grp_hdr, "InitgPty")
     _sub(initg_pty, "Nm", company.name[:140])
-    org_id = _sub(_sub(initg_pty, "Id"), "OrgId")
-    othr = _sub(org_id, "Othr")
-    _sub(othr, "Id", company.orgnr)
-    _sub(_sub(othr, "SchmeNm"), "Cd", "CUST")
+    if company.orgnr:
+        org_id = _sub(_sub(initg_pty, "Id"), "OrgId")
+        othr = _sub(org_id, "Othr")
+        _sub(othr, "Id", company.orgnr)
+        _sub(_sub(othr, "SchmeNm"), "Cd", "CUST")
 
     # Payment Information (PmtInf), grouped by currency + category.
     grouped: dict[tuple[str, str], list[PaymentBatchItem]] = defaultdict(list)
@@ -648,7 +649,11 @@ async def create_payment_batch(
                     remittance_info=(
                         None
                         if cleaned_tax_kid is not None
-                        else f"Forskuddstrekk {run.period} orgnr {company.orgnr}"[:140]
+                        else (
+                            f"Forskuddstrekk {run.period} orgnr {company.orgnr}"
+                            if company.orgnr
+                            else f"Forskuddstrekk {run.period}"
+                        )[:140]
                     ),
                     due_date=run.payday,
                     payroll_run_id=run.id,

@@ -194,9 +194,14 @@ def render_vsme_pdf(
 
 def render_klima_csv(company: Company, report: ClimateReport) -> bytes:
     """Export Scope 1/2/3 climate & ESG report as Norwegian Excel CSV."""
+    company_row = (
+        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr]
+        if company.orgnr
+        else ["Navn", _safe_text(company.name)]
+    )
     rows: list[list[str]] = [
         ["Klimaregnskap og ESG (VSME)"],
-        ["Selskap", _safe_text(company.name), "Org.nr.", company.orgnr],
+        company_row,
         ["Regnskapsår", str(report.financial_year)],
         [],
         ["Sammendrag (kg CO2e)"],

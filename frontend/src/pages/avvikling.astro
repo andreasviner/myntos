@@ -249,11 +249,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <h2 class="card-title">Startnummer for fakturaserien</h2>
           <p class="card-hint">
             Fortsett nummerserien fra ditt gamle program uten hull (bokføringsforskriften § 5-1-3).
-            Serien kan bare flyttes fremover.
+            Serien kan bare flyttes fremover. Du finner den samme innstillingen under
+            <a href="/faktura/#nummerserie">Faktura → Innstillinger</a>.
           </p>
+          <p class="card-hint" id="inv-start-preview" hidden></p>
           <form id="inv-start-form" novalidate>
             <label class="field">
-              <span>Neste fakturanummer</span>
+              <span>Nummerformat</span>
+              <select id="inv-format-select">
+                <option value="year_sequence">Årstall og løpenummer (f.eks. 2026-0001)</option>
+                <option value="sequential">Fortløpende nummer (f.eks. 1051)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span id="inv-start-label">Neste fakturanummer</span>
               <input type="number" id="inv-start-input" min="1" placeholder="F.eks. 1051" />
             </label>
             <div class="actions">
@@ -505,7 +514,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { ApiError, type Company } from '../lib/api';
+  import {
+    ApiError,
+    getInvoiceNumberSeries,
+    updateInvoiceNumberSeries,
+    type Company,
+    type InvoiceNumberFormat,
+    type InvoiceNumberSeries,
+  } from '../lib/api';
   import {
     downloadLiquidationProtocolPdf,
     getLiquidationStatus,
@@ -513,12 +529,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     importBilagZip,
     importPartiesCsv,
     importProductsCsv,
-    setInvoiceStartNumber,
     upsertLiquidationCase,
   } from '../lib/api_skatt_ekstra';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { orgnummer, todayIso } from '../lib/format';
+  import { formatInvoicePreview, modeBounds, validateSeriesInput } from '../lib/faktura-series';
+  import { companyFileSlug, companyOrgnrLabel, todayIso } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin, safeNext } from '../lib/session';
   import {
     computeCreditorDeadlineIso,
@@ -710,7 +726,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         medundertegner: el<HTMLInputElement>('#pdf-cosigner').value.trim() || undefined,
       });
       const prefix = kind === 'styre' ? 'styrevedtak-opplosning' : 'generalforsamlingsprotokoll-opplosning';
-      triggerDownload(blob, `${prefix}-${company.orgnr}.pdf`);
+      triggerDownload(blob, `${prefix}-${companyFileSlug(company)}.pdf`);
     } catch (err) {
       setStatus(statusNode, errorMessage(err, 'Kunne ikke generere protokoll-PDF.'));
     }
@@ -862,22 +878,80 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     void runPartiesCsv(false);
   });
 
+  let invSeries: InvoiceNumberSeries | null = null;
+
+  function renderInvStartFields(syncValue: boolean): void {
+    if (invSeries === null) return;
+    const fmt = el<HTMLSelectElement>('#inv-format-select').value as InvoiceNumberFormat;
+    const bounds = modeBounds(invSeries, fmt);
+    const input = el<HTMLInputElement>('#inv-start-input');
+    input.min = String(bounds.minimumNextNumber);
+    if (syncValue) {
+      input.value = String(bounds.nextNumber);
+    }
+    el('#inv-start-label').textContent =
+      fmt === 'year_sequence'
+        ? `Neste løpenummer i ${invSeries.current_year}`
+        : 'Neste fakturanummer';
+    const previewNode = el('#inv-start-preview');
+    const parsed = Number(input.value.trim());
+    const seq = Number.isInteger(parsed) && parsed >= bounds.minimumNextNumber ? parsed : bounds.nextNumber;
+    const formatOpts = { digits: bounds.digits, separator: bounds.separator };
+    previewNode.textContent = `Neste fakturanummer blir ${formatInvoicePreview(fmt, seq, invSeries.current_year, formatOpts)} (minste tillatte er ${bounds.minimumNextNumber}).`;
+    show(previewNode, true);
+  }
+
+  async function loadInvSeries(): Promise<void> {
+    try {
+      invSeries = await getInvoiceNumberSeries(company.id);
+      el<HTMLSelectElement>('#inv-format-select').value = invSeries.number_format;
+      renderInvStartFields(true);
+    } catch {
+      invSeries = null;
+      show(el('#inv-start-preview'), false);
+    }
+  }
+
+  el<HTMLSelectElement>('#inv-format-select').addEventListener('change', () => {
+    setStatus(el('#inv-start-status'), '');
+    renderInvStartFields(true);
+  });
+  el<HTMLInputElement>('#inv-start-input').addEventListener('input', () => {
+    renderInvStartFields(false);
+  });
+
   el<HTMLFormElement>('#inv-start-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const statusNode = el('#inv-start-status');
     const btn = el<HTMLButtonElement>('#inv-start-submit');
     setStatus(statusNode, '');
-    const startNumber = Number(el<HTMLInputElement>('#inv-start-input').value);
-    if (!Number.isInteger(startNumber) || startNumber < 1) {
-      setStatus(statusNode, 'Oppgi et heltall på minst 1.');
+    const fmt = el<HTMLSelectElement>('#inv-format-select').value as InvoiceNumberFormat;
+    const year = invSeries?.current_year ?? new Date().getFullYear();
+    const bounds = invSeries ? modeBounds(invSeries, fmt) : null;
+    const minNext = bounds?.minimumNextNumber ?? 1;
+    const checked = validateSeriesInput(
+      el<HTMLInputElement>('#inv-start-input').value,
+      minNext,
+      fmt,
+      year,
+      bounds ? { digits: bounds.digits, separator: bounds.separator } : {},
+    );
+    if (!checked.ok) {
+      setStatus(statusNode, checked.message);
       return;
     }
     btn.disabled = true;
     try {
-      const res = await setInvoiceStartNumber(company.id, startNumber);
+      const updated = await updateInvoiceNumberSeries(company.id, {
+        number_format: fmt,
+        next_number: checked.value,
+      });
+      invSeries = updated;
+      el<HTMLSelectElement>('#inv-format-select').value = updated.number_format;
+      renderInvStartFields(true);
       setStatus(
         statusNode,
-        `Fakturaserien er oppdatert fra ${res.previous_next_number} til ${res.next_number}.`,
+        `Fakturaserien er oppdatert. Neste dokument får nummer ${updated.next_document_number}.`,
         'ok',
       );
     } catch (err) {
@@ -948,9 +1022,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       company = found;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       el<HTMLInputElement>('#sa-year').value = String(new Date().getFullYear());
-      await Promise.all([loadLiquidation(), loadStandaloneYearEnd()]);
+      await Promise.all([loadLiquidation(), loadStandaloneYearEnd(), loadInvSeries()]);
       show(loadingBox, false);
       show(root, true);
     } catch (err) {

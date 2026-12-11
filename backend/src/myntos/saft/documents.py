@@ -183,10 +183,14 @@ def _check_company(company: Company, printouts: Sequence[tuple[str, Printout]]) 
         named = {voucher.orgnr for voucher in read.vouchers if voucher.orgnr is not None}
         other = sorted(orgnr for orgnr in named if orgnr != company.orgnr)
         if other:
+            target_label = (
+                f"dette selskapet ({company.orgnr})"
+                if company.orgnr
+                else f"{company.name} (privatperson uten org.nr.)"
+            )
             raise PrintoutWrongCompanyError(
-                f"«{name}» er bilagene til org.nr. {other[0]}, ikke til dette selskapet "
-                f"({company.orgnr}). Velg riktig selskap øverst, eller skriv ut dette "
-                "selskapets bilag"
+                f"«{name}» er bilagene til org.nr. {other[0]}, ikke til {target_label}. "
+                "Velg riktig selskap øverst, eller skriv ut dette selskapets bilag"
             )
         if not named:
             raise InvalidPrintoutError(

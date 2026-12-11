@@ -7,7 +7,7 @@ holidays and arbeidsmiljøloven § 10-4/10-7 reminders), own timesheet periods
 strictly non-financial project lists.
 
 Security invariant: ZERO financial or accounting figures ever leave these
-endpoints — no hourly billing rates, no NOK totals, no internal cost rates, no
+endpoints: no hourly billing rates, no NOK totals, no internal cost rates, no
 invoice IDs, no payroll run IDs, and no colleagues' entries. Open to the
 zero-books ``ansatt`` role (and their own AI agents when allowed) as well as
 accounting roles.
@@ -58,7 +58,7 @@ class SelfProjectResponse(BaseModel):
 
 
 class SelfTimeEntryResponse(BaseModel):
-    """One of the caller's own time entries — zero hourly rate, NOK amount, or invoice refs."""
+    """One of the caller's own time entries: zero hourly rate, NOK amount, or invoice refs."""
 
     id: int
     company_id: int
@@ -334,7 +334,7 @@ async def list_my_projects(
     """List active projects the signed-in person is allowed to log hours against.
 
     Returns strictly non-financial fields (``id``, ``code``, ``name``,
-    ``active``, and reusable ``activities`` presets) — never hourly billing
+    ``active``, and reusable ``activities`` presets), never hourly billing
     rates, fixed-price contract totals, NOK budgets, or customer billing sums.
     Projects with ``restrict_members=true`` are returned only when the caller is
     explicitly assigned (or is an admin/owner). Requires ``time:self:read``.
@@ -867,7 +867,7 @@ async def get_my_summary(
 ) -> SelfSummaryResponse:
     """Summarize the signed-in person's own hours by project and entry kind over ``[fra, til]``.
 
-    Returns hours only — zero billing rates or NOK amounts. Requires
+    Returns hours only: zero billing rates or NOK amounts. Requires
     ``time:self:read``.
     """
     require_permission(context.membership.role, Permission.TIME_SELF_READ)
@@ -915,7 +915,7 @@ async def export_my_summary_csv(
 ) -> Response:
     """Download the signed-in person's own logged hours over ``[fra, til]`` as Norwegian CSV.
 
-    UTF-8 with BOM, semicolon delimiters, and comma decimals — strictly hours
+    UTF-8 with BOM, semicolon delimiters, and comma decimals. Strictly hours
     and descriptions, zero rates or NOK amounts. Requires ``time:self:read``.
     """
     require_permission(context.membership.role, Permission.TIME_SELF_READ)

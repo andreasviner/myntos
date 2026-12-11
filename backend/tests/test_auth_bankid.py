@@ -48,6 +48,7 @@ from myntos.auth.oidc.providers import bankid_issuer, bankid_profile
 from myntos.auth.tokens import hash_token
 from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import PASSWORD, TEST_ORIGIN, RecordingMailer, register, write
 from tests.test_auth_oidc import StubProvider
 
@@ -1122,6 +1123,34 @@ def test_signup_never_joins_an_existing_account_by_typed_address(
     )
     assert done.status_code == 201
     assert done.json()["user"]["id"] != kari["user"]["id"]
+
+
+def test_provider_signup_rejects_invalid_email_without_server_error_and_keeps_hold(
+    client: TestClient, broker: StubBroker
+) -> None:
+    """User email typos on /auth/provider-signup return localized 422s and keep the hold."""
+    token = _hold_token(_bankid(client, broker, KARI_BANKID, intent="signup"))
+    RECORDER.take()
+
+    bad = write(
+        client,
+        "POST",
+        "/api/v1/auth/provider-signup",
+        json={"token": token, "email": "ikke-en-epost"},
+    )
+    assert bad.status_code == 422
+    assert bad.json()["code"] == "invalid_email"
+    assert "e-post" in bad.json()["detail"].lower()
+    assert RECORDER.take() == []
+
+    done = write(
+        client,
+        "POST",
+        "/api/v1/auth/provider-signup",
+        json={"token": token, "email": "kari@example.no"},
+    )
+    assert done.status_code == 201
+    assert done.json()["user"]["email"] == "kari@example.no"
 
 
 def test_a_known_bankid_at_signup_simply_signs_in(client: TestClient, broker: StubBroker) -> None:

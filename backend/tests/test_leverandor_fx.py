@@ -679,7 +679,7 @@ def test_year_end_fx_revaluation_scans_1500_and_2400_separates_gain_loss_and_rev
     )
     assert nok_res.status_code == 201, nok_res.text
 
-    # Preview via GET (read-only) — verify gross separation of 8060 (+100.00) and 8160 (100.00)!
+    # Preview via GET (read-only): verify gross separation of 8060 (+100.00) and 8160 (100.00)!
     prev_res = client.get(
         f"/api/v1/companies/{cid}/leverandorfaktura/valutavurdering",
         params={"as_of_date": "2026-12-31"},

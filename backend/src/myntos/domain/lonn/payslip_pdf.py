@@ -60,7 +60,7 @@ class PayslipData:
     """All fields printed on one employee's payslip. Deliberately holds no fnr."""
 
     company_name: str
-    company_orgnr: str
+    company_orgnr: str | None
     company_address: str | None
     employee_name: str
     employee_number: str | None
@@ -98,6 +98,7 @@ class PayslipData:
     garnishment_deduction: Decimal = ZERO
     benefit_lines: tuple[PayslipBenefitLine, ...] = ()
     deduction_lines: tuple[PayslipDeductionLine, ...] = ()
+    extra_forskuddstrekk: Decimal = ZERO
 
 
 def _fmt_kr(value: Decimal, *, language: Language = "nb") -> str:
@@ -158,12 +159,14 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
     payday_lbl = "Payday" if en else "Utbetalingsdato"
     page.right(RIGHT_X, y, f"{payday_lbl}: {_fmt_date(data.payday, language=language)}", size=9)
     y -= 13
-    org_lbl = "Org. No." if en else "Org.nr."
-    page.text(MARGIN, y, f"{org_lbl} {_fmt_orgnr(data.company_orgnr)}", size=8.5)
+    if data.company_orgnr:
+        org_lbl = "Org. No." if en else "Org.nr."
+        page.text(MARGIN, y, f"{org_lbl} {_fmt_orgnr(data.company_orgnr)}", size=8.5)
     if data.voucher_number:
         v_lbl = "Voucher" if en else "Bilag"
         page.right(RIGHT_X, y, f"{v_lbl}: {data.voucher_number}", size=8.5)
-    y -= 12
+    if data.company_orgnr or data.voucher_number:
+        y -= 12
     if data.company_address:
         page.text(MARGIN, y, truncate(data.company_address, 8.5, 320), size=8.5)
         y -= 12
@@ -245,14 +248,19 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
     page.line(MARGIN, y, RIGHT_X, width=0.5, grey=0.7)
     y -= 15
 
-    rows: list[tuple[str, str, Decimal]] = []
+    rows: list[tuple[str, str, Decimal, str | None]] = []
     if data.base_salary != ZERO:
-        rows.append(("Fixed salary" if en else "Fastlønn", "", data.base_salary))
+        rows.append(("Fixed salary" if en else "Fastlønn", "", data.base_salary, None))
     if data.bonus != ZERO:
-        rows.append(("Bonus / allowance" if en else "Bonus / tillegg", "", data.bonus))
+        rows.append(("Bonus / allowance" if en else "Bonus / tillegg", "", data.bonus, None))
     if data.other_taxable != ZERO:
         rows.append(
-            ("Other taxable pay" if en else "Annen skattepliktig lønn", "", data.other_taxable)
+            (
+                "Other taxable pay" if en else "Annen skattepliktig lønn",
+                "",
+                data.other_taxable,
+                None,
+            )
         )
 
     _var_labels = (
@@ -323,7 +331,7 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
         if vl.hours is not None and vl.rate is not None:
             basis_txt = f"{fmt_amt(vl.hours)} {hour_unit} x {fmt_amt(vl.rate)}"
         signed_amt = -vl.amount if vl.kind == "trekk" else vl.amount
-        rows.append((label, basis_txt, signed_amt))
+        rows.append((label, basis_txt, signed_amt, None))
 
     if data.vacation_deduction != ZERO:
         rows.append(
@@ -331,6 +339,7 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
                 "Vacation salary deduction" if en else "Trekk i lønn for ferie",
                 "",
                 -data.vacation_deduction,
+                None,
             )
         )
     if data.holiday_pay_payout != ZERO:
@@ -341,6 +350,7 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
                 else "Feriepenger (opptjent foregående år)",
                 "",
                 data.holiday_pay_payout,
+                None,
             )
         )
     if data.travel_tax_free != ZERO:
@@ -351,6 +361,7 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
                 else "Reiseregning / utlegg (trekkfri refusjon)",
                 "",
                 data.travel_tax_free,
+                None,
             )
         )
     if data.travel_taxable != ZERO:
@@ -361,6 +372,7 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
                 else "Reiseregning (trekkpliktig overskudd)",
                 "",
                 data.travel_taxable,
+                None,
             )
         )
     taxable_prefix = "Taxable" if en else "Skattepl."
@@ -371,22 +383,31 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
             if bl.description
             else bprefix
         )
-        rows.append((blabel, f"{taxable_prefix} {fmt_amt(bl.taxable_value)}", ZERO))
+        rows.append((blabel, f"{taxable_prefix} {fmt_amt(bl.taxable_value)}", ZERO, None))
     if not data.benefit_lines and data.taxable_benefits != ZERO:
         rows.append(
             (
                 "Non-cash taxable benefits" if en else "Naturalytelser (ikke kontant utbetaling)",
                 f"{taxable_prefix} {fmt_amt(data.taxable_benefits)}",
                 ZERO,
+                None,
             )
         )
     if data.forskuddstrekk != ZERO:
         tax_basis = data.gross_salary + data.travel_taxable + data.taxable_benefits
+        extra_note: str | None = None
+        if data.extra_forskuddstrekk > ZERO:
+            extra_note = (
+                f"incl. voluntary extra withholding {fmt_money(data.extra_forskuddstrekk)}"
+                if en
+                else f"inkl. frivillig ekstra trekk {fmt_money(data.extra_forskuddstrekk)}"
+            )
         rows.append(
             (
                 "Withholding tax" if en else "Forskuddstrekk",
                 fmt_amt(tax_basis),
                 -data.forskuddstrekk,
+                extra_note,
             )
         )
     for vl in net_var_lines:
@@ -394,28 +415,36 @@ def render_payslip_pdf(data: PayslipData, *, language: Language = "nb") -> bytes
             label = f"Net deduction: {vl.description}" if vl.description else "Net pay deduction"
         else:
             label = f"Nettotrekk: {vl.description}" if vl.description else "Trekk i nettolønn"
-        rows.append((label, "", -vl.amount))
+        rows.append((label, "", -vl.amount, None))
     if not net_var_lines and data.net_deduction != ZERO:
-        rows.append(("Net pay deduction" if en else "Trekk i nettolønn", "", -data.net_deduction))
+        rows.append(
+            ("Net pay deduction" if en else "Trekk i nettolønn", "", -data.net_deduction, None)
+        )
     for dl in data.deduction_lines:
         dprefix = _deduction_labels.get(dl.deduction_kind, "Deduction" if en else "Trekk")
         dlabel = f"{dprefix}: {dl.creditor_name}" if dl.creditor_name else dprefix
-        rows.append((dlabel, "", -dl.amount))
+        rows.append((dlabel, "", -dl.amount, None))
     if not data.deduction_lines and data.garnishment_deduction != ZERO:
         rows.append(
             (
                 "Garnishment / other deductions" if en else "Utleggstrekk / øvrige trekk",
                 "",
                 -data.garnishment_deduction,
+                None,
             )
         )
 
-    for desc, basis_str, amount in rows:
+    for desc, basis_str, amount, sub_note in rows:
         page.text(col_desc, y, truncate(desc, 9.5, 290), size=9.5)
         if basis_str:
             page.right(col_base, y, basis_str, size=8.5)
         page.right(col_amount, y, fmt_amt(amount), size=9.5)
-        y -= 15
+        if sub_note:
+            y -= 11
+            page.text(col_desc + 8, y, truncate(sub_note, 8, 320), size=8)
+            y -= 13
+        else:
+            y -= 15
 
     y -= 4
     page.line(MARGIN, y, RIGHT_X, width=0.8, grey=0.45)

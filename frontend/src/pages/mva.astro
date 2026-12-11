@@ -344,6 +344,93 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <ol class="filings" id="filings"></ol>
       </div>
     </section>
+
+    {/* Hent tidligere mva-meldinger fra Altinn: synkronisering mot Skatteetaten
+        og Altinn Dialogporten, eller opplasting av mva-melding (XML) fra Altinn
+        for sammenligning kode for kode mot regnskapet. */}
+    <section
+      class="card altinn-import-card"
+      id="altinn-import-card"
+      aria-labelledby="altinn-import-title"
+      hidden
+    >
+      <div class="altinn-import-head">
+        <h2 class="card-title" id="altinn-import-title">Hent tidligere mva-meldinger fra Altinn</h2>
+        <p class="card-hint">
+          Bytter du til Myntos midt i året, eller vil avstemme historiske terminer? Synkroniser
+          leverte terminer for <span id="altinn-import-year"></span> fra Altinn og Skatteetaten,
+          eller last opp en mva-melding (XML) du har lastet ned fra Altinn.
+        </p>
+      </div>
+
+      <div class="altinn-import-section">
+        <div class="altinn-import-section-head">
+          <div>
+            <h3>Synkroniser fra Altinn og Skatteetaten</h3>
+            <p class="card-hint">
+              Henter leverte terminer fra Skatteetaten og Altinn Dialogporten og sammenligner med
+              tallene i Myntos.
+            </p>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-ghost btn-small" id="btn-altinn-sync-check">
+              Sjekk leverte terminer i Altinn
+            </button>
+            <button type="button" class="btn btn-primary btn-small" id="btn-altinn-sync-apply" hidden>
+              Merk terminer som levert fra annet program
+            </button>
+          </div>
+        </div>
+        <p class="status" id="altinn-sync-status" hidden></p>
+        <div class="altinn-import-result" id="altinn-sync-result" hidden>
+          <p class="card-hint" id="altinn-sync-notice"></p>
+          <p class="card-hint altinn-sync-sources" id="altinn-sync-sources" hidden></p>
+          <div class="table-scroll" id="altinn-sync-table-wrap" hidden></div>
+        </div>
+      </div>
+
+      <div class="altinn-import-section altinn-import-divider">
+        <h3>Last opp mva-melding (XML) fra Altinn</h3>
+        <p class="card-hint">
+          Fungerer uten Altinn-systembruker. Last opp mva-meldingen (mvaMeldingDto XML) for å
+          sammenligne mva-kode for mva-kode mot regnskapet.
+        </p>
+        <form id="mva-xml-form" class="altinn-xml-form" novalidate>
+          <div class="altinn-xml-fields">
+            <label class="field">
+              <span>Mva-melding (XML)</span>
+              <input
+                type="file"
+                id="mva-xml-file"
+                name="file"
+                accept=".xml,application/xml,text/xml"
+              />
+            </label>
+            <label class="field">
+              <span>Sendt dato <span class="muted">(valgfritt)</span></span>
+              <input type="date" id="mva-xml-filed-on" name="filed_on" />
+              <span class="field-hint">
+                Valgfritt. Hentes fra XML eller terminens frist hvis feltet står tomt.
+              </span>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-ghost btn-small" id="btn-mva-xml-preview">
+              Forhåndsvis XML mot regnskapet
+            </button>
+            <button type="button" class="btn btn-primary btn-small" id="btn-mva-xml-apply" hidden>
+              Merk termin som sendt fra annet program
+            </button>
+          </div>
+        </form>
+        <p class="status" id="mva-xml-status" hidden></p>
+        <div class="altinn-import-result" id="mva-xml-result" hidden>
+          <p class="altinn-xml-summary" id="mva-xml-summary"></p>
+          <p class="card-hint" id="mva-xml-meta"></p>
+          <div class="table-scroll" id="mva-xml-table-wrap"></div>
+        </div>
+      </div>
+    </section>
   </div>
 </BaseLayout>
 
@@ -656,6 +743,72 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     font-size: 0.88rem;
     font-weight: 600;
   }
+  .altinn-import-card {
+    margin-top: 1.5rem;
+  }
+  .altinn-import-head .card-hint {
+    margin-bottom: 0;
+    max-width: 70ch;
+  }
+  .altinn-import-section {
+    margin-top: 1.25rem;
+  }
+  .altinn-import-divider {
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border);
+  }
+  .altinn-import-section h3 {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+  }
+  .altinn-import-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+  }
+  .altinn-import-section-head .card-hint {
+    margin: 0;
+    max-width: 65ch;
+  }
+  .altinn-xml-form {
+    display: grid;
+    gap: 0.85rem;
+    margin-top: 0.75rem;
+  }
+  .altinn-xml-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 0.75rem 1.25rem;
+    max-width: 44rem;
+  }
+  .altinn-import-result {
+    margin-top: 0.9rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+  }
+  .altinn-sync-sources {
+    margin-top: 0.25rem;
+    font-size: 0.88rem;
+  }
+  .altinn-xml-summary {
+    margin: 0 0 0.25rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .altinn-import-result :global(td.num),
+  .altinn-import-result :global(th.num) {
+    font-variant-numeric: tabular-nums;
+  }
+  .altinn-import-result :global(.altinn-code-meta) {
+    display: block;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .altinn-import-result :global(tr[data-mismatch='true'] td) {
+    background: var(--danger-bg);
+  }
 </style>
 
 <script>
@@ -693,9 +846,16 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     type MvaSettings,
     type MvaSubmissionStatus,
   } from '../lib/api';
+  import {
+    importMvaXml,
+    syncMvaFromAltinn,
+    type MvaAltinnSyncAction,
+    type MvaAltinnSyncResult,
+    type MvaXmlImportResult,
+  } from '../lib/api_mva_import';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
   import {
     reconciliationActionLink,
     reconciliationMeta,
@@ -726,6 +886,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   const secondStatus = el<HTMLParagraphElement>('#second-status');
   const elsewhereForm = el<HTMLFormElement>('#elsewhere-form');
   const elsewhereStatus = el<HTMLParagraphElement>('#elsewhere-status');
+  const altinnSyncStatus = el<HTMLParagraphElement>('#altinn-sync-status');
+  const altinnSyncCheckBtn = el<HTMLButtonElement>('#btn-altinn-sync-check');
+  const altinnSyncApplyBtn = el<HTMLButtonElement>('#btn-altinn-sync-apply');
+  const mvaXmlForm = el<HTMLFormElement>('#mva-xml-form');
+  const mvaXmlFileInput = el<HTMLInputElement>('#mva-xml-file');
+  const mvaXmlFiledOnInput = el<HTMLInputElement>('#mva-xml-filed-on');
+  const mvaXmlPreviewBtn = el<HTMLButtonElement>('#btn-mva-xml-preview');
+  const mvaXmlApplyBtn = el<HTMLButtonElement>('#btn-mva-xml-apply');
+  const mvaXmlStatus = el<HTMLParagraphElement>('#mva-xml-status');
 
   let company: Company;
   let year = new Date().getFullYear();
@@ -1052,6 +1221,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function renderOverview(overview: MvaOverview): void {
     el('#year').textContent = String(overview.year);
     el('#lookup-year').textContent = String(overview.year);
+    el('#altinn-import-year').textContent = String(overview.year);
     const hasRegisterLookup = overview.register_lookup_available === true;
     const hasStatusLookup = overview.status_lookup_available === true;
     show(el('#skatteetaten-oppslag'), hasRegisterLookup || hasStatusLookup);
@@ -1062,6 +1232,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const isOmvendt = overview.settings.category === 'omvendtAvgiftsplikt';
     const hasHistoricalVat = company.vat_registered_until !== null;
     show(el('#not-registered'), !overview.vat_registered && !isOmvendt && !hasHistoricalVat);
+    show(
+      el('#altinn-import-card'),
+      mayWrite() && company.orgnr !== null && (overview.vat_registered || isOmvendt || hasHistoricalVat),
+    );
     renderSettings(overview.settings);
     renderSecond(overview.settings);
     naeringer = overview.naeringer;
@@ -1318,9 +1492,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ? 'Skatteetaten fant ingenting å utsette på meldingen.'
         : `Skatteetaten sier «${latest.validation_status}». Meldingen kan sendes, men den kan bli fulgt opp.`;
     const amount = `${unsigned(latest.fastsatt_merverdiavgift)} ${owes(latest.fastsatt_merverdiavgift) ? 'å betale' : 'til gode'}`;
+    const orgPart = company.orgnr ? ` (${orgnummer(company.orgnr)})` : '';
     el('#confirm-text').textContent =
-      `Jeg har gått gjennom meldingen og vil sende den inn for ${company.name} ` +
-      `(${orgnummer(company.orgnr)}), ${latest.period_label}: ${amount}.`;
+      `Jeg har gått gjennom meldingen og vil sende den inn for ${company.name}${orgPart}, ` +
+      `${latest.period_label}: ${amount}.`;
     confirmBox.checked = false;
     show(confirmBox.parentElement as HTMLElement, true);
     show(submitButton, true);
@@ -1858,6 +2033,301 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       });
   });
 
+  // --- Altinn MVA-synkronisering og XML-import --------------------------------
+
+  const SYNC_SOURCE_LABELS: Record<string, string> = {
+    skatteetaten_status: 'Skatteetaten (innsendingsstatus)',
+    skatteetaten_melding: 'Skatteetaten (mva-melding)',
+    altinn_dialogporten: 'Altinn Dialogporten',
+  };
+
+  const SYNC_ACTION_LABELS: Record<MvaAltinnSyncAction, { label: string; tone?: string }> = {
+    allerede_i_myntos: { label: 'Allerede lukket i Myntos', tone: 'ok' },
+    klar_for_merking: { label: 'Klar for merking' },
+    ikke_levert: { label: 'Ikke levert i Altinn' },
+    ikke_utlopt: { label: 'Ikke utløpt' },
+  };
+
+  function signedAmountLabel(amount: string): string {
+    if (amount === '0.00') return kroner('0');
+    return `${unsigned(amount)} ${owes(amount) ? 'å betale' : 'til gode'}`;
+  }
+
+  function renderAltinnSyncResult(result: MvaAltinnSyncResult): void {
+    el('#altinn-sync-notice').textContent = result.notice ?? '';
+    const sourcesEl = el('#altinn-sync-sources');
+    if (result.sources_used.length > 0) {
+      const names = result.sources_used.map((src) => SYNC_SOURCE_LABELS[src] ?? src);
+      sourcesEl.textContent = `Kilder: ${names.join(', ')}`;
+      show(sourcesEl, true);
+    } else {
+      sourcesEl.textContent = '';
+      show(sourcesEl, false);
+    }
+
+    const wrap = el('#altinn-sync-table-wrap');
+    if (result.terms.length === 0) {
+      wrap.replaceChildren();
+      show(wrap, false);
+    } else {
+      const table = document.createElement('table');
+      table.className = 'data';
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      const headers: [string, string?][] = [
+        ['Termin'],
+        ['Altinn-status'],
+        ['Beløp i Altinn', 'num'],
+        ['Beløp i Myntos', 'num'],
+        ['Status'],
+      ];
+      for (const [label, cls] of headers) {
+        const th = document.createElement('th');
+        th.textContent = label;
+        if (cls !== undefined) th.className = cls;
+        headRow.append(th);
+      }
+      thead.append(headRow);
+
+      const tbody = document.createElement('tbody');
+      for (const term of result.terms) {
+        const tr = document.createElement('tr');
+        const altinnCell = document.createElement('td');
+        if (term.altinn_status !== null) {
+          const tone =
+            term.altinn_status === 'levert'
+              ? 'ok'
+              : term.altinn_status === 'forfalt'
+                ? 'error'
+                : undefined;
+          altinnCell.append(badge(LOOKUP_STATUS_LABELS[term.altinn_status] ?? term.altinn_status, tone));
+          if (term.altinn_filed_on !== null) {
+            const filedMeta = document.createElement('span');
+            filedMeta.className = 'altinn-code-meta';
+            filedMeta.textContent = isoDate(term.altinn_filed_on);
+            altinnCell.append(filedMeta);
+          }
+        } else {
+          altinnCell.textContent = 'Ikke hentet';
+        }
+
+        const altinnAmt =
+          term.altinn_amount !== null ? signedAmountLabel(term.altinn_amount) : '–';
+        const ledgerAmt = signedAmountLabel(term.ledger_amount);
+
+        const stateCell = document.createElement('td');
+        if (term.marked) {
+          stateCell.append(badge('Merket nå', 'ok'));
+        } else {
+          const info = SYNC_ACTION_LABELS[term.action];
+          stateCell.append(badge(info.label, info.tone));
+        }
+        if (term.agrees === false) {
+          tr.dataset.mismatch = 'true';
+          stateCell.append(' ', badge('Avvik mot Myntos', 'error'));
+        }
+
+        tr.append(
+          cell(term.label),
+          altinnCell,
+          cell(altinnAmt, 'num'),
+          cell(ledgerAmt, 'num'),
+          stateCell,
+        );
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      wrap.replaceChildren(table);
+      show(wrap, true);
+    }
+
+    const canMark = result.dry_run && result.ready_to_mark_count > 0;
+    if (canMark) {
+      const unit = result.ready_to_mark_count === 1 ? 'termin' : 'terminer';
+      altinnSyncApplyBtn.textContent = `Merk ${result.ready_to_mark_count} ${unit} som levert fra annet program`;
+    }
+    show(altinnSyncApplyBtn, canMark);
+    show(el('#altinn-sync-result'), true);
+  }
+
+  function runAltinnSync(dryRun: boolean): void {
+    altinnSyncCheckBtn.disabled = true;
+    altinnSyncApplyBtn.disabled = true;
+    setStatus(
+      altinnSyncStatus,
+      dryRun
+        ? `Sjekker leverte terminer i Altinn for ${year} …`
+        : `Merker leverte terminer for ${year} …`,
+      'ok',
+    );
+    void syncMvaFromAltinn(company.id, { year, dry_run: dryRun, naering })
+      .then(async (res) => {
+        setStatus(altinnSyncStatus, dryRun ? '' : (res.notice ?? ''), 'ok');
+        renderAltinnSyncResult(res);
+        if (!dryRun && res.marked_count > 0) {
+          await refresh();
+        }
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          altinnSyncStatus,
+          error instanceof ApiError
+            ? error.message
+            : dryRun
+              ? 'Klarte ikke å sjekke leverte terminer i Altinn.'
+              : 'Klarte ikke å merke terminene fra Altinn.',
+        );
+      })
+      .finally(() => {
+        altinnSyncCheckBtn.disabled = false;
+        altinnSyncApplyBtn.disabled = false;
+      });
+  }
+
+  altinnSyncCheckBtn.addEventListener('click', () => runAltinnSync(true));
+  altinnSyncApplyBtn.addEventListener('click', () => runAltinnSync(false));
+
+  function renderXmlImportResult(res: MvaXmlImportResult): void {
+    el('#mva-xml-summary').textContent =
+      `${res.period_label}: XML viser ${signedAmountLabel(res.imported_fastsatt)}, ` +
+      `Myntos viser ${signedAmountLabel(res.ledger_fastsatt)}.`;
+    const matchText = res.agrees
+      ? 'Beløpene stemmer overens.'
+      : `Avvik på ${unsigned(res.difference)} mellom XML og Myntos.`;
+    el('#mva-xml-meta').textContent = `Sendt dato ${isoDate(res.filed_on)}. ${matchText}`;
+
+    const wrap = el('#mva-xml-table-wrap');
+    if (res.lines.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = 'Ingen mva-linjer i meldingen eller regnskapet for denne terminen.';
+      wrap.replaceChildren(empty);
+    } else {
+      const table = document.createElement('table');
+      table.className = 'data';
+      const thead = document.createElement('thead');
+      const headRow = document.createElement('tr');
+      const headers: [string, string?][] = [
+        ['Mva-kode'],
+        ['Grunnlag i XML', 'num'],
+        ['Mva i XML', 'num'],
+        ['Mva i Myntos', 'num'],
+        ['Avvik', 'num'],
+      ];
+      for (const [label, cls] of headers) {
+        const th = document.createElement('th');
+        th.textContent = label;
+        if (cls !== undefined) th.className = cls;
+        headRow.append(th);
+      }
+      thead.append(headRow);
+
+      const tbody = document.createElement('tbody');
+      for (const line of res.lines) {
+        const tr = document.createElement('tr');
+        if (!line.matches) tr.dataset.mismatch = 'true';
+        const codeCell = document.createElement('td');
+        const strong = document.createElement('strong');
+        strong.textContent = `Kode ${line.mva_kode}`;
+        codeCell.append(strong);
+        const meta = document.createElement('span');
+        meta.className = 'altinn-code-meta';
+        meta.textContent =
+          line.spesifikasjon !== null
+            ? `${line.description} (${line.spesifikasjon})`
+            : line.description;
+        codeCell.append(meta);
+
+        const diffCell = document.createElement('td');
+        diffCell.className = 'num';
+        if (line.matches) {
+          diffCell.append(badge('Stemmer', 'ok'));
+        } else {
+          diffCell.append(badge(kroner(line.difference), 'error'));
+        }
+
+        tr.append(
+          codeCell,
+          cell(line.imported_grunnlag === null ? '–' : kroner(line.imported_grunnlag), 'num'),
+          cell(kroner(line.imported_mva), 'num'),
+          cell(kroner(line.ledger_mva), 'num'),
+          diffCell,
+        );
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      wrap.replaceChildren(table);
+    }
+
+    if (res.already_filed_in_myntos) {
+      el('#mva-xml-meta').append(' ', badge('Allerede sendt fra Myntos', 'ok'));
+    } else if (res.marked) {
+      el('#mva-xml-meta').append(' ', badge('Merket nå', 'ok'));
+    } else if (res.already_marked_elsewhere) {
+      el('#mva-xml-meta').append(' ', badge('Allerede merket som annet program', 'ok'));
+    }
+
+    show(mvaXmlApplyBtn, res.dry_run && !res.already_closed);
+    show(el('#mva-xml-result'), true);
+  }
+
+  function runXmlImport(dryRun: boolean): void {
+    const file = mvaXmlFileInput.files?.[0] ?? null;
+    if (file === null) {
+      setStatus(mvaXmlStatus, 'Velg en XML-fil (.xml) fra Altinn først.');
+      return;
+    }
+    const filedOn = mvaXmlFiledOnInput.value.trim() || null;
+    mvaXmlPreviewBtn.disabled = true;
+    mvaXmlApplyBtn.disabled = true;
+    setStatus(
+      mvaXmlStatus,
+      dryRun
+        ? 'Leser og sammenligner XML-filen mot regnskapet …'
+        : 'Merker terminen som sendt fra annet program …',
+      'ok',
+    );
+    void importMvaXml(company.id, file, { filed_on: filedOn, dry_run: dryRun })
+      .then(async (res) => {
+        setStatus(
+          mvaXmlStatus,
+          dryRun
+            ? ''
+            : 'Terminen er merket som sendt fra et annet program med beløpet fra XML-filen.',
+          'ok',
+        );
+        renderXmlImportResult(res);
+        if (!dryRun && res.marked) {
+          await refresh();
+        }
+      })
+      .catch((error: unknown) => {
+        setStatus(
+          mvaXmlStatus,
+          error instanceof ApiError
+            ? error.message
+            : dryRun
+              ? 'Klarte ikke å lese mva-meldingen fra XML.'
+              : 'Klarte ikke å merke terminen fra XML.',
+        );
+      })
+      .finally(() => {
+        mvaXmlPreviewBtn.disabled = false;
+        mvaXmlApplyBtn.disabled = false;
+      });
+  }
+
+  mvaXmlForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    runXmlImport(true);
+  });
+  mvaXmlApplyBtn.addEventListener('click', () => runXmlImport(false));
+  mvaXmlFileInput.addEventListener('change', () => {
+    show(mvaXmlApplyBtn, false);
+    show(el('#mva-xml-result'), false);
+    setStatus(mvaXmlStatus, '');
+  });
+
   // --- År og adresse -----------------------------------------------------------
 
   /** `#2026-3` er hovedmeldingen, `#alminnelig-2026-3` den andre meldingen. */
@@ -1877,6 +2347,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   function changeYear(step: number): void {
     year += step;
     open = null;
+    show(el('#altinn-sync-result'), false);
+    show(altinnSyncApplyBtn, false);
+    setStatus(altinnSyncStatus, '');
     history.replaceState(null, '', '/mva/');
     void refresh().catch((error: unknown) => {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet året.');
@@ -1913,7 +2386,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
 
       // Stille ved feil: statusen bestemmer bare hvilke knapper som tilbys,
       // og meldingen kan leses og lastes ned uten den.

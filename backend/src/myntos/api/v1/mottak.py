@@ -1,4 +1,4 @@
-"""Mottatt — email invoice intake, sender security settings, and booking routes.
+"""Mottatt: email invoice intake, sender security settings, and booking routes.
 
 Every company in Myntos receives a dedicated ``<slug>@myntos.no`` address on
 creation (for example ``Test AS`` -> ``test@myntos.no``, falling back to

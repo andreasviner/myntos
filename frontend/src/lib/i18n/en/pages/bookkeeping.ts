@@ -6,6 +6,13 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
+import {
+  ACCOUNT_DESCRIPTIONS_EN,
+  CASH_FLOW_LABELS_EN,
+  DOMAIN_STATUS_AND_LABELS_EN,
+  JOURNAL_DESCRIPTIONS_EN,
+  SPECIAL_VOUCHER_LABELS_EN,
+} from '../ledger_catalog';
 
 const NB_MONTH_TO_EN: Record<string, string> = {
   januar: 'January',
@@ -26,6 +33,165 @@ function translateMonth(raw: string): string {
   return NB_MONTH_TO_EN[raw.toLowerCase()] ?? raw;
 }
 
+const CASH_FLOW_LOOKUP_LOWER: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(CASH_FLOW_LABELS_EN).map(([nb, en]) => [nb.toLowerCase(), en]),
+);
+
+function lowercaseUnlessAcronym(text: string): string {
+  if (text.length === 0) return text;
+  if (
+    /^(?:VAT|SAF-T|SIE4|GBAT10|EHF|A-melding|Z-report|Kronel|Myntos|Tripletex|NOK|NAV|OTP|RMP|ZIP|CSV|PDF|XML|Excel)\b/.test(
+      text,
+    )
+  ) {
+    return text;
+  }
+  return text[0]!.toLowerCase() + text.slice(1);
+}
+
+function translateCashFlowLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (Object.hasOwn(CASH_FLOW_LABELS_EN, trimmed)) return CASH_FLOW_LABELS_EN[trimmed]!;
+  if (Object.hasOwn(SPECIAL_VOUCHER_LABELS_EN, trimmed)) return SPECIAL_VOUCHER_LABELS_EN[trimmed]!;
+  const rev = /^(Refusjon|Kreditnota): (.+)$/.exec(trimmed);
+  if (rev !== null) {
+    const base = CASH_FLOW_LOOKUP_LOWER[rev[2]!.trim().toLowerCase()];
+    if (base !== undefined) {
+      return `${rev[1] === 'Refusjon' ? 'Refund' : 'Credit note'}: ${lowercaseUnlessAcronym(base)}`;
+    }
+  }
+  return raw;
+}
+
+const EXPORT_TYPE_LOWER_EN: Readonly<Record<string, string>> = Object.fromEntries([
+  ['saf-t financial (xml)', 'SAF-T Financial (XML)'],
+  ['saf-t financial (zip)', 'SAF-T Financial (ZIP)'],
+  ...Object.entries(DOMAIN_STATUS_AND_LABELS_EN).map(([nb, en]) => [
+    nb.toLowerCase(),
+    lowercaseUnlessAcronym(en),
+  ]),
+]);
+
+const JOURNAL_SHORT_LABELS_EN: Readonly<Record<string, string>> = {
+  Betaling: 'Payments',
+  Faktura: 'Invoices',
+  'Mva-oppgjør': 'VAT settlement',
+  'Inngående balanse': 'Opening balance',
+  'Tidligere program': 'Previous program',
+  'Manuelt bilag': 'Manual voucher',
+  Periodisering: 'Accruals',
+  Årsavslutning: 'Year-end closing',
+  ...JOURNAL_DESCRIPTIONS_EN,
+};
+
+const DIMENSION_NAME_EN: Readonly<Record<string, string>> = {
+  Avdeling: 'Department',
+  Prosjekt: 'Project',
+  Driftsgren: 'Branch',
+};
+
+function translateVoucherRef(raw: string): string {
+  if (raw === 'et bilag i et annet år') return 'a voucher in another year';
+  const m = /^bilag (.+)$/.exec(raw);
+  return m !== null ? `voucher ${m[1]}` : raw;
+}
+
+function translateSpan(raw: string): string {
+  const m = /^fra (.+) til (.+)$/.exec(raw.trim());
+  return m !== null ? `from ${m[1]} to ${m[2]}` : raw;
+}
+
+const DETECT_SUMMARY_EXACT_EN: Readonly<Record<string, string>> = {
+  'Kontoutskrift fra bank (ISO 20022 camt.053). Importeres under Bank.':
+    'Bank statement (ISO 20022 camt.053). Import under Bank.',
+  'EHF-faktura eller kreditnota. Importeres under Innkommende fakturaer.':
+    'EHF invoice or credit note. Import under Incoming invoices.',
+  'Mva-melding (XML) fra Altinn / Skatteetaten. Importeres under Mva-melding.':
+    'VAT return (XML) from Altinn / Skatteetaten. Import under VAT return.',
+  'Avstemmingsrapport for a-melding (A07). Importeres under A-melding.':
+    'A-melding reconciliation report (A07). Import under A-melding.',
+  'PDF-filen er større enn 200 MB. Skriv ut en kortere periode om gangen.':
+    'The PDF file is larger than 200 MB. Print a shorter period at a time.',
+  'PDF-filen kunne ikke leses. Kontroller at den ikke er passordbeskyttet eller skadet.':
+    'The PDF file could not be read. Check that it is not password-protected or corrupted.',
+  'Dette er en vanlig PDF, ikke en bilagsutskrift fra Tripletex. Enkeltfakturaer og kvitteringer lastes opp under Innkommende eller direkte på bilaget.':
+    'This is a regular PDF, not a voucher printout from Tripletex. Individual invoices and receipts are uploaded under Inbox or directly on the voucher.',
+  'Excel-filen er større enn 50 MB. Eksporter ett år om gangen eller bruk SAF-T.':
+    'The Excel file is larger than 50 MB. Export one year at a time or use SAF-T.',
+  'Regnearket har ingen regnskapsdata som Myntos gjenkjenner.':
+    'The spreadsheet contains no accounting data that Myntos recognises.',
+  'Regnearket inneholder verken hovedbok, saldobalanse, fakturaer, utgifter, kunder/leverandører eller produkter som Myntos gjenkjenner.':
+    'The spreadsheet does not contain a general ledger, trial balance, invoices, expenses, customers/suppliers, or products that Myntos recognises.',
+  'ZIP-filen er skadet og kan ikke åpnes. Last den ned på nytt.':
+    'The ZIP file is corrupted and cannot be opened. Download it again.',
+  'ZIP-arkivet inneholder verken SAF-T, hovedbok eller gjenkjennelige bilagsvedlegg.':
+    'The ZIP archive contains neither SAF-T, a general ledger, nor recognisable voucher attachments.',
+  'Filen er tom.': 'The file is empty.',
+  'Filen ble ikke gjenkjent som SAF-T, Tripletex CSV, SIE4, GBAT10, hovedbok, saldobalanse, faktura-/utgiftsliste, kontakt-/produktliste eller bilagsarkiv.':
+    'The file was not recognised as SAF-T, Tripletex CSV, SIE4, GBAT10, general ledger, trial balance, invoice/expense list, contact/product list, or voucher archive.',
+};
+
+function translateDetectSummary(raw: string): string | null {
+  if (Object.hasOwn(DETECT_SUMMARY_EXACT_EN, raw)) return DETECT_SUMMARY_EXACT_EN[raw]!;
+  const xlErr = /^Excel-filen kunne ikke leses: (.+)\.$/.exec(raw);
+  if (xlErr !== null) return `The Excel file could not be read: ${xlErr[1]}.`;
+  const xmlRoot =
+    /^XML-fil med rotelement «(.+)» \(ikke SAF-T, camt\.053, EHF, mva-melding eller A07\)\.$/.exec(
+      raw,
+    );
+  if (xmlRoot !== null) {
+    return `XML file with root element "${xmlRoot[1]}" (not SAF-T, camt.053, EHF, VAT return, or A07).`;
+  }
+  return null;
+}
+
+function translateKeptSummaryText(raw: string): string {
+  return raw
+    .replace(/La ([\d\s\u00a0]+) vedlegg rett på bilagene\./g, (_m, n: string) =>
+      `Attached ${n} ${n.trim() === '1' ? 'file' : 'files'} straight onto vouchers.`,
+    )
+    .replace(/([\d\s\u00a0]+) bilagsvedlegg var lagt på fra før\./g, (_m, n: string) =>
+      `${n} voucher ${n.trim() === '1' ? 'attachment was' : 'attachments were'} already attached.`,
+    )
+    .replace(/La til ([\d\s\u00a0]+) produkt(?:er)?\./g, (_m, n: string) =>
+      `Added ${n} ${n.trim() === '1' ? 'product' : 'products'}.`,
+    )
+    .replace(/Tok vare på ([\d\s\u00a0]+) dokument(?:er)? fra eksporten\./g, (_m, n: string) =>
+      `Archived ${n} ${n.trim() === '1' ? 'document' : 'documents'} from the export.`,
+    )
+    .replace(/([\d\s\u00a0]+) dokument(?:er)? var tatt vare på fra før\./g, (_m, n: string) =>
+      `${n} ${n.trim() === '1' ? 'document was' : 'documents were'} already archived.`,
+    )
+    .replace(/([\d\s\u00a0]+) fil(?:er)? i eksporten ble ikke tatt vare på\./g, (_m, n: string) =>
+      `${n} ${n.trim() === '1' ? 'file' : 'files'} in the export ${n.trim() === '1' ? 'was' : 'were'} not archived.`,
+    );
+}
+
+function translateAddedList(raw: string): string {
+  return raw
+    .split(', ')
+    .map((item) =>
+      item
+        .replace(/^([\d\s\u00a0]+) konto(?:er)?$/, (_m, n: string) =>
+          `${n} ${n.trim() === '1' ? 'account' : 'accounts'}`,
+        )
+        .replace(
+          /^([\d\s\u00a0]+) (?:kunde eller leverandør|kunder og leverandører)$/,
+          (_m, n: string) =>
+            `${n} ${n.trim() === '1' ? 'customer or supplier' : 'customers and suppliers'}`,
+        )
+        .replace(
+          /^([\d\s\u00a0]+) (?:avdeling eller produkt|avdelinger og produkter)$/,
+          (_m, n: string) =>
+            `${n} ${n.trim() === '1' ? 'department or product' : 'departments and products'}`,
+        )
+        .replace(/^([\d\s\u00a0]+) produkt(?:er)?$/, (_m, n: string) =>
+          `${n} ${n.trim() === '1' ? 'product' : 'products'}`,
+        ),
+    )
+    .join(', ');
+}
+
 const PATTERNS: readonly PatternRule[] = [
   // --- Shared dynamic patterns across bookkeeping pages ---
   {
@@ -33,12 +199,41 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Org. no. $1',
   },
   {
-    pattern: /^(\d+) bilag$/,
-    replace: (_m, n) => `${n} ${n === '1' ? 'voucher' : 'vouchers'}`,
+    pattern: /^([\d\s\u00a0]+) bilag$/,
+    replace: (_m, n) => `${n} ${n.trim() === '1' ? 'voucher' : 'vouchers'}`,
+  },
+  {
+    pattern: /^([\d\s\u00a0]+) bilag\.$/,
+    replace: (_m, n) => `${n} ${n.trim() === '1' ? 'voucher' : 'vouchers'}.`,
+  },
+  {
+    pattern: /^([\d\s\u00a0]+) linjer?$/,
+    replace: (_m, n) => `${n} ${n.trim() === '1' ? 'line' : 'lines'}`,
+  },
+  {
+    pattern: /^([\d\s\u00a0]+) dokument(?:er)?$/,
+    replace: (_m, n) => `${n} ${n.trim() === '1' ? 'document' : 'documents'}`,
+  },
+  {
+    pattern: /^(.+) via «(.+)»$/,
+    replace: (_m, who, via) => `${who === 'Ukjent' ? 'Unknown' : who} via "${via}"`,
+  },
+  {
+    pattern: /^via «(.+)»$/,
+    replace: 'via "$1"',
   },
   {
     pattern: /^Måned (\d+)$/,
     replace: 'Month $1',
+  },
+  {
+    pattern:
+      /^(Januar|Februar|Mars|April|Mai|Juni|Juli|August|September|Oktober|November|Desember) (\d{4}) \((\d+) mnd\)$/i,
+    replace: (_m, mon, year, n) => `${translateMonth(mon)} ${year} (${n} mo)`,
+  },
+  {
+    pattern: /^(\d{4}-\d{2}) \((\d+) mnd\)$/,
+    replace: '$1 ($2 mo)',
   },
   {
     pattern:
@@ -68,11 +263,20 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Payment recorded · Voucher $1',
   },
   {
-    pattern: /^(.+ kr) (inn|ut)((?: · .*)?)$/,
+    pattern: /^((?:[−-]?NOK\s[\d,.\s]+|.+ kr)) (inn|ut)((?: · .*)?)$/,
     replace: (_m, amount, dir, rest) => {
       const enRest = rest
-        .replace(/ · 1 bilagsfil lagret$/, ' · 1 supporting file saved')
-        .replace(/ · (\d+) bilagsfiler lagret$/, ' · $1 supporting files saved');
+        ? rest
+            .split(' · ')
+            .map((seg: string, idx: number) => {
+              if (idx === 0) return seg;
+              if (seg === '1 bilagsfil lagret') return '1 supporting file saved';
+              const filesMatch = /^(\d+) bilagsfiler lagret$/.exec(seg);
+              if (filesMatch !== null) return `${filesMatch[1]} supporting files saved`;
+              return translateCashFlowLabel(seg);
+            })
+            .join(' · ')
+        : '';
       return `${amount} ${dir === 'inn' ? 'in' : 'out'}${enRest}`;
     },
   },
@@ -83,6 +287,119 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Bilagsfiler \((\d+)\)$/,
     replace: 'Supporting files ($1)',
+  },
+  // --- /kontantstrom/ bulk Excel import ---
+  {
+    pattern: /^Alle \((\d+)\)$/,
+    replace: 'All ($1)',
+  },
+  {
+    pattern: /^Klare \((\d+)\)$/,
+    replace: 'Ready ($1)',
+  },
+  {
+    pattern: /^Feil \((\d+)\)$/,
+    replace: 'Errors ($1)',
+  },
+  {
+    pattern: /^Bokfør (\d+) betaling(?:er)?$/,
+    replace: (_m, n) => `Post ${n} ${n === '1' ? 'payment' : 'payments'}`,
+  },
+  {
+    pattern:
+      /^Forhåndsvisning klar: (\d+) av (\d+) rader kan bokføres \((\d+) feil\)\. Klikk «Rett» eller «Tilpass» på hver rad\.$/,
+    replace: (_m, valid, total, errs) =>
+      `Preview ready: ${valid} of ${total} rows can be posted (${errs} ${errs === '1' ? 'error' : 'errors'}). Click "Correct" or "Adjust" on any row.`,
+  },
+  {
+    pattern:
+      /^Forhåndsvisning klar: (\d+) av (\d+) rader kan bokføres\. Klikk «Tilpass» hvis du vil justere en rad før bokføring\.$/,
+    replace:
+      'Preview ready: $1 of $2 rows can be posted. Click "Adjust" if you want to edit any row before posting.',
+  },
+  {
+    pattern: /^Forhåndsvisning klar: (\d+) av (\d+) rader kan bokføres \((\d+) feil\)\.$/,
+    replace: (_m, valid, total, errs) =>
+      `Preview ready: ${valid} of ${total} rows can be posted (${errs} ${errs === '1' ? 'error' : 'errors'}).`,
+  },
+  {
+    pattern: /^Forhåndsvisning klar: (\d+) av (\d+) rader kan bokføres\.$/,
+    replace: 'Preview ready: $1 of $2 rows can be posted.',
+  },
+  {
+    pattern:
+      /^Ingen rader kan bokføres ennå \((\d+) feil\)\. Klikk «Rett» på en rad for å tilpasse den direkte her, eller last opp en ny fil\.$/,
+    replace: (_m, errs) =>
+      `No rows can be posted yet (${errs} ${errs === '1' ? 'error' : 'errors'}). Click "Correct" on a row to adjust it right here, or upload another file.`,
+  },
+  {
+    pattern:
+      /^Ingen valgte rader kan bokføres \((\d+) feil\)\. Klikk «Rett» på en rad for å justere den\.$/,
+    replace: (_m, errs) =>
+      `No selected rows can be posted (${errs} ${errs === '1' ? 'error' : 'errors'}). Click "Correct" on a row to adjust it.`,
+  },
+  {
+    pattern: /^Oppdatert: (\d+) av (\d+) valgte rader kan bokføres \((\d+) feil\)\.$/,
+    replace: (_m, ready, total, errs) =>
+      `Updated: ${ready} of ${total} selected rows can be posted (${errs} ${errs === '1' ? 'error' : 'errors'}).`,
+  },
+  {
+    pattern: /^Oppdatert: (\d+) av (\d+) valgte rader er klare for bokføring\.$/,
+    replace: 'Updated: $1 of $2 selected rows are ready to post.',
+  },
+  {
+    pattern: /^Ingen rader kan bokføres \((\d+) feil\)\. Rett feilene i filen og last opp på nytt\.$/,
+    replace: (_m, errs) =>
+      `No rows can be posted (${errs} ${errs === '1' ? 'error' : 'errors'}). Fix the errors in the file and upload again.`,
+  },
+  {
+    pattern: /^Bokførte (\d+) betaling(?:er)? i registeret\.$/,
+    replace: (_m, n) => `Posted ${n} ${n === '1' ? 'payment' : 'payments'} to the register.`,
+  },
+  {
+    pattern: /^Bokførte (\d+) betaling(?:er)? i registeret \((\d+) rader ble hoppet over pga\. feil\)\.$/,
+    replace: (_m, n, errs) =>
+      `Posted ${n} ${n === '1' ? 'payment' : 'payments'} to the register (${errs} ${errs === '1' ? 'row was' : 'rows were'} skipped due to errors).`,
+  },
+  {
+    pattern: /^(\d+) av (\d+) rader klare$/,
+    replace: '$1 of $2 rows ready',
+  },
+  {
+    pattern: /^(\d+) rader har feil$/,
+    replace: (_m, n) => `${n} ${n === '1' ? 'row has' : 'rows have'} errors`,
+  },
+  {
+    pattern:
+      /^(\d+) rad(?:er)? ligner allerede bokførte betalinger på samme dato og beløp\. Fjern avkrysningen på duplikater eller kontroller før du bokfører\.$/,
+    replace: (_m, n) =>
+      `${n} ${n === '1' ? 'row matches an' : 'rows match'} already-posted payment${n === '1' ? '' : 's'} with the same date and amount. Uncheck duplicates or review before posting.`,
+  },
+  {
+    pattern: /^(\d+) rad(?:er)? ligner allerede bokførte betalinger på samme dato og beløp\. Kontroller før du bokfører for å unngå dobbeltføring\.$/,
+    replace: (_m, n) =>
+      `${n} ${n === '1' ? 'row matches an' : 'rows match'} already-posted payment${n === '1' ? '' : 's'} with the same date and amount. Review before posting to avoid duplicates.`,
+  },
+  {
+    pattern: /^Delvis mva: (.+) mva og (.+) uten mva\.$/,
+    replace: 'Partial VAT: $1 VAT and $2 VAT-free.',
+  },
+  {
+    pattern: /^Ta med rad (\d+)$/,
+    replace: 'Include row $1',
+  },
+  {
+    pattern: /^(\d+) betaling(?:er)? krever bilag etter bokføringsloven\. Du kan legge ved kvitteringer på hvert bilag i registeret etterpå\.$/,
+    replace: (_m, n) =>
+      `${n} ${n === '1' ? 'payment requires' : 'payments require'} supporting documentation under Norwegian bookkeeping law. You can attach receipts to each voucher in the register afterwards.`,
+  },
+  {
+    pattern: /^Valgt fil: (.+)$/,
+    replace: 'Selected file: $1',
+  },
+  {
+    pattern: /^bokført som bilag (.+)$/,
+    replace: 'posted as voucher $1',
   },
   {
     pattern: /^Vis de (\d+) filene$/,
@@ -195,8 +512,45 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Could not read the receipt: $1 Fill in the form manually.',
   },
   {
-    pattern: /^(.+) bilag\. Legg ved PDF-en i registeret under\.$/,
-    replace: '$1 voucher. Attach the PDF in the register below.',
+    pattern: /^Vi fikk ikke oppdatert forslaget: (.+)$/,
+    replace: 'Could not update the suggestion: $1',
+  },
+  {
+    pattern: /^En føring mangler bilag\. Legg ved PDF-en i registeret under\.$/,
+    replace: '1 entry is missing a receipt. Attach the PDF in the register below.',
+  },
+  {
+    pattern: /^(\d+) føringer mangler bilag\. Legg ved PDF-en i registeret under\.$/,
+    replace: '$1 entries are missing receipts. Attach the PDF in the register below.',
+  },
+  {
+    pattern: /^En føring mangler bilag\.$/,
+    replace: '1 entry is missing a receipt.',
+  },
+  {
+    pattern: /^(\d+) føringer mangler bilag\.$/,
+    replace: '$1 entries are missing receipts.',
+  },
+  {
+    pattern: /^(.+), linje (\d+)$/,
+    replace: (_m, label, n) => `${DIMENSION_NAME_EN[label] ?? label}, line ${n}`,
+  },
+  {
+    pattern: /^(.+) \(deaktivert\)$/,
+    replace: '$1 (disabled)',
+  },
+  // Derived cash-flow helper notes (refunds & credit notes from backend/src/myntos/domain/ledger/cashflow.py)
+  {
+    pattern:
+      /^Penger tilbake på noe som ble ført som «(.+)»\. Beløpet føres mot samme konto \((\d+)\), så kostnaden går ned\.( Fradraget for inngående mva reverseres i samme føring\.)?$/,
+    replace: (_m, label, acc, vat) =>
+      `Money returned on something recorded as "${CASH_FLOW_LABELS_EN[label] ?? label}". The amount is posted to the same account (${acc}), reducing the expense.${vat ? ' The input VAT deduction is reversed in the same entry.' : ''}`,
+  },
+  {
+    pattern:
+      /^Penger tilbake til en kunde på noe som ble ført som «(.+)»\. Beløpet føres mot samme konto \((\d+)\), så inntekten går ned\.( Den utgående mvaen på salget reverseres i samme føring\.)?$/,
+    replace: (_m, label, acc, vat) =>
+      `Money returned to a customer on something recorded as "${CASH_FLOW_LABELS_EN[label] ?? label}". The amount is posted to the same account (${acc}), reducing revenue.${vat ? ' The output VAT on the sale is reversed in the same entry.' : ''}`,
   },
 
   // --- /bilag/ ---
@@ -209,18 +563,29 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Show lines in voucher $1',
   },
   {
-    pattern: /^Konto (\d+)(.*): (\d+) bilag\. Saldo før perioden (.+), etter (.+)\.$/,
-    replace: (_m, acc, desc, n, before, after) =>
-      `Account ${acc}${desc}: ${n} ${n === '1' ? 'voucher' : 'vouchers'}. Balance before period ${before}, after ${after}.`,
+    pattern: /^Konto (\d+)(.*): ([\d\s\u00a0]+) bilag\. Saldo før perioden (.+), etter (.+)\.$/,
+    replace: (_m, acc, desc, n, before, after) => {
+      const trimmedDesc = desc.trim();
+      const enDesc = trimmedDesc
+        ? ` ${ACCOUNT_DESCRIPTIONS_EN[trimmedDesc] ?? trimmedDesc}`
+        : '';
+      return `Account ${acc}${enDesc}: ${n} ${n.trim() === '1' ? 'voucher' : 'vouchers'}. Balance before period ${before}, after ${after}.`;
+    },
   },
   {
     pattern: /^Konto (\d+)(.*): (.+)\. Saldo før perioden (.+), etter (.+)\.$/,
-    replace: 'Account $1$2: $3. Balance before period $4, after $5.',
+    replace: (_m, acc, desc, count, before, after) => {
+      const trimmedDesc = desc.trim();
+      const enDesc = trimmedDesc
+        ? ` ${ACCOUNT_DESCRIPTIONS_EN[trimmedDesc] ?? trimmedDesc}`
+        : '';
+      return `Account ${acc}${enDesc}: ${count}. Balance before period ${before}, after ${after}.`;
+    },
   },
   {
-    pattern: /^(\d+) bilag, viser (\d+)\.$/,
+    pattern: /^([\d\s\u00a0]+) bilag, viser ([\d\s\u00a0]+)\.$/,
     replace: (_m, total, shown) =>
-      `${total} ${total === '1' ? 'voucher' : 'vouchers'}, showing ${shown}.`,
+      `${total} ${total.trim() === '1' ? 'voucher' : 'vouchers'}, showing ${shown}.`,
   },
 
   // --- /manuelt-bilag/ ---
@@ -295,20 +660,25 @@ const PATTERNS: readonly PatternRule[] = [
       '$1 These documents were not saved: $2. Attach them again from the list below.',
   },
   {
+    pattern: /^Retter (.+?)\. (Rettet med|Reversert med) (.+)\.$/,
+    replace: (_m, first, verb, second) =>
+      `Corrects ${translateVoucherRef(first)}. ${verb === 'Rettet med' ? 'Corrected by' : 'Reversed by'} ${translateVoucherRef(second)}.`,
+  },
+  {
     pattern: /^Retter (.+)\.$/,
-    replace: 'Corrects $1.',
+    replace: (_m, ref) => `Corrects ${translateVoucherRef(ref)}.`,
   },
   {
     pattern: /^Rettet med (.+)\.$/,
-    replace: 'Corrected by $1.',
+    replace: (_m, ref) => `Corrected by ${translateVoucherRef(ref)}.`,
   },
   {
     pattern: /^Reverserer (.+)\.$/,
-    replace: 'Reverses $1.',
+    replace: (_m, ref) => `Reverses ${translateVoucherRef(ref)}.`,
   },
   {
     pattern: /^Reversert med (.+)\.$/,
-    replace: 'Reversed by $1.',
+    replace: (_m, ref) => `Reversed by ${translateVoucherRef(ref)}.`,
   },
 
   // --- /regnskap/ ---
@@ -328,6 +698,19 @@ const PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Per (.+)$/,
     replace: 'As of $1',
+  },
+  {
+    pattern: /^(.+) \((\d+) dager over forfall \((.+)\)\)$/,
+    replace: (_m, head, d, date) =>
+      `${head} (${d} ${d === '1' ? 'day' : 'days'} overdue (${date}))`,
+  },
+  {
+    pattern: /^(.+) \(Forfall (.+)\)$/,
+    replace: '$1 (Due $2)',
+  },
+  {
+    pattern: /^(\d+) dager over forfall \((.+)\)$/,
+    replace: (_m, d, date) => `${d} ${d === '1' ? 'day' : 'days'} overdue (${date})`,
   },
   {
     pattern: /^Forfall (.+)$/,
@@ -394,6 +777,32 @@ const PATTERNS: readonly PatternRule[] = [
       'Enabled because the company is registered with NACE industry code $1, which is agriculture or forestry.',
   },
   {
+    pattern: /^Landbruk er slått (på|av)\. (.+)$/,
+    replace: (_m, state, tail) => {
+      const enTail = tail
+        .replace(
+          /(\d+) kontoer er lagt til i kontoplanen\./g,
+          (_am: string, n: string) =>
+            `${n} ${n === '1' ? 'account has' : 'accounts have'} been added to the chart of accounts.`,
+        )
+        .replace(
+          /(Konto|Kontoene) (.+?) fantes fra før med et annet navn og er ikke endret\. Landbrukstypene som bruker (det nummeret|de numrene), fører dit\./g,
+          (_km: string, noun: string, nums: string, ref: string) =>
+            `${noun === 'Konto' ? 'Account' : 'Accounts'} ${nums} already existed with a different name and ${noun === 'Konto' ? 'was' : 'were'} not changed. Agriculture payment types using ${ref === 'det nummeret' ? 'that number' : 'those numbers'} will post there.`,
+        )
+        .replace(
+          /Kontoene står der fortsatt; deaktiver dem i listen hvis de er i veien\./g,
+          'The accounts remain in place; disable them in the list if they are in the way.',
+        );
+      return `Agriculture has been ${state === 'på' ? 'enabled' : 'disabled'}. ${enTail}`;
+    },
+  },
+  {
+    pattern: /^(\d+) kontoer er lagt til i kontoplanen\.$/,
+    replace: (_m, n) =>
+      `${n} ${n === '1' ? 'account has' : 'accounts have'} been added to the chart of accounts.`,
+  },
+  {
     pattern:
       /^(Konto|Kontoene) (.+) fantes fra før med et annet navn og er ikke endret\. Landbrukstypene som bruker (det nummeret|de numrene), fører dit\.$/,
     replace: (_m, noun, nums, ref) =>
@@ -414,10 +823,14 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Delete $1?',
   },
   {
+    pattern: /^(.+) \(lagt til\)$/,
+    replace: '$1 (added)',
+  },
+  {
     pattern:
       /^(\d+) linjer fra et annet program var bare delvis fordelt\. Resten står under «(.+)»\.$/,
-    replace:
-      '$1 lines imported from another program were only partially allocated. The remainder appears under "$2".',
+    replace: (_m, n, desc) =>
+      `${n} ${n === '1' ? 'line' : 'lines'} imported from another program ${n === '1' ? 'was' : 'were'} only partially allocated. The remainder appears under "${desc}".`,
   },
 
   // --- /perioder/ ---
@@ -509,6 +922,10 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Reason for reversing instalment $1 ($2), at least 10 characters',
   },
   {
+    pattern: /^(\d+) av (\d+) \((.+)\)$/,
+    replace: '$1 of $2 ($3)',
+  },
+  {
     pattern: /^Omklassifisering (.+): Debet (\d+) (.+) \/ Kredit (\d+) (.+)$/,
     replace: 'Reclassification $1: Debit $2 $3 / Credit $4 $5',
   },
@@ -574,13 +991,18 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Posted (voucher $1)',
   },
   {
-    pattern: /^Klar til føring per (.+): (.+) \((\d+) driftsmidler\)\.$/,
-    replace: (_m, date, total, n) =>
-      `Ready to post as of ${date}: ${total} (${n} ${n === '1' ? 'asset' : 'assets'}).`,
+    pattern:
+      /^Klar til føring per (.+?): (.+?) \((\d+) driftsmidler\)\.(?: Allerede ført for måneden: (.+)\.)?$/,
+    replace: (_m, date, total, n, already) =>
+      `Ready to post as of ${date}: ${total} (${n} ${n === '1' ? 'asset' : 'assets'}).${already ? ` Already posted for this month: ${already}.` : ''}`,
   },
   {
     pattern: /^Allerede ført for måneden: (.+)\.$/,
     replace: 'Already posted for this month: $1.',
+  },
+  {
+    pattern: /^«(.+)» er slettet fra registeret\.$/,
+    replace: '"$1" has been deleted from the register.',
   },
   {
     pattern: /^Endre «(.+)»$/,
@@ -640,27 +1062,41 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^(Skattepliktig forskjell \(grunnlag for utsatt skatt\)|Fradragsberettiget forskjell \(grunnlag for utsatt skattefordel\)|Ingen midlertidig forskjell): (.+)\. Beregnet utsatt skatt \(22 %\): (.+)\.$/,
-    replace: (_m, kind, diff, tax) => {
+      /^(Skattepliktig forskjell \(grunnlag for utsatt skatt\)|Fradragsberettiget forskjell \(grunnlag for utsatt skattefordel\)|Ingen midlertidig forskjell): (.+?)\. Beregnet utsatt skatt \(22 %\): (.+?)\.( Skattemessig saldo bygger på årets forslag \(ikke ført ennå\)\.)?$/,
+    replace: (_m, kind, diff, tax, unposted) => {
       const label =
         kind.startsWith('Skattepliktig')
           ? 'Taxable temporary difference (deferred tax liability basis)'
           : kind.startsWith('Fradragsberettiget')
             ? 'Deductible temporary difference (deferred tax asset basis)'
             : 'No temporary difference';
-      return `${label}: ${diff}. Estimated deferred tax (22%): ${tax}.`;
+      return `${label}: ${diff}. Estimated deferred tax (22%): ${tax}.${unposted ? " Tax declining-balance is based on this year's proposal (not yet posted)." : ''}`;
     },
   },
   {
-    pattern: /^Bilag (.+), (\d{4}-\d{2}-\d{2}): (.+) \(reversert\)$/,
-    replace: 'Voucher $1, $2: $3 (reversed)',
-  },
-  {
-    pattern: /^Bilag (.+), (\d{4}-\d{2}-\d{2}): (.+)$/,
-    replace: 'Voucher $1, $2: $3',
+    pattern: /^Bilag ([^,]+), ([^:]+): (.+)$/,
+    replace: (_m, no, date, rest) => {
+      const enRest = rest
+        .replace(/ \(reversert med bilag ([^)]*)\)$/, (_rm: string, revNo: string) =>
+          revNo.trim() ? ` (reversed with voucher ${revNo.trim()})` : ' (reversed)',
+        )
+        .replace(/ \[reversert med bilag ([^\]]*)\]$/, (_rm: string, revNo: string) =>
+          revNo.trim() ? ` [reversed with voucher ${revNo.trim()}]` : ' [reversed]',
+        )
+        .replace(/ \(reversert\)$/, ' (reversed)');
+      return `Voucher ${no}, ${date}: ${enRest}`;
+    },
   },
 
   // --- /avstemming/ ---
+  {
+    pattern: /^Forskuddsskatt (\d{4}), termin (\d+)$/,
+    replace: 'Advance tax $1, instalment $2',
+  },
+  {
+    pattern: /^Forskuddsskatt (\d{4})$/,
+    replace: 'Advance tax $1',
+  },
   {
     pattern: /^Kontoer: (.+)$/,
     replace: 'Accounts: $1',
@@ -693,6 +1129,23 @@ const PATTERNS: readonly PatternRule[] = [
   },
 
   // --- /inngaende-balanse/ ---
+  {
+    pattern: /^bilag ([^,]+), (.+)$/,
+    replace: 'voucher $1, $2',
+  },
+  {
+    pattern: /^bilag (.+)$/,
+    replace: 'voucher $1',
+  },
+  {
+    pattern: /^(\d+) (.+) \(fra (.+)\)$/,
+    replace: '$1 $2 (from $3)',
+  },
+  {
+    pattern: /^(.+) \((kunde|leverandør)(?:, org\.nr\. (.+))?\)$/,
+    replace: (_m, head, kind, org) =>
+      `${head} (${kind === 'kunde' ? 'customer' : 'supplier'}${org ? `, org. no. ${org}` : ''})`,
+  },
   {
     pattern: /^Inngående balanse er ført som bilag (.+), og saldobalansen er arkivert som bilag \((.+)\)\.$/,
     replace:
@@ -813,7 +1266,18 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Leste (\d+) kontoer \(debet (.+), kredit (.+)\)\.$/,
+      /^Leste (\d+) kontoer \(debet (.+?), kredit (.+?)\)\. (\d+) funn å rette før føring: (.+)$/,
+    replace: (_m, n, debit, credit, errs, msg) =>
+      `Read ${n} ${n === '1' ? 'account' : 'accounts'} (debit ${debit}, credit ${credit}). ${errs} ${errs === '1' ? 'issue' : 'issues'} to fix before posting: ${msg}`,
+  },
+  {
+    pattern:
+      /^Leste (\d+) kontoer \(debet (.+?), kredit (.+?)\)\. Balanserer\. Åpne Inngående balanse for å kontrollere og føre\.$/,
+    replace: (_m, n, debit, credit) =>
+      `Read ${n} ${n === '1' ? 'account' : 'accounts'} (debit ${debit}, credit ${credit}). Balances. Open Opening balance to review and post.`,
+  },
+  {
+    pattern: /^Leste (\d+) kontoer \(debet (.+), kredit (.+)\)\.$/,
     replace: 'Read $1 accounts (debit $2, credit $3).',
   },
   {
@@ -837,6 +1301,100 @@ const PATTERNS: readonly PatternRule[] = [
     pattern:
       /^Ferdig \((\d+) rader\): (\d+) opprettet, (\d+) duplikater, (\d+) feil\.$/,
     replace: 'Done ($1 rows): $2 created, $3 duplicates, $4 errors.',
+  },
+  {
+    pattern:
+      /^Forhåndsvisning \((\d+) fakturaer\): (\d+) klare, (\d+) feil\. Samlet beløp (.+)\.$/,
+    replace: 'Preview ($1 invoices): $2 ready, $3 errors. Total amount $4.',
+  },
+  {
+    pattern:
+      /^Ferdig \((\d+) fakturaer\): (\d+) importert \((\d+) utstedt\), (\d+) feil\.$/,
+    replace: 'Done ($1 invoices): $2 imported ($3 issued), $4 errors.',
+  },
+  {
+    pattern:
+      /^Forhåndsvisning \((\d+) rader\): (\d+) klare, (\d+) feil\. Samlet beløp (.+)\.$/,
+    replace: 'Preview ($1 rows): $2 ready, $3 errors. Total amount $4.',
+  },
+  {
+    pattern:
+      /^Ferdig \((\d+) rader\): (\d+) bokført betalt, (\d+) ubetalt på 2400, (\d+) feil\.$/,
+    replace: 'Done ($1 rows): $2 booked paid, $3 unpaid on 2400, $4 errors.',
+  },
+  {
+    pattern: /^Valgt fil: (.+) \((.+)\)$/,
+    replace: 'Selected file: $1 ($2)',
+  },
+  {
+    pattern: /^Fakturaer: (\d+) \((\d+) klare, (\d+) feil\)$/,
+    replace: 'Invoices: $1 ($2 ready, $3 errors)',
+  },
+  {
+    pattern: /^Rader: (\d+) \((\d+) klare, (\d+) feil\)$/,
+    replace: 'Rows: $1 ($2 ready, $3 errors)',
+  },
+  {
+    pattern: /^Netto: (.+)$/,
+    replace: 'Net: $1',
+  },
+  {
+    pattern: /^MVA: (.+)$/,
+    replace: 'VAT: $1',
+  },
+  {
+    pattern: /^Totalt: (.+)$/,
+    replace: 'Total: $1',
+  },
+  {
+    pattern: /^Brutto: (.+)$/,
+    replace: 'Gross: $1',
+  },
+  {
+    pattern: /^Utsted og bokfør (\d+) faktura(?:er)?$/,
+    replace: (_m, n) => `Issue and post ${n} ${n === '1' ? 'invoice' : 'invoices'}`,
+  },
+  {
+    pattern: /^Importer (\d+) fakturautkast$/,
+    replace: (_m, n) => `Import ${n} invoice ${n === '1' ? 'draft' : 'drafts'}`,
+  },
+  {
+    pattern: /^Importer (\d+) utgift(?:er)?$/,
+    replace: (_m, n) => `Import ${n} ${n === '1' ? 'expense' : 'expenses'}`,
+  },
+  {
+    pattern:
+      /^Forhåndsvisning klar: (\d+) av (\d+) fakturaer kan importeres \((\d+) feil\)\.$/,
+    replace: 'Preview ready: $1 of $2 invoices can be imported ($3 errors).',
+  },
+  {
+    pattern:
+      /^Ingen fakturaer kunne importeres \((\d+) feil\)\. Rett feilene i filen og prøv igjen\.$/,
+    replace: 'No invoices could be imported ($1 errors). Fix the errors in the file and try again.',
+  },
+  {
+    pattern:
+      /^Importert (\d+) utstedte fakturaer \((\d+) innbetalinger registrert, (\d+) feil\)\.$/,
+    replace: 'Imported $1 issued invoices ($2 payments recorded, $3 errors).',
+  },
+  {
+    pattern: /^Opprettet (\d+) fakturautkast \((\d+) feil\)\.$/,
+    replace: 'Created $1 invoice drafts ($2 errors).',
+  },
+  {
+    pattern:
+      /^Forhåndsvisning klar: (\d+) av (\d+) rader kan importeres \((\d+) feil\)\.$/,
+    replace: 'Preview ready: $1 of $2 rows can be imported ($3 errors).',
+  },
+  {
+    pattern:
+      /^Ingen utgifter kunne importeres \((\d+) feil\)\. Rett feilene i filen og prøv igjen\.$/,
+    replace: 'No expenses could be imported ($1 errors). Fix the errors in the file and try again.',
+  },
+  {
+    pattern:
+      /^Importert (\d+) betalte utgifter og (\d+) ubetalte leverandørfakturaer \((\d+) feil\)\.$/,
+    replace: 'Imported $1 paid expenses and $2 unpaid supplier invoices ($3 errors).',
   },
   {
     pattern:
@@ -867,15 +1425,35 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^Alt stemmer (.+): (\d+) kontoer, (\d+) kunder og leverandører og mva for (\d+) terminer er likt i begge programmene\.$/,
-    replace:
-      'Everything matches $1: $2 accounts, $3 customers and suppliers, and VAT across $4 periods match in both programs.',
+      /^Alt stemmer (.+?): (\d+) kontoer, (\d+) kunder og leverandører og mva for (\d+) terminer er likt i begge programmene\.$/,
+    replace: (_m, span, acc, parties, terms) =>
+      `Everything matches ${translateSpan(span)}: ${acc} accounts, ${parties} customers and suppliers, and VAT across ${terms} periods match in both programs.`,
   },
   {
     pattern:
-      /^De to programmene skiller lag (.+): (\d+) kontoer, (\d+) kunder og leverandører og (\d+) mva-linjer er ulike\.$/,
-    replace:
-      'The two programs differ $1: $2 accounts, $3 customers and suppliers, and $4 VAT lines differ.',
+      /^De to programmene skiller lag (.+?): (\d+) kontoer, (\d+) kunder og leverandører og (\d+) mva-linjer er ulike\.$/,
+    replace: (_m, span, acc, parties, vat) =>
+      `The two programs differ ${translateSpan(span)}: ${acc} accounts, ${parties} customers and suppliers, and ${vat} VAT lines differ.`,
+  },
+  {
+    pattern: /^fra (.+) til (.+)$/,
+    replace: 'from $1 to $2',
+  },
+  {
+    pattern: /^(kunde|leverandør), (.+)$/,
+    replace: (_m, kind, org) => `${kind === 'kunde' ? 'customer' : 'supplier'}, ${org}`,
+  },
+  {
+    pattern:
+      /^(.+?) (til gode|å betale) etter Myntos · (ikke noe mva-oppgjør i filene|mva-oppgjør i filene, bilag ([^,]+)(?:, som sier (.+))?)$/,
+    replace: (_m, amount, dir, right, vno, says) => {
+      const enDir = dir === 'til gode' ? 'refundable' : 'payable';
+      const enRight =
+        right === 'ikke noe mva-oppgjør i filene'
+          ? 'no VAT settlement in the files'
+          : `VAT settlement in the files, voucher ${vno}${says ? `, showing ${says}` : ''}`;
+      return `${amount} ${enDir} per Myntos · ${enRight}`;
+    },
   },
   {
     pattern:
@@ -890,10 +1468,21 @@ const PATTERNS: readonly PatternRule[] = [
       `${n} ${n === '1' ? 'period has' : 'periods have'} been marked as submitted from another program. You can view them under VAT return, where this can also be undone.`,
   },
   {
+    pattern: /^«([^»]+)» ble gjenkjent som (.+) \(se under\)\.$/,
+    replace: (_m, name, label) =>
+      `"${name}" was recognised as ${EXPORT_TYPE_LOWER_EN[label.toLowerCase()] ?? label} (see below).`,
+  },
+  {
     pattern:
       /^«(.+)» ble gjenkjent som bilagsutskrift fra Tripletex og lagt i «Vedlegg fra Tripletex» under\.$/,
     replace:
       '"$1" was recognised as a Tripletex voucher printout and placed under "Attachments from Tripletex" below.',
+  },
+  {
+    pattern:
+      /^«(.+?)» er en PDF\. Myntos leser samlet bilagsutskrift \(PDF\) fra (.+?)\. Har du bilagsvedlegg fra (.+?) som ZIP-arkiv, kan du slippe ZIP-en rett i feltet over\.$/,
+    replace:
+      '"$1" is a PDF. Myntos reads combined voucher printouts (PDF) from $2. If you have voucher attachments from $3 as a ZIP archive, you can drop the ZIP straight into the field above.',
   },
   {
     pattern:
@@ -930,9 +1519,60 @@ const PATTERNS: readonly PatternRule[] = [
       '"$1" was not recognised as SAF-T, Tripletex CSV, SIE4, GBAT10, Excel/CSV, or a PDF printout.',
   },
   {
+    pattern: /^«([^»]+)»: (.+)$/,
+    replace: (full, name, summary) => {
+      const en = translateDetectSummary(summary);
+      return en !== null ? `"${name}": ${en}` : full;
+    },
+  },
+  {
     pattern:
       /^Filene er fra (.+), så (.+) er valgt som programmet du kommer fra\.$/,
     replace: 'The files are from $1, so $2 has been selected as your previous program.',
+  },
+  {
+    pattern:
+      /^Fra (.+?) kan du laste opp regnskapsdumpen \((.+?)\) slik den er, helt uten SAF-T\. Myntos leser kontoplan, parter, produkter og bilag, legger bilagsbilder og PDF-er rett på hvert bilag, og tar vare på fakturaer og resten av arkivet\.$/,
+    replace:
+      'From $1 you can upload the accounting dump ($2) as it is, completely without SAF-T. Myntos reads the chart of accounts, parties, products, and vouchers, attaches receipt images and PDFs directly to each voucher, and archives invoices and the rest of the files.',
+  },
+  {
+    pattern:
+      /^Fra (.+?) kan du laste opp den komplette eksporten \((.+?)\) slik den er\. Myntos tar ut SAF-T-filen for hvert år, og når du fører, tar Myntos vare på kvitteringene, fakturaene og resten av filene i den, med mappen de lå i\.$/,
+    replace: (_m, prog, expName) => {
+      const enExp =
+        expName === 'Eksport av firma og regnskapsdata (.zip)'
+          ? 'Export of company and accounting data (.zip)'
+          : expName;
+      return `From ${prog} you can upload the complete export (${enExp}) as it is. Myntos extracts the SAF-T file for each year, and when you post, Myntos archives the receipts, invoices, and remaining files with their original folders.`;
+    },
+  },
+  {
+    pattern:
+      /^Myntos leser både SAF-T og Tripletex Årsregnskap \(ZIP\/CSV\)\. Kvitteringene og fakturaene bak bilagene henter du fra utskriften av bilagene i (.+?), i kortet «Vedlegg fra (.+?)» under, eller som bilags-ZIP\.$/,
+    replace:
+      'Myntos reads both SAF-T and Tripletex Annual Accounts (ZIP/CSV). Bring over the receipts and invoices behind vouchers from the voucher printout in $1, in the "Attachments from $2" card below, or as a voucher ZIP.',
+  },
+  {
+    pattern:
+      /^Regnskapsdumpen fra (.+?) inneholder både bilag, kontoplan, parter, produkter og alle PDF-er og bilder\. Myntos kobler bilagsvedleggene rett på hvert bilag automatisk og tar vare på resten av arkivet\.$/,
+    replace:
+      'The accounting dump from $1 contains vouchers, chart of accounts, parties, products, and all PDFs and images. Myntos automatically binds voucher attachments directly to each voucher and archives the rest.',
+  },
+  {
+    pattern:
+      /^Kvitteringene og fakturaene bak bilagene er med i den komplette eksporten fra (.+?)\. Laster du opp den, tar Myntos vare på dem med mappen de lå i\. Du kan også slippe et separat bilagsarkiv \(ZIP\) rett på siden\.$/,
+    replace:
+      'The receipts and invoices behind vouchers are included in the complete export from $1. If you upload it, Myntos archives them with their original folders. You can also drop a separate voucher archive (ZIP) directly onto the page.',
+  },
+  {
+    pattern:
+      /^Støttede eksporter for (.+?): (.+?) Har du et bilagsarkiv \(ZIP med PDF\/bilder\), kan du slippe det rett i opplastingsfeltet\.$/,
+    replace: (_m, prog, summary) => {
+      const enProg = prog === 'det gamle programmet' ? 'your previous program' : prog;
+      const enSummary = Object.hasOwn(EXACT, summary) ? EXACT[summary]! : summary;
+      return `Supported exports for ${enProg}: ${enSummary} If you have a voucher archive (ZIP with PDFs/images), you can drop it straight into the upload area.`;
+    },
   },
   {
     pattern: /^Slik tar du filene ut av (.+)$/,
@@ -940,7 +1580,40 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Slik finner du eksportfilene i (.+)$/,
-    replace: 'How to find the export files in $1',
+    replace: (_m, prog) =>
+      `How to find the export files in ${prog === 'det gamle programmet' ? 'your previous program' : prog}`,
+  },
+  {
+    pattern: /^«([^»]+)» \(([^)]+)\) har (.+)\.$/,
+    replace: (full, name, size, bits) => {
+      if (
+        !bits.includes('bilagsvedlegg') &&
+        !bits.includes('dokument') &&
+        !bits.includes('produkt')
+      ) {
+        return full;
+      }
+      const enBits = bits
+        .split(' og ')
+        .map((bit: string) =>
+          bit
+            .replace(
+              /^([\d\s\u00a0]+) bilagsvedlegg som legges rett på bilagene$/,
+              (_bm: string, n: string) =>
+                `${n} voucher ${n.trim() === '1' ? 'attachment' : 'attachments'} bound directly onto vouchers`,
+            )
+            .replace(
+              /^([\d\s\u00a0]+) (?:annet dokument|andre dokumenter) til dokumentarkivet$/,
+              (_bm: string, n: string) =>
+                `${n} other ${n.trim() === '1' ? 'document' : 'documents'} for the document archive`,
+            )
+            .replace(/^([\d\s\u00a0]+) produkt(?:er)?$/, (_bm: string, n: string) =>
+              `${n} ${n.trim() === '1' ? 'product' : 'products'}`,
+            ),
+        )
+        .join(' and ');
+      return `"${name}" (${size}) contains ${enBits}.`;
+    },
   },
   {
     pattern:
@@ -949,8 +1622,24 @@ const PATTERNS: readonly PatternRule[] = [
       `"${name}" contains ${n} ${n.trim() === '1' ? 'document' : 'documents'} (${size}) that will be archived in Myntos.`,
   },
   {
-    pattern: /^Ført ([\d\s\u00a0]+) bilag for (.+)\.$/,
-    replace: 'Posted $1 vouchers for $2.',
+    pattern: /^Ført ([\d\s\u00a0]+) bilag for ([^.]+)\.(.*)$/,
+    replace: (_m, n, span, tail) => {
+      let enTail = tail
+        .replace(
+          / Inngående balanse er ført per 1\. januar (\d{4})\./g,
+          ' Opening balance has been posted as of 1 January $1.',
+        )
+        .replace(
+          / La til ([^.]+)\./g,
+          (_am: string, list: string) => ` Added ${translateAddedList(list)}.`,
+        );
+      enTail = translateKeptSummaryText(enTail);
+      return `Posted ${n} ${n.trim() === '1' ? 'voucher' : 'vouchers'} for ${span}.${enTail}`;
+    },
+  },
+  {
+    pattern: /^Inngående balanse er ført per 1\. januar (\d{4})\.$/,
+    replace: 'Opening balance has been posted as of 1 January $1.',
   },
   {
     pattern:
@@ -963,30 +1652,78 @@ const PATTERNS: readonly PatternRule[] = [
         )
         .replace(
           / ([\d\s\u00a0]+) bilag er hentet før og hoppes over\./,
-          ' $1 vouchers were previously imported and will be skipped.',
+          (_am: string, already: string) =>
+            ` ${already} ${already.trim() === '1' ? 'voucher was' : 'vouchers were'} previously imported and will be skipped.`,
         );
       const count = n.trim();
       return `The files${sw ? ` from ${sw}` : ''} provide ${count} new ${count === '1' ? 'voucher' : 'vouchers'} for ${span}.${enTail}`;
     },
   },
   {
-    pattern: /^Tok vare på ([\d\s\u00a0]+) dokument(?:er)? fra eksporten\.$/,
-    replace: (_m, n) =>
-      `Archived ${n} ${n.trim() === '1' ? 'document' : 'documents'} from the export.`,
+    pattern:
+      /^(?:La [\d\s\u00a0]+ vedlegg rett på bilagene\.|[\d\s\u00a0]+ bilagsvedlegg var lagt på fra før\.|La til [\d\s\u00a0]+ produkt(?:er)?\.|Tok vare på [\d\s\u00a0]+ dokument(?:er)? fra eksporten\.|[\d\s\u00a0]+ dokument(?:er)? var tatt vare på fra før\.|[\d\s\u00a0]+ fil(?:er)? i eksporten ble ikke tatt vare på\.)(?: .*)?$/,
+    replace: (full) => translateKeptSummaryText(full),
   },
   {
-    pattern: /^La ([\d\s\u00a0]+) vedlegg rett på bilagene\.$/,
-    replace: (_m, n) => `Attached ${n} ${n.trim() === '1' ? 'file' : 'files'} straight onto vouchers.`,
+    pattern: /^La til ([^.]+)\.$/,
+    replace: (full, list) => {
+      const en = translateAddedList(list);
+      return en !== list ? `Added ${en}.` : full;
+    },
+  },
+  // --- /tidligere-program/ Tripletex printout review (lib/vedlegg.ts) ---
+  {
+    pattern: /^Legg ([\d\s\u00a0]+) dokument(?:er)? i bilagsarkivet$/,
+    replace: (_m, n) =>
+      `Add ${n} ${n.trim() === '1' ? 'document' : 'documents'} to the voucher archive`,
+  },
+  {
+    pattern: /^Utskriften har ([\d\s\u00a0]+) bilag fra ([^.]+)\.(.*)$/,
+    replace: (_m, n, sw, tail) => {
+      const enTail = tail
+        .replace(
+          / ([\d\s\u00a0]+) av dem har vedlegg(?:, som legges på ([\d\s\u00a0]+) bilag i Myntos)?\./g,
+          (_am: string, attach: string, docs?: string) =>
+            ` ${attach} of them have attachments${docs ? `, which will be attached to ${docs} ${docs.trim() === '1' ? 'voucher' : 'vouchers'} in Myntos` : ''}.`,
+        )
+        .replace(
+          / ([\d\s\u00a0]+) har bare ([^-]+)-siden med posteringene og får ingenting\./g,
+          ' $1 only have the $2 cover page with postings and will receive nothing.',
+        )
+        .replace(
+          / ([\d\s\u00a0]+) har fått dokumentet før\./g,
+          ' $1 already have the document attached.',
+        )
+        .replace(
+          / ([\d\s\u00a0]+) finnes ikke blant bilagene som er hentet\./g,
+          ' $1 were not found among the imported vouchers.',
+        );
+      return `The printout contains ${n} ${n.trim() === '1' ? 'voucher' : 'vouchers'} from ${sw}.${enTail}`;
+    },
+  },
+  {
+    pattern:
+      /^Lagt ([\d\s\u00a0]+) dokument(?:er)? i bilagsarkivet, fra ([\d\s\u00a0]+) bilag i (.+)\.$/,
+    replace: (_m, docs, vouchers, sw) =>
+      `Added ${docs} ${docs.trim() === '1' ? 'document' : 'documents'} to the voucher archive, from ${vouchers} ${vouchers.trim() === '1' ? 'voucher' : 'vouchers'} in ${sw}.`,
   },
   {
     pattern: /^Laster opp … (.+) av (.+)\. Hold siden åpen til filen er oppe\.$/,
     replace: 'Uploading … $1 of $2. Keep this page open until the file finishes uploading.',
   },
+  // Journal filter options on /bilag/: "<JournalLabel> (<count>)"
+  {
+    pattern: /^(.+?) \((\d+)\)$/,
+    replace: (full, head, n) => {
+      const en = JOURNAL_SHORT_LABELS_EN[head.trim()];
+      return en !== undefined ? `${en} (${n})` : full;
+    },
+  },
 ];
 
 const EXACT: Record<string, string> = {
   // =========================================================================
-  // /anlegg/ — Fixed assets & depreciation
+  // /anlegg/: Fixed assets & depreciation
   // =========================================================================
   'Registrer varige driftsmidler (30 000 kr eller mer) og bokfør både regnskapsmessige og skattemessige avskrivninger.':
     'Register long-term fixed assets (NOK 30,000 or more) and post both accounting and tax depreciation.',
@@ -1141,7 +1878,7 @@ const EXACT: Record<string, string> = {
   Nedskriv: 'Write down',
 
   // =========================================================================
-  // /avdelinger/ — Departments, projects & branches
+  // /avdelinger/: Departments, projects & branches
   // =========================================================================
   'Opprett avdelinger, prosjekter eller driftsgrener for å se resultat og nøkkeltall per del av virksomheten.':
     'Create departments, projects, or branches to track profit and loss and key figures for each part of the business.',
@@ -1193,7 +1930,7 @@ const EXACT: Record<string, string> = {
   Deaktivert: 'Disabled',
 
   // =========================================================================
-  // /avstemming/ — Reconciliation & tax settlement
+  // /avstemming/: Reconciliation & tax settlement
   // =========================================================================
   'Avstemming og skatteoppgjør | Myntos': 'Reconciliation and tax settlement | Myntos',
   'Årsoppgjør og kontroll': 'Year-end & controls',
@@ -1308,7 +2045,7 @@ const EXACT: Record<string, string> = {
   'Brreg utilgjengelig': 'Brreg unavailable',
 
   // =========================================================================
-  // /bilag/ — Vouchers / general journal
+  // /bilag/: Vouchers / general journal
   // =========================================================================
   'Alt som er ført i regnskapet, med bilagslinjer og kontobevegelser. Velg en konto for å se saldo og historikk.':
     'Everything posted in the books, with voucher lines and account movements. Select an account to view its balance and history.',
@@ -1344,7 +2081,7 @@ const EXACT: Record<string, string> = {
   Journal: 'Journal',
 
   // =========================================================================
-  // /inngaende-balanse/ — Opening balance
+  // /inngaende-balanse/: Opening balance
   // =========================================================================
   'Før inngående saldoer ved årsskiftet fra SAF-T eller saldobalanse, så bank, reskontro og egenkapital stemmer fra dag en.':
     'Post opening balances at the turn of the year from SAF-T or a trial balance, so bank, sub-ledgers, and equity match from day one.',
@@ -1388,7 +2125,7 @@ const EXACT: Record<string, string> = {
   kunde: 'customer',
 
   // =========================================================================
-  // /kontantstrom/ — Cash flow & payments register
+  // /kontantstrom/: Cash flow & payments register
   // =========================================================================
   'Henter registeret …': 'Loading register …',
   'Tips:': 'Tip:',
@@ -1557,7 +2294,7 @@ const EXACT: Record<string, string> = {
     'the account. Check that this matches your bank statement.',
 
   // =========================================================================
-  // /kontoplan/ — Chart of accounts (NS 4102)
+  // /kontoplan/: Chart of accounts (NS 4102)
   // =========================================================================
   'Administrer kontoer (NS 4102), kobling til næringsspesifikasjonen (SAF-T) og bankkontomerking.':
     'Manage accounts (NS 4102), mapping to the tax business specification (SAF-T), and bank account flags.',
@@ -1625,7 +2362,7 @@ const EXACT: Record<string, string> = {
   'det nummeret': 'that number',
 
   // =========================================================================
-  // /manuelt-bilag/ — Manual journal entries
+  // /manuelt-bilag/: Manual journal entries
   // =========================================================================
   'Før frie debet- og kreditposteringer uten banklinje, for eksempel ved årsslutt og omposteringer. Vanlige betalinger føres i':
     'Post free-form debit and credit entries without a bank line, for example at year-end or for reclassifications. Regular payments are recorded under',
@@ -1670,7 +2407,7 @@ const EXACT: Record<string, string> = {
   Reversering: 'Reversal',
 
   // =========================================================================
-  // /perioder/ — Period lock & audit event log
+  // /perioder/: Period lock & audit event log
   // =========================================================================
   'Kontroll og sporing': 'Control & audit trail',
   Periodelås: 'Period lock',
@@ -1735,7 +2472,7 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke hentet valgt regnskapsår.': 'Could not load the selected financial year.',
 
   // =========================================================================
-  // /periodisering/ — Accruals & deferrals
+  // /periodisering/: Accruals & deferrals
   // =========================================================================
   'Fordel forskuddsbetalte kostnader og inntekter jevnt over månedene de gjelder for, som balanserte bilag i':
     'Spread prepaid expenses and deferred revenue evenly across the months they apply to, as balanced vouchers in',
@@ -1821,7 +2558,7 @@ const EXACT: Record<string, string> = {
   Omklassifiseringsbilag: 'Reclassification voucher',
 
   // =========================================================================
-  // /regnskap/ — Financial reports & statutory specifications
+  // /regnskap/: Financial reports & statutory specifications
   // =========================================================================
   'Regnskap | Myntos': 'Accounting & reports | Myntos',
   'Regnskap og lovpålagte rapporter': 'Accounting & statutory reports',
@@ -1916,7 +2653,7 @@ const EXACT: Record<string, string> = {
   Balansekontroll: 'Balance check',
 
   // =========================================================================
-  // /tidligere-program/ — Import from another accounting program
+  // /tidligere-program/: Import from another accounting program
   // =========================================================================
   'Hent regnskapet fra et annet program | Myntos':
     'Import your books from another program | Myntos',
@@ -2003,6 +2740,8 @@ const EXACT: Record<string, string> = {
   'Gjenkjente tilleggsfiler': 'Recognised supplementary files',
   'Disse filene ble automatisk gjenkjent som bilagsarkiv, saldobalanse eller registre. Forhåndsvis først og importer det du ønsker.':
     'These files were automatically recognised as a voucher archive, trial balance, or registers. Preview first and import what you want.',
+  'Disse filene ble automatisk gjenkjent som bilagsarkiv, saldobalanse, fakturaer, utgifter eller registre. Forhåndsvis først og importer det du ønsker.':
+    'These files were automatically recognised as a voucher archive, trial balance, invoices, expenses, or registers. Preview first and import what you want.',
   'Dokumenter fra eksporten': 'Documents from the export',
   'Kvitteringene, fakturaene og de andre filene i eksporten fra det gamle programmet, med mappen de lå i. De ligger ikke på bilagene, fordi eksporten ikke sier hvilket bilag hvert dokument hører til, men de er tatt vare på i Myntos sammen med regnskapet.':
     'Receipts, invoices, and other files from the old program\'s export, keeping their original folder structure. They are not attached to individual vouchers because the export does not specify which voucher each file belongs to, but they are archived in Myntos alongside your books.',
@@ -2198,7 +2937,7 @@ const EXACT: Record<string, string> = {
   'regnskapsåret.': 'the financial year.',
   'årene under Årsavslutning, eldste først.': 'the years under Year-end closing, oldest first.',
 
-  // /tidligere-program/ — Portable regnskapsdump (Kronel & Myntos)
+  // /tidligere-program/: Portable regnskapsdump (Kronel & Myntos)
   'Myntos (regnskapsdump)': 'Myntos (accounting dump)',
   'Fra søsterprogrammet uten KI': 'From our AI-free sister program',
   'Flytt fra Kronel': 'Move from Kronel',
@@ -2235,6 +2974,325 @@ const EXACT: Record<string, string> = {
   'Nye produkter legges til automatisk': 'New products are added automatically',
   'Bilagsvedleggene (PDF og bilder) kobles automatisk rett på hvert bilag i bilagsarkivet. Øvrige dokumenter som fakturaer, rapporter og vedlegg tas vare på under «Dokumenter fra eksporten» på denne siden.':
     'Voucher attachments (PDFs and images) are automatically bound directly onto each voucher in the voucher archive. Other documents such as invoices, reports, and files are preserved under "Documents from the export" on this page.',
+
+  // /tidligere-program/: Plain-language spreadsheet import (sales invoices & expenses)
+  'Importer salgsfakturaer eller utgifter fra Excel / CSV':
+    'Import sales invoices or expenses from Excel / CSV',
+  'Har du ført fakturaer eller utgifter i Excel, Google Regneark eller et annet system? Last opp filen uten debet og kredit, forhåndsvis beløp og mva, og importer rett inn i Myntos.':
+    'Have you tracked invoices or expenses in Excel, Google Sheets, or another system? Upload the file without debits or credits, preview amounts and VAT, and import directly into Myntos.',
+  'Velg hva du vil importere': 'Choose what to import',
+  Salgsfakturaer: 'Sales invoices',
+  'Utgifter / leverandørfakturaer': 'Expenses / supplier bills',
+  'Last ned mal for salgsfakturaer (.csv)': 'Download sales invoice template (.csv)',
+  'Last ned mal for utgifter (.csv)': 'Download expense template (.csv)',
+  'Velg Excel- eller CSV-fil (.xlsx, .csv)': 'Choose Excel or CSV file (.xlsx, .csv)',
+  'Støtter kolonner som Fakturanr, Kunde, Orgnr, Fakturadato, Forfallsdato, Beskrivelse, Antall, Enhetspris eller Beløp inkl. mva, MVA og Betalt_dato. Rader med samme fakturanr samles på samme faktura.':
+    'Supports columns such as Invoice no, Customer, Org no, Invoice date, Due date, Description, Quantity, Unit price or Amount incl. VAT, VAT, and Paid date. Rows with the same invoice number are grouped onto one invoice.',
+  'Støtter kolonner som Dato, Forfallsdato, Fakturanr, Leverandør, Kategori (eller kontonr), Beskrivelse, Beløp, MVA og Status (betalt/ubetalt).':
+    'Supports columns such as Date, Due date, Invoice no, Supplier, Category (or account no), Description, Amount, VAT, and Status (paid/unpaid).',
+  'Hvordan skal fakturaene importeres?': 'How should the invoices be imported?',
+  'Opprett som utkast (anbefalt)': 'Create as drafts (recommended)',
+  'Utsted og bokfør direkte': 'Issue and post directly',
+  'Opprett nye kunder automatisk i kontaktregisteret':
+    'Automatically create new customers in the contact register',
+  'Registrer innbetaling for rader med betalingsdato':
+    'Record payment for rows with a payment date',
+  'Standard status når Status-kolonnen er tom': 'Default status when the Status column is blank',
+  'Allerede betalt (bank)': 'Already paid (bank)',
+  'Ubetalt leverandørfaktura (2400)': 'Unpaid supplier bill (2400)',
+  'Standard kategori hvis kolonnen mangler': 'Default category if column is missing',
+  'Annen driftskostnad (7790)': 'Other operating expense (7790)',
+  'Programvare og IT-tjenester (6810)': 'Software and IT services (6810)',
+  'Kontorrekvisita (6800)': 'Office supplies (6800)',
+  'Husleie (6300)': 'Rent (6300)',
+  'Telefon og internett (6900)': 'Phone and internet (6900)',
+  'Reisekostnad (7140)': 'Travel expense (7140)',
+  'Markedsføring (7320)': 'Marketing (7320)',
+  'Regnskap, revisor og konsulent (6700)': 'Accounting, audit, and consulting (6700)',
+  'Varekjøp (4000)': 'Cost of goods (4000)',
+  'Inventar og utstyr (6500)': 'Equipment and fixtures (6500)',
+  'Opprett nye leverandører automatisk i kontaktregisteret':
+    'Automatically create new suppliers in the contact register',
+  Forhåndsvis: 'Preview',
+  Importer: 'Import',
+  Utgifter: 'Expenses',
+  'Importer salgsfakturaer': 'Import sales invoices',
+  'Importer utgifter': 'Import expenses',
+  'Åpne i tabellvisning': 'Open in table view',
+  'Åpne Faktura': 'Open Invoices',
+  'Åpne Betalinger': 'Open Payments',
+  'Åpne Leverandørfakturaer': 'Open Supplier Bills',
+  'Velg en Excel- eller CSV-fil først.': 'Choose an Excel or CSV file first.',
+  'Kunne ikke lese regnearket.': 'Could not read the spreadsheet.',
+  'Kunne ikke laste ned malen.': 'Could not download the template.',
+  'Ny kunde': 'New customer',
+  'Ny leverandør': 'New supplier',
+  'Utstedt og betalt': 'Issued and paid',
+  Utstedt: 'Issued',
+  'Utkast opprettet': 'Draft created',
+  Klar: 'Ready',
+  Betalt: 'Paid',
+  'Ubetalt (2400)': 'Unpaid (2400)',
+  Bokført: 'Booked',
+  'Registrert (2400)': 'Registered (2400)',
+  Ref: 'Ref',
+  Kunde: 'Customer',
+  Dato: 'Date',
+  Linjer: 'Lines',
+  Netto: 'Net',
+  MVA: 'VAT',
+  Totalt: 'Total',
+  Status: 'Status',
+  Rad: 'Row',
+  Leverandør: 'Supplier',
+  Beskrivelse: 'Description',
+  Kategori: 'Category',
+  'MVA-kode': 'VAT code',
+  Brutto: 'Gross',
+  Type: 'Type',
+  Sum: 'Total',
+  Feil: 'Error',
+  'Mva-melding fra Altinn (XML)': 'VAT return from Altinn (XML)',
+  'A-melding avstemmingsrapport (A07)': 'A-melding reconciliation report (A07)',
+  'Mva-melding (XML) fra Altinn / Skatteetaten. Importeres under Mva-melding.':
+    'VAT return (XML) from Altinn / Skatteetaten. Import under VAT return.',
+  'Avstemmingsrapport for a-melding (A07). Importeres under A-melding.':
+    'A-melding reconciliation report (A07). Import under A-melding.',
+  'A-melding (A07)': 'A-melding (A07)',
+
+  // --- /kontantstrom/ placeholder & bulk Excel import ---
+  'Hva gjaldt betalingen?': 'What was the payment for?',
+  'Importer fra Excel': 'Import from Excel',
+  'Importer mange fra Excel': 'Bulk import from Excel',
+  'Importer betalinger fra Excel': 'Import payments from Excel',
+  'Last ned Excel-malen, fyll inn både inn- og utbetalinger (bank, kredittkort eller kontant), og last den opp under. Etter opplasting kan du forhåndsvise og tilpasse hver enkelt rad før du bokfører. Ikke endre kolonneoverskriftene i rad 3, ellers kan importen feile.':
+    'Download the Excel template, fill in both incoming and outgoing payments (bank, credit card, or cash), and upload it below. After uploading, you can preview and adjust each row before posting. Do not adjust the column headers in row 3, otherwise the import will fail.',
+  'Last ned Excel-malen, fyll inn både inn- og utbetalinger, og last den opp under. Ikke endre kolonneoverskriftene i rad 3, ellers kan importen feile.':
+    'Download the Excel template, fill in both incoming and outgoing payments, and upload it below. Do not adjust the column headers in row 3, otherwise the import will fail.',
+  'Last ned importmal (.xlsx)': 'Download Import Template (.xlsx)',
+  'Laster ned mal …': 'Downloading template …',
+  'Kunne ikke laste ned importmalen.': 'Could not download the import template.',
+  'Velg eller dra Excel- eller CSV-fil hit': 'Choose or drag an Excel or CSV file here',
+  'Støtter .xlsx og .csv (maks 5 MB, inntil 500 rader per opplasting).':
+    'Supports .xlsx and .csv (max 5 MB, up to 500 rows per upload).',
+  'Opprett nye motparter automatisk i kontaktregisteret':
+    'Automatically create new counterparties in the contact register',
+  'Støttede kolonner og tips': 'Supported columns and tips',
+  'Malen inneholder kolonnene Dato, Retning (Inn/Ut), Kategori, Beskrivelse, Beløp inkl. mva, MVA-kode, MVA-beløp (valgfritt), Motpart og Betalt via (Bankkonto, Kredittkort eller Kontant), samt egne faner med selskapets aktive kategorier og mva-koder. La MVA-beløp stå tomt for automatisk beregning, eller oppgi faktisk mva ved delvis mva (for eksempel på mobilregninger), så deler Myntos bilaget automatisk. Kjøp betalt med Kredittkort føres mot konto 2385, og selve kortregningen gjøres opp med kategorien «Betaling av kredittkort» fra Bankkonto. Slett eksempelradene før du laster opp.':
+    'The template includes the columns Date, Direction (In/Out), Category, Description, Amount incl. VAT, VAT code, VAT amount (optional), Counterparty, and Payment method (Bank, Credit card, or Cash), plus reference sheets with your company’s active categories and VAT codes. Leave VAT amount blank for automatic calculation, or enter the exact VAT on a mixed-VAT bill (such as a mobile phone bill) and Myntos splits the voucher automatically. Purchases paid by Credit card are posted to account 2385, and paying the card bill uses the category "Credit card bill payment" from Bank. Delete or overwrite the example rows before uploading.',
+  'Malen inneholder kolonnene Dato, Retning (Inn/Ut), Kategori, Beskrivelse, Beløp inkl. mva, MVA-kode, Motpart og Betalt via (Bankkonto/Kontant), samt egne faner med selskapets aktive kategorier og mva-koder. Slett eksempelradene før du laster opp.':
+    'The template includes the columns Date, Direction (In/Out), Category, Description, Amount incl. VAT, VAT code, Counterparty, and Payment method (Bank/Cash), plus reference sheets with your company’s active categories and VAT codes. Delete or overwrite the example rows before uploading.',
+  'Kontrollerer filen …': 'Checking file …',
+  'Kontrollerer endringene …': 'Checking changes …',
+  'Kunne ikke kontrollere endringene.': 'Could not validate the changes.',
+  'Kunne ikke bokføre betalingene.': 'Could not post the payments.',
+  'Bokfører betalingene …': 'Posting payments …',
+  'Velg ny fil': 'Choose another file',
+  'Importer en fil til': 'Import another file',
+  'Filtrer rader': 'Filter rows',
+  'Velg eller fjern alle rader': 'Select or deselect all rows',
+  'Velg kategori': 'Choose category',
+  'MVA-beløp (valgfritt)': 'VAT amount (optional)',
+  'Beregnes automatisk': 'Calculated automatically',
+  'La feltet stå tomt for full mva, eller oppgi faktisk mva (f.eks. på mobilregning).':
+    'Leave blank for full VAT, or enter the exact VAT (e.g. on a mobile phone bill).',
+  'Delvis mva på fakturaen?': 'Partial VAT on this bill?',
+  'Faktisk mva-beløp (valgfritt)': 'Exact VAT amount (optional)',
+  'La feltet stå tomt for full mva. Oppgi mva-beløpet fra fakturaen (for eksempel på mobilregninger) hvis bare deler av beløpet har mva, så deler Myntos bilaget automatisk i mva-pliktig og avgiftsfri del.':
+    'Leave blank for full VAT. Enter the exact VAT printed on the invoice (for example on mobile phone bills) when only part of the bill carries VAT, and Myntos automatically splits the voucher into taxable and VAT-free lines.',
+  'Delvis mva': 'Partial VAT',
+  'delvis mva, splittes automatisk i to linjer':
+    'partial VAT, automatically split into two lines',
+  'Hoppes over': 'Skipped',
+  Tilpass: 'Adjust',
+  'Kontroller endringer': 'Check changes',
+  Ferdig: 'Done',
+  'Forrige rad': 'Previous row',
+  'Neste rad': 'Next row',
+  Kredittkort: 'Credit card',
+  'Kredittkort (2385)': 'Credit card (2385)',
+  Kredittkortgjeld: 'Credit card balance',
+  'Betal kredittkortregning': 'Pay credit card bill',
+  'Betaling av kredittkortregning': 'Credit card bill payment',
+  Klare: 'Ready',
+  'Bokfør betalinger': 'Post payments',
+  'Ny motpart': 'New counterparty',
+  'Mulig duplikat': 'Possible duplicate',
+  'klar for bokføring': 'ready to post',
+  'mulig duplikat av allerede bokført betaling': 'possible duplicate of an already-posted payment',
+  Retning: 'Direction',
+  Beløp: 'Amount',
+  Inn: 'In',
+  Ut: 'Out',
+  'Ingen rader i dette filteret.': 'No rows match this filter.',
+  'Bokførte betalinger kan ikke slettes (bokføringsloven), bare reverseres eller rettes i registeret under.':
+    'Posted payments cannot be deleted (bokføringsloven), only reversed or corrected in the register below.',
+  'Polisenummer, avtaleperiode eller beregningsgrunnlag':
+    'Policy number, contract period, or calculation basis',
+  'Motpart (valgfritt)': 'Counterparty (optional)',
+
+  // --- Additional bookkeeping dynamic strings & lib helpers ---
+  'Aktivert.': 'Enabled.',
+  Privatuttak: 'Private drawings',
+  '(reversert:': '(reversed:',
+  'Regnskapsmessige og skattemessige verdier stemmer overens. Skattemessig saldo bygger på årets forslag (ikke ført ennå).':
+    "Accounting and tax values match. Tax declining-balance is based on this year's proposal (not yet posted).",
+  'KI er ikke brukt på denne føringen. Er KI slått av for selskapet, kan du slå det på igjen under KI, eller fylle ut feltene selv.':
+    'AI was not used on this entry. If AI is turned off for the company, you can re-enable it under AI, or fill in the fields manually.',
+  'Ingenting å legge i bilagsarkivet': 'Nothing to add to the voucher archive',
+  'Eksport av firma og regnskapsdata (.zip)': 'Export of company and accounting data (.zip)',
+  'SAF-T (XML/ZIP), SIE4 (.se/.si), GBAT10, hovedbok/saldobalanse (CSV/Excel), lister og bilags-ZIP.':
+    'SAF-T (XML/ZIP), SIE4 (.se/.si), GBAT10, general ledger/trial balance (CSV/Excel), lists, and voucher ZIP.',
+  'det gamle programmet': 'your previous program',
+
+  // --- /kontantstrom/ Cash-flow category helper notes (backend/src/myntos/domain/ledger/cashflow.py) ---
+  'Vanlig avgiftspliktig salg av varer og tjenester.':
+    'Standard taxable sales of goods and services.',
+  'Næringsmidler, og vann og avløp fra 1. juli 2025.':
+    'Foodstuffs, and water and sewage services from 1 July 2025.',
+  'Persontransport, overnatting, kino, museer og idrettsarrangement.':
+    'Passenger transport, accommodation, cinemas, museums, and sporting events.',
+  'Omsetning utenfor merverdiavgiftsloven, for eksempel helsetjenester og undervisning. Er du ikke mva-registrert, er det denne du skal bruke.':
+    'Turnover outside the Norwegian VAT Act, such as healthcare services and education. If you are not VAT-registered, use this category.',
+  'Avgiftsfri utførsel av varer og tjenester. Skal rapporteres i mva-meldingen.':
+    'Zero-rated export of goods and services. Must be reported in the VAT return.',
+  'Salg av utstyr du har aktivert. Beløpet føres mot samme balansekonto (1250), så saldoen du avskriver går ned. Er salgssummen større enn det som står igjen på driftsmidlet, er differansen en gevinst som skal inntektsføres ved årsoppgjøret.':
+    'Sale of capitalised equipment. The amount is posted to the same balance sheet account (1250), reducing the depreciable balance. If the sale price exceeds the remaining book value, the difference is a gain recognised at year-end.',
+  'Tilskudd, refusjoner og annet som ikke er ordinært salg. Sjekk mva-koden selv.':
+    'Grants, refunds, and other items that are not ordinary sales. Verify the VAT code yourself.',
+  'Finansielle tjenester er unntatt merverdiavgift.':
+    'Financial services are exempt from VAT.',
+  'Differansen når betalingen i kroner ble mindre enn fakturaen i utenlandsk valuta tilsa, fordi kursen endret seg. Dette er en finansinntekt og ikke et salg, så det skal ikke inn i mva-meldingen.':
+    'The difference when the NOK payment was lower than the foreign-currency invoice due to exchange rate changes. This is financial income rather than a sale and does not go into the VAT return.',
+  'Utbetaling fra Skatteetaten når inngående mva var større enn utgående. Dette er ikke inntekt: meldingen er alt ført, og dette gjør bare opp den.':
+    'Payout from Skatteetaten when input VAT exceeded output VAT. This is not income: the return is already posted, and this settles the balance.',
+  'Lånte penger inn på konto. Dette er ikke inntekt og skattlegges ikke: beløpet står som gjeld til det er nedbetalt. Avdragene føres som «Avdrag på lån».':
+    'Borrowed funds received into your account. This is not income and is not taxed: the amount remains a liability until repaid. Repayments are recorded as "Loan principal repayment".',
+  'Egne penger inn i virksomheten. Dette er ikke inntekt og skattlegges ikke.':
+    'Your own funds contributed to the business. This is not income and is not taxed.',
+  'Varer for videresalg eller innsatsvarer i produksjonen.':
+    'Goods for resale or raw materials used in production.',
+  'Merverdiavgift du betalte da varene kom inn i landet, på regningen fra speditøren eller Tolletaten. Hele beløpet er avgift og føres til fradrag. Selve varene betalte du til selgeren, og de føres for seg. Er det mat og drikke, velg kode 15.':
+    'VAT paid when goods entered Norway, billed by the freight forwarder or Norwegian Customs. The entire amount is VAT and is deducted in full. The goods themselves were paid to the seller and are recorded separately. For food and drink, select code 15.',
+  'Kjøpte tjenester fra andre næringsdrivende.':
+    'Services purchased from other businesses.',
+  'Utbetalt lønn. Husk at forskuddstrekk og arbeidsgiveravgift føres og innrapporteres for seg (a-melding).':
+    'Salaries paid out. Remember that withholding tax and employer NIC (AGA) are posted and reported separately (A-melding).',
+  'Innbetalt arbeidsgiveravgift.': "Employer's NIC (AGA) paid.",
+  'Standardvalget forutsetter at utleier er frivillig registrert for mva. Står det ingen mva på fakturaen, velg «ingen mva».':
+    'The default assumes the landlord is voluntarily registered for VAT. If no VAT appears on the invoice, choose "no VAT".',
+  'Strøm til næringslokaler.': 'Electricity for business premises.',
+  'Kjøp under beløpsgrensen, eller med kortere levetid enn tre år. Større og varige anskaffelser skal aktiveres og avskrives i stedet.':
+    'Purchases below the capitalisation threshold, or with a useful life under three years. Larger, longer-lived assets must be capitalised and depreciated instead.',
+  'Kjøp fra 30 000 kroner som skal vare i tre år eller mer: maskiner, utstyr, inventar. Føres ikke som kostnad nå, men aktiveres og avskrives (skatteloven § 14-40). Registrer driftsmidlet under Anlegg; avskrivningen føres derfra.':
+    'Purchases of NOK 30,000 or more expected to last three years or longer: machinery, equipment, fixtures. Not expensed now, but capitalised and depreciated (Norwegian Tax Act § 14-40). Register the asset under Fixed assets; depreciation is posted from there.',
+  'Rekvisita og forbruksmateriell til kontoret.': 'Office supplies and consumables.',
+  'Abonnementer og programvare. Utenlandske leverandører fakturerer ofte uten norsk mva, og da gjelder omvendt avgiftsplikt.':
+    'Subscriptions and software. Foreign suppliers often invoice without Norwegian VAT, in which case reverse charge applies.',
+  'Husk at privat bruk skal fordelsbeskattes.':
+    'Remember that private use is subject to benefit-in-kind taxation.',
+  'Standardvalget er uten fradrag, fordi personbil ikke gir fradragsrett. For varebil klasse 2 og lastebil kan du velge inngående mva.':
+    'The default has no VAT deduction because passenger cars are not deductible. For class 2 vans and lorries, you can select input VAT.',
+  'Satsene varierer: persontransport og overnatting har 12 %, servering 25 %, utenlandsreiser ingen norsk mva. Velg koden selv.':
+    'Rates vary: passenger transport and accommodation carry 12%, dining 25%, foreign travel no Norwegian VAT. Select the code yourself.',
+  'Annonsering, nettsider og profilering.': 'Advertising, websites, and branding.',
+  'Forsikringstjenester er unntatt merverdiavgift.': 'Insurance services are exempt from VAT.',
+  'Rentedelen av et avdrag. Selve avdraget er nedbetaling av gjeld, ikke kostnad.':
+    'The interest portion of an instalment. The principal itself is debt repayment, not an expense.',
+  'Differansen når betalingen i kroner ble større enn fakturaen i utenlandsk valuta tilsa, fordi kursen endret seg. Dette er en finanskostnad og ikke et kjøp: det gir ingen fradragsrett for mva og skal ikke inn i mva-meldingen.':
+    'The difference when the NOK payment exceeded the foreign-currency invoice due to exchange rate changes. This is a financial expense rather than a purchase: it carries no VAT deduction and does not go into the VAT return.',
+  'Nedbetaling av selve lånet. Dette er ikke en kostnad og gir ikke fradrag: gjelden går ned og resultatet er uberørt. Rentedelen av terminbeløpet føres for seg som «Renter og lånekostnad».':
+    'Repayment of loan principal. This is not an expense and is not deductible: debt decreases while profit is unaffected. Record the interest portion separately as "Interest and financing costs".',
+  'Betaling av kredittkortregningen fra bankkonto. Kjøpene og eventuell mva er allerede ført da de ble betalt med kredittkort, så dette gjør bare opp kredittkortgjelden på konto 2385 uten mva.':
+    'Payment of your credit card bill from the bank account. The individual purchases and any VAT were already booked when paid by credit card, so this simply settles the credit card liability on account 2385 without VAT.',
+  'Innbetaling av en mva-melding til Skatteetaten. Beløpet er avgift som alt er ført på 2700 og 2710, ikke en ny kostnad, og skal ikke med i en ny melding.':
+    'Payment of a VAT return to Skatteetaten. The amount is VAT already posted to 2700 and 2710, not a new expense, and must not be included in another return.',
+  'Skattetrekket du holdt tilbake fra lønnen og nå betaler videre. Kostnaden ble ført med lønnen, så dette gjør bare opp gjelden. Arbeidsgiveravgiften har sin egen type.':
+    "The tax withheld from salaries that you are now remitting. The cost was posted with payroll, so this only settles the liability. Employer's NIC (AGA) has its own category.",
+  'Bruk denne bare når ingen av de andre passer. Den sier lite til Skatteetaten.':
+    'Use this only when none of the other categories fit. It tells Skatteetaten very little.',
+  'Penger tatt ut av virksomheten til privat bruk. Dette er ikke en kostnad og gir ikke fradrag.':
+    'Money withdrawn from the business for private use. This is not an expense and is not tax-deductible.',
+  'Melk levert til meieriet. Den er ikke næringsmiddel før meieriet har behandlet den, så salget har 25 % mva. Oppgjøret fra Tine er salgsdokumentet ditt, skrevet ut av kjøperen. Før trekkene i oppgjøret som egne linjer. Etterbetaling fra Tine føres også her, i året årsmøtet vedtar den.':
+    'Milk delivered to the dairy. Raw milk is not a foodstuff until processed by the dairy, so sales carry 25% VAT. The settlement from Tine is your buyer-issued sales document. Enter deductions on the settlement as separate lines. Patronage bonuses from Tine are also recorded here in the year approved by the annual meeting.',
+  'Tilskuddet meieriet betaler sammen med melkeprisen. Det regnes som en del av prisen og har 25 % mva, slik NIBIOs kodesystem fører det.':
+    'Subsidy paid by the dairy together with the milk price. It is treated as part of the price and carries 25% VAT, in line with the NIBIO coding system.',
+  'Dyr levert til slakteriet. Slaktedyr er ikke næringsmiddel, så salget har 25 % mva. Oppgjøret fra Nortura eller et annet slakteri er salgsdokumentet ditt. Distriktstilskuddet på oppgjøret har sin egen type, og trekkene føres som egne linjer.':
+    'Animals delivered to the slaughterhouse. Slaughter livestock are not foodstuffs, so sales carry 25% VAT. The settlement from Nortura or another abattoir is your sales document. District subsidies on the settlement have their own category, and deductions are entered as separate lines.',
+  'Tilskuddet slakteriet betaler sammen med prisen. Det regnes som en del av prisen og har 25 % mva, slik NIBIOs kodesystem fører det.':
+    'Subsidy paid by the slaughterhouse alongside the price. It is treated as part of the price and carries 25% VAT, in line with the NIBIO coding system.',
+  'Levende dyr er ikke næringsmiddel, så salget har 25 % mva.':
+    'Live animals are not foodstuffs, so the sale carries 25% VAT.',
+  'Korn bonden selger er ikke næringsmiddel ennå, verken fôrkorn eller matkorn, så salget har 25 % mva. Oppgjøret fra mølla eller Felleskjøpet er salgsdokumentet ditt.':
+    'Grain sold by the farmer is not yet a foodstuff, whether feed grain or milling grain, so sales carry 25% VAT. The settlement from the mill or Felleskjøpet is your sales document.',
+  'Fôr er ikke mat for mennesker, så salget har 25 % mva.':
+    'Animal feed is not food for humans, so the sale carries 25% VAT.',
+  'Poteter solgt som mat har 15 % mva. Settepoteter og fôrpoteter har 25 %: velg kode 3 da.':
+    'Potatoes sold as food carry 15% VAT. Seed potatoes and feed potatoes carry 25%: select code 3 in that case.',
+  'Grønnsaker, frukt og bær solgt som mat har 15 % mva. Frukt og bær har egne kontoer (3021 og 3025) hvis du vil skille dem.':
+    'Vegetables, fruit, and berries sold as food carry 15% VAT. Fruit and berries have separate accounts (3021 and 3025) if you want to distinguish them.',
+  'Egg solgt som mat har 15 % mva. Rugeegg har 25 %: velg kode 3 da.':
+    'Eggs sold as food carry 15% VAT. Hatching eggs carry 25%: select code 3 in that case.',
+  'Ull og skinn er ikke mat, så salget har 25 % mva.':
+    'Wool and hides are not food, so the sale carries 25% VAT.',
+  '25 % mva. Brukes maskinen minst 60 % i din egen drift, hører inntekten med i mva-meldingen for primærnæring og i grunnlaget for jordbruksfradraget. Den holdes likevel utenfor jordbrukskontoen.':
+    '25% VAT. If the machinery is used at least 60% in your own farming operation, the income belongs in the primary-industry VAT return and the agricultural allowance basis. It is still excluded from the farming equalisation account (jordbrukskonto).',
+  'Tømmer, massevirke, ved og flis har 25 % mva. Det kjøperen trekker til skogfondet, føres som en egen linje («Trekk til skogfond»), så salget står med hele beløpet.':
+    'Timber, pulpwood, firewood, and woodchips carry 25% VAT. The amount withheld by the buyer for the forestry fund is entered as a separate line ("Deduction to forestry fund") so the sale shows the full gross amount.',
+  'Arealtilskudd fra Landbruksdirektoratet. Tilskudd er ikke salg og har ingen mva, og de er inntekt i året de blir utbetalt: tilskuddet for 2025 som kommer i februar 2026, er inntekt i 2026. Arealtilskudd for grovfôr kan flyttes til konto 3430.':
+    'Acreage subsidy from the Norwegian Agriculture Agency. Subsidies are not sales, carry no VAT, and are recognised as income in the year paid: a 2025 subsidy arriving in February 2026 is income in 2026. Roughage acreage subsidies may be moved to account 3430.',
+  'Tilskudd har ingen mva og er inntekt i året de blir utbetalt.':
+    'Subsidies carry no VAT and are recognised as income in the year paid out.',
+  'Driftstilskudd for melk eller ammeku. Ingen mva, inntekt i utbetalingsåret.':
+    'Operating grant for dairy or suckler cows. No VAT; recognised as income in the year paid.',
+  'Tilskudd til avløsning ved ferie og fritid. Ingen mva, inntekt i utbetalingsåret. Avløsning ved sykdom har sin egen konto (3442).':
+    'Subsidy for holiday and leisure farm relief. No VAT; recognised as income in the year paid. Sickness relief has its own account (3442).',
+  'Regionalt miljøtilskudd og tilskudd til økologisk drift. Ingen mva.':
+    'Regional environmental subsidy and organic farming subsidy. No VAT.',
+  'Andre offentlige tilskudd til driften. Investeringstilskudd fra Innovasjon Norge hører ikke hjemme her: det registreres på driftsmidlet under Anlegg, der det som regel trekkes fra kostprisen (skatteloven § 14-42). Noen tilskudd i distriktene er skattefrie og trekkes ikke fra (§ 5-31 a).':
+    'Other public operating grants. Investment grants from Innovation Norway do not belong here: record them on the asset under Fixed assets, where they are normally deducted from cost price (Norwegian Tax Act § 14-42). Certain regional grants are tax-exempt and not deducted (§ 5-31 a).',
+  'Utleie av jord, beite og forpaktning er unntatt mva (merverdiavgiftsloven § 3-11). Er du frivillig registrert for utleien, velg kode 3.':
+    'Leasing of farmland, pasture, and tenancy is exempt from VAT (Norwegian VAT Act § 3-11). If you are voluntarily registered for the lease, select code 3.',
+  'Jakt- og fiskerett er ikke unntatt som jordleie er: utleien har 25 % mva (merverdiavgiftsloven § 3-11 annet ledd h).':
+    'Hunting and fishing rights are not exempt like farmland leases: rentals carry 25% VAT (Norwegian VAT Act § 3-11(2)(h)).',
+  'Utleie av melkekvote er en avgiftspliktig tjeneste med 25 % mva.':
+    'Leasing out milk quota is a taxable service carrying 25% VAT.',
+  'Erstatning er ikke betaling for noe du har solgt, så den har ingen mva.':
+    'Compensation is not payment for something you sold, so it carries no VAT.',
+  'Andelen din i Tine, Nortura eller Felleskjøpet betalt tilbake. Dette er ikke inntekt: pengene var dine fra før og sto som en eiendel.':
+    'Your cooperative share in Tine, Nortura, or Felleskjøpet paid back. This is not income: the money was already yours and held as an asset.',
+  'Penger utbetalt fra skogfondskontoen er inntekt. Er de brukt til skogkultur, skogsvei eller et annet godkjent formål, er bare 15 % skattepliktig; den fordelingen gjøres i skattemeldingen.':
+    'Funds disbursed from the forestry fund account are income. If spent on silviculture, forest roads, or another approved purpose, only 15% is taxable; that split is calculated in the tax return.',
+  'Avgiften trekkes fra salget på samme konto som varen: 3071 for melk, 3041 for slakt, 3001 for korn. Meieriet og slakteriet beregner mva av prisen etter trekket, så linja har 25 % og gir tilbake utgående mva. Beløpet er inkludert mva. Viser oppgjøret mva av prisen før trekket, sett mva til 0 på linja.':
+    'The levy is deducted from sales on the same account as the product: 3071 for milk, 3041 for slaughter, 3001 for grain. Dairies and abattoirs calculate VAT on the price after the deduction, so this line carries 25% and reduces output VAT. The amount includes VAT. If the settlement calculates VAT before the deduction, set VAT to 0 on this line.',
+  'Andelskapital Tine, Nortura eller Felleskjøpet holder tilbake. Det er ikke en kostnad: pengene står som din andel i samvirket, og du får dem tilbake når du slutter å levere.':
+    'Share capital retained by Tine, Nortura, or Felleskjøpet. This is not an expense: the funds remain your cooperative share and are returned when you stop delivering.',
+  'Det tømmerkjøperen setter inn på skogfondskontoen din. Avsetningen er en fradragsberettiget kostnad i året du solgte, og har ikke mva.':
+    'The amount the timber buyer deposits into your forestry fund account. The allocation is a deductible expense in the year of sale and carries no VAT.',
+  'Bunnfradraget Landbruksdirektoratet trekker fra produksjonstilskuddet, og avkorting eller tilbakebetaling av tilskudd. Føres mot tilskuddene, ikke som en kostnad.':
+    'The threshold deduction withheld by the Norwegian Agriculture Agency from production subsidies, as well as subsidy reductions or clawbacks. Posted against subsidies rather than as an expense.',
+  'Fôr er ikke mat for mennesker, så det har 25 % mva. Er kraftfôret trukket i et oppgjør, føres det som en egen linje der, ikke trukket fra salget.':
+    'Animal feed is not food for humans, so it carries 25% VAT. If concentrate feed is deducted on a settlement, enter it as a separate line rather than netting it against sales.',
+  'Fôr har 25 % mva.': 'Animal feed carries 25% VAT.',
+  'Handelsgjødsel og kalk har 25 % mva. Kalk har sin egen konto (4457).':
+    'Commercial fertiliser and lime carry 25% VAT. Lime has its own account (4457).',
+  'Såkorn, frø og settepoteter er ikke mat, så de har 25 % mva.':
+    'Seed grain, seeds, and seed potatoes are not food, so they carry 25% VAT.',
+  '25 % mva.': '25% VAT.',
+  'Plast, nett, garn, strø og annet som brukes opp i drifta. 25 % mva.':
+    'Wrap, netting, twine, bedding, and other farm consumables. 25% VAT.',
+  'Veterinærtjenester for dyr har 25 % mva. Medisin har sin egen type.':
+    'Veterinary services for animals carry 25% VAT. Medicine has its own category.',
+  'Kukontrollen og andre avlsavgifter. Trekkes de i melkeoppgjøret, føres de som en egen linje der.':
+    'Milk recording and other breeding fees. If deducted on the milk settlement, enter them as a separate line there.',
+  'Maskinarbeid du kjøper av en annen bonde eller entreprenør. 25 % mva.':
+    'Machinery work hired from another farmer or contractor. 25% VAT.',
+  'Faktura fra avløserlaget eller landbruksvikaren. Står det ingen mva på fakturaen, velg «ingen mva». Ansetter du avløseren selv, er det lønn og a-melding.':
+    'Invoice from the farm relief ring or agricultural replacement service. If no VAT appears on the invoice, choose "no VAT". If you employ the relief worker directly, use payroll and A-melding.',
+  'Levende dyr har 25 % mva.': 'Live animals carry 25% VAT.',
+  'Leie av jord, beite og forpaktning er unntatt mva, så det er ingen mva å trekke fra. Står det mva på fakturaen, er utleier frivillig registrert: velg kode 1.':
+    'Leasing farmland, pasture, and farm tenancies is exempt from VAT, so there is no VAT to deduct. If VAT is shown on the invoice, the landlord is voluntarily registered: select code 1.',
+  'Leie av melkekvote har 25 % mva.': 'Leasing milk quota carries 25% VAT.',
 };
 
 const bundle: TranslationBundle = {

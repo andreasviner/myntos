@@ -58,8 +58,9 @@ from myntos.api.deps import get_document_storage
 from myntos.api.files import FILE_SECURITY_HEADERS, content_disposition, safe_download_filename
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.auth.approvals import REPLAY_SCOPE, Replay, read_upload_bounded
+from myntos.auth.devices import client_class
 from myntos.core.clock import utc_now
-from myntos.core.config import get_settings
+from myntos.core.config import Settings, get_settings
 from myntos.core.urls import safe_https_url
 from myntos.domain.identity.errors import ApprovalTooLargeError
 from myntos.domain.identity.models import (
@@ -81,6 +82,8 @@ from myntos.integrations.altinn import systemuser
 from myntos.integrations.altinn.instances import AppInstanceClient, InstanceRef
 from myntos.integrations.skatteetaten.client import SkatteetatenError, SkattemeldingClient
 from tests.conftest import (
+    PASSWORD,
+    TEST_ORIGIN,
     agent_header,
     join_company,
     register,
@@ -1319,4 +1322,135 @@ def test_l7_safe_https_url_and_upstream_url_validation() -> None:
     assert (
         aarsregnskap_integration.portal_url_for("https://brg.apps.altinn.no/brg/app", ref)
         == "https://brg.apps.altinn.no/brg/app/#/instance/500/abc"
+    )
+
+
+# --- Session lifetime & zero-friction coarse client-class guard -----------------------
+
+
+def test_session_lifetime_defaults_and_cookie_max_age(client: TestClient) -> None:
+    defaults = Settings(_env_file=None)
+    assert defaults.session_lifetime_days == 7
+    assert defaults.session_idle_timeout_hours == 24
+
+    resp = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "cookie-age@example.no",
+            "password": PASSWORD,
+            "full_name": "Kari Nordmann",
+            "organization_name": "Test AS",
+        },
+        headers={"Origin": TEST_ORIGIN},
+    )
+    assert resp.status_code == 201
+    set_cookie = resp.headers.get("set-cookie", "")
+    expected_max_age = get_settings().session_lifetime_days * 24 * 60 * 60
+    assert f"Max-Age={expected_max_age}" in set_cookie
+
+
+def test_session_client_class_guard_allows_normal_drift_and_revokes_cross_class_replay(
+    client: TestClient,
+) -> None:
+    chrome_131 = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    )
+    chrome_145 = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
+    )
+    safari_ios = (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+    )
+    mobile_v1 = "MyntosMobile/1.0 (ios)"
+    mobile_v2 = "MyntosMobile/1.4 (ios)"
+
+    # Unit classification invariants.
+    assert client_class(chrome_131) == "browser"
+    assert client_class(safari_ios) == "browser"
+    assert client_class(mobile_v1) == "mobile_app"
+    assert client_class("PartnerMobile/2.0 (android)") == "mobile_app"
+    assert client_class("curl/8.5.0") == "script"
+    assert client_class("python-requests/2.32.3") == "script"
+    assert client_class("python-httpx/0.27.0") == "script"
+    assert client_class(None) is None
+    assert client_class("") is None
+    assert client_class("testclient") is None
+    assert client_class("CFNetwork/1496 Darwin/23.5.0") is None
+
+    # 1. Browser session tolerates version upgrades, language switches, and browser drift.
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "session-guard@example.no",
+            "password": PASSWORD,
+            "full_name": "Kari Nordmann",
+            "organization_name": "Guard AS",
+        },
+        headers={"Origin": TEST_ORIGIN, "User-Agent": chrome_131},
+    )
+    assert reg.status_code == 201
+    assert (
+        client.get(
+            "/api/v1/auth/me",
+            headers={"User-Agent": chrome_145, "Accept-Language": "en-US,en;q=0.9"},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/auth/me", headers={"User-Agent": safari_ios}).status_code == 200
+
+    # Replaying that browser cookie from curl immediately revokes the session.
+    assert client.get("/api/v1/auth/me", headers={"User-Agent": "curl/8.5.0"}).status_code == 401
+    # Even switching back to the original browser UA stays 401 (revocation persisted).
+    assert client.get("/api/v1/auth/me", headers={"User-Agent": chrome_131}).status_code == 401
+
+    # 2. Native mobile Bearer session survives app upgrades & neutral UAs,
+    #    and revokes on browser/script replay.
+    client.cookies.clear()
+    mobile_login = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "session-guard@example.no",
+            "password": PASSWORD,
+            "issue_bearer_token": True,
+        },
+        headers={"Origin": TEST_ORIGIN, "User-Agent": mobile_v1},
+    )
+    assert mobile_login.status_code == 200
+    mobile_token = mobile_login.json()["session_token"]
+    assert mobile_token
+    client.cookies.clear()
+
+    assert (
+        client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {mobile_token}", "User-Agent": mobile_v2},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            "/api/v1/auth/me",
+            headers={
+                "Authorization": f"Bearer {mobile_token}",
+                "User-Agent": "CFNetwork/1496 Darwin/23.5.0",
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {mobile_token}", "User-Agent": chrome_131},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {mobile_token}", "User-Agent": mobile_v1},
+        ).status_code
+        == 401
     )

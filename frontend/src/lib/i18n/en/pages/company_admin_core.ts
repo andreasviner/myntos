@@ -189,6 +189,53 @@ const ALTINN_PARTY_ACCESS_EN: Readonly<Record<string, string>> = {
 
 const ALTINN_RAW_CODE = /^[a-z0-9][a-z0-9_-]*$/i;
 
+const KI_SURFACE_EN: Readonly<Record<string, string>> = {
+  Forside: 'Front page',
+  'KI-chat': 'AI chat',
+  Hjelp: 'Help',
+  Faktura: 'Invoice',
+  Bilag: 'Voucher',
+  Timelister: 'Timesheets',
+  Ansatt: 'Employee',
+};
+
+const INCIDENT_IMPACT_EN: Readonly<Record<string, string>> = {
+  none: 'None',
+  minor: 'Minor',
+  major: 'Major',
+  maintenance: 'Maintenance',
+  'Mindre påvirkning': 'Minor impact',
+  'Større avbrudd': 'Major outage',
+  Vedlikehold: 'Maintenance',
+};
+
+const INCIDENT_COMPONENT_EN: Readonly<Record<string, string>> = {
+  generell: 'general',
+  database: 'Database',
+  storage: 'Document storage',
+  dokumentlager: 'Document storage',
+  ehf: 'EHF / Peppol',
+  altinn: 'Altinn / Skatteetaten',
+  api: 'API',
+  ki: 'AI',
+  auth: 'Sign-in',
+  innlogging: 'Sign-in',
+};
+
+function translateWebhookError(raw: string): string {
+  if (raw === 'Blokkert av sikkerhetssjekk (privat/lokal adresse)') {
+    return 'Blocked by security check (private/local address)';
+  }
+  if (raw === 'Videresending avvist') return 'Redirect rejected';
+  const redir = /^Videresending avvist \(HTTP (\d+)\)$/.exec(raw);
+  if (redir !== null) return `Redirect rejected (HTTP ${redir[1]})`;
+  if (raw === 'Tidsavbrudd mot mottaker') return 'Timed out waiting for receiver';
+  if (raw === 'Kunne ikke koble til mottaker') return 'Could not connect to receiver';
+  const http = /^Mottaker svarte HTTP (\d+)$/.exec(raw);
+  if (http !== null) return `Recipient responded with HTTP ${http[1]}`;
+  return raw;
+}
+
 const PATTERNS: readonly PatternRule[] = [
   // --- /nytt-selskap/ ---
   {
@@ -253,17 +300,25 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^(.+?)( · ikke mva-registrert| · slettet fra Enhetsregisteret [^·]+| · registrert konkurs| · under avvikling| · under tvangsavvikling)+$/,
+      /^(?:(.+?) · )?(ikke mva-registrert|slettet fra Enhetsregisteret [^·]+|registrert konkurs|under avvikling|under tvangsavvikling)(?: · (ikke mva-registrert|slettet fra Enhetsregisteret [^·]+|registrert konkurs|under avvikling|under tvangsavvikling))*$/,
     replace: (full) =>
       full
-        .replace(/ · ikke mva-registrert/g, ' · not VAT-registered')
-        .replace(/ · slettet fra Enhetsregisteret ([^·]+)/g, ' · deleted from Enhetsregisteret on $1')
-        .replace(/ · registrert konkurs/g, ' · registered bankrupt')
-        .replace(/ · under avvikling/g, ' · under liquidation')
-        .replace(/ · under tvangsavvikling/g, ' · under compulsory liquidation'),
+        .replace(/ikke mva-registrert/g, 'not VAT-registered')
+        .replace(/slettet fra Enhetsregisteret ([^·]+)/g, 'deleted from Enhetsregisteret on $1')
+        .replace(/registrert konkurs/g, 'registered bankrupt')
+        .replace(/under avvikling/g, 'under liquidation')
+        .replace(/under tvangsavvikling/g, 'under compulsory liquidation'),
   },
 
   // --- /organisasjon/ ---
+  {
+    pattern: /^Fjerne (.+) sin tilgang til dette regnskapet\?$/,
+    replace: "Remove $1's access to these books?",
+  },
+  {
+    pattern: /^Fjerne (.+)\? Fakturaer som alt er utstedt beholder nummeret sitt\.$/,
+    replace: 'Remove $1? Invoices already issued will keep their account number.',
+  },
   {
     pattern:
       /^Endre (navn|organisasjonsnummer|adresse|merverdiavgift|registrert fra|foretaksregisteret|første regnskapsår i myntos)$/,
@@ -461,6 +516,10 @@ const PATTERNS: readonly PatternRule[] = [
     replace: (_m, mon, year) => `Lock: through ${NB_MONTHS[mon.toLowerCase()] ?? mon} ${year}`,
   },
   {
+    pattern: /^Lås: (\d{4}-\d{2})$/,
+    replace: 'Lock: $1',
+  },
+  {
     pattern:
       /^(\d+ kundefordring(?:er)?(?: \(\d+ forfalt\))?)?(?: · )?(\d+ leverandør(?:er)?(?: \(\d+ forfalt\))?)?$/,
     replace: (full) => {
@@ -540,16 +599,27 @@ const PATTERNS: readonly PatternRule[] = [
     replace: 'Delete item $1',
   },
   {
-    pattern: /^Bilag (.+) \((.+)\) – (Avklart|Uavklart)$/,
-    replace: (_m, no, date, state) =>
-      `Voucher ${no} (${date}) – ${state === 'Avklart' ? 'Resolved' : 'Unresolved'}`,
+    pattern: /^Neste frist: (.+)$/,
+    replace: 'Next due: $1',
   },
   {
-    pattern: /^Skrevet av (.+) (\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?: · Avklart (.+?)(?: av (.+))?)?$/,
+    pattern: /^Årsoppgjør (\d{4})$/,
+    replace: 'Year-end $1',
+  },
+  {
+    pattern: /^Bilag (.+) \((.+)\) – (Avklart|Uavklart)$/,
+    replace: (_m, no, date, state) =>
+      `Voucher ${no} (${nbDateToEn(date)}) – ${state === 'Avklart' ? 'Resolved' : 'Unresolved'}`,
+  },
+  {
+    pattern:
+      /^Skrevet av (.+?) (\d{1,2}\.\s+[a-zæøå]+\.?\s+\d{4}|\d{1,2}\s+[A-Za-z]+\s+\d{4}|\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?: · Avklart (.+?)(?: av (.+))?)?$/i,
     replace: (_m, author, date, resAt, resBy) => {
       const enAuthor = author === 'Bruker' ? 'User' : author;
-      const resolved = resAt ? ` · Resolved ${resAt}${resBy ? ` by ${resBy}` : ''}` : '';
-      return `Written by ${enAuthor} on ${date}${resolved}`;
+      const resolved = resAt
+        ? ` · Resolved ${nbDateToEn(resAt)}${resBy ? ` by ${resBy}` : ''}`
+        : '';
+      return `Written by ${enAuthor} on ${nbDateToEn(date)}${resolved}`;
     },
   },
   {
@@ -665,7 +735,7 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Nytt forsøk feilet: (.+)\.$/,
-    replace: 'Retry failed: $1.',
+    replace: (_m, err) => `Retry failed: ${translateWebhookError(err)}.`,
   },
   {
     pattern: /^Test-hendelse levert til (.+) \(HTTP (\d+)\)\.$/,
@@ -673,7 +743,16 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern: /^Test-hendelse mot (.+) feilet: (.+)\.$/,
-    replace: 'Test event to $1 failed: $2.',
+    replace: (_m, name, err) => `Test event to ${name} failed: ${translateWebhookError(err)}.`,
+  },
+  {
+    pattern:
+      /^Rotere signeringshemmeligheten for «(.+)»\? Den gamle hemmeligheten slutter å virke umiddelbart\.$/,
+    replace: 'Rotate the signing secret for "$1"? The old secret will stop working immediately.',
+  },
+  {
+    pattern: /^Slette webhook-endepunktet «(.+)» og leveringsloggen\?$/,
+    replace: 'Delete webhook endpoint "$1" and its delivery log?',
   },
   {
     pattern: /^Ny signeringshemmelighet for (.+)$/,
@@ -742,6 +821,46 @@ const PATTERNS: readonly PatternRule[] = [
   },
 
   // --- /drift/ ---
+  {
+    pattern: /^Status for driftsmelding (\d+)$/,
+    replace: 'Status for status notice $1',
+  },
+  {
+    pattern: /^Påvirkning: (.+?) · Komponenter: (.+?) · Startet: (.+)$/,
+    replace: (_m, impact, comps, started) => {
+      const enImpact = INCIDENT_IMPACT_EN[impact.trim()] ?? impact;
+      const enComps = comps
+        .split(', ')
+        .map((c: string) => INCIDENT_COMPONENT_EN[c.trim().toLowerCase()] ?? c)
+        .join(', ');
+      return `Impact: ${enImpact} · Components: ${enComps} · Started: ${nbDateToEn(started)}`;
+    },
+  },
+  {
+    pattern: /^([\d\s\u00a0]+) siste 7 dager · ([\d\s\u00a0]+) siste 30 dager((?: · .+)?)$/,
+    replace: (_m, w7, w30, rest) => {
+      const enRest = rest
+        ? rest
+            .split(' · ')
+            .map((seg: string) =>
+              seg.replace(
+                /^([\d\s\u00a0]+) (Forside|KI-chat|Hjelp|Faktura|Bilag|Timelister|Ansatt)$/,
+                (_sm: string, n: string, surf: string) => `${n} ${KI_SURFACE_EN[surf] ?? surf}`,
+              ),
+            )
+            .join(' · ')
+        : '';
+      return `${w7} last 7 days · ${w30} last 30 days${enRest}`;
+    },
+  },
+  {
+    pattern: /^([\d\s\u00a0]+) siste 7 dager$/,
+    replace: '$1 in the last 7 days',
+  },
+  {
+    pattern: /^Uke (\d+)$/,
+    replace: 'Week $1',
+  },
   {
     pattern: /^Per (.+)$/,
     replace: (_m, when) => `As of ${nbDateToEn(when)}`,
@@ -921,11 +1040,17 @@ const PATTERNS: readonly PatternRule[] = [
     pattern: /^Utført, men (.+) kom ikke i bilagsarkivet\. Legg det ved selv på Betaling\.$/,
     replace: 'Done, but $1 did not make it into the voucher archive. Attach it manually under Payments.',
   },
+
+  // --- /kontohjelp/ & route help fallback ---
+  {
+    pattern: /^Åpne (\/.*)$/,
+    replace: 'Open $1',
+  },
 ];
 
 const EXACT: Record<string, string> = {
   // ============================================================================
-  // /api/ — Public API portal & OpenAPI 3.1 explorer
+  // /api/: Public API portal & OpenAPI 3.1 explorer
   // ============================================================================
   'Myntos API: åpent regnskaps-API, OpenAPI 3.1 og webhooks':
     'Myntos API: open accounting API, OpenAPI 3.1, and webhooks',
@@ -1138,7 +1263,7 @@ const EXACT: Record<string, string> = {
   'Nøkkel: post (krever godkjenning)': 'Key: post (requires approval)',
 
   // ============================================================================
-  // /byraa/ — Accounting practice controls, AML/KYC, GRFS, checklists & 2FA
+  // /byraa/: Accounting practice controls, AML/KYC, GRFS, checklists & 2FA
   // ============================================================================
   'Byrå, hvitvasking og kvalitetskontroll | Myntos':
     'Practice controls, AML & quality control | Myntos',
@@ -1311,7 +1436,7 @@ const EXACT: Record<string, string> = {
   passnøkkel: 'passkey',
 
   // ============================================================================
-  // /drift/ — Operator console
+  // /drift/: Operator console
   // ============================================================================
   'Drift | Myntos': 'Operations | Myntos',
   Drift: 'Operations',
@@ -1460,7 +1585,7 @@ const EXACT: Record<string, string> = {
   'Nye selskaper per måned': 'New companies per month',
 
   // ============================================================================
-  // /godkjenning/ — AI agent & integration approvals
+  // /godkjenning/: AI agent & integration approvals
   // ============================================================================
   'Se over og godkjenn forslag fra KI-agenter eller integrasjoner før noe bokføres. Rettigheter styres under':
     'Review and approve requests from AI agents or integrations before anything is posted. Permissions are managed under',
@@ -1503,7 +1628,7 @@ const EXACT: Record<string, string> = {
     'It was started, but we do not know whether it completed. Check the books before requesting it again.',
 
   // ============================================================================
-  // /klienter/ — Accountant & auditor client overview
+  // /klienter/: Accountant & auditor client overview
   // ============================================================================
   'Regnskapsfører og revisor': 'Accountant and auditor',
   'Samlet oversikt over alle selskaper du har tilgang til i Myntos, med neste frist, ubokførte mottatte bilag, åpne poster og periodelås.':
@@ -1572,7 +1697,7 @@ const EXACT: Record<string, string> = {
   'Lås: Ingen': 'Lock: None',
 
   // ============================================================================
-  // /nytt-selskap/ — New company setup wizard
+  // /nytt-selskap/: New company setup wizard
   // ============================================================================
   'Sett opp regnskapet | Myntos': 'Set up your books | Myntos',
   'Nytt selskap': 'New company',
@@ -1663,7 +1788,6 @@ const EXACT: Record<string, string> = {
   'Allerede satt opp': 'Already set up',
   'Allerede tilgang': 'Already have access',
   'Sett opp eget': 'Set up own books',
-  Innstillinger: 'Settings',
   'Registrert av en annen': 'Registered by someone else',
   'Henter selskapene fra Altinn …': 'Fetching companies from Altinn …',
   'Altinn har ingen selskaper registrert på deg. Du kan skrive inn nummeret selv.':
@@ -1691,7 +1815,7 @@ const EXACT: Record<string, string> = {
     'You cannot set up new books on this account. If you were invited to a company, you only have access to that company.',
 
   // ============================================================================
-  // /organisasjon/ — Company settings, members, keys, Altinn, EHF, AI, sharing
+  // /organisasjon/: Company settings, members, keys, Altinn, EHF, AI, sharing
   // ============================================================================
   'Selskapet | Myntos': 'Company settings | Myntos',
   'Selskapet ditt er ikke bekreftet hos oss': 'Your company is not yet verified with us',
@@ -2034,7 +2158,6 @@ const EXACT: Record<string, string> = {
   'Registrert i Enhetsregisteret': 'Registered in Enhetsregisteret',
   'Registrert i Merverdiavgiftsregisteret fra': 'Registered in the VAT Register from',
   'Siste innsendte årsregnskap': 'Latest filed annual accounts',
-  Ansatte: 'Employees',
   Aksjekapital: 'Share capital',
   Målform: 'Language form',
   'Tidligere navn': 'Former names',
@@ -2186,7 +2309,7 @@ const EXACT: Record<string, string> = {
     'Vouchers and everything recorded about them, as they are. This is not anonymised and may contain personal data about customers, suppliers, and employees.',
 
   // ============================================================================
-  // /slett-selskap/ — Delete company & 5-year statutory retention
+  // /slett-selskap/: Delete company & 5-year statutory retention
   // ============================================================================
   'Slett selskapet | Myntos': 'Delete company | Myntos',
   'Henter selskapsopplysninger …': 'Loading company details …',
@@ -2243,7 +2366,7 @@ const EXACT: Record<string, string> = {
   'Vi fikk ikke hentet hva som skjer med selskapet.': 'Could not load company deletion details.',
 
   // ============================================================================
-  // /utvikler/ — Developer settings, custom AI backend, OAuth 2.1, MCP, sandboxes
+  // /utvikler/: Developer settings, custom AI backend, OAuth 2.1, MCP, sandboxes
   // ============================================================================
   'Hjelp til selvhosting': 'Self-hosting guide',
   'Her kan du koble til din egen KI-modell som motor for Myntos, eller hoppe rett til webhooks, integrasjonsnøkler og API-tilgang for selskapet.':
@@ -2438,7 +2561,7 @@ const EXACT: Record<string, string> = {
     'No recognised fields found in JSON. Use e.g. base_url, medium_model, and smart_model.',
 
   // ============================================================================
-  // /webhooks/ — Outbound webhooks
+  // /webhooks/: Outbound webhooks
   // ============================================================================
   'API-dokumentasjon': 'API documentation',
   'Motta signerte HTTPS-varsler til dine egne systemer når viktige hendelser skjer i regnskapet.':
@@ -2540,10 +2663,213 @@ const EXACT: Record<string, string> = {
   'Bruk et offentlig domenenavn (ikke localhost eller interne adresser).':
     'Use a public domain name (not localhost or internal addresses).',
 
-  // /organisasjon/#ki — Compact Kronel banner above AI-off switch
+  // /organisasjon/#ki: Compact Kronel banner above AI-off switch
   ', er 100 % gratis, manuelt og laget helt uten kunstig intelligens. Ta ut en regnskapsdump og flytt rett over når du vil.':
     ', is 100% free, manual, and built completely without artificial intelligence. Export an accounting dump and move straight over whenever you like.',
   'Ta ut regnskapsdump': 'Export accounting dump',
+
+  // /nytt-selskap/ & /organisasjon/: Private individual without orgnr
+  'Type regnskap': 'Accounting type',
+  'Selskap (med org.nr.)': 'Company (with org. no.)',
+  'Privatperson uten organisasjonsnummer': 'Private individual without an organisation number',
+  'For deg som fakturerer grunnleie, festeavgift, privat utleie eller enkeltstående oppdrag uten enkeltpersonforetak eller selskap. MVA, EHF og offentlige innleveringer er slått av, og du kan legge til organisasjonsnummer senere hvis du registrerer foretak.':
+    'For invoicing ground leases, private rent, or occasional assignments without a sole proprietorship or company. VAT, EHF, and government filings are turned off, and you can add an organisation number later if you register a business.',
+  'Ola Nordmann': 'Alex Smith',
+  'Navnet som skal stå som selger på fakturaene.':
+    'The name that will appear as seller on your invoices.',
+  'Navnet som står som selger på fakturaene.': 'The name that appears as seller on your invoices.',
+  'Storgata 12': '12 Main Street',
+  'Postadressen din, som vises på fakturaene.': 'Your postal address, shown on your invoices.',
+  'Fyll inn navn og gateadresse for å fortsette.': 'Enter your name and street address to continue.',
+  'Legg inn et 9-sifret organisasjonsnummer hvis du har registrert ENK eller AS og vil oppgradere fra privatprofil.':
+    'Enter a 9-digit organisation number if you have registered a sole proprietorship or company and want to upgrade from a private profile.',
+  'Ikke tilgjengelig uten org.nr.': 'Not available without an org. no.',
+  'Privatperson uten organisasjonsnummer står ikke oppført i Enhetsregisteret.':
+    'Private individuals without an organisation number are not listed in Enhetsregisteret.',
+  'Endre opplysninger': 'Edit details',
+  'Kontoplanen og regnskapsåret er på plass. Du kan opprette fakturaer uten mva med en gang.':
+    'The chart of accounts and financial year are ready. You can create invoices without VAT right away.',
+
+  // /drift/: Public status incidents management
+  Driftsmeldinger: 'Status incidents',
+  'Åpne /status/': 'Open /status/',
+  '/status/': '/status/',
+  Innlogging: 'Sign-in',
+  'Check system status and uptime': 'Check system status and uptime',
+  'Review security and encryption': 'Review security and encryption',
+  'Publiser og oppdater offentlige driftsmeldinger eller planlagt vedlikehold som vises på':
+    'Publish and update public status notices or scheduled maintenance displayed on',
+  'F.eks. Planlagt databasevedlikehold': 'E.g. Planned database maintenance',
+  Undersøker: 'Investigating',
+  Identifisert: 'Identified',
+  Overvåker: 'Monitoring',
+  Påvirkning: 'Impact',
+  'Mindre påvirkning': 'Minor impact',
+  'Større avbrudd': 'Major outage',
+  Vedlikehold: 'Maintenance',
+  'Berørte komponenter': 'Affected components',
+  Database: 'Database',
+  Dokumentlager: 'Document storage',
+  'EHF / Peppol': 'EHF / Peppol',
+  'Altinn / Skatteetaten': 'Altinn / Skatteetaten',
+  Meldingstekst: 'Message body',
+  'Kort og konkret forklaring til kundene …': 'Short, clear update for customers …',
+  'Publiser driftsmelding': 'Publish status notice',
+  'Ingen driftsmeldinger publisert.': 'No status notices published.',
+  'F.eks. Kari Nordmann eier 100 % av aksjene direkte (bekreftet mot aksjeeierbok).':
+    'E.g. Alex Smith owns 100% of shares directly (verified against shareholder register).',
+  'Vurdering av bransje, kontantandel, utenlandske transaksjoner og eventuelle avvik.':
+    'Assessment of industry, cash share, cross-border transactions, and any anomalies.',
+  '{ "temperature": 0.1, "reasoning_effort": "medium" }':
+    '{ "temperature": 0.1, "reasoning_effort": "medium" }',
+  '{ "CF-Access-Client-Id": "...", "CF-Access-Client-Secret": "..." }':
+    '{ "CF-Access-Client-Id": "...", "CF-Access-Client-Secret": "..." }',
+  '{ "provider": "custom", "base_url": "https://ki.mittselskap.no", "medium_model": "qwen2.5:14b", "smart_model": "qwen3:32b" }':
+    '{ "provider": "custom", "base_url": "https://ai.mycompany.no", "medium_model": "qwen2.5:14b", "smart_model": "qwen3:32b" }',
+  'https://ki.mittselskap.no': 'https://ai.mycompany.no',
+
+  // --- Additional dynamic strings across /byraa/, /drift/, /nytt-selskap/, /organisasjon/ ---
+  Bruker: 'User',
+  Bokføring: 'Bookkeeping',
+  Rådgivning: 'Advisory',
+  'Ikke PEP-sjekket': 'Not PEP-screened',
+  'Ikke sanksjonssjekket': 'Not sanctions-screened',
+  'Legitimasjon OK': 'ID verified',
+  'Reelle rettighetshavere OK': 'Beneficial owners verified',
+  'PEP-treff': 'PEP match',
+  'PEP OK': 'PEP clear',
+  'Sanksjoner OK': 'Sanctions clear',
+  'Ugyldig redirect_uri. Bare https:// eller lokal loopback-adresse (localhost/127.0.0.1) uten fragment er tillatt.':
+    'Invalid redirect_uri. Only https:// or a local loopback address (localhost/127.0.0.1) without a fragment is allowed.',
+  'Ugyldig OAuth redirect_uri.': 'Invalid OAuth redirect_uri.',
+  'Svar fra KI': 'AI answer',
+  'Oppdatert.': 'Updated.',
+  'Fikk ikke hentet driftsmeldingene.': 'Could not load status notices.',
+  'Kunne ikke oppdatere driftsmeldingen.': 'Could not update the status notice.',
+  'Slette denne driftsmeldingen fra /status/?': 'Delete this status notice from /status/?',
+  'Kunne ikke slette driftsmeldingen.': 'Could not delete the status notice.',
+  'Fyll inn både tittel og meldingstekst.': 'Enter both a title and a message body.',
+  'Publiserer driftsmelding …': 'Publishing status notice …',
+  'Driftsmeldingen er publisert på /status/.': 'The status notice has been published on /status/.',
+  'Kunne ikke publisere driftsmeldingen.': 'Could not publish the status notice.',
+  'Modell jobber': 'Model working',
+  'Modell starter': 'Model starting',
+  'Modell stoppet': 'Model stopped',
+  'Ingen modell jobber': 'No model working',
+  'Aktiver e-faktura (EHF)': 'Activate e-invoicing (EHF)',
+  'ikke mva-registrert': 'not VAT-registered',
+  'registrert konkurs': 'registered bankrupt',
+  'under avvikling': 'under liquidation',
+  'under tvangsavvikling': 'under compulsory liquidation',
+  'Gi fra deg tilgangen til dette regnskapet? Du kommer ikke inn i det igjen uten en ny invitasjon.':
+    'Give up your access to these books? You will not be able to enter them again without a new invitation.',
+  'Fikk ikke hentet tilkoblede e-postbokser.': 'Could not load connected mailboxes.',
+
+  // --- Route help fallback & Kontohjelp drawer helpers (lib/kontohjelp.ts) ---
+  'Her ser du årets tall, bankbeholdning, neste frister og snarveier til alle sidene i Myntos.':
+    "Here you see this year's figures, bank balance, upcoming deadlines, and shortcuts to every page in Myntos.",
+  'Betaling (kontantstrøm)': 'Payments (cash flow)',
+  'Før inn- og utbetalinger med bilag. Last opp kvittering eller PDF for forslag, eller søk under for å finne riktig konto og mva-kode.':
+    'Record incoming and outgoing payments with receipts. Upload a receipt or PDF for suggestions, or search below to find the right account and VAT code.',
+  'Lag og send salgsfakturaer (PDF og EHF), lag kreditnota, følg innbetalinger, send purring og bokfør tap på fordring.':
+    'Create and send sales invoices (PDF and EHF), issue credit notes, track payments, send reminders, and write off bad debts.',
+  'Lag tilbud og ordrebekreftelser og gjør dem om til fakturautkast med ett klikk.':
+    'Create quotes and order confirmations and convert them into invoice drafts in one click.',
+  'Lagre faste varer og tjenester med nettopris, mva-kode og salgskonto.':
+    'Save recurring goods and services with net price, VAT code, and revenue account.',
+  'Før timer per prosjekt, legg inn utlegg med påslag og fakturer ufakturerte timer.':
+    'Log hours per project, add expenses with markup, and invoice unbilled time.',
+  'Registrer ubetalte leverandørfakturaer på 2400 og hold oversikt over forfall og betaling.':
+    'Record unpaid supplier invoices on account 2400 and track due dates and payments.',
+  'Mottatt (EHF og e-post)': 'Inbox (EHF and email)',
+  'Kontroller og bokfør leverandørfakturaer mottatt som e-faktura (EHF) eller på e-post.':
+    'Review and post supplier invoices received as e-invoices (EHF) or by email.',
+  'Importer camt.053 fra banken, koble linjer til bilag/fakturaer og lag bankregler.':
+    'Import camt.053 bank statements, match lines to vouchers or invoices, and create bank rules.',
+  'Før reiseregninger med 2026-satser, utlegg mot 2910 og ENK-kjørebok (inntil 6 000 km).':
+    'Record travel expense claims with 2026 rates, outlays against 2910, and ENK mileage logs (up to 6,000 km).',
+  'Kjør fastlønn med skattekort, feriepenger, AGA og OTP. Fra 2026 betales forskuddstrekk direkte til Skatteetaten.':
+    "Run fixed payroll with tax cards, holiday pay, employer's NIC (AGA), and OTP. From 2026, withholding tax is paid directly to Skatteetaten.",
+  'Send månedlig A02 til Skatteetaten, sjekk betalings-KID i A03 og avstem A07.':
+    'Submit monthly A02 returns to Skatteetaten, check payment KID in A03, and reconcile A07.',
+  'Kontroller mva-grunnlaget for terminen, sjekk avvik og send meldingen via Altinn.':
+    'Review the VAT basis for the period, check discrepancies, and submit the return via Altinn.',
+  'Før tap på krav, privat uttak og justering av fradrag på kapitalvarer.':
+    'Post bad-debt VAT relief, private withdrawals, and capital goods VAT adjustments.',
+  'Regnskap og rapporter': 'Accounting and reports',
+  'Resultatregnskap, balanse, saldobalanse, hovedbok, reskontro og mva-spesifikasjon.':
+    'Income statement, balance sheet, trial balance, general ledger, sub-ledgers, and VAT specification.',
+  'Sett opp års- og månedsbudsjett og følg avvik mot faktiske regnskapstall.':
+    'Set up annual and monthly budgets and track variances against actual figures.',
+  'Følg utviklingen mot i fjor og bruk KI-revisor til å finne mulige feilføringer.':
+    'Compare performance against last year and use the AI auditor to catch potential mispostings.',
+  'Fordel forskuddsbetalte kostnader (1700) og uopptjent inntekt (2970) over måneder.':
+    'Spread prepaid expenses (1700) and deferred revenue (2970) evenly across months.',
+  'Lås avstemte måneder og se hendelsesloggen for alle endringer i bøkene.':
+    'Lock reconciled months and inspect the event log for all changes in the books.',
+  'Registrer driftsmidler fra 30 000 kr, beregn saldoavskrivning og før salg/utrangering.':
+    'Register fixed assets from NOK 30,000, calculate declining-balance depreciation, and post disposals or write-offs.',
+  'Beregn skatt, disponering og avslutt året slik at skattemelding og årsregnskap kan lages.':
+    'Calculate tax, allocate profit or loss, and close the year so the tax return and annual accounts can be prepared.',
+  'Bygg næringsspesifikasjon og skattemelding for AS eller ENK og lever via Altinn.':
+    'Build the business specification and tax return for AS or ENK and submit via Altinn.',
+  'Registrer eide aksjer og fond med fritaksmetoden og årlige formuesverdier for fast eiendom og aksjer.':
+    'Record owned shares and funds under the participation exemption method, plus annual wealth values for real estate and shares.',
+  'Oppdater aksjeeierboken, registrer utbytte og lever RF-1086 innen 31. januar.':
+    'Update the shareholder register, record dividends, and submit RF-1086 by 31 January.',
+  'Lag årsregnskap med noter og protokoller og send til Regnskapsregisteret via Altinn 3.':
+    'Prepare annual accounts with notes and minutes and submit to Regnskapsregisteret via Altinn 3.',
+  'Følg resultatet per avdeling, prosjekt eller NIBIO-driftsgren.':
+    'Track profit and loss by department, project, or NIBIO farm enterprise.',
+  'Hold oversikt over kunder og leverandører med organisasjonsnummer og adresse.':
+    'Keep track of customers and suppliers with organisation numbers and addresses.',
+  'Alle lovpålagte frister for mva, a-melding, skatt og årsregnskap, med .ics-kalender.':
+    'All statutory deadlines for VAT, A-melding, tax, and annual accounts, with an .ics calendar feed.',
+  'Les meldinger fra Altinn Dialogporten og sjekk åpne krav hos Skatteetaten.':
+    'Read messages from Altinn Dialogporten and check open claims with Skatteetaten.',
+  'SAF-T og dataeksport': 'SAF-T and data export',
+  'Eksporter SAF-T Financial, komplett ZIP-arkiv med bilag og § 7-5-melding.':
+    'Export SAF-T Financial, a complete ZIP archive with attachments, and a § 7-5 notice.',
+  'Samlet oversikt over alle klienter du har tilgang til, med status og Altinn-import.':
+    'Combined overview of all clients you have access to, with status and Altinn import.',
+  'Send signerte sanntidsvarsler til egne systemer ved fakturaer, betalinger og bilag.':
+    'Send signed real-time notifications to your own systems for invoices, payments, and vouchers.',
+  'Bankkontonumre, mva-status, e-faktura (EHF), medlemmer, revisor, KI og API-nøkler.':
+    'Bank account numbers, VAT status, e-invoicing (EHF), members, auditor, AI, and API keys.',
+  'Forventet kontantstrøm og banksaldo de neste 30 til 180 dagene.':
+    'Projected cash flow and bank balance for the next 30 to 180 days.',
+  'Importer Vipps/Stripe/Klarna-oppgjør eller bokfør dagsoppgjør (Z-rapport).':
+    'Import Vipps, Stripe, or Klarna settlements, or post daily cash Z-reports.',
+  'Låneregister med nedbetalingsplan, terminbokføring og utbytte for AS (8920/2800).':
+    'Loan register with repayment schedule, instalment posting, and dividends for AS (8920/2800).',
+  'Godkjenningsflyt med beløpsgrenser, to-trinns attestering og betalingsblokkering.':
+    'Approval workflow with amount thresholds, two-step authorisation, and payment blocking.',
+  'Avstemming og skatteoppgjør': 'Reconciliation and tax settlement',
+  'Kontroller alle nøkkelkonti, eksporter revisorpakke (ZIP) og bokfør skatteoppgjør.':
+    'Check all key accounts, export an auditor package (ZIP), and post the tax settlement.',
+  'Legg inn startbalansen fra forrige regnskapsår eller importer fra SAF-T.':
+    'Enter opening balances from the previous financial year or import them from SAF-T.',
+  'Hent fra tidligere program': 'Import from previous program',
+  'Ta med tidligere år fra Fiken, Tripletex, PowerOffice Go eller Conta via SAF-T.':
+    'Bring over previous years from Fiken, Tripletex, PowerOffice Go, or Conta via SAF-T.',
+  'Før frie debet- og kreditposteringer med skriftlig begrunnelse.':
+    'Post free-form debit and credit entries with a written explanation.',
+  'Kontroller og godkjenn eller avvis handlinger forberedt av en tilkoblet KI-agent.':
+    'Review and approve or decline actions prepared by a connected AI agent.',
+  'KI-samtale med regnskapet': 'AI chat with your books',
+  'Still spørsmål om regnskapet i vanlig norsk. Kjører i Norge og EU uten modelltrening.':
+    'Ask questions about your books in plain language. Runs in Norway and the EU with no model training.',
+  'mva-oppgjør': 'VAT settlement',
+  'pc under 30 000': 'PC under NOK 30,000',
+  'tap på fordring': 'bad debt write-off',
+  'forskudd fra kunde': 'customer prepayment',
+  'lån og renter': 'loans and interest',
+  kilometergodtgjørelse: 'mileage allowance',
+  'gaver til ansatte': 'employee gifts',
+  'salg av driftsmiddel': 'sale of fixed asset',
+  'mat på jobb': 'meals at work',
+  'over 30000': 'over NOK 30,000',
+  'betale mva': 'pay VAT',
 };
 
 const bundle: TranslationBundle = {

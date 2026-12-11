@@ -311,7 +311,7 @@ What goes wrong in the filings is logged at ERROR since 2026-11-02 (a check
 or a submission that failed at Skatteetaten or Altinn, for both the
 MVA-melding and the skattemelding, plus unsupported/unknown forhåndsfastsetting
 formats, unexpected `klargjoerforhaandsfastsetting` refusals, and Skatteetaten
-`validertMedFeil` rejections — logged with static templates and enum codes
+`validertMedFeil` rejections, all logged with static templates and enum codes
 only, zero customer data), so it lands here and in the mail.
 
 ## Tests
@@ -331,3 +331,14 @@ written into the next test's database by its lifespan.
 - **Opaque third-party browser errors.** Cross-origin `"Script error."` events
   and failures originating solely inside browser extensions or blocked
   third-party scripts are intentionally dropped to keep `/drift/` actionable.
+
+## Public status notices (`/api/v1/drift/status/hendelser` -> `/status/`)
+
+Public customers never access `/drift/`. Instead, the operator can publish,
+update, resolve, or delete public service notices and scheduled maintenance
+entries from the **Driftsmeldinger** section on `/drift/`, backed by
+`GET`/`POST /api/v1/drift/status/hendelser` and
+`PATCH`/`DELETE /api/v1/drift/status/hendelser/{incident_id}` (behind
+`require_operator`, never exposed to sessions or agent keys). Active incidents
+immediately surface on `GET /api/v1/status` and `/status/` and roll into the
+90-day uptime history strip.

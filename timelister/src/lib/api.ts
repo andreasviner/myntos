@@ -44,6 +44,15 @@ export class ApiError extends Error {
   get isUnauthenticated(): boolean {
     return this.status === 401;
   }
+
+  /** True for network failures, 5xx errors, or proxy HTML pages (not 401). */
+  get isTransient(): boolean {
+    return (
+      (this.status === 0 && this.code === 'network') ||
+      this.status >= 500 ||
+      this.code === 'invalid_json'
+    );
+  }
 }
 
 export class WrongCompanyError extends ApiError {

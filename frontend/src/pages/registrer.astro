@@ -41,6 +41,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               it arrives the hint says nothing it might have to take back. */}
           <span class="field-hint" id="password-hint">Lengde teller mer enn krøllete tegn.</span>
         </label>
+        <div class="turnstile-slot" id="turnstile-slot" hidden></div>
         <button class="btn btn-primary btn-block" type="submit" id="submit">Opprett konto</button>
       </form>
     </div>
@@ -60,6 +61,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .auth-page {
     max-width: 26rem;
     margin: 0 auto;
+  }
+  .turnstile-slot {
+    margin: 0.25rem 0 0.9rem;
   }
   .consent {
     text-align: center;
@@ -81,13 +85,17 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { ApiError, getProviders, registerAccount } from '../lib/api';
   import { callbackErrorMessage, renderProviderButtons } from '../lib/providers';
   import { el, setStatus } from '../lib/dom';
+  import { currentLanguage } from '../lib/i18n';
   import { rememberAuth, safeNext } from '../lib/session';
+  import { mountTurnstile, type TurnstileController } from '../lib/turnstile';
 
   const status = el<HTMLParagraphElement>('#status');
   const form = el<HTMLFormElement>('#register-form');
   const submit = el<HTMLButtonElement>('#submit');
   const passwordField = el<HTMLInputElement>('input[name="password"]');
   const emailField = el<HTMLInputElement>('input[name="email"]');
+  const turnstileSlot = el<HTMLDivElement>('#turnstile-slot');
+  let turnstile: TurnstileController = mountTurnstile(turnstileSlot, { siteKey: null });
 
   // Where to go once the account exists. Usually the front page; an invitation
   // sends people here with `?neste=` pointing back at itself, and dropping that
@@ -149,11 +157,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   // cannot end up promising a rule the server does not apply. Both requests hit
   // the same cached call in lib/api.
   void getProviders()
-    .then(({ password_min_length: minimum }) => {
+    .then(({ password_min_length: minimum, turnstile_site_key: siteKey }) => {
       el('#password-hint').textContent =
         `Minst ${minimum} tegn. Lengde teller mer enn krøllete tegn.`;
       // Advisory only: the form is novalidate, and the server has the last word.
       passwordField.minLength = minimum;
+      if (siteKey) {
+        const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+        turnstile = mountTurnstile(turnstileSlot, {
+          siteKey,
+          language: currentLanguage(),
+          theme,
+        });
+      }
     })
     .catch(() => {
       // Not worth an error message: the rule is stated on rejection anyway.
@@ -169,6 +185,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(status, 'Fyll inn navn, e-postadresse og passord.');
       return;
     }
+    const turnstileToken = turnstile.getToken();
+    if (turnstile.required && turnstileToken === null) {
+      setStatus(status, 'Fullfør sikkerhetskontrollen før du oppretter konto.');
+      return;
+    }
 
     submit.disabled = true;
     setStatus(status, '');
@@ -176,6 +197,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       email,
       password,
       full_name: fullName,
+      ...(turnstileToken !== null ? { turnstile_token: turnstileToken } : {}),
     })
       .then(async () => {
         // Sender en anonym sign_up-hendelse i Advanced Consent Mode v2 (med
@@ -192,6 +214,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         window.location.href = next;
       })
       .catch((error: unknown) => {
+        turnstile.reset();
         setStatus(
           status,
           error instanceof ApiError ? error.message : 'Vi fikk ikke opprettet kontoen.',

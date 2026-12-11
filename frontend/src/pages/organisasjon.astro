@@ -12,11 +12,11 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 {/* Selskapet: hvem det er, og hvem som har tilgang til regnskapet.
 
     Siden er bygget som ett kort per spørsmål, og hvert kort viser først svaret
-    og deretter — bak «Endre» — skjemaet som retter det. En side som møter deg
+    og deretter, bak «Endre», skjemaet som retter det. En side som møter deg
     med seks skjemaer ser ut som seks oppgaver du har til gode; de samme seks
     som opplysninger ser ut som det de er, nemlig at alt er på plass.
 
-    Alt som bygges i JavaScript her — Altinn-listen, rollene, medlemsradene —
+    Alt som bygges i JavaScript her (Altinn-listen, rollene, medlemsradene)
     får aldri attributtet Astro bruker for å avgrense stiler til én side. Derfor
     er stilarket under `is:global` og alt henger under `.org`. Uten det står
     listene upyntet, som de gjorde før. */}
@@ -31,8 +31,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
         Her sto kontoen over overskriften, og en velger for å bytte konto ved
         siden av. Begge er borte: kontoen eier selskapene og ingenting annet
-        noen ser på, og et kontonavn — som gjerne er navnet på det første
-        selskapet noen satte opp — leses som selskapets eget når det står to
+        noen ser på, og et kontonavn, som gjerne er navnet på det første
+        selskapet noen satte opp, leses som selskapets eget når det står to
         centimeter over et annet selskaps tall. Det ble meldt som en lekkasje,
         og det er nettopp slik det ser ut. Se docs/company-isolation.md. */}
     <header class="org-head">
@@ -48,7 +48,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
         Gult og ikke rødt: ingenting er galt. Regnskapet føres, fakturaer
         utstedes, og alt virker. Det som mangler er at noen har vist at de kan
-        opptre for selskapet, og det er en oppgave som venter — ikke en feil som
+        opptre for selskapet, og det er en oppgave som venter, ikke en feil som
         har skjedd. */}
     <div class="varsel" id="ubekreftet-varsel" hidden>
       <div>
@@ -378,8 +378,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
                 </span>
               </label>
               {/* Navnet spørres det ikke om. Det er en merkelapp og ingen
-                  kontroll — invitasjonen gjelder adressen, og det er den man må
-                  logge inn med — så et tomt felt over «Send invitasjon» ba om
+                  kontroll (invitasjonen gjelder adressen, og det er den man må
+                  logge inn med), så et tomt felt over «Send invitasjon» ba om
                   noe man ikke behøver å vite for å invitere en kollega, og
                   gjorde en handling på to sekunder til et skjema.
 
@@ -1323,7 +1323,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
           Én lenke, ikke et skjema. Å sette opp et regnskap er en egen oppgave
           med tre spørsmål og en Altinn-innlogging i seg, og den lå her fordi
-          det var her den ble født — mellom medlemslisten og de ventende
+          det var her den ble født, mellom medlemslisten og de ventende
           invitasjonene, på en side som ellers handler om selskapet du allerede
           har. Nå har den sin egen side, og dette er bare veien dit for den ene
           som trenger den: en konto uten regnskap i det hele tatt. */}
@@ -1351,7 +1351,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     attributt og avgrenser stilene til det, og et element laget med
     `createElement` får det aldri. Altinn-listen, rollene og medlemsradene
     bygges i JavaScript, så en vanlig `<style>` her ville truffet overskriftene
-    og latt listene stå upyntet — som de sto. Prefikset `.org` gjør jobben
+    og latt listene stå upyntet, som de sto. Prefikset `.org` gjør jobben
     avgrensningen skulle gjort. */}
 <style is:global>
   /* --- Toppen ------------------------------------------------------------- */
@@ -1492,7 +1492,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
   /* --- Opplysninger med blyant --------------------------------------------
      Siden er en side med fakta. En linje er et faktum og en blyant, og
-     blyanten gjør om den ene linjen til et lite skjema — ikke hele kortet til
+     blyanten gjør om den ene linjen til et lite skjema, ikke hele kortet til
      et stort. Den som kom for å lese, leser. */
 
   .org-felt {
@@ -1919,8 +1919,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   }
 
   /* --- Skjemaene ----------------------------------------------------------
-     To kolonner der det er plass, og alt som gjelder hele selskapet — de to
-     avkrysningene og knappene — over hele bredden. */
+     To kolonner der det er plass, og alt som gjelder hele selskapet (de to
+     avkrysningene og knappene) over hele bredden. */
 
   .org-form {
     display: grid;
@@ -2213,7 +2213,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   /* --- Altinn-listen -------------------------------------------------------
      Selve grunnen til at dette arket er globalt: hver rad her er laget i
      JavaScript. Navnet på én linje, nummeret og enhetstypen under, rollene
-     dempet til slutt — i stedet for alt sammen i én midtstilt klump, som er
+     dempet til slutt, i stedet for alt sammen i én midtstilt klump, som er
      det en knapp gjør når ingen har sagt noe annet. */
 
   .org-altinn {
@@ -2781,6 +2781,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   } from '../lib/companylogo';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { formatIban, isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { safeExternalHttpsUrl } from '../lib/links';
   import { confirmOwnership } from '../lib/ownership';
   import { ehfQuotaSentence, receivingSentence, standingSentence } from '../lib/peppol';
@@ -3043,7 +3044,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    * site: log in with ID-porten, then ask Altinn. Nothing carried the second
    * step across the round trip, so pressing «Bekreft selskapet» sent people
    * through BankID and returned them to a page that had quietly forgotten why
-   * they went — logged in, still unconfirmed, and still showing the same
+   * they went: logged in, still unconfirmed, and still showing the same
    * warning. The banner was not lying; the confirmation had never run.
    *
    * `sessionStorage`, not the URL: it belongs to this tab and this errand, and
@@ -3167,7 +3168,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    * One line of an information list, and how to change it.
    *
    * The page is a page of facts. A field is a fact plus a pencil, and pressing
-   * the pencil turns that one line into a small form — not the whole card into
+   * the pencil turns that one line into a small form, not the whole card into
    * a large one. Somebody who came to read reads; somebody who came to correct
    * the kontonummer corrects the kontonummer.
    *
@@ -3374,15 +3375,22 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     if (moved) {
       // A different orgnr is a different company as far as the register is
       // concerned, and what is on screen belongs to the old one.
+      setActiveCompany(saved);
+      mountChromeCompanyMenu(companies, saved);
+      show(el('#register-hent'), mayAdmin() && saved.orgnr !== null);
+      showVarsel(governmentStatus ? await governmentStatus.catch(() => null) : null);
       register = null;
       showRegister();
       await loadStoredRegister(saved);
+      altinnTegnet = showAltinn(saved);
+      efakturaTegnet = showEfaktura(saved);
     }
   }
 
   /** What the Selskapet card says, line by line. */
   function selskapFelter(company: Company): Felt[] {
     const may = mayAdmin();
+    const hasOrgnr = company.orgnr !== null;
     const felter: Felt[] = [
       {
         nokkel: 'name',
@@ -3391,7 +3399,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
         rediger: may
           ? {
               felter: [{ navn: 'Navn', verdi: company.name }],
-              hjelp: 'Slik navnet står i Enhetsregisteret.',
+              hjelp: hasOrgnr
+                ? 'Slik navnet står i Enhetsregisteret.'
+                : 'Navnet som står som selger på fakturaene.',
               lagre: ([name]) => lagreSelskap(company, { name: name ?? '' }),
             }
           : undefined,
@@ -3399,8 +3409,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       {
         nokkel: 'orgnr',
         navn: 'Organisasjonsnummer',
-        vis: orgnummer(company.orgnr),
-        numerisk: true,
+        vis: hasOrgnr ? orgnummer(company.orgnr) : 'Privatperson (uten org.nr.)',
+        tone: hasOrgnr ? undefined : 'av',
+        numerisk: hasOrgnr,
         // Settled once somebody has confirmed it in Altinn: the confirmation is
         // about that number, and a different number is a different company.
         merke: company.verified ? 'Bekreftet' : undefined,
@@ -3408,6 +3419,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
           may && !company.verified
             ? {
                 felter: [{ navn: 'Organisasjonsnummer', verdi: orgnummer(company.orgnr) }],
+                hjelp: hasOrgnr
+                  ? undefined
+                  : 'Legg inn et 9-sifret organisasjonsnummer hvis du har registrert ENK eller AS og vil oppgradere fra privatprofil.',
                 lagre: async ([orgnr]) => {
                   const digits = digitsOf(orgnr ?? '');
                   if (digits.length !== 9) {
@@ -3445,9 +3459,10 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
                 { navn: 'Postnummer', verdi: company.postal_code ?? '', bredde: '0 0 5rem' },
                 { navn: 'Sted', verdi: company.city ?? '', bredde: '2 1 6rem' },
               ],
-              hjelp:
-                'Hentes fra Enhetsregisteret. Står på fakturaen fordi bokføringsforskriften ' +
-                '§ 5-1-2 krever hovedkontorets adresse fra selskaper i Foretaksregisteret.',
+              hjelp: hasOrgnr
+                ? 'Hentes fra Enhetsregisteret. Står på fakturaen fordi bokføringsforskriften ' +
+                  '§ 5-1-2 krever hovedkontorets adresse fra selskaper i Foretaksregisteret.'
+                : 'Postadressen din, som vises på fakturaene.',
               lagre: ([line, postal, city]) =>
                 lagreSelskap(company, {
                   address_line: line ?? '',
@@ -3460,22 +3475,27 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       {
         nokkel: 'vat_registered',
         navn: 'Merverdiavgift',
-        vis: company.vat_registered ? 'Registrert' : 'Ikke registrert',
+        vis: hasOrgnr
+          ? company.vat_registered
+            ? 'Registrert'
+            : 'Ikke registrert'
+          : 'Ikke tilgjengelig uten org.nr.',
         tone: company.vat_registered ? undefined : 'av',
-        rediger: may
-          ? {
-              felter: [{ navn: 'Merverdiavgift', verdi: String(company.vat_registered) }],
-              valg: [
-                { verdi: 'true', etikett: 'Registrert i Merverdiavgiftsregisteret' },
-                { verdi: 'false', etikett: 'Ikke registrert' },
-              ],
-              hjelp:
-                'Uten dette kan fakturaene ikke vise merverdiavgift. Å kreve inn mva uten å ' +
-                'være registrert er å kreve inn en avgift på statens vegne uten å ha rett til ' +
-                'det, og pengene skyldes likevel.',
-              lagre: ([value]) => lagreSelskap(company, { vat_registered: value === 'true' }),
-            }
-          : undefined,
+        rediger:
+          may && hasOrgnr
+            ? {
+                felter: [{ navn: 'Merverdiavgift', verdi: String(company.vat_registered) }],
+                valg: [
+                  { verdi: 'true', etikett: 'Registrert i Merverdiavgiftsregisteret' },
+                  { verdi: 'false', etikett: 'Ikke registrert' },
+                ],
+                hjelp:
+                  'Uten dette kan fakturaene ikke vise merverdiavgift. Å kreve inn mva uten å ' +
+                  'være registrert er å kreve inn en avgift på statens vegne uten å ha rett til ' +
+                  'det, og pengene skyldes likevel.',
+                lagre: ([value]) => lagreSelskap(company, { vat_registered: value === 'true' }),
+              }
+            : undefined,
       },
       // Registreringen gjelder fra en dato. Et kjøp før den datoen gir ikke
       // fradrag, uansett når det føres inn, og føringene får mva-kode 0 til da.
@@ -3490,7 +3510,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
             ? isoDate(company.vat_registered_from)
             : 'Fra regnskapets start',
         rediger:
-          may && company.vat_registered
+          may && hasOrgnr && company.vat_registered
             ? {
                 felter: [
                   {
@@ -3512,24 +3532,29 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       {
         nokkel: 'in_foretaksregisteret',
         navn: 'Foretaksregisteret',
-        vis: company.in_foretaksregisteret ? 'Registrert' : 'Ikke registrert',
+        vis: hasOrgnr
+          ? company.in_foretaksregisteret
+            ? 'Registrert'
+            : 'Ikke registrert'
+          : 'Ikke tilgjengelig uten org.nr.',
         tone: company.in_foretaksregisteret ? undefined : 'av',
-        rediger: may
-          ? {
-              felter: [
-                { navn: 'Foretaksregisteret', verdi: String(company.in_foretaksregisteret) },
-              ],
-              valg: [
-                { verdi: 'true', etikett: 'Registrert i Foretaksregisteret' },
-                { verdi: 'false', etikett: 'Ikke registrert' },
-              ],
-              hjelp:
-                'Da skal ordet «Foretaksregisteret» og hovedkontorets adresse stå på hvert ' +
-                'salgsdokument. Alle AS, ASA og NUF er registrert der.',
-              lagre: ([value]) =>
-                lagreSelskap(company, { in_foretaksregisteret: value === 'true' }),
-            }
-          : undefined,
+        rediger:
+          may && hasOrgnr
+            ? {
+                felter: [
+                  { navn: 'Foretaksregisteret', verdi: String(company.in_foretaksregisteret) },
+                ],
+                valg: [
+                  { verdi: 'true', etikett: 'Registrert i Foretaksregisteret' },
+                  { verdi: 'false', etikett: 'Ikke registrert' },
+                ],
+                hjelp:
+                  'Da skal ordet «Foretaksregisteret» og hovedkontorets adresse stå på hvert ' +
+                  'salgsdokument. Alle AS, ASA og NUF er registrert der.',
+                lagre: ([value]) =>
+                  lagreSelskap(company, { in_foretaksregisteret: value === 'true' }),
+              }
+            : undefined,
       },
       {
         nokkel: 'first_financial_year',
@@ -3593,7 +3618,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       // med et kontonavn som så ut som et selskapsnavn. Begge hører hjemme
       // her: et regnskap er det som har en størrelse og en pris, og rollen din
       // er noe du har over disse bøkene og ikke over kontoen. Ingen blyant på
-      // noen av dem — det finnes ingenting å selge ennå, og rollen din er det
+      // noen av dem: det finnes ingenting å selge ennå, og rollen din er det
       // ikke du som setter.
       { nokkel: 'plan', navn: 'Abonnement', vis: formatPlanName(company.plan) },
       { nokkel: 'rolle', navn: 'Din rolle', vis: roleLabel(company.role) },
@@ -3674,7 +3699,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    *
    * The account number is asked for grouped the way people read it; the backend
    * strips the separators and checks the mod-11 digit, which is the check that
-   * matters — a transposed pair is discovered by a customer whose payment
+   * matters: a transposed pair is discovered by a customer whose payment
    * bounced, weeks later, and an issued invoice cannot be corrected.
    */
   function kontoSkjema(company: Company, konto: BankAccount | null): HTMLFormElement {
@@ -3850,11 +3875,15 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     handlinger.append(
       kontoKnapp('Fjern', async () => {
         // Confirm og ikke et eget steg: en fjernet konto kan legges inn igjen,
-        // og utstedte fakturaer beholder nummeret de ble utstedt med — det
+        // og utstedte fakturaer beholder nummeret de ble utstedt med; det
         // står på dokumentet, ikke i denne listen.
         const svar = window.confirm(
-          `Fjerne ${kontonummer(konto.account)}? Fakturaer som alt er utstedt beholder ` +
-            'nummeret sitt.',
+          t(
+            `Fjerne ${kontonummer(konto.account)}? Fakturaer som alt er utstedt beholder ` +
+              'nummeret sitt.',
+            `Remove ${kontonummer(konto.account)}? Invoices that have already been issued keep ` +
+              'their number.',
+          ),
         );
         if (!svar) return;
         kontoLagret(await deleteBankAccount(company.id, konto.id), 'Kontoen er fjernet.');
@@ -3966,7 +3995,9 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     const canEdit = mayWrite();
     show(orgLogoActions, canEdit);
     orgLogoVelgerNavn.textContent = company.name;
-    orgLogoVelgerOrgnr.textContent = orgnummer(company.orgnr);
+    orgLogoVelgerOrgnr.textContent = company.orgnr
+      ? orgnummer(company.orgnr)
+      : 'Privatperson';
     if (dataUrl === null) {
       orgLogoRamme.replaceChildren();
       show(orgLogoPreview, false);
@@ -4100,7 +4131,12 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   orgLogoDeleteBtn.addEventListener('click', () => {
     const company = bokene();
     if (
-      !window.confirm('Fjerne firmalogoen fra fremtidige fakturaer og selskapsvelgeren?')
+      !window.confirm(
+        t(
+          'Fjerne firmalogoen fra fremtidige fakturaer og selskapsvelgeren?',
+          'Remove the company logo from future invoices and the company switcher?',
+        ),
+      )
     ) {
       return;
     }
@@ -4153,7 +4189,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    * point. An organisation adopts the name of the first company set up under it
    * (`adopt_name_if_placeholder`), so an account is routinely called after one
    * of its companies. Printed above a different company it read as that
-   * company's name having crossed over — the one thing this page must never
+   * company's name having crossed over, the one thing this page must never
    * look like, whether or not any data actually moved.
    *
    * Which organisation you are in is answered by the picker in this header when
@@ -4203,7 +4239,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     // stored answer and a plain lookup. Asking Brønnøysund for a *new* one can
     // move the VAT flag, which is a change to every future invoice, so that
     // button needs the permission editing needs.
-    show(el('#register-hent'), mayAdmin());
+    show(el('#register-hent'), mayAdmin() && selskap !== null && selskap.orgnr !== null);
     // No books at all is the one case this page cannot answer, so it points at
     // the page that can. Only for someone whose *account* could set one up: an
     // invitation to a refusal is worse than silence, and somebody invited to a
@@ -4240,7 +4276,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   //
   // Creating a set of books proves nothing: anyone can type nine digits. The
   // confirmation below is what turns it into a claim, and the evidence is
-  // Altinn's own list of parties the person may act for — the same rights an
+  // Altinn's own list of parties the person may act for, the same rights an
   // innsending will later rest on.
   //
   // When another account has confirmed the orgnr already, confirmOwnership
@@ -4290,7 +4326,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    *
    * Shared by the banner's button and by the resume after ID-porten, so the two
    * paths cannot drift into saying different things about the same answer. On
-   * success the banner is gone — `showSelskap` has already removed it — so the
+   * success the banner is gone (`showSelskap` has already removed it), so the
    * confirmation is reported in the card that is still on screen.
    */
   async function attemptConfirm(company: Company, status: HTMLElement): Promise<void> {
@@ -4392,8 +4428,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   /**
    * The banner at the top of the page.
    *
-   * The same three states as the block under Selskapet — confirmed, needs a
-   * login, ready to confirm — but said once, loudly, at the top, because that
+   * The same three states as the block under Selskapet (confirmed, needs a
+   * login, ready to confirm), but said once, loudly, at the top, because that
    * is where «Ubekreftet» in the header sends people and a warning they have to
    * scroll to find is not a warning.
    *
@@ -4404,8 +4440,8 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   function showVarsel(state: GovernmentLoginStatus | null): void {
     const banner = el<HTMLDivElement>('#ubekreftet-varsel');
     const company = selskap;
-    // Nothing to warn about: no books yet, or books somebody has confirmed.
-    if (company === null || company.verified) {
+    // Nothing to warn about: no books yet, books somebody has confirmed, or private profile.
+    if (company === null || company.verified || company.orgnr === null) {
       show(banner, false);
       return;
     }
@@ -4517,7 +4553,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    * Finish a confirmation that went through ID-porten and came back.
    *
    * The callback returns the browser to this page with nothing on the URL to
-   * say it succeeded, which is right — a marker there would replay on reload.
+   * say it succeeded, which is right: a marker there would replay on reload.
    * The note left in `sessionStorage` before leaving is what carries the
    * errand, and this is where it is spent: once, for the company it names, and
    * only while that company is still unconfirmed.
@@ -4540,7 +4576,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   // --- Fra Enhetsregisteret ------------------------------------------------------
   //
   // Everything the register holds about the company, fetched rather than typed.
-  // Only a handful of it is stored — the fields an invoice or a filing repeats;
+  // Only a handful of it is stored: the fields an invoice or a filing repeats;
   // the rest is shown and thrown away, because it changes without telling us
   // and some of it is other people's personal data.
 
@@ -4566,7 +4602,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    * The register's roles, one row per person rather than one per role.
    *
    * The register answers per role, so a daglig leder who also chairs the board
-   * arrives twice and used to be listed twice — the same name on two rows, which
+   * arrives twice and used to be listed twice: the same name on two rows, which
    * reads as two people until you look twice. Grouping is the whole difference:
    * the question the table answers is who is behind this company, and the answer
    * is a list of people who each hold something.
@@ -4616,7 +4652,15 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     rows.replaceChildren();
     show(el('#register-roller'), false);
     show(el('#register-mer'), register !== null);
-    show(el('#register-tomt'), register === null);
+    const emptyBox = el('#register-tomt');
+    const emptyText = emptyBox.querySelector('p');
+    if (emptyText !== null) {
+      emptyText.textContent =
+        selskap !== null && selskap.orgnr === null
+          ? 'Privatperson uten organisasjonsnummer står ikke oppført i Enhetsregisteret.'
+          : 'Ingenting hentet fra registeret ennå.';
+    }
+    show(emptyBox, register === null);
     if (register === null) return;
 
     const unit = register.unit;
@@ -4842,10 +4886,16 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
    * year and made the panel go blank whenever somebody else's service was slow.
    * Now the answer is stored when it is fetched, and a visit reads it back.
    *
-   * A company with nothing stored — set up while the register was down — gets
+   * A company with nothing stored (set up while the register was down) gets
    * one quiet fetch, which then stores it for every visit after this one.
    */
   async function loadStoredRegister(company: Company): Promise<void> {
+    if (company.orgnr === null) {
+      register = null;
+      showRegister();
+      showRegisterAge();
+      return;
+    }
     try {
       const stored = await getCompanyRegister(company.id);
       if (selskap?.id !== company.id) return;
@@ -4883,7 +4933,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       })
       .catch((error: unknown) => {
         // What is on screen stays on screen. It came from the register too,
-        // just earlier, and «Hentet 12. mars» beside it says as much — which is
+        // just earlier, and «Hentet 12. mars» beside it says as much, which is
         // a better answer than blanking the panel because Brønnøysund is busy.
         // Quiet on the automatic pass: the register is a convenience, and a
         // banner about it on page load would sit on top of a page that works.
@@ -5055,8 +5105,14 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
 
   async function leave(member: Member): Promise<void> {
     const question = member.is_self
-      ? 'Gi fra deg tilgangen til dette regnskapet? Du kommer ikke inn i det igjen uten en ny invitasjon.'
-      : `Fjerne ${member.full_name} sin tilgang til dette regnskapet?`;
+      ? t(
+          'Gi fra deg tilgangen til dette regnskapet? Du kommer ikke inn i det igjen uten en ny invitasjon.',
+          'Give up your access to this company? You will not be able to regain access without a new invitation.',
+        )
+      : t(
+          `Fjerne ${member.full_name} sin tilgang til dette regnskapet?`,
+          `Remove ${member.full_name}'s access to this company?`,
+        );
     if (!window.confirm(question)) return;
     try {
       await removeMember(bokene().id, member.user_id);
@@ -5747,6 +5803,13 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   }
 
   async function showAltinn(company: Company): Promise<void> {
+    if (company.orgnr === null) {
+      altinnSvar = null;
+      altinnSettled = true;
+      altinnTilgjengelig = false;
+      syncOrgTabs();
+      return;
+    }
     if (altinnSvar !== null && altinnSvar.company_id !== company.id) {
       altinnSvar = null;
       altinnFokus = 'approve';
@@ -5973,6 +6036,12 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
   let efakturaTegnet: Promise<void> = Promise.resolve();
 
   async function showEfaktura(company: Company): Promise<void> {
+    if (company.orgnr === null) {
+      efakturaSettled = true;
+      efakturaTilgjengelig = false;
+      syncOrgTabs();
+      return;
+    }
     let answer: PeppolStanding;
     try {
       answer = await getPeppol(company.id);
@@ -6104,8 +6173,11 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
     onBtn.addEventListener('click', () => toggleReceiving(onBtn, true));
     offBtn.addEventListener('click', () => {
       if (
-        !confirm(
-          'Slå av mottak av e-faktura? Nye leverandørfakturaer sendt som e-faktura vil ikke lenger komme inn i Myntos.',
+        !window.confirm(
+          t(
+            'Slå av mottak av e-faktura? Nye leverandørfakturaer sendt som e-faktura vil ikke lenger komme inn i Myntos.',
+            'Disable e-invoice receiving? New supplier invoices sent as e-invoices will no longer arrive in Myntos.',
+          ),
         )
       ) {
         return;
@@ -6352,7 +6424,10 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
       if (selskap === null) return;
       if (
         !window.confirm(
-          `Koble fra ${mb.email_address}? Lagrede påloggingsdata slettes umiddelbart fra Myntos.`,
+          t(
+            `Koble fra ${mb.email_address}? Lagrede påloggingsdata slettes umiddelbart fra Myntos.`,
+            `Disconnect ${mb.email_address}? Stored login credentials will be deleted immediately from Myntos.`,
+          ),
         )
       ) {
         return;
@@ -6771,7 +6846,7 @@ import { MAX_ADDRESSES, PURPOSE_LABEL, SECRET_WARNING } from '../lib/integration
         // name and its «Ubekreftet» pill both send people here to *look*, and
         // /faktura/ sends them to add the kontonummer it could not issue
         // without. Only the second wants a form open, and a company with no
-        // account at all is exactly what tells them apart — so it opens the
+        // account at all is exactly what tells them apart, so it opens the
         // add form rather than the whole card.
         if (mayAdmin() && selskap !== null && selskap.bank_accounts.length === 0) {
           nyKonto();

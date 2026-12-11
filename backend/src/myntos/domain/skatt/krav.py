@@ -225,6 +225,19 @@ async def fetch_for_company(
     cfg = settings or get_settings()
     start, end = validate_period(today=today, fra_dato=fra_dato, til_dato=til_dato)
 
+    if not company.has_orgnr or company.orgnr is None:
+        return _unavailable(
+            status="ikke_konfigurert",
+            message=(
+                "Krav og betalinger fra Skatteetaten krever 9-sifret organisasjonsnummer "
+                "og er ikke tilgjengelig for privatperson uten org.nr."
+            ),
+            systembruker_godkjent=False,
+            fra_dato=start,
+            til_dato=end,
+        )
+    orgnr = company.orgnr
+
     if not is_krav_available(cfg):
         return _unavailable(
             status="ikke_konfigurert",
@@ -253,12 +266,12 @@ async def fetch_for_company(
     try:
         token = await get_token_provider().get_access_token(
             [ske_krav.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
         snapshot = await ske_krav.fetch_krav_og_betalinger(
             token,
-            orgnr=company.orgnr,
+            orgnr=orgnr,
             from_date=start,
             to_date=end,
             settings=cfg,

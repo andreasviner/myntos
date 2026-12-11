@@ -2,7 +2,7 @@
 
 A browser applies the CORS check before it lets the page see a response at all,
 so an error answered without ``Access-Control-Allow-Origin`` does not reach the
-frontend as a 500 — it reaches it as "blocked by CORS policy", which points the
+frontend as a 500; it reaches it as "blocked by CORS policy", which points the
 next person at the allow-list rather than at the actual fault. The failure paths
 matter here more than the happy one; the happy one was never in doubt.
 """

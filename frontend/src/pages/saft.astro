@@ -262,7 +262,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, kroner } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -325,7 +325,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     downloadExcel.href = excelExportUrl(company.id, check.year);
     show(download, check.exportable && mayRead);
     show(downloadExcel, mayRead);
-    show(el('#blocked'), !check.exportable);
+    const blockedEl = el('#blocked');
+    if (company.orgnr === null) {
+      blockedEl.textContent =
+        'SAF-T Financial XML krever et 9-sifret organisasjonsnummer. Bruk Excel-arbeidsboken eller portabel regnskapsdump (ZIP) under i stedet.';
+    }
+    show(blockedEl, !check.exportable);
   }
 
   async function refresh(): Promise<void> {
@@ -375,7 +380,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       // Komplett eksport og § 7-5-brevet gjelder hele selskapet uavhengig av
       // hvilket år som er valgt over, og trenger bare lesetilgang.
       const mayRead = canInCompany(company, 'ledger:read');
@@ -390,7 +395,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       show(el('#regnskapsdump'), mayRead);
       show(el('#kronel-export-wrap'), mayRead);
       show(el('#komplett-eksport'), mayRead);
-      show(el('#paragraf-7-5'), mayRead);
+      show(el('#paragraf-7-5'), mayRead && company.orgnr !== null);
       await refresh();
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet selskapet.');

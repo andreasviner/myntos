@@ -1,4 +1,4 @@
-"""Ademico — the Peppol access point that sends and receives EHF documents.
+"""Ademico: the Peppol access point that sends and receives EHF documents.
 
 From 1 January 2027 a sale to another bokføringspliktig is documented by an
 e-invoice, and an e-invoice is only delivered when it travels over Peppol.
@@ -507,8 +507,8 @@ def _is_participant_conflict(code: str | None, problems: list[str]) -> bool:
 
     Ademico V2 reports an ELMA/SML conflict on ``PUT …/peppol-registrations/{id}``
     (and legal-entity creation with ``peppolRegistration: true``) under
-    ``LEGAL_ENTITY_ERROR`` — the same broad code it uses for payload validation
-    errors such as a missing ``registrationDate`` — with a message like
+    ``LEGAL_ENTITY_ERROR`` (the same broad code it uses for payload validation
+    errors such as a missing ``registrationDate``), with a message like
     ``"Legal entity [0192:…] is already registered in the Peppol network(SML)"``
     (observed in production 2026-12-06). Match that specific SML/SMP conflict
     alongside ``PARTICIPANT_ERROR`` so genuine payload bugs still log at ERROR
@@ -839,7 +839,7 @@ async def _raw_request(
 
         # A cached OAuth2 JWT may be rejected early (revocation, key rotation,
         # clock skew). Because HTTP 401 happens at auth before any business
-        # mutation executes, refresh the token once and retry — even for POST.
+        # mutation executes, refresh the token once and retry, even for POST.
         if (
             response.status_code == httpx.codes.UNAUTHORIZED
             and isinstance(auth_cfg, _OAuth2Credentials)
@@ -856,7 +856,7 @@ async def _raw_request(
             continue
 
         # Fixed collection/settings routes never return 404 when empty (they
-        # return 200 with an empty list), so a 404 there — like 502/503/504 —
+        # return 200 with an empty list), so a 404 there (like 502/503/504)
         # happens when Ademico's Domibus servlet is mid-reload (seen in prod
         # 2026-11-29 on GET …/notifications). Retry once on idempotent GETs.
         retryable_status = response.status_code in _TRANSIENT_GET_STATUSES or (

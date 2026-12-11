@@ -18,7 +18,7 @@ def test_hash_is_argon2id_and_salted() -> None:
     first = passwords.hash_password("korrekt-hest-batteri-stift")
     second = passwords.hash_password("korrekt-hest-batteri-stift")
     assert first.startswith("$argon2id$")
-    # Different salts, so identical passwords do not produce identical hashes —
+    # Different salts, so identical passwords do not produce identical hashes;
     # otherwise the table would reveal which users share a password.
     assert first != second
 
@@ -53,7 +53,7 @@ def test_unicode_equivalent_passwords_verify() -> None:
 def test_account_without_password_never_verifies() -> None:
     """A provider-only account cannot be reached with a password.
 
-    Any password, including the empty string, must fail against a NULL hash —
+    Any password, including the empty string, must fail against a NULL hash,
     the pitfall being an implementation where "no hash stored" reads as
     "nothing to check".
     """

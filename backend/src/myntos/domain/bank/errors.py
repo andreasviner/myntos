@@ -141,7 +141,7 @@ class InvalidPain002Error(InvalidBankStatementError):
 
 
 class InvalidOpenBankingRequestError(InvalidBankStatementError):
-    """The Open Banking provider, redirect URL, or validity period is invalid."""
+    """The Open Banking provider, redirect URL, bank, or payment input is invalid."""
 
 
 class OpenBankingNotConfiguredError(BankStatementError):
@@ -150,3 +150,23 @@ class OpenBankingNotConfiguredError(BankStatementError):
 
 class OpenBankingRemoteError(BankStatementError):
     """The configured Open Banking / PSD2 provider could not be reached or returned invalid data."""
+
+
+class OpenBankingNotFoundError(BankStatementNotFoundError):
+    """No such Open Banking onboarding, consent, account, or payment on this company."""
+
+
+class OpenBankingPlanRequiredError(BankStatementError):
+    """Live PSD2 Open Banking requires a paid subscription tier in production."""
+
+
+class OpenBankingOnboardingRequiredError(BankStatementConflictError):
+    """The company must complete ZTL onboarding (status Accepted) before this bank action."""
+
+
+class OpenBankingConsentRequiredError(BankStatementConflictError):
+    """An active (VALID) bank consent is required before accessing accounts or paying."""
+
+
+class OpenBankingConflictError(BankStatementConflictError):
+    """The Open Banking resource is in a state that conflicts with the requested operation."""

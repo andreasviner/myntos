@@ -2,9 +2,33 @@
  * Pure formatting and reconciliation display helpers for A-melding (`/amelding/`).
  */
 
-import { BANK_KID_WARNING, FORSKUDDSTREKK_2026_INFO, formatAccountNumber } from './lonn';
+import {
+  BANK_KID_WARNING,
+  FORSKUDDSTREKK_2026_INFO,
+  MONTH_NAMES,
+  formatAccountNumber,
+  formatPeriodLabel,
+} from './lonn';
 
 export { BANK_KID_WARNING, FORSKUDDSTREKK_2026_INFO, formatAccountNumber };
+
+export function formatA07Period(
+  year: number | null | undefined,
+  monthFrom: number | null | undefined,
+  monthTo: number | null | undefined,
+): string {
+  if (year === null || year === undefined) return 'Ikke oppgitt i filen';
+  const validFrom = monthFrom !== null && monthFrom !== undefined && monthFrom >= 1 && monthFrom <= 12;
+  const validTo = monthTo !== null && monthTo !== undefined && monthTo >= 1 && monthTo <= 12;
+  if (validFrom && validTo) {
+    if (monthFrom === monthTo) return formatPeriodLabel(year, monthFrom);
+    const fromName = MONTH_NAMES[monthFrom - 1] ?? String(monthFrom);
+    const toName = (MONTH_NAMES[monthTo - 1] ?? String(monthTo)).toLowerCase();
+    return `${fromName}\u2013${toName} ${year}`;
+  }
+  if (validTo) return formatPeriodLabel(year, monthTo);
+  return String(year);
+}
 
 export type AmeldingTone = 'neutral' | 'positive' | 'warning' | 'negative';
 

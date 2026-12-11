@@ -5,7 +5,7 @@ Two halves, and they fail in different ways.
 The integration half is a parser against a shape nobody controls: Altinn nests
 subunits inside their main unit, includes parties the person cannot touch so a
 tree can be drawn, and identifies person parties by fødselsnummer. Getting any
-of those wrong produces a plausible-looking list that is quietly wrong — an
+of those wrong produces a plausible-looking list that is quietly wrong: an
 offered company that answers 403 at submission time, or a missing subunit the
 accountant was actually engaged for.
 
@@ -356,7 +356,7 @@ def _altinn_jwt() -> str:
     """An Altinn token in the only respect the exchange checks: its shape.
 
     Three dot-separated parts and a readable ``exp``. Nothing verifies the
-    signature — it is a credential to present, not a claim to trust.
+    signature: it is a credential to present, not a claim to trust.
     """
     return jwt.encode({"exp": int((utc_now() + timedelta(minutes=5)).timestamp())}, "x" * 32)
 

@@ -39,6 +39,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           <span>E-postadresse</span>
           <input type="email" name="email" autocomplete="username" required />
         </label>
+        <div class="turnstile-slot" id="turnstile-slot" hidden></div>
         <button class="btn btn-primary btn-block" type="submit" id="submit">Send lenke</button>
         <p class="card-hint">
           Logger du inn med BankID, har kontoen ikke passord. Da får du en e-post om det i stedet,
@@ -70,6 +71,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     max-width: 26rem;
     margin: 0 auto;
   }
+  .turnstile-slot {
+    margin: 0.25rem 0 0.9rem;
+  }
   .auth-head-mascot {
     flex-shrink: 0;
     line-height: 0;
@@ -85,12 +89,31 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 </style>
 
 <script>
-  import { ApiError, forgotPassword } from '../lib/api';
+  import { ApiError, forgotPassword, getProviders } from '../lib/api';
   import { el, setStatus, show } from '../lib/dom';
+  import { currentLanguage } from '../lib/i18n';
+  import { mountTurnstile, type TurnstileController } from '../lib/turnstile';
 
   const status = el<HTMLParagraphElement>('#status');
   const form = el<HTMLFormElement>('#forgot-form');
   const submit = el<HTMLButtonElement>('#submit');
+  const turnstileSlot = el<HTMLDivElement>('#turnstile-slot');
+  let turnstile: TurnstileController = mountTurnstile(turnstileSlot, { siteKey: null });
+
+  void getProviders()
+    .then(({ turnstile_site_key: siteKey }) => {
+      if (siteKey) {
+        const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+        turnstile = mountTurnstile(turnstileSlot, {
+          siteKey,
+          language: currentLanguage(),
+          theme,
+        });
+      }
+    })
+    .catch(() => {
+      // Optional bot check: if providers fail to load, submit still surfaces any backend refusal.
+    });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -99,10 +122,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       setStatus(status, 'Skriv e-postadressen du logger inn med.');
       return;
     }
+    const turnstileToken = turnstile.getToken();
+    if (turnstile.required && turnstileToken === null) {
+      setStatus(status, 'Fullfør sikkerhetskontrollen før du sender forespørselen.');
+      return;
+    }
 
     submit.disabled = true;
     setStatus(status, '');
-    void forgotPassword(email)
+    void forgotPassword(email, turnstileToken ?? undefined)
       .then(() => {
         el('#sent-to').textContent = email;
         el('#head-title').textContent = 'Sjekk innboksen din';
@@ -112,6 +140,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         show(el('#sent'), true);
       })
       .catch((error: unknown) => {
+        turnstile.reset();
         // 503 betyr at denne installasjonen ikke sender e-post i det hele tatt.
         // Det gjelder alle adresser likt, så det kan sies rett ut.
         const message =

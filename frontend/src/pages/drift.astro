@@ -16,7 +16,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     Det siden kan endre, er valgt for en nøkkel som har lekket: statusen på en
     tilbakemelding og om en feil er løst. Svar og sletting når avsenderen eller
     er for alltid, så de gjøres på maskinen med triage-kommandoen. Tilbakemeldinger
-    vises aldri offentlig — bare her på /drift/ og hos avsenderen med referansen.
+    vises aldri offentlig, bare her på /drift/ og hos avsenderen med referansen.
 
     Alt en fremmed har skrevet, settes inn med textContent. Teksten i en
     tilbakemelding er skrevet av hvem som helst, og denne siden er den eneste
@@ -311,6 +311,87 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <div class="empty-box empty-box-compact" id="ki-questions-empty" hidden>
         <Mascot pose="kaffe" width={88} />
         <p>Ingen KI-spørsmål her ennå.</p>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="status-incidents-title">
+      <div class="block-head">
+        <h2 id="status-incidents-title">
+          Driftsmeldinger <span class="tally" id="status-incidents-tally"></span>
+        </h2>
+        <a class="btn btn-ghost btn-small" href="/status/">Åpne /status/</a>
+      </div>
+      <p class="card-hint">
+        Publiser og oppdater offentlige driftsmeldinger eller planlagt vedlikehold som vises på
+        <a href="/status/">/status/</a>.
+      </p>
+      <p class="status" id="status-incidents-status" hidden></p>
+
+      <form class="card incident-form" id="status-incident-form" novalidate>
+        <div class="incident-form-grid">
+          <label class="field">
+            <span>Tittel</span>
+            <input
+              type="text"
+              name="title"
+              id="incident-title"
+              maxlength="200"
+              placeholder="F.eks. Planlagt databasevedlikehold"
+              required
+            />
+          </label>
+          <label class="field">
+            <span>Status</span>
+            <select name="status" id="incident-status">
+              <option value="investigating">Undersøker</option>
+              <option value="identified">Identifisert</option>
+              <option value="monitoring">Overvåker</option>
+              <option value="scheduled">Planlagt</option>
+              <option value="resolved">Løst</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Påvirkning</span>
+            <select name="impact" id="incident-impact">
+              <option value="minor">Mindre påvirkning</option>
+              <option value="major">Større avbrudd</option>
+              <option value="maintenance">Vedlikehold</option>
+              <option value="none">Melding</option>
+            </select>
+          </label>
+        </div>
+        <fieldset class="incident-components">
+          <legend>Berørte komponenter</legend>
+          <label><input type="checkbox" name="components" value="api" /> API</label>
+          <label><input type="checkbox" name="components" value="database" /> Database</label>
+          <label><input type="checkbox" name="components" value="storage" /> Dokumentlager</label>
+          <label><input type="checkbox" name="components" value="auth" /> Innlogging</label>
+          <label><input type="checkbox" name="components" value="peppol" /> EHF / Peppol</label>
+          <label><input type="checkbox" name="components" value="government" /> Altinn / Skatteetaten</label>
+          <label><input type="checkbox" name="components" value="ki" /> KI</label>
+        </fieldset>
+        <label class="field">
+          <span>Meldingstekst</span>
+          <textarea
+            name="body"
+            id="incident-body"
+            rows="3"
+            maxlength="4000"
+            placeholder="Kort og konkret forklaring til kundene …"
+            required
+          ></textarea>
+        </label>
+        <div class="incident-form-actions">
+          <button class="btn btn-primary btn-small" type="submit" id="incident-submit">
+            Publiser driftsmelding
+          </button>
+        </div>
+      </form>
+
+      <ul class="rows" id="status-incidents-list"></ul>
+      <div class="empty-box empty-box-compact" id="status-incidents-empty" hidden>
+        <Mascot pose="skjold" width={84} />
+        <p>Ingen driftsmeldinger publisert.</p>
       </div>
     </section>
   </div>
@@ -751,25 +832,72 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   .feedback-done-rows {
     margin-top: 0.75rem;
   }
+  .incident-form {
+    margin: 0.85rem 0 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .incident-form-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+  .incident-components {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    font-size: 0.9rem;
+  }
+  .incident-components legend {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 0.35rem;
+  }
+  .incident-components label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .incident-form-actions {
+    display: flex;
+    justify-content: flex-start;
+  }
+  @media (max-width: 46rem) {
+    .incident-form-grid {
+      grid-template-columns: 1fr;
+    }
+  }
 </style>
 
 <script>
   import {
     ApiError,
+    createOperatorStatusIncident,
+    deleteOperatorStatusIncident,
     getOperatorStats,
     listOperatorFeedback,
     listOperatorKiQuestions,
+    listOperatorStatusIncidents,
     listServerErrors,
     setOperatorFeedbackStatus,
     setServerErrorStatus,
+    updateOperatorStatusIncident,
     type KiQuestionSurface,
     type OperatorCompanyHistoryPoint,
     type OperatorFeedback,
     type OperatorKiQuestion,
     type OperatorStats,
+    type OperatorStatusIncident,
     type OperatorTierStats,
     type ServerErrorEntry,
     type ServerErrorStatus,
+    type StatusIncidentImpact,
+    type StatusIncidentState,
   } from '../lib/api';
   import { renderChart } from '../lib/charts';
   import { el, setStatus, show } from '../lib/dom';
@@ -821,6 +949,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/drift';
   import { isKiAvailable, loadFeatures } from '../lib/features';
   import { KIND_LABELS, STATUS_LABELS, type FeedbackStatus } from '../lib/feedback';
+  import { t } from '../lib/i18n';
   import { KI_LEVEL_NAMES } from '../lib/kiinput';
 
   const lock = el('#lock');
@@ -972,6 +1101,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     loadStats();
     loadErrors();
     loadFeedback();
+    loadStatusIncidents();
     void loadFeatures().then(() => {
       if (isKiAvailable()) loadKiQuestions();
     });
@@ -1442,6 +1572,151 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       kiQuestionsTimer = null;
       loadKiQuestions();
     }, 250);
+  });
+
+  // --- Driftsmeldinger (/status/) ---------------------------------------------------------
+
+  const incidentsForm = el<HTMLFormElement>('#status-incident-form');
+  const incidentsStatus = el<HTMLElement>('#status-incidents-status');
+  const incidentsList = el<HTMLUListElement>('#status-incidents-list');
+  const incidentsTally = el<HTMLElement>('#status-incidents-tally');
+  const incidentsEmpty = el<HTMLElement>('#status-incidents-empty');
+  const incidentSubmit = el<HTMLButtonElement>('#incident-submit');
+
+  const INCIDENT_STATUS_OPTIONS: readonly [StatusIncidentState, string][] = [
+    ['investigating', 'Undersøker'],
+    ['identified', 'Identifisert'],
+    ['monitoring', 'Overvåker'],
+    ['scheduled', 'Planlagt'],
+    ['resolved', 'Løst'],
+  ];
+
+  function statusIncidentRow(item: OperatorStatusIncident): HTMLLIElement {
+    const row = document.createElement('li');
+    row.className = 'card row';
+
+    const head = node('div', 'row-head');
+    head.append(node('strong', 'row-title', `#${item.id} · ${item.title}`));
+
+    const controls = node('div', 'row-controls');
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', `Status for driftsmelding ${item.id}`);
+    for (const [val, label] of INCIDENT_STATUS_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      opt.selected = item.status === val;
+      select.append(opt);
+    }
+
+    const rowMsg = node('p', 'status row-status');
+    rowMsg.hidden = true;
+
+    select.addEventListener('change', () => {
+      if (key === null) return;
+      select.disabled = true;
+      void updateOperatorStatusIncident(key, item.id, {
+        status: select.value as StatusIncidentState,
+      })
+        .then(() => {
+          setStatus(rowMsg, 'Oppdatert.', 'ok');
+          loadStatusIncidents();
+        })
+        .catch((error: unknown) => {
+          select.value = item.status;
+          failed(rowMsg, error, 'Kunne ikke oppdatere driftsmeldingen.');
+        })
+        .finally(() => {
+          select.disabled = false;
+        });
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-ghost btn-small';
+    delBtn.textContent = 'Slett';
+    delBtn.addEventListener('click', () => {
+      if (key === null) return;
+      if (
+        !window.confirm(
+          t('Slette denne driftsmeldingen fra /status/?', 'Delete this status incident from /status/?'),
+        )
+      )
+        return;
+      delBtn.disabled = true;
+      void deleteOperatorStatusIncident(key, item.id)
+        .then(() => loadStatusIncidents())
+        .catch((error: unknown) => {
+          delBtn.disabled = false;
+          failed(rowMsg, error, 'Kunne ikke slette driftsmeldingen.');
+        });
+    });
+
+    controls.append(select, delBtn);
+    head.append(controls);
+
+    const body = node('p', 'row-text', item.body);
+    const comps = item.affected_components.length > 0 ? item.affected_components.join(', ') : 'generell';
+    const meta = node(
+      'p',
+      'row-meta',
+      `Påvirkning: ${item.impact} · Komponenter: ${comps} · Startet: ${item.started_at}`,
+    );
+
+    row.append(head, body, meta, rowMsg);
+    return row;
+  }
+
+  function loadStatusIncidents(): void {
+    if (key === null) return;
+    void listOperatorStatusIncidents(key)
+      .then((items) => {
+        setStatus(incidentsStatus, '');
+        incidentsList.replaceChildren(...items.map(statusIncidentRow));
+        incidentsTally.textContent = `(${items.length})`;
+        show(incidentsEmpty, items.length === 0);
+      })
+      .catch((error: unknown) => {
+        failed(incidentsStatus, error, 'Fikk ikke hentet driftsmeldingene.');
+      });
+  }
+
+  incidentsForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (key === null) return;
+    const title = el<HTMLInputElement>('#incident-title').value.trim();
+    const body = el<HTMLTextAreaElement>('#incident-body').value.trim();
+    const incStatus = el<HTMLSelectElement>('#incident-status').value as StatusIncidentState;
+    const impact = el<HTMLSelectElement>('#incident-impact').value as StatusIncidentImpact;
+    const checked = Array.from(
+      incidentsForm.querySelectorAll<HTMLInputElement>('input[name="components"]:checked'),
+    ).map((input) => input.value);
+
+    if (!title || !body) {
+      setStatus(incidentsStatus, 'Fyll inn både tittel og meldingstekst.', 'error');
+      return;
+    }
+
+    incidentSubmit.disabled = true;
+    setStatus(incidentsStatus, 'Publiserer driftsmelding …');
+    void createOperatorStatusIncident(key, {
+      title,
+      body,
+      status: incStatus,
+      impact,
+      affected_components: checked,
+    })
+      .then(() => {
+        incidentsForm.reset();
+        setStatus(incidentsStatus, 'Driftsmeldingen er publisert på /status/.', 'ok');
+        loadStatusIncidents();
+      })
+      .catch((error: unknown) => {
+        failed(incidentsStatus, error, 'Kunne ikke publisere driftsmeldingen.');
+      })
+      .finally(() => {
+        incidentSubmit.disabled = false;
+      });
   });
 
   if (key !== null) opened();

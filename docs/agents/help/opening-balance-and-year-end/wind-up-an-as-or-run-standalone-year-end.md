@@ -71,8 +71,10 @@ The page «Avvikling, selvstendig årsoppgjør og migrering»
 3. **Customers and suppliers CSV**: in «Importer kunder og leverandører fra
    CSV», select «Standard partstype», pick «Kunde-/leverandørfil (CSV)», press
    «Forhåndsvis parter-CSV», then «Importer parter».
-4. **Invoice number series**: in «Startnummer for fakturaserien», type «Neste
-   fakturanummer» and press «Oppdater startnummer».
+4. **Invoice number series**: in «Startnummer for fakturaserien», choose
+   «Nummerformat» («Årstall og løpenummer» or «Fortløpende nummer»), enter
+   «Neste fakturanummer» (or «Neste løpenummer i …»), and press «Oppdater
+   startnummer». The same setting is also under «Faktura» → «Innstillinger».
 5. **Bilag ZIP**: in «Importer og match bilagsvedlegg (ZIP)», optionally enter
    «Tidligere program (valgfritt)», pick «Bilagsarkiv (ZIP)», press «Forhåndsvis
    bilags-ZIP», and then «Importer bilags-ZIP». Matched PDFs/images attach to

@@ -24,6 +24,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from myntos.aarsregnskap.compute import ComputedAarsregnskap
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 
 HOVED_NS = "http://schema.brreg.no/regnsys/aarsregnskap_vanlig"
 UNDER_NS = "http://schema.brreg.no/regnsys/aarsregnskap_vanlig/underskjema"
@@ -121,9 +122,10 @@ def render_hovedskjema(company: Company, computed: ComputedAarsregnskap) -> str:
         },
     )
 
+    orgnr = require_company_orgnr(company, feature="Årsregnskap (RR-0002)")
     innsender = _el(root, HOVED_NS, "Innsender")
     enhet = _el(innsender, HOVED_NS, "enhet")
-    _el(enhet, HOVED_NS, "organisasjonsnummer", company.orgnr.strip()[:9], orid=18)
+    _el(enhet, HOVED_NS, "organisasjonsnummer", orgnr.strip()[:9], orid=18)
     org_form = (computed.organisation_form or "AS")[:35]
     _el(enhet, HOVED_NS, "organisasjonsform", org_form, orid=756)
     _el(enhet, HOVED_NS, "navn", company.name.strip()[:175], orid=1)

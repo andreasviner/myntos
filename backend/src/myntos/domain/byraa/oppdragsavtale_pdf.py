@@ -45,7 +45,7 @@ class EngagementLetterPdfData:
     firm_orgnr: str
     accountant_name: str
     client_name: str
-    client_orgnr: str
+    client_orgnr: str | None
     client_address: str | None
     client_signer_name: str
     scope_bookkeeping: bool
@@ -154,7 +154,12 @@ def render_oppdragsavtale_pdf(data: EngagementLetterPdfData) -> bytes:
     )
     writer.y -= 13
     p.text(MARGIN, writer.y, f"Org.nr.: {_fmt_orgnr(data.firm_orgnr)}", size=9)
-    p.text(col_mid, writer.y, f"Org.nr.: {_fmt_orgnr(data.client_orgnr)}", size=9)
+    client_id_line = (
+        f"Org.nr.: {_fmt_orgnr(data.client_orgnr)}"
+        if data.client_orgnr
+        else "Privatperson (uten org.nr.)"
+    )
+    p.text(col_mid, writer.y, client_id_line, size=9)
     writer.y -= 12.5
     p.text(
         MARGIN,
@@ -179,15 +184,20 @@ def render_oppdragsavtale_pdf(data: EngagementLetterPdfData) -> bytes:
     writer.y -= 16
 
     # Clause 1: Purpose & legal framework
+    client_clause_id = (
+        f"(org.nr. {_fmt_orgnr(data.client_orgnr)}, heretter kalt oppdragsgiver)"
+        if data.client_orgnr
+        else "(privatperson uten org.nr., heretter kalt oppdragsgiver)"
+    )
     writer.clause(
         "1. Formål og rettslig grunnlag",
         [
             (
                 f"Denne oppdragsavtalen regulerer regnskapsoppdraget mellom {data.firm_name} "
                 f"(org.nr. {_fmt_orgnr(data.firm_orgnr)}, heretter kalt oppdragstaker) og "
-                f"{data.client_name} (org.nr. {_fmt_orgnr(data.client_orgnr)}, heretter kalt "
-                "oppdragsgiver). Oppdraget utføres i samsvar med regnskapsførerloven, "
-                "bokføringsloven, regnskapsloven og God regnskapsføringsskikk (GRFS)."
+                f"{data.client_name} {client_clause_id}. Oppdraget utføres i samsvar med "
+                "regnskapsførerloven, bokføringsloven, regnskapsloven og God "
+                "regnskapsføringsskikk (GRFS)."
             ),
             (
                 f"Utpekt oppdragsansvarlig statsautorisert regnskapsfører hos oppdragstaker er "

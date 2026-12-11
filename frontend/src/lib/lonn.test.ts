@@ -3,14 +3,31 @@ import { describe, expect, it } from 'vitest';
 import {
   BANK_KID_WARNING,
   FORSKUDDSTREKK_2026_INFO,
+  activeEmploymentForPeriod,
+  defaultPaydayForPeriod,
+  earliestEmploymentStartDate,
   formatAccountNumber,
   formatAgaZone,
+  formatExtraTaxAmountDisplay,
+  formatExtraTaxOverrideInput,
+  formatExtraTaxPercentDisplay,
+  formatExtraTaxSummary,
   formatPercent,
   formatPeriodLabel,
   formatSkattekort,
+  hasStandingExtraTax,
   navRefundKindLabel,
   navRefundStatusMeta,
+  otpDecimalToPercent,
+  parseNonNegativeAmount,
+  parseOtpPercentInput,
+  parseOverrideExtraTaxAmount,
+  parseOverrideExtraTaxMinPercent,
+  parseOverrideTargetTax,
+  parseStandingExtraTaxAmount,
+  parseStandingExtraTaxMinPercent,
   payrollRunStatusMeta,
+  validateEmploymentDraft,
   variableLineKindLabel,
 } from './lonn';
 
@@ -93,5 +110,244 @@ describe('payroll display helpers', () => {
       label: 'Reversert',
       tone: 'warning',
     });
+  });
+
+  it('normalizes Norwegian decimals and rejects empty or invalid employment inputs', () => {
+    expect(
+      validateEmploymentDraft({
+        startDate: '2026-01-01',
+        monthlySalary: '55 000,50',
+        ftePercent: '80,5',
+        hoursPerWeek: '37,5',
+        occupationCode: ' 1120105 ',
+        arbeidsforholdId: ' ',
+      }),
+    ).toEqual({
+      ok: true,
+      payload: {
+        start_date: '2026-01-01',
+        monthly_salary: '55000.50',
+        fte_percent: '80.5',
+        hours_per_week: '37.5',
+        occupation_code: '1120105',
+        arbeidsforhold_id: null,
+      },
+    });
+
+    expect(
+      validateEmploymentDraft({
+        startDate: '2026-01-01',
+        monthlySalary: '0',
+        ftePercent: '100',
+        hoursPerWeek: '37.50',
+        occupationCode: '1120105',
+        arbeidsforholdId: 'AF-1',
+      }),
+    ).toEqual({
+      ok: true,
+      payload: {
+        start_date: '2026-01-01',
+        monthly_salary: '0',
+        fte_percent: '100',
+        hours_per_week: '37.50',
+        occupation_code: '1120105',
+        arbeidsforhold_id: 'AF-1',
+      },
+    });
+
+    const emptySalary = validateEmploymentDraft({
+      startDate: '2026-01-01',
+      monthlySalary: '  ',
+      ftePercent: '100.00',
+      hoursPerWeek: '37.50',
+      occupationCode: '1120105',
+      arbeidsforholdId: '',
+    });
+    expect(emptySalary.ok).toBe(false);
+    if (!emptySalary.ok) expect(emptySalary.error).toContain('månedslønn');
+
+    const suffixSalary = validateEmploymentDraft({
+      startDate: '2026-01-01',
+      monthlySalary: '55 000 kr',
+      ftePercent: '100.00',
+      hoursPerWeek: '37.50',
+      occupationCode: '1120105',
+      arbeidsforholdId: '',
+    });
+    expect(suffixSalary.ok).toBe(false);
+    if (!suffixSalary.ok) expect(suffixSalary.error).toContain('månedslønn');
+
+    const badFte = validateEmploymentDraft({
+      startDate: '2026-01-01',
+      monthlySalary: '55000',
+      ftePercent: '150',
+      hoursPerWeek: '37.50',
+      occupationCode: '1120105',
+      arbeidsforholdId: '',
+    });
+    expect(badFte.ok).toBe(false);
+    if (!badFte.ok) expect(badFte.error).toContain('Stillingsprosent');
+
+    const badHours = validateEmploymentDraft({
+      startDate: '2026-01-01',
+      monthlySalary: '55000',
+      ftePercent: '100',
+      hoursPerWeek: '0',
+      occupationCode: '1120105',
+      arbeidsforholdId: '',
+    });
+    expect(badHours.ok).toBe(false);
+    if (!badHours.ok) expect(badHours.error).toContain('Timer per uke');
+
+    const missingDate = validateEmploymentDraft({
+      startDate: '',
+      monthlySalary: '55000',
+      ftePercent: '100',
+      hoursPerWeek: '37.50',
+      occupationCode: '1120105',
+      arbeidsforholdId: '',
+    });
+    expect(missingDate.ok).toBe(false);
+    if (!missingDate.ok) expect(missingDate.error).toContain('startdato');
+  });
+
+  it('computes default paydays clamped to month length for previous and leap months', () => {
+    expect(defaultPaydayForPeriod(2026, 1, 25)).toBe('2026-01-25');
+    expect(defaultPaydayForPeriod(2026, 2, 31)).toBe('2026-02-28');
+    expect(defaultPaydayForPeriod(2024, 2, 31)).toBe('2024-02-29');
+    expect(defaultPaydayForPeriod(2026, 4, 31)).toBe('2026-04-30');
+    expect(defaultPaydayForPeriod(2026, 13, 25)).toBe('');
+  });
+
+  it('converts OTP percentages to and from backend 4-decimal fractions', () => {
+    expect(otpDecimalToPercent('0.0200')).toBe('2.0');
+    expect(otpDecimalToPercent('0.0525')).toBe('5.25');
+    expect(otpDecimalToPercent('0.0000')).toBe('0');
+
+    expect(parseOtpPercentInput('2')).toEqual({ ok: true, decimal: '0.0200' });
+    expect(parseOtpPercentInput('2,5')).toEqual({ ok: true, decimal: '0.0250' });
+    expect(parseOtpPercentInput('0')).toEqual({ ok: true, decimal: '0.0000' });
+    expect(parseOtpPercentInput('25')).toEqual({ ok: true, decimal: '0.2500' });
+    expect(parseOtpPercentInput('26').ok).toBe(false);
+    expect(parseOtpPercentInput('-1').ok).toBe(false);
+    expect(parseOtpPercentInput('').ok).toBe(false);
+  });
+
+  it('resolves active employments per period and earliest start date', () => {
+    const employments = [
+      { id: 1, start_date: '2026-03-01', end_date: null, is_primary: true },
+      { id: 2, start_date: '2026-01-15', end_date: '2026-02-28', is_primary: false },
+    ];
+    expect(activeEmploymentForPeriod(employments, 2026, 1)?.id).toBe(2);
+    expect(activeEmploymentForPeriod(employments, 2026, 2)?.id).toBe(2);
+    expect(activeEmploymentForPeriod(employments, 2026, 3)?.id).toBe(1);
+    expect(activeEmploymentForPeriod(employments, 2025, 12)).toBeNull();
+    expect(earliestEmploymentStartDate([{ employments }])).toBe('2026-01-15');
+    expect(earliestEmploymentStartDate([{ employments: [] }])).toBeNull();
+  });
+
+  it('parses optional non-negative NOK draft amounts', () => {
+    expect(parseNonNegativeAmount('', 'grunnlønn')).toEqual({ ok: true, value: '0.00' });
+    expect(parseNonNegativeAmount('45 000,50', 'grunnlønn')).toEqual({
+      ok: true,
+      value: '45000.50',
+    });
+    expect(parseNonNegativeAmount('-100', 'bonus').ok).toBe(false);
+    expect(parseNonNegativeAmount('abc', 'bonus').ok).toBe(false);
+  });
+
+  it('formats and validates standing and per-run voluntary extra tax withholding', () => {
+    expect(hasStandingExtraTax({})).toBe(false);
+    expect(hasStandingExtraTax({ extra_tax_amount: '0.00', extra_tax_min_percent: null })).toBe(
+      false,
+    );
+    expect(hasStandingExtraTax({ extra_tax_amount: '1500.00', extra_tax_min_percent: null })).toBe(
+      true,
+    );
+    expect(hasStandingExtraTax({ extra_tax_amount: null, extra_tax_min_percent: '40.00' })).toBe(
+      true,
+    );
+
+    expect(formatExtraTaxAmountDisplay('1500.00')).toBe('1 500');
+    expect(formatExtraTaxAmountDisplay('1500.50')).toBe('1 500,5');
+    expect(formatExtraTaxAmountDisplay('0.00')).toBe('');
+    expect(formatExtraTaxPercentDisplay('40.00')).toBe('40');
+    expect(formatExtraTaxPercentDisplay('42.50')).toBe('42,5');
+    expect(formatExtraTaxPercentDisplay('0.00')).toBe('');
+
+    expect(formatExtraTaxOverrideInput(null)).toBe('');
+    expect(formatExtraTaxOverrideInput('0.00')).toBe('0');
+    expect(formatExtraTaxOverrideInput('2500.00')).toBe('2500');
+    expect(formatExtraTaxOverrideInput('42.50')).toBe('42,5');
+
+    expect(formatExtraTaxSummary({})).toBeNull();
+    expect(formatExtraTaxSummary({ extra_tax_amount: '1500.00' })).toBe('+1 500 kr/mnd');
+    expect(formatExtraTaxSummary({ extra_tax_min_percent: '40.00' })).toBe('Min. 40 % skatt');
+    expect(
+      formatExtraTaxSummary({ extra_tax_amount: '1500.00', extra_tax_min_percent: '40.00' }),
+    ).toBe('+1 500 kr/mnd · Min. 40 %');
+
+    expect(parseStandingExtraTaxAmount('')).toEqual({ ok: true, value: null });
+    expect(parseStandingExtraTaxAmount('0')).toEqual({ ok: true, value: null });
+    expect(parseStandingExtraTaxAmount('1 500,50')).toEqual({ ok: true, value: '1500.50' });
+    expect(parseStandingExtraTaxAmount('-50').ok).toBe(false);
+
+    expect(parseStandingExtraTaxMinPercent('')).toEqual({ ok: true, value: null });
+    expect(parseStandingExtraTaxMinPercent('40,5')).toEqual({ ok: true, value: '40.50' });
+    expect(parseStandingExtraTaxMinPercent('100')).toEqual({ ok: true, value: '100.00' });
+    expect(parseStandingExtraTaxMinPercent('0').ok).toBe(false);
+    expect(parseStandingExtraTaxMinPercent('-5').ok).toBe(false);
+    expect(parseStandingExtraTaxMinPercent('101').ok).toBe(false);
+
+    expect(parseOverrideExtraTaxAmount('', 'Kari')).toEqual({
+      ok: true,
+      provided: false,
+      value: null,
+    });
+    expect(parseOverrideExtraTaxAmount('0', 'Kari')).toEqual({
+      ok: true,
+      provided: true,
+      value: '0.00',
+    });
+    expect(parseOverrideExtraTaxAmount('2 000', 'Kari')).toEqual({
+      ok: true,
+      provided: true,
+      value: '2000.00',
+    });
+    expect(parseOverrideExtraTaxAmount('-1', 'Kari').ok).toBe(false);
+
+    expect(parseOverrideExtraTaxMinPercent('', 'Kari')).toEqual({
+      ok: true,
+      provided: false,
+      value: null,
+    });
+    expect(parseOverrideExtraTaxMinPercent('0', 'Kari')).toEqual({
+      ok: true,
+      provided: true,
+      value: '0.00',
+    });
+    expect(parseOverrideExtraTaxMinPercent('45,5', 'Kari')).toEqual({
+      ok: true,
+      provided: true,
+      value: '45.50',
+    });
+    expect(parseOverrideExtraTaxMinPercent('105', 'Kari').ok).toBe(false);
+
+    expect(parseOverrideTargetTax('', 'Kari')).toEqual({
+      ok: true,
+      provided: false,
+      value: null,
+    });
+    expect(parseOverrideTargetTax('0', 'Kari')).toEqual({
+      ok: true,
+      provided: true,
+      value: '0.00',
+    });
+    expect(parseOverrideTargetTax('20 000', 'Kari')).toEqual({
+      ok: true,
+      provided: true,
+      value: '20000.00',
+    });
+    expect(parseOverrideTargetTax('-50', 'Kari').ok).toBe(false);
   });
 });

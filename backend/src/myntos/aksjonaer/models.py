@@ -28,13 +28,13 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
-    Text,
     UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from myntos.core.field_crypto import EncryptedText
 from myntos.db.base import Base
 from myntos.domain.ledger.models import MONEY
 
@@ -222,7 +222,9 @@ class AksjonaerFiling(Base):
     share_class_code: Mapped[str] = mapped_column(String(2))
     year: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16))
-    hovedskjema_xml: Mapped[str] = mapped_column(Text)
+    hovedskjema_xml: Mapped[str] = mapped_column(
+        EncryptedText(aad="aksjonaer_filing.hovedskjema_xml")
+    )
     underskjema_count: Mapped[int] = mapped_column(Integer, default=0)
     content_hash: Mapped[str] = mapped_column(String(64))
     idempotency_key: Mapped[str] = mapped_column(String(64))

@@ -40,6 +40,7 @@ from myntos.api.deps import (
     key_write,
 )
 from myntos.api.files import file_response
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.analyse.charts import Chart
 from myntos.domain.budsjett import export as budget_export
 from myntos.domain.budsjett import service as budget_service
@@ -744,7 +745,10 @@ async def budget_vs_actual_csv(
     return file_response(
         content,
         media_type="text/csv; charset=utf-8",
-        filename=f"budsjett-{context.company.orgnr}-{aar}.csv",
+        filename=(
+            f"budsjett-{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
+            f"-{aar}.csv"
+        ),
         disposition="attachment",
         fallback="budsjett.csv",
     )
@@ -781,7 +785,10 @@ async def budget_vs_actual_pdf(
     return file_response(
         content,
         media_type="application/pdf",
-        filename=f"budsjett-{context.company.orgnr}-{aar}.pdf",
+        filename=(
+            f"budsjett-{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
+            f"-{aar}.pdf"
+        ),
         disposition="attachment",
         fallback="budsjett.pdf",
     )

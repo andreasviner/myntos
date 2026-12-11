@@ -39,6 +39,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from myntos.core.field_crypto import EncryptedText
 from myntos.db.base import Base
 from myntos.domain.ledger.models import MONEY
 
@@ -103,7 +104,7 @@ class MvaFiling(Base):
     # ``regnskapssystemsreferanse`` in the melding. A UUID, so it is unique
     # across every installation that might ever file for the same orgnr.
     reference: Mapped[str] = mapped_column(String(36))
-    melding_xml: Mapped[str] = mapped_column(Text)
+    melding_xml: Mapped[str] = mapped_column(EncryptedText(aad="mva_filing.melding_xml"))
     # The hash the submission compares against a freshly built melding. Over
     # the *lines*, not the XML: the XML carries the reference and a timestamp,
     # which differ on every build of an identical melding.
@@ -115,7 +116,7 @@ class MvaFiling(Base):
     merknad: Mapped[str | None] = mapped_column(Text)
 
     validation_status: Mapped[str] = mapped_column(String(64))
-    validation_xml: Mapped[str] = mapped_column(Text)
+    validation_xml: Mapped[str] = mapped_column(EncryptedText(aad="mva_filing.validation_xml"))
     validated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

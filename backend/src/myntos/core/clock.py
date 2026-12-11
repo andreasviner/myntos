@@ -35,7 +35,7 @@ def as_utc(moment: datetime) -> datetime:
     """Interpret a datetime read from the database as UTC.
 
     A naive value can only have come from a backend that discarded the offset
-    on write, and every value we write is UTC — so attaching UTC is a
+    on write, and every value we write is UTC, so attaching UTC is a
     restoration, not a guess.
     """
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)

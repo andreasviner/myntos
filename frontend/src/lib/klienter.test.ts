@@ -99,6 +99,26 @@ describe('filterClients', () => {
     expect(filterClients(portfolio, 'alle', 'enk').map((c) => c.company_id)).toEqual([2]);
     expect(filterClients(portfolio, 'alle', 'revisor').map((c) => c.company_id)).toEqual([2]);
   });
+
+  it('handles private-person profiles with orgnr null cleanly during search and summary', () => {
+    const withPrivate: ClientOverviewRow[] = [
+      ...portfolio,
+      makeClient({
+        company_id: 4,
+        name: 'Ola Grunneier',
+        orgnr: null,
+        organisation_form: 'PRIVAT',
+        verified: false,
+        next_deadline: null,
+        overdue_deadlines_count: 0,
+      }),
+    ];
+    expect(filterClients(withPrivate, 'alle', 'grunneier').map((c) => c.company_id)).toEqual([4]);
+    expect(filterClients(withPrivate, 'alle', 'privat').map((c) => c.company_id)).toEqual([4]);
+    const summary = summarizeClients(withPrivate);
+    expect(summary.companyCount).toBe(4);
+    expect(summary.unverifiedCompaniesCount).toBe(0);
+  });
 });
 
 describe('sortClients', () => {

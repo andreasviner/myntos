@@ -69,6 +69,44 @@ export const LANGUAGE_LABELS: Readonly<Record<InvoiceLanguage, string>> = {
   en: 'Engelsk (English)',
 };
 
+const ECE_TO_UNIT_NB: Readonly<Record<string, string>> = {
+  EA: 'stk',
+  C62: 'stk',
+  H87: 'stk',
+  NAR: 'stk',
+  PCE: 'stk',
+  XPP: 'stk',
+  HUR: 'time',
+  DAY: 'dag',
+  WEE: 'uke',
+  MON: 'måned',
+  ANN: 'år',
+  KGM: 'kg',
+  TNE: 'tonn',
+  LTR: 'liter',
+  MTR: 'meter',
+  MTK: 'm²',
+  MTQ: 'm³',
+  KMT: 'km',
+  SET: 'sett',
+  PR: 'par',
+  MIN: 'min',
+  SEC: 'sek',
+  GRM: 'g',
+  CMT: 'cm',
+  MMT: 'mm',
+  KWH: 'kWh',
+  MWH: 'MWh',
+  LS: 'sum',
+};
+
+/** Resolve a UN/ECE Rec 20 unit code to a human-readable Norwegian unit label. */
+export function unitLabelForCode(code: string): string {
+  const cleaned = code.trim();
+  if (!cleaned) return '';
+  return ECE_TO_UNIT_NB[cleaned.toUpperCase()] ?? cleaned;
+}
+
 /** Resolve a human-readable Norwegian product unit to its UN/ECE Rec 20 code. */
 export function unitCodeForProductUnit(unit: string): string {
   const cleaned = unit.trim();

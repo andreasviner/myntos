@@ -1,0 +1,461 @@
+---
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig oversikt over sikkerhet, kryptering og datalagring i Myntos (`/sikkerhet/`).
+ *
+ * Forklarer konkret og etterprøvbart hva som er kryptert på applikasjonsnivå
+ * (AES-256-GCM og Fernet), hva som ligger i Norge og EØS, og hvor grensen for
+ * serverside-kryptering går i et regnskapsprogram. Henter også live-bekreftelse
+ * av aktive krypteringslag fra `GET /api/v1/status` (uten nøkler eller kundedata).
+ */
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: 'Sikkerhet og kryptering',
+        item: 'https://myntos.no/sikkerhet/',
+      },
+    ],
+  },
+];
+---
+
+<BaseLayout
+  title="Sikkerhet og kryptering i Myntos"
+  description="Slik beskytter Myntos regnskapsdata, bilag, fødselsnumre og skattemeldinger med AES-256-GCM-kryptering i hvile, TLS i transport og lagring i Norge og EØS."
+  width="wide"
+  schema={schema}
+>
+  <header class="page-banner sec-hero">
+    <div class="page-banner-copy">
+      <h1>Sikkerhet og kryptering</h1>
+      <p class="lead">
+        Regnskap, bilag og lønnsdata krever mer enn bare HTTPS. Her står nøyaktig hvordan Myntos
+        krypterer data under overføring og ved lagring, hvor dataene ligger i EØS, og hva
+        kryptering beskytter mot ved et eventuelt datainnbrudd.
+      </p>
+      <p class="actions">
+        <a class="btn btn-primary" href="/status/">Se driftsstatus</a>
+        <a class="btn btn-ghost" href="/personvern/">Personvernerklæring</a>
+        <a class="btn btn-ghost" href="/databehandleravtale/">Databehandleravtale</a>
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skjold" width={136} />
+    </div>
+  </header>
+
+  {/* Live-verifisering fra /api/v1/status */}
+  <section class="card sec-section" aria-labelledby="live-posture-title">
+    <div class="sec-head">
+      <div>
+        <h2 id="live-posture-title">Aktiv kryptering i produksjon</h2>
+        <p class="sec-note" id="live-posture-note">
+          Bekreftes direkte mot tjenesten (kun ja/nei-flagg, aldri nøkler eller kundedata).
+        </p>
+      </div>
+    </div>
+    <div class="posture-grid" id="posture-grid" role="list">
+      <div class="posture-item" role="listitem" data-posture-key="transport_tls">
+        <span class="posture-label">Kryptert overføring (TLS)</span>
+        <span class="posture-state" data-state="active">Aktiv</span>
+      </div>
+      <div class="posture-item" role="listitem" data-posture-key="documents_at_rest">
+        <span class="posture-label">Bilag og vedlegg (AES-256-GCM)</span>
+        <span class="posture-state" data-state="checking">Sjekker …</span>
+      </div>
+      <div class="posture-item" role="listitem" data-posture-key="working_files_at_rest">
+        <span class="posture-label">SAF-T og importfiler (AES-256-GCM)</span>
+        <span class="posture-state" data-state="checking">Sjekker …</span>
+      </div>
+      <div class="posture-item" role="listitem" data-posture-key="sensitive_fields_at_rest">
+        <span class="posture-label">Lønn, fravær og skatte-XML (AES-256-GCM)</span>
+        <span class="posture-state" data-state="checking">Sjekker …</span>
+      </div>
+      <div class="posture-item" role="listitem" data-posture-key="payroll_pii">
+        <span class="posture-label">Fødselsnummer i lønn (Fernet + HMAC)</span>
+        <span class="posture-state" data-state="checking">Sjekker …</span>
+      </div>
+      <div class="posture-item" role="listitem" data-posture-key="government_tokens">
+        <span class="posture-label">ID-porten og Altinn-tokens (Fernet)</span>
+        <span class="posture-state" data-state="checking">Sjekker …</span>
+      </div>
+      <div class="posture-item" role="listitem" data-posture-key="totp_secrets">
+        <span class="posture-label">Totrinnsbekreftelse / TOTP (Fernet)</span>
+        <span class="posture-state" data-state="checking">Sjekker …</span>
+      </div>
+      <div class="posture-item" role="listitem" data-posture-key="webhook_secrets">
+        <span class="posture-label">Webhook-signeringsnøkler (Fernet)</span>
+        <span class="posture-state" data-state="checking">Sjekker …</span>
+      </div>
+    </div>
+  </section>
+
+  {/* Tabell over krypteringslag */}
+  <section class="card sec-section" aria-labelledby="layers-title">
+    <h2 id="layers-title">Hva som er kryptert og hvordan</h2>
+    <p class="sec-lead">
+      Utover standard diskkryptering hos database- og lagringsleverandør krypterer Myntos dokumenter
+      og sensitive felt direkte i applikasjonen før data forlater API-serveren. Hvert bruksområde
+      har domeneseparerte nøkler utledet med HKDF-SHA256 og støtter nøkkelrotasjon uten nedetid.
+    </p>
+    <div class="table-wrap">
+      <table class="sec-table">
+        <thead>
+          <tr>
+            <th scope="col">Datatype</th>
+            <th scope="col">Kryptering</th>
+            <th scope="col">Beskytter mot</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Bilag, kvitteringer, logoer og a-melding-XML</strong></td>
+            <td>AES-256-GCM konvoluttkryptering med egen tilfeldig 256-bits nøkkel per fil og objekt-AAD</td>
+            <td>Lekkasje fra R2-lagring, sikkerhetskopi av filer eller feilkonfigurert objektlager</td>
+          </tr>
+          <tr>
+            <td><strong>SAF-T-filer og importarkiver (arbeidskopier)</strong></td>
+            <td>Blokkvis AES-256-GCM (64 KiB blokker med integritetskontroll mot avkorting og ombytting), slettes etter maksimalt 14 dager</td>
+            <td>Innsyn i midlertidige migreringsfiler fra tidligere regnskapsprogram</td>
+          </tr>
+          <tr>
+            <td><strong>Fødselsnummer og D-nummer (lønn og ID-porten)</strong></td>
+            <td>Fernet-kryptering og nøklet HMAC-SHA256 for duplikatsjekk; vises aldri i klartekst eller logger</td>
+            <td>Databasedump, SQL-eksponering og uautorisert lesing av personnumre</td>
+          </tr>
+          <tr>
+            <td><strong>Ansattes kontonummer, adresser, sykefraværsnotater og skatte-/MVA-/årsregnskaps-XML</strong></td>
+            <td>AES-256-GCM med kolonnebundet AAD i databasen</td>
+            <td>Lekkasje av sensitive personopplysninger, kontonumre og innsendte skatteopplysninger fra databasen</td>
+          </tr>
+          <tr>
+            <td><strong>Passord, API-nøkler og økter</strong></td>
+            <td>Argon2id for passord; SHA-256-hash for økter, API-nøkler og invitasjoner (aldri lagret i klartekst)</td>
+            <td>Gjenbruk av passord eller kapring av aktive nøkler ved databaselekkasje</td>
+          </tr>
+          <tr>
+            <td><strong>Totrinnsbekreftelse (TOTP), webhooks, e-postinnboks og ID-porten-tokens</strong></td>
+            <td>Fernet-kryptering med fail-closed (tjenesten nekter lagring uten gyldig nøkkel)</td>
+            <td>Misbruk av 2FA-hemmeligheter, signering eller tilgang til offentlige innleveringer</td>
+          </tr>
+          <tr>
+            <td><strong>Trafikk i nettverket</strong></td>
+            <td>TLS 1.3 (HTTPS) med HSTS og strenge sikkerhetsheadere på både frontend og API</td>
+            <td>Avlytting og manipulering under overføring</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {/* Ærlig trusselmodell */}
+  <section class="card sec-section" aria-labelledby="threat-model-title">
+    <h2 id="threat-model-title">Hva kryptering beskytter mot, og hvor grensen går</h2>
+    <div class="sec-prose">
+      <p>
+        <strong>Beskyttet ved lagrings- og databasebrudd:</strong> Fordi bilag, importfiler,
+        fødselsnumre, kontonumre, sykefraværsnotater, hemmeligheter og skatte-XML krypteres av
+        applikasjonen før lagring, er en lekket R2-bøtte eller en kompromittert databasedump
+        uleselig uten krypteringsnøklene fra API-serveren.
+      </p>
+      <p>
+        <strong>Hvorfor ikke absolutt alle regnskapstall er nullkunnskapskryptert:</strong> Et norsk
+        regnskapsprogram må kunne summere hovedbok, beregne saldobalanse, kontrollere MVA-terminer,
+        generere SAF-T og sende EHF, a-melding og skattemelding fra serveren. Derfor lagres
+        strukturerte posteringstall (dato, konto og beløp) søkbare i PostgreSQL i Frankfurt (EØS),
+        beskyttet av diskkryptering hos leverandør, streng selskapsisolasjon per forespørsel,
+        tilgangskontroll på rollenivå og uforanderlige bilag etter bokføringsloven.
+      </p>
+      <p>
+        <strong>Null kundedata i feillogger:</strong> Tekniske feil på server og i nettleser logges
+        til intern drift kun som kodemaler og stacktraces uten selskapsnavn, beløp, orgnr eller
+        personopplysninger.
+      </p>
+    </div>
+  </section>
+
+  {/* Datalagring i Norge og EØS */}
+  <section class="card sec-section" aria-labelledby="residency-title">
+    <h2 id="residency-title">Lagring i Norge og EØS</h2>
+    <div class="table-wrap">
+      <table class="sec-table">
+        <thead>
+          <tr>
+            <th scope="col">Del av tjenesten</th>
+            <th scope="col">Lokasjon</th>
+            <th scope="col">Merknad</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Myntos API-server</strong></td>
+            <td>Sandefjord, Norge (Gigahost AS)</td>
+            <td>Norskeid infrastruktur, direkte TLS uten mellomproxy for API-trafikk</td>
+          </tr>
+          <tr>
+            <td><strong>Database (PostgreSQL)</strong></td>
+            <td>Frankfurt, Tyskland (EØS)</td>
+            <td>Kryptert lagring med løpende gjenopprettingspunkt (PITR)</td>
+          </tr>
+          <tr>
+            <td><strong>Bilagsarkiv og arbeidskopier</strong></td>
+            <td>Cloudflare R2 (EU-jurisdiksjon)</td>
+            <td>Låst til <code>jurisdiction=eu</code> pluss AES-256-GCM applikasjonskryptering</td>
+          </tr>
+          <tr>
+            <td><strong>EHF / Peppol</strong></td>
+            <td>Belgia (EØS, Ademico)</td>
+            <td>Kun ved aktivert EHF-sending eller mottak</td>
+          </tr>
+          <tr>
+            <td><strong>Innebygd KI (valgfritt)</strong></td>
+            <td>Norge og EU/EØS</td>
+            <td>Avslått som standard; ingen trening på kundedata og ingen lagring av prompter</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {/* Ansvarlig varsling */}
+  <section class="card sec-section" aria-labelledby="disclosure-title">
+    <h2 id="disclosure-title">Rapporter en sårbarhet</h2>
+    <div class="sec-prose">
+      <p>
+        Kildekoden til kjernen i Myntos er offentlig tilgjengelig slik at hvem som helst kan
+        ettergå sikkerhets- og krypteringskoden. Finner du en sårbarhet, ber vi deg melde fra
+        privat til <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a> eller via GitHubs
+        private sårbarhetsrapportering, aldri i en offentlig sak. Vi tar sikte på å svare innen
+        72 timer.
+      </p>
+      <p class="sec-footer-links">
+        <a href="https://github.com/andreasviner/myntos/blob/main/SECURITY.md" rel="noopener">
+          Les sikkerhetspolicyen (SECURITY.md)
+        </a>
+        ·
+        <a href="/status/">Se driftsstatus</a>
+        ·
+        <a href="/personvern/">Personvernerklæring</a>
+      </p>
+    </div>
+  </section>
+</BaseLayout>
+
+<script>
+  import type { EncryptionPostureView } from '../lib/api';
+  import { el } from '../lib/dom';
+  import { LANG_EVENT, currentLanguage } from '../lib/i18n';
+  import { fetchResilientStatus, formatIsoTimestamp } from '../lib/status';
+
+  const note = el<HTMLElement>('#live-posture-note');
+  const grid = el<HTMLElement>('#posture-grid');
+
+  async function verifyPosture(): Promise<void> {
+    const lang = currentLanguage();
+    const result = await fetchResilientStatus();
+    if (!result.ok || !result.data.encryption) {
+      note.textContent =
+        lang === 'en'
+          ? 'Could not reach api.myntos.no right now to verify live flags.'
+          : 'Kunne ikke nå api.myntos.no akkurat nå for å lese live-flagg.';
+      for (const node of grid.querySelectorAll<HTMLElement>('[data-posture-key] .posture-state')) {
+        if (node.dataset.state === 'checking') {
+          node.dataset.state = 'unknown';
+          node.textContent = lang === 'en' ? 'Unavailable' : 'Utilgjengelig';
+        }
+      }
+      return;
+    }
+
+    const posture: EncryptionPostureView = result.data.encryption;
+    note.textContent =
+      lang === 'en'
+        ? `Verified live against api.myntos.no (${formatIsoTimestamp(result.data.checked_at, lang)}).`
+        : `Verifisert live mot api.myntos.no (${formatIsoTimestamp(result.data.checked_at, lang)}).`;
+
+    for (const row of grid.querySelectorAll<HTMLElement>('[data-posture-key]')) {
+      const key = row.dataset.postureKey as keyof EncryptionPostureView | undefined;
+      const badge = row.querySelector<HTMLElement>('.posture-state');
+      if (!key || !badge) continue;
+      const enabled = Boolean(posture[key]);
+      badge.dataset.state = enabled ? 'active' : 'off';
+      badge.textContent = enabled
+        ? lang === 'en'
+          ? 'Active'
+          : 'Aktiv'
+        : lang === 'en'
+          ? 'Not enabled'
+          : 'Ikke aktivert';
+    }
+  }
+
+  window.addEventListener(LANG_EVENT, () => {
+    void verifyPosture();
+  });
+
+  void verifyPosture();
+</script>
+
+<style>
+  .sec-hero {
+    margin-bottom: 1.5rem;
+  }
+
+  .sec-section {
+    margin-bottom: 1.5rem;
+  }
+
+  .sec-section h2 {
+    margin-top: 0;
+  }
+
+  .sec-head {
+    margin-bottom: 1rem;
+  }
+
+  .sec-note,
+  .sec-lead {
+    color: var(--muted);
+    max-width: 72ch;
+    margin-top: 0.35rem;
+  }
+
+  .posture-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem 1.25rem;
+    border-top: 1px solid var(--border);
+    padding-top: 0.85rem;
+  }
+
+  .posture-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .posture-label {
+    font-size: 0.92rem;
+    color: var(--fg);
+  }
+
+  .posture-state {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .posture-state[data-state='active'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .posture-state[data-state='off'] {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+    color: var(--gold-ink);
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    margin-top: 1rem;
+  }
+
+  .sec-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+  }
+
+  .sec-table th,
+  .sec-table td {
+    text-align: left;
+    padding: 0.75rem 0.8rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  .sec-table th {
+    font-weight: 600;
+    color: var(--muted);
+    font-size: 0.84rem;
+    background: var(--surface-2);
+  }
+
+  .sec-prose p {
+    max-width: 72ch;
+  }
+
+  .sec-prose p:last-child {
+    margin-bottom: 0;
+  }
+
+  .sec-footer-links {
+    color: var(--muted);
+  }
+
+  @media (max-width: 46rem) {
+    .posture-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .sec-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .sec-table,
+    .sec-table tbody,
+    .sec-table tr,
+    .sec-table td {
+      display: block;
+      width: 100%;
+    }
+
+    .sec-table tr {
+      padding: 0.8rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .sec-table td {
+      border-bottom: 0;
+      padding: 0.2rem 0;
+      overflow-wrap: anywhere;
+    }
+
+    .sec-table td:first-child {
+      padding-bottom: 0.3rem;
+    }
+
+    .sec-table td:last-child {
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+  }
+</style>

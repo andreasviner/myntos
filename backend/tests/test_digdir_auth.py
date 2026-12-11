@@ -1,7 +1,7 @@
 """Maskinporten and ID-porten, with Digdir itself stubbed.
 
 The stub replaces the network and nothing else. What the tests then check is the
-part that cannot be checked against a stub of our own making — the grant this
+part that cannot be checked against a stub of our own making, the grant this
 code *sends*: its ``aud``, its lifetime, its single-use ``jti``, the ``kid`` in
 its header. Every one of those is a documented way for a real token request to
 fail with an error message that names none of them, which is exactly why they
@@ -132,7 +132,7 @@ def test_reads_a_private_jwk_and_prefers_its_own_kid(
 
 
 def test_reads_a_pem_with_a_configured_kid(tmp_path: Path, rsa_key: rsa.RSAPrivateKey) -> None:
-    """A PEM is as valid as a JWK — ``secrets/maskinporten.jwk.json`` is one."""
+    """A PEM is as valid as a JWK; ``secrets/maskinporten.jwk.json`` is one."""
     path = tmp_path / "key.pem"
     path.write_bytes(rsa_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
     assert load_signing_key(path, kid=KID).kid == KID
@@ -144,7 +144,7 @@ def test_a_pem_without_a_kid_says_which_variable_to_set(
     """The failure a PEM key produces has to name its own remedy.
 
     Without the ``kid`` Digdir answers ``invalid_client``, which says nothing
-    about key ids at all — so this error is the only place the connection gets
+    about key ids at all, so this error is the only place the connection gets
     made.
     """
     path = tmp_path / "key.pem"
@@ -626,7 +626,7 @@ def test_a_blank_credential_does_not_count_as_a_credential() -> None:
     """``.env.example`` ships these empty, and an empty line is not a secret.
 
     Reading "the variable exists" as "the credential is there" would offer a
-    submission flow that fails at the first token request — which is the failure
+    submission flow that fails at the first token request, which is the failure
     the sign-in providers are careful to avoid, for the same reason.
     """
     settings = _settings(
@@ -737,7 +737,7 @@ async def test_a_headless_login_is_refused_outside_a_test_environment(
     """Checked against the provider's own issuer, not against our configuration.
 
     A deployment that pointed an env var at production must not be able to talk
-    this into running there — so the decision comes from the discovery document.
+    this into running there, so the decision comes from the discovery document.
     The stub refuses every request past discovery, which is what proves the guard
     stops the flow rather than merely reporting on it afterwards.
     """

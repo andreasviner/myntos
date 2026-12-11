@@ -1,4 +1,4 @@
-"""Salgsdokument — the invoice as bokføringsforskriften § 5-1 defines it.
+"""Salgsdokument: the invoice as bokføringsforskriften § 5-1 defines it.
 
 Three tables: the document, its lines, and the number series that feeds it.
 
@@ -6,9 +6,9 @@ Four decisions shape the schema, and each of them is expensive to reverse:
 
 1. **The counterparty is snapshotted onto the document.** ``buyer_name`` and the
    seller columns are copies taken at issue, not joins through :class:`Party` and
-   :class:`~myntos.domain.ledger.models.Company`. Both of those are editable —
-   :func:`~myntos.domain.ledger.parties.update_party` exists precisely so a
-   customer who moves can be corrected — and an issued invoice must keep saying
+   :class:`~myntos.domain.ledger.models.Company`. Both of those are editable
+   (:func:`~myntos.domain.ledger.parties.update_party` exists precisely so a
+   customer who moves can be corrected), and an issued invoice must keep saying
    what it said when the customer received it. This is the same reasoning that
    snapshots ``tax_rate`` onto a posted ledger line.
 
@@ -26,7 +26,7 @@ Four decisions shape the schema, and each of them is expensive to reverse:
 4. **The XML that was sent is kept.** ``ehf_xml`` holds the e-invoice as it was
    generated at issue. Regenerating it later from the row would produce today's
    answer to a question that was settled then, and from 2027 the XML *is* the
-   sales document for a business customer — not a rendering of it.
+   sales document for a business customer, not a rendering of it.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ from myntos.core.clock import utc_now
 from myntos.db.base import Base
 from myntos.domain.ledger.models import MONEY, RATE, Company, Party, Transaction
 
-# Unit prices carry more precision than øre — an hourly rate of 1 234.5625 is a
+# Unit prices carry more precision than øre: an hourly rate of 1 234.5625 is a
 # legitimate thing to invoice. The *line amount* it produces is still rounded to
 # øre; this is the input to that rounding, not a second currency scale.
 PRICE = Numeric(38, 4)
@@ -80,6 +80,10 @@ DEFAULT_PAYMENT_TERM_DAYS = 14
 # (orgnr MVA, Foretaksregisteret, reverse-charge wording) stay intact in all.
 SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"nb", "en"})
 DEFAULT_LANGUAGE = "nb"
+
+# Upper bound for free-text invoice notes (supports multi-line monthly work logs
+# and specifications that automatically flow onto page 2+ of the PDF when needed).
+MAX_INVOICE_NOTE_LENGTH = 20_000
 
 # ISO 4217 currencies accepted on sales documents: NOK plus the currencies
 # published by Norges Bank and major international billing currencies.
@@ -156,15 +160,15 @@ class SalesDocument(Base):
         # the series has to be complete within one set of books.
         UniqueConstraint("company_id", "document_number", name="uq_sales_document_company_id"),
         # A number belongs to an issued document and to nothing else. Stated as a
-        # constraint because the alternative — trusting every code path that
-        # writes a status — is how a numbered draft eventually appears.
+        # constraint because the alternative (trusting every code path that
+        # writes a status) is how a numbered draft eventually appears.
         CheckConstraint(
             "(status = 'utkast' AND document_number IS NULL AND issued_at IS NULL) "
             "OR (status = 'utstedt' AND document_number IS NOT NULL AND issued_at IS NOT NULL)",
             name="number_iff_issued",
         ),
         # There is deliberately no constraint tying due_date to issue_date. A
-        # forfallsdato in the past is unusual but lawful — an invoice issued late
+        # forfallsdato in the past is unusual but lawful: an invoice issued late
         # for a March delivery, with terms counted from the delivery, is exactly
         # the case § 5-2-2 already treats as a missed deadline rather than an
         # impossibility. A constraint here would turn that warning into a crash
@@ -212,7 +216,7 @@ class SalesDocument(Base):
     # --- Who ------------------------------------------------------------------
     # The customer this was written for. Kept as a foreign key *as well as* the
     # snapshot below, so the invoice still shows up under the right customer when
-    # they change their name — the snapshot is what the document says, the key is
+    # they change their name; the snapshot is what the document says, the key is
     # who it belongs to.
     party_id: Mapped[int | None] = mapped_column(ForeignKey("party.id", ondelete="RESTRICT"))
 
@@ -224,14 +228,16 @@ class SalesDocument(Base):
     buyer_city: Mapped[str | None] = mapped_column(String(128))
     buyer_country: Mapped[str] = mapped_column(String(2), default="NO")
     # True when the buyer is bokføringspliktig. This is what decides whether the
-    # e-invoice requirement in bokføringsloven applies to this document at all —
+    # e-invoice requirement in bokføringsloven applies to this document at all;
     # a sale to a consumer is outside it. Asked rather than inferred: an orgnr is
     # evidence of a business, but its absence is not evidence of a consumer.
     buyer_is_business: Mapped[bool] = mapped_column(Boolean, default=True)
 
     # § 5-1-2 second paragraph: the seller. Snapshotted for the same reason.
+    # ``seller_orgnr`` is NULL for a private individual invoicing without an
+    # organisasjonsnummer (``seller_organisation_form == "PRIVAT"``).
     seller_name: Mapped[str] = mapped_column(String(255))
-    seller_orgnr: Mapped[str] = mapped_column(String(9))
+    seller_orgnr: Mapped[str | None] = mapped_column(String(9), nullable=True)
     seller_address_line: Mapped[str | None] = mapped_column(String(255))
     seller_postal_code: Mapped[str | None] = mapped_column(String(16))
     seller_city: Mapped[str | None] = mapped_column(String(128))
@@ -250,7 +256,7 @@ class SalesDocument(Base):
     # What the document *says* the account is: eleven digits, copied from the
     # company at issue and never read back through the key below. A closed
     # account, or one corrected after the fact, must not change what an issued
-    # invoice claimed — that is the same rule the seller's name and address
+    # invoice claimed; that is the same rule the seller's name and address
     # follow.
     seller_bank_account: Mapped[str | None] = mapped_column(String(34))
     # Snapshotted IBAN and BIC/SWIFT from the selected bank account at issue,
@@ -258,7 +264,7 @@ class SalesDocument(Base):
     # immutable even if the company edits or deletes its bank account later.
     seller_iban: Mapped[str | None] = mapped_column(String(34))
     seller_bic: Mapped[str | None] = mapped_column(String(11))
-    # Which of the company's accounts this document is paid into — the *choice*,
+    # Which of the company's accounts this document is paid into: the *choice*,
     # as opposed to the snapshot above. NULL means "whichever is primary", which
     # is what a draft nobody picked for follows, and what an invoice issued
     # before the company had a second account will always have said.
@@ -294,7 +300,7 @@ class SalesDocument(Base):
     # NULL on a draft even when one is coming: a KID carries the invoice number
     # (myntos.domain.faktura.kid), and a draft has none. Issue fills it in.
     payment_reference: Mapped[str | None] = mapped_column(String(32))
-    # Whether issue should assign that KID itself. Default on — almost nobody
+    # Whether issue should assign that KID itself. Default on: almost nobody
     # wants to invent a payment reference by hand, and one derived from the
     # invoice number is what makes an incoming payment reconcilable at all.
     # Turning it off is how a seller says either "no KID" or "this one, mine".
@@ -304,7 +310,7 @@ class SalesDocument(Base):
     # line in the free-text note.
     buyer_reference: Mapped[str | None] = mapped_column(String(128))
     order_reference: Mapped[str | None] = mapped_column(String(128))
-    note: Mapped[str | None] = mapped_column(String(1000))
+    note: Mapped[str | None] = mapped_column(Text)
 
     # § 5-1-1 nr. 7. Document-level rather than per line: the marking applies to
     # the supply, and a document that mixed reverse-charged and ordinary lines
@@ -359,6 +365,14 @@ class SalesDocument(Base):
         return self.document_type is DocumentType.KREDITNOTA
 
     @property
+    def seller_is_private(self) -> bool:
+        """True when the seller is a private individual without an orgnr."""
+        return (
+            not self.seller_orgnr
+            and (self.seller_organisation_form or "").strip().upper() == "PRIVAT"
+        )
+
+    @property
     def has_ehf(self) -> bool:
         """Whether this document has a frozen EHF XML without triggering a lazy load."""
         if "ehf_xml" in self.__dict__:
@@ -369,7 +383,7 @@ class SalesDocument(Base):
 
 
 class SalesDocumentLine(Base):
-    """One line — § 5-1-1 nr. 3, the art og omfang of what was sold.
+    """One line: § 5-1-1 nr. 3, the art og omfang of what was sold.
 
     ``net_amount`` and ``vat_amount`` are stored rather than derived from
     quantity and price. Rounding to øre is a decision, and the number the
@@ -415,8 +429,38 @@ class SalesDocumentLine(Base):
         return self.net_amount + self.vat_amount
 
 
+class DocumentNumberFormat(enum.StrEnum):
+    """How a company's salgsdokument numbers are formatted (bokføringsforskriften § 5-1-3).
+
+    - ``YEAR_SEQUENCE`` (default for new companies): ``YYYY-XXXX`` (e.g.
+      ``2026-0001``, ``2026-0002``, resetting to ``2027-0001`` each calendar
+      year). Compliant with § 5-1-3 because the four-digit year prefix makes
+      every number globally unique across financial years while a per-year
+      counter (:class:`DocumentYearSeries`) keeps each year's series unbroken
+      and machine-assigned.
+    - ``SEQUENTIAL``: continuous plain integers (``1``, ``2``, ``3``, … or a
+      continued series such as ``1051``, ``1052``, …) that never reset at year
+      end. Existing companies with a series row before ``YEAR_SEQUENCE`` was
+      introduced stay on ``SEQUENTIAL`` unless they explicitly switch.
+    """
+
+    YEAR_SEQUENCE = "year_sequence"
+    SEQUENTIAL = "sequential"
+
+
+DEFAULT_DOCUMENT_NUMBER_FORMAT = DocumentNumberFormat.YEAR_SEQUENCE
+MIN_YEAR_DIGITS = 2
+MAX_YEAR_DIGITS = 6
+DEFAULT_YEAR_DIGITS = 4
+MIN_SEQUENTIAL_DIGITS = 1
+MAX_SEQUENTIAL_DIGITS = 6
+DEFAULT_SEQUENTIAL_DIGITS = 1
+VALID_YEAR_SEPARATORS: frozenset[str] = frozenset({"-", ""})
+DEFAULT_YEAR_SEPARATOR = "-"
+
+
 class DocumentSeries(Base):
-    """The next number in a company's salgsdokument series.
+    """A company's salgsdokument numbering settings and continuous counter.
 
     A counter row rather than ``MAX(document_number) + 1``: the maximum is taken
     over a column that is NULL for every draft and is a string, and it would
@@ -424,7 +468,7 @@ class DocumentSeries(Base):
     removed. A counter only ever moves forward.
 
     The unique constraint on ``(company_id, document_number)`` is the real
-    backstop — two concurrent issues that both read the same counter produce one
+    backstop: two concurrent issues that both read the same counter produce one
     winner and one retry, rather than two invoices sharing a number.
     """
 
@@ -432,10 +476,61 @@ class DocumentSeries(Base):
     __table_args__ = (
         UniqueConstraint("company_id", name="uq_sales_document_series_company_id"),
         CheckConstraint("next_number > 0", name="next_number_is_positive"),
+        CheckConstraint(
+            "number_format IN ('sequential', 'year_sequence')",
+            name="number_format_is_valid",
+        ),
+        CheckConstraint(
+            "year_digits >= 2 AND year_digits <= 6",
+            name="year_digits_range",
+        ),
+        CheckConstraint(
+            "year_separator IN ('-', '')",
+            name="year_separator_is_valid",
+        ),
+        CheckConstraint(
+            "sequential_digits >= 1 AND sequential_digits <= 6",
+            name="sequential_digits_range",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    number_format: Mapped[DocumentNumberFormat] = mapped_column(
+        Enum(
+            DocumentNumberFormat,
+            name="sales_document_number_format",
+            native_enum=False,
+            length=24,
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        default=DEFAULT_DOCUMENT_NUMBER_FORMAT,
+    )
+    year_digits: Mapped[int] = mapped_column(Integer, default=DEFAULT_YEAR_DIGITS)
+    year_separator: Mapped[str] = mapped_column(String(4), default=DEFAULT_YEAR_SEPARATOR)
+    sequential_digits: Mapped[int] = mapped_column(Integer, default=DEFAULT_SEQUENTIAL_DIGITS)
+    next_number: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class DocumentYearSeries(Base):
+    """Per-year counter for ``YYYY-XXXX`` invoice numbering (§ 5-1-3).
+
+    Kept per ``(company_id, year)`` rather than as a single ``last_year`` column
+    on :class:`DocumentSeries` so issuing a late December invoice in January
+    still gets the next unbroken number in the previous year without resetting
+    or disturbing the new year's counter.
+    """
+
+    __tablename__ = "sales_document_year_series"
+    __table_args__ = (
+        UniqueConstraint("company_id", "year", name="uq_sales_document_year_series_company_year"),
+        CheckConstraint("year >= 1900 AND year <= 9999", name="year_is_four_digits"),
+        CheckConstraint("next_number > 0", name="year_next_number_is_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    year: Mapped[int] = mapped_column(Integer)
     next_number: Mapped[int] = mapped_column(Integer, default=1)
 
 
@@ -570,7 +665,7 @@ class RecurringInvoice(Base):
     delivery_place: Mapped[str | None] = mapped_column(String(255))
     buyer_reference: Mapped[str | None] = mapped_column(String(128))
     order_reference: Mapped[str | None] = mapped_column(String(128))
-    note: Mapped[str | None] = mapped_column(String(1000))
+    note: Mapped[str | None] = mapped_column(Text)
     document_discount_rate: Mapped[Decimal] = mapped_column(RATE, default=Decimal("0.000000"))
     document_discount_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0.00"))
     # JSON array of validated Decimal-string line definitions.

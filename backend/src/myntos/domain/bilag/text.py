@@ -2,8 +2,8 @@
 
 Kept apart from bilag interpretation (in the optional ``myntos-ki`` plugin) because the two fail
 in different ways and for different reasons. This module deals with a file
-format — a PDF may be encrypted, damaged or built entirely out of scanned
-images — while interpretation deals with what an invoice *says*. Splitting them
+format (a PDF may be encrypted, damaged or built entirely out of scanned
+images), while interpretation deals with what an invoice *says*. Splitting them
 means the reading heuristics can be tested on plain strings, with no PDF in
 sight.
 
@@ -79,7 +79,7 @@ def extract_text(content: bytes) -> ExtractedText:
 
     A PDF produced by an accounting system carries its text as text and comes
     out of here in full. A photographed or scanned receipt carries pixels and
-    comes out empty — which is the honest answer, not an error, since OCR is
+    comes out empty, which is the honest answer, not an error, since OCR is
     not something this system does.
     """
     try:

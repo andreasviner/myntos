@@ -1030,6 +1030,7 @@ const schema = [
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
   import { isKiAvailable } from '../lib/features';
+  import { t } from '../lib/i18n';
   import { formatDay } from '../lib/kiinput';
   import { safeExternalHttpsUrl } from '../lib/links';
   import {
@@ -1415,7 +1416,10 @@ const schema = [
     cancelBtn.addEventListener('click', async () => {
       if (
         !window.confirm(
-          `Avslutte KI-abonnementet for ${company.name}? Planen fortsetter ut inneværende periode, og det sendes ingen ny faktura etter det.`,
+          t(
+            `Avslutte KI-abonnementet for ${company.name}? Planen fortsetter ut inneværende periode, og det sendes ingen ny faktura etter det.`,
+            `Cancel the AI subscription for ${company.name}? The plan will continue until the end of the current billing period, and no further invoice will be sent after that.`,
+          ),
         )
       ) {
         return;

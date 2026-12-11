@@ -164,10 +164,14 @@ export function translateText(raw: string, bundle: TranslationBundle | null = ac
   return raw;
 }
 
-function isSkippedElement(el: Element | null): boolean {
+function isSkippedElement(el: Element | null, allowTextareaSelf = false): boolean {
   let cur: Element | null = el;
   while (cur !== null) {
-    if (SKIP_TAGS.has(cur.tagName)) return true;
+    if (SKIP_TAGS.has(cur.tagName)) {
+      if (!(allowTextareaSelf && cur === el && cur.tagName === 'TEXTAREA')) {
+        return true;
+      }
+    }
     if (
       cur.hasAttribute('data-no-translate') ||
       cur.hasAttribute('data-session-company') ||
@@ -213,7 +217,7 @@ function restoreTextNode(node: Text): void {
 }
 
 function translateElementAttrs(el: Element, bundle: TranslationBundle): void {
-  if (isSkippedElement(el)) return;
+  if (isSkippedElement(el, true)) return;
   for (const attr of TRANSLATABLE_ATTRS) {
     const value = el.getAttribute(attr);
     if (value === null || value.trim() === '') continue;
@@ -236,6 +240,32 @@ function translateElementAttrs(el: Element, bundle: TranslationBundle): void {
       }
       tMap.set(attr, next);
       el.setAttribute(attr, next);
+    }
+  }
+  if (el.tagName === 'OPTGROUP') {
+    const labelValue = el.getAttribute('label');
+    if (labelValue !== null && labelValue.trim() !== '') {
+      const attr = 'label';
+      let tMap = translatedAttrs.get(el);
+      if (tMap?.get(attr) !== labelValue) {
+        let oMap = originalAttrs.get(el);
+        if (!oMap) {
+          oMap = new Map();
+          originalAttrs.set(el, oMap);
+        }
+        if (!oMap.has(attr) || tMap?.get(attr) !== labelValue) {
+          oMap.set(attr, labelValue);
+        }
+        const next = translateText(oMap.get(attr) ?? labelValue, bundle);
+        if (next !== labelValue) {
+          if (!tMap) {
+            tMap = new Map();
+            translatedAttrs.set(el, tMap);
+          }
+          tMap.set(attr, next);
+          el.setAttribute(attr, next);
+        }
+      }
     }
   }
   if (
@@ -292,8 +322,8 @@ export function translateSubtree(root: Node, bundle: TranslationBundle | null = 
     }
     if (root.nodeType === Node.ELEMENT_NODE) {
       const el = root as Element;
-      if (isSkippedElement(el)) return;
       translateElementAttrs(el, bundle);
+      if (isSkippedElement(el)) return;
     }
     const walker = document.createTreeWalker(
       root,
@@ -383,7 +413,7 @@ function startObserver(bundle: TranslationBundle): void {
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: [...TRANSLATABLE_ATTRS],
+    attributeFilter: [...TRANSLATABLE_ATTRS, 'label'],
   });
 }
 

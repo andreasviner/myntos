@@ -58,6 +58,7 @@ from myntos.api.v1 import (
     mva,
     mva_justering,
     oauth_mcp,
+    open_banking_ztl,
     operator,
     oppgjor,
     organizations,
@@ -78,6 +79,7 @@ from myntos.api.v1 import (
     skatt_ekstra,
     skattemelding,
     sletting,
+    status,
     systembruker,
     tilbud,
     timelister_meg,
@@ -89,6 +91,7 @@ from myntos.api.v1 import (
 
 API_V1_ROUTERS: tuple[APIRouter, ...] = (
     health.router,
+    status.router,
     auth.router,
     passkeys.router,
     oauth_mcp.router,
@@ -149,6 +152,7 @@ API_V1_ROUTERS: tuple[APIRouter, ...] = (
     account.router,
     bank.router,
     bank_payments.router,
+    open_banking_ztl.router,
     firmakort.router,
     arsoppgjor.router,
     avstemming.router,

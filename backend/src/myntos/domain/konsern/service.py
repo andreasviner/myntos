@@ -66,6 +66,7 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.report import (
     _BALANCE_LAYOUT,
     _RESULT_LAYOUT,
@@ -93,7 +94,7 @@ class GroupMemberView:
     group_id: int
     member_company_id: int
     member_company_name: str
-    member_orgnr: str
+    member_orgnr: str | None
     ownership_percent: Decimal
     role: str
 
@@ -112,7 +113,7 @@ class GroupView:
 class ConsolidatedMemberSummary:
     company_id: int
     company_name: str
-    orgnr: str
+    orgnr: str | None
     role: str
     ownership_percent: Decimal
     driftsinntekter: Decimal
@@ -160,7 +161,7 @@ class ConsolidatedReport:
 class MellombalanseReport:
     company_id: int
     company_name: str
-    orgnr: str
+    orgnr: str | None
     start_date: date
     as_of_date: date
     period: PeriodFigures
@@ -962,12 +963,15 @@ async def build_rf1321_xml(
     financial_year: int,
     party_ids: Sequence[int] | None = None,
 ) -> bytes:
+    orgnr = require_company_orgnr(
+        company, feature="RF-1321 (Betalinger til selvstendig næringsdrivende)"
+    )
     report = await compute_rf1321(
         db, company=company, financial_year=financial_year, party_ids=party_ids
     )
     return render_rf1321_xml(
         company_name=company.name,
-        company_orgnr=company.orgnr,
+        company_orgnr=orgnr,
         financial_year=financial_year,
         rows=report.rows,
     )

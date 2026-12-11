@@ -34,6 +34,9 @@ from myntos.domain.ledger.models import Account, AccountType
 
 KontohjelpCategory = Literal["alle", "scenario", "konto", "ordbok"]
 
+MAX_QUERY_LENGTH = 500
+MAX_QUERY_TOKENS = 40
+
 _STANDARD_NUMBERS: frozenset[str] = frozenset(a.number for a in STANDARD_ACCOUNTS)
 _NON_WORD_RE = re.compile(r"[^0-9a-zæøå]+")
 _SPACED_THOUSANDS_RE = re.compile(r"(?<=\d)\s+(?=\d{3}\b)")
@@ -543,8 +546,8 @@ def search_kontohjelp(
         resolved_category = "konto"
     elif category == "ordbok":
         resolved_category = "ordbok"
-    cleaned_query = query.strip()
-    tokens = tokenize_norwegian(cleaned_query)
+    cleaned_query = query.strip()[:MAX_QUERY_LENGTH].strip()
+    tokens = tuple(dict.fromkeys(tokenize_norwegian(cleaned_query)))[:MAX_QUERY_TOKENS]
     org_form = _normalize_org_form(organisation_form)
     company_by_number = (
         {acc.account_number: acc for acc in company_accounts}

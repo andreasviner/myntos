@@ -5,8 +5,8 @@ is not to prove PostgreSQL behaviour but to catch the two mistakes a
 hand-written migration actually makes: drifting out of sync with the models,
 and generating identifiers PostgreSQL will silently truncate.
 
-The comparison is done by building the schema twice — once by running the
-migrations, once from ``Base.metadata`` — and reflecting both. Comparing two
+The comparison is done by building the schema twice (once by running the
+migrations, once from ``Base.metadata``) and reflecting both. Comparing two
 reflections of the same dialect keeps the check honest; comparing a reflection
 against the metadata directly would drown in dialect rendering differences.
 """
@@ -176,7 +176,7 @@ def test_migration_names_constraints_the_same_way_as_the_models() -> None:
     The naming convention is applied to ``op.create_table`` as well as to the
     models, and the CHECK convention interpolates the name it is given. Passing
     an already-prefixed name there produces ``ck_company_ck_company_…`` in the
-    database while the model expects ``ck_company_…`` — a divergence nothing
+    database while the model expects ``ck_company_…``, a divergence nothing
     else in the test suite would notice.
     """
     migrated = _shape_from_migrations()
@@ -386,8 +386,8 @@ def test_the_correction_link_is_recovered_for_edits_that_predate_it() -> None:
     and sit next to each other in the journal.
 
     Both halves are checked here: the pair that satisfies both conditions gets
-    linked, and an ordinary payment posted later — same journal, same amount,
-    immediately after — does not. Getting that second one wrong would claim a
+    linked, and an ordinary payment posted later (same journal, same amount,
+    immediately after) does not. Getting that second one wrong would claim a
     correction that never happened.
     """
     engine = sa.create_engine("sqlite://")
@@ -454,7 +454,7 @@ def _seed_vouchers_from_before_the_link(connection: sa.Connection) -> None:
     #
     # 4 and 5 are the negative case: an entry reversed outright, with an
     # ordinary payment posted immediately after it. Adjacent in the journal,
-    # same amount, next id — everything a date-and-sum heuristic would fall
+    # same amount, next id: everything a date-and-sum heuristic would fall
     # for. Only the timestamp separates them, and it has to be enough.
     vouchers = (
         (1, "2026-0001", "2026-08-23 10:00:00", None),
@@ -1031,7 +1031,7 @@ def test_company_created_at_migration_backfills_and_roundtrips() -> None:
                 "VALUES (1, 'Konto', 'konto', '2026-08-15 08:00:00', 0)",
                 "INSERT INTO app_user (id, email, full_name, is_active, failed_login_attempts, "
                 "created_at) VALUES (1, 'eier@example.no', 'Eier', 1, 0, '2026-08-15 08:00:00')",
-                # Co 1: set up in October, long after org signup — must keep membership time.
+                # Co 1: set up in October, long after org signup; must keep membership time.
                 "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
                 "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
                 "data_sharing, vat_period_type, vat_category) VALUES "
@@ -1039,7 +1039,7 @@ def test_company_created_at_migration_backfills_and_roundtrips() -> None:
                 "'toMaaneder', 'alminnelig')",
                 "INSERT INTO company_membership (id, company_id, user_id, role, created_at) "
                 "VALUES (1, 1, 1, 'owner', '2026-10-12 10:30:00')",
-                # Co 2: verified in August, membership backfilled on 2026-09-03 — earliest wins.
+                # Co 2: verified in August, membership backfilled on 2026-09-03; earliest wins.
                 "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
                 "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
                 "data_sharing, vat_period_type, vat_category, verified_at) VALUES "
@@ -1047,7 +1047,7 @@ def test_company_created_at_migration_backfills_and_roundtrips() -> None:
                 "'toMaaneder', 'alminnelig', '2026-08-29 14:00:00')",
                 "INSERT INTO company_membership (id, company_id, user_id, role, created_at) "
                 "VALUES (2, 2, 1, 'owner', '2026-09-03 12:00:00')",
-                # Co 3: no company-scoped timestamps at all — falls back to organization.created_at.
+                # Co 3: no company-scoped timestamps at all; falls back to organization.created_at.
                 "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
                 "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
                 "data_sharing, vat_period_type, vat_category) VALUES "
@@ -1085,4 +1085,81 @@ def test_company_created_at_migration_backfills_and_roundtrips() -> None:
             target.module.upgrade()
         reupgraded = _reflect(connection)
         assert reupgraded["company"] == upgraded["company"]
+    engine.dispose()
+
+
+def test_invoice_number_series_migration_preserves_existing_sequential_series() -> None:
+    """Migration p4d5e6f7a804 keeps active series 'sequential' and defaults new rows to yearly."""
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        _run_until(
+            connection,
+            "p4d5e6f7a804",
+            before=[
+                "INSERT INTO organization (id, name, slug, created_at, name_is_placeholder) "
+                "VALUES (1, 'Konto', 'konto', '2026-08-15 08:00:00', 0)",
+                "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
+                "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
+                "data_sharing, vat_period_type, vat_category, created_at) VALUES "
+                "(1, 1, '910000004', 'Eksisterende AS', 'NO', 'NOK', 1, 0, 'free', 1, 0, 'none', "
+                "'toMaaneder', 'alminnelig', '2026-08-15 08:00:00'), "
+                "(2, 1, '910000012', 'Nytt AS', 'NO', 'NOK', 1, 0, 'free', 1, 0, 'none', "
+                "'toMaaneder', 'alminnelig', '2026-12-11 08:00:00')",
+                "INSERT INTO sales_document_series (id, company_id, next_number) VALUES (1, 1, 29)",
+            ],
+        )
+
+        # Existing series row stays 'sequential' at 29.
+        existing = connection.execute(
+            sa.text(
+                "SELECT number_format, next_number FROM sales_document_series WHERE company_id = 1"
+            )
+        ).one()
+        assert tuple(existing) == ("sequential", 29)
+
+        # A new series row inserted after upgrade defaults to 'year_sequence'.
+        connection.execute(
+            sa.text("INSERT INTO sales_document_series (company_id, next_number) VALUES (2, 1)")
+        )
+        new_row = connection.execute(
+            sa.text(
+                "SELECT number_format, next_number FROM sales_document_series WHERE company_id = 2"
+            )
+        ).one()
+        assert tuple(new_row) == ("year_sequence", 1)
+
+        # sales_document_year_series exists and enforces unique (company_id, year).
+        reflected = _reflect(connection)
+        assert "sales_document_year_series" in reflected
+        assert "year" in reflected["sales_document_year_series"]["columns"]
+    engine.dispose()
+
+
+def test_invoice_number_series_digits_separator_migration_defaults_and_downgrade() -> None:
+    """Migration r6f7a8b9c006 backfills defaults (4, '-', 1) and refuses lossy downgrade."""
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        _run_until(
+            connection,
+            "r6f7a8b9c006",
+            before=[
+                "INSERT INTO organization (id, name, slug, created_at, name_is_placeholder) "
+                "VALUES (1, 'Konto', 'konto', '2026-08-15 08:00:00', 0)",
+                "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
+                "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
+                "data_sharing, vat_period_type, vat_category, created_at) VALUES "
+                "(1, 1, '910000004', 'Eksisterende AS', 'NO', 'NOK', 1, 0, 'free', 1, 0, 'none', "
+                "'toMaaneder', 'alminnelig', '2026-08-15 08:00:00')",
+                "INSERT INTO sales_document_series (id, company_id, number_format, next_number) "
+                "VALUES (1, 1, 'year_sequence', 5)",
+            ],
+        )
+
+        row = connection.execute(
+            sa.text(
+                "SELECT year_digits, year_separator, sequential_digits "
+                "FROM sales_document_series WHERE company_id = 1"
+            )
+        ).one()
+        assert tuple(row) == (4, "-", 1)
     engine.dispose()

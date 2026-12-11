@@ -1,5 +1,5 @@
 # Actions are pinned to commit SHAs (OpenSSF Scorecard: Pinned-Dependencies).
-# Dependabot keeps the pins fresh — update the trailing version comment too.
+# When updating a pin, update the trailing version comment too.
 name: CI
 
 on:
@@ -26,6 +26,11 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --locked
+      # XSD validation tests (MVA, SAF-T, skattemelding, A-melding) shell out to
+      # xmllint in addition to lxml and skip it when missing; install libxml2-utils
+      # so CI actually runs every xmllint check.
+      - name: Install libxml2-utils (xmllint for XSD validation)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
       - name: Lint (ruff)
         run: |
           uv run ruff check .
@@ -76,6 +81,10 @@ jobs:
       # signed-in overview in the front page's HTML (scripts/check-seo.mjs).
       - name: SEO (check:seo)
         run: pnpm check:seo
+      # Every static UI string and attribute must have an English translation
+      # (common.ts or its route bundle) so EN mode never leaks Norwegian labels.
+      - name: English i18n coverage (check:i18n --strict)
+        run: pnpm check:i18n --strict
       - name: Dependency audit (prod)
         run: pnpm audit --prod --audit-level=moderate
 
@@ -104,6 +113,8 @@ jobs:
         run: pnpm check
       - name: Build
         run: pnpm build
+      - name: English i18n coverage (check:i18n)
+        run: pnpm check:i18n
       - name: Dependency audit (prod)
         run: pnpm audit --prod --audit-level=moderate
 
@@ -132,6 +143,8 @@ jobs:
         run: pnpm check
       - name: Build
         run: pnpm build
+      - name: English i18n coverage (check:i18n)
+        run: pnpm check:i18n
       - name: Dependency audit (prod)
         run: pnpm audit --prod --audit-level=moderate
 

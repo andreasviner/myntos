@@ -1,0 +1,877 @@
+---
+import Mascot from '../components/Mascot.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+/**
+ * Offentlig driftsstatus for Myntos (`/status/`).
+ *
+ * Siden er forhåndsrendret og hostet på Cloudflare Workers, uavhengig av
+ * API-serveren. Den henter live-tilstand, 90-dagers oppetidshistorikk og
+ * driftsmeldinger fra `GET /api/v1/status`, faller automatisk tilbake på
+ * den uavhengige Cloudflare-overvåkeren dersom `PUBLIC_STATUS_EDGE_URL` er
+ * satt, og viser et tydelig driftsavbrudd hvis API-et ikke svarer.
+ *
+ * All tekst fra API-et settes med `textContent`, aldri `innerHTML`, og all
+ * synlighet styres med `hidden` (docs/frontend-conventions.md).
+ */
+
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Myntos', item: 'https://myntos.no/' },
+      { '@type': 'ListItem', position: 2, name: 'Driftsstatus', item: 'https://myntos.no/status/' },
+    ],
+  },
+];
+---
+
+<BaseLayout
+  title="Driftsstatus for Myntos: sanntidsstatus og oppetid"
+  description="Se oppdatert driftsstatus, svartid, 90-dagers oppetidshistorikk og eventuelle driftsmeldinger for Myntos API, database, dokumentlager, EHF og Altinn."
+  width="wide"
+  schema={schema}
+>
+  <header class="page-banner status-hero">
+    <div class="page-banner-copy">
+      <h1>Driftsstatus</h1>
+      <p class="lead">
+        Sanntidssjekk av Myntos API, database, kryptert dokumentlager og tilkoblede tjenester,
+        sammen med 90 dagers oppetidshistorikk og eventuelle driftsmeldinger.
+      </p>
+      <p class="actions">
+        <button type="button" class="btn btn-primary" id="status-refresh">Oppdater nå</button>
+        <a class="btn btn-ghost" href="/sikkerhet/">Sikkerhet og kryptering</a>
+        <a class="btn btn-ghost" href="/tilbakemelding/">Meld en feil</a>
+      </p>
+    </div>
+    <div class="page-banner-art">
+      <Mascot pose="skjold" width={132} />
+    </div>
+  </header>
+
+  {/* Hovedbanner for gjeldende tilstand */}
+  <section
+    class="status-banner"
+    id="status-banner"
+    data-tone="loading"
+    aria-live="polite"
+    aria-busy="true"
+  >
+    <div class="status-banner-main">
+      <span class="status-indicator" aria-hidden="true">
+        <svg viewBox="0 0 20 20" width="20" height="20" focusable="false">
+          <circle cx="10" cy="10" r="6" fill="currentColor"></circle>
+        </svg>
+      </span>
+      <div class="status-banner-copy">
+        <h2 class="status-banner-title" id="status-headline">Sjekker tjenestene …</h2>
+        <p class="status-banner-meta" id="status-checked">
+          Henter sanntidsstatus fra api.myntos.no.
+        </p>
+      </div>
+    </div>
+    <div class="status-banner-metric">
+      <span class="status-metric-label">Oppetid siste 90 dager</span>
+      <strong class="status-metric-value" id="status-uptime-90d">–</strong>
+    </div>
+  </section>
+
+  {/* Pågående driftsmeldinger eller planlagt vedlikehold */}
+  <section class="status-section" id="active-incidents-section" hidden aria-labelledby="active-incidents-title">
+    <div class="section-head">
+      <h2 id="active-incidents-title">Aktive driftsmeldinger</h2>
+    </div>
+    <div class="incident-list" id="active-incidents-list"></div>
+  </section>
+
+  {/* 90-dagers oppetidshistorikk */}
+  <section class="card status-section" id="uptime-section" hidden aria-labelledby="uptime-title">
+    <div class="section-head">
+      <div>
+        <h2 id="uptime-title">Oppetid siste 90 dager</h2>
+        <p class="section-note" id="uptime-subtitle">
+          Hver stolpe er en kalenderdag i norsk tid. Velg en dag for detaljer.
+        </p>
+      </div>
+      <span class="uptime-legend" aria-label="Fargeforklaring">
+        <span class="legend-item"><i class="legend-swatch" data-state="operational"></i>Normal drift</span>
+        <span class="legend-item"><i class="legend-swatch" data-state="degraded"></i>Redusert</span>
+        <span class="legend-item"><i class="legend-swatch" data-state="outage"></i>Avbrudd</span>
+        <span class="legend-item"><i class="legend-swatch" data-state="no_data"></i>Ingen måling</span>
+      </span>
+    </div>
+
+    <div
+      class="uptime-strip"
+      id="uptime-strip"
+      role="group"
+      aria-label="Daglig oppetid siste 90 dager"
+    ></div>
+
+    <div class="uptime-axis" aria-hidden="true">
+      <span id="uptime-start-label">90 dager siden</span>
+      <span id="uptime-mid-label"></span>
+      <span>I dag</span>
+    </div>
+
+    <p class="uptime-detail" id="uptime-detail" aria-live="polite">
+      Hold over eller trykk på en dag for å se oppetid og svartid.
+    </p>
+  </section>
+
+  {/* Komponentoversikt */}
+  <section class="card status-section" id="components-section" hidden aria-labelledby="components-title">
+    <div class="section-head">
+      <div>
+        <h2 id="components-title">Tjenester og komponenter</h2>
+        <p class="section-note">
+          Live-status for kjernekomponenter og tilkoblede integrasjoner i Norge og EØS.
+        </p>
+      </div>
+    </div>
+    <div class="component-ledger" id="components-list" role="list"></div>
+  </section>
+
+  {/* Tidligere hendelser (siste 90 dager) */}
+  <section class="card status-section" id="history-section" hidden aria-labelledby="history-title">
+    <div class="section-head">
+      <div>
+        <h2 id="history-title">Tidligere hendelser</h2>
+        <p class="section-note">Løste driftsmeldinger og gjennomført vedlikehold de siste 90 dagene.</p>
+      </div>
+    </div>
+    <p class="history-empty" id="history-empty" hidden>
+      Ingen registrerte driftshendelser de siste 90 dagene.
+    </p>
+    <div class="incident-list" id="recent-incidents-list"></div>
+  </section>
+
+  {/* Hvordan overvåkingen fungerer */}
+  <section class="card status-section status-about" aria-labelledby="about-monitoring-title">
+    <h2 id="about-monitoring-title">Slik overvåker vi Myntos</h2>
+    <p>
+      Selve denne statussiden leveres fra Cloudflare Workers, helt atskilt fra API-serveren i Norge.
+      Hvis API-et eller databasen faller ut, forblir siden tilgjengelig og viser avbruddet med en
+      gang. Automatiserte helsesjekker kjører hvert femte minutt og måler både tilgjengelighet og
+      databasesvartid uten å berøre noen kundedata.
+    </p>
+    <p class="status-about-links">
+      Har du opplevd en feil som ikke står her?
+      <a href="/tilbakemelding/">Send en feilmelding</a>
+      eller skriv til
+      <a href="mailto:kontakt@myntos.no">kontakt@myntos.no</a>.
+      Les mer om hvordan dataene dine beskyttes på
+      <a href="/sikkerhet/">Sikkerhet og kryptering</a>.
+    </p>
+  </section>
+</BaseLayout>
+
+<script>
+  import type { DailyUptimeView, PublicIncidentView, StatusComponentView } from '../lib/api';
+  import { el, show } from '../lib/dom';
+  import { LANG_EVENT, currentLanguage } from '../lib/i18n';
+  import {
+    componentMeta,
+    describeDailyBucket,
+    fetchResilientStatus,
+    formatDayDate,
+    formatIsoTimestamp,
+    formatLatencyMs,
+    formatUptimePercent,
+    healthLabel,
+    incidentImpactLabel,
+    incidentStatusLabel,
+    overallHeadline,
+  } from '../lib/status';
+
+  const banner = el<HTMLElement>('#status-banner');
+  const headline = el<HTMLElement>('#status-headline');
+  const checkedEl = el<HTMLElement>('#status-checked');
+  const uptime90dEl = el<HTMLElement>('#status-uptime-90d');
+  const refreshBtn = el<HTMLButtonElement>('#status-refresh');
+
+  const activeSection = el<HTMLElement>('#active-incidents-section');
+  const activeList = el<HTMLElement>('#active-incidents-list');
+  const uptimeSection = el<HTMLElement>('#uptime-section');
+  const uptimeStrip = el<HTMLElement>('#uptime-strip');
+  const uptimeStartLabel = el<HTMLElement>('#uptime-start-label');
+  const uptimeMidLabel = el<HTMLElement>('#uptime-mid-label');
+  const uptimeDetail = el<HTMLElement>('#uptime-detail');
+  const componentsSection = el<HTMLElement>('#components-section');
+  const componentsList = el<HTMLElement>('#components-list');
+  const historySection = el<HTMLElement>('#history-section');
+  const historyEmpty = el<HTMLElement>('#history-empty');
+  const recentList = el<HTMLElement>('#recent-incidents-list');
+
+  function renderComponentRow(comp: StatusComponentView): HTMLElement {
+    const lang = currentLanguage();
+    const meta = componentMeta(comp.id);
+
+    const row = document.createElement('div');
+    row.className = 'component-row';
+    row.setAttribute('role', 'listitem');
+
+    const info = document.createElement('div');
+    info.className = 'component-info';
+
+    const name = document.createElement('strong');
+    name.className = 'component-name';
+    name.textContent = lang === 'en' ? meta.nameEn : meta.nameNb;
+
+    const detail = document.createElement('span');
+    detail.className = 'component-detail';
+    detail.textContent = lang === 'en' ? meta.detailEn : meta.detailNb;
+
+    info.append(name, detail);
+
+    const right = document.createElement('div');
+    right.className = 'component-right';
+
+    if (comp.latency_ms !== null) {
+      const latency = document.createElement('span');
+      latency.className = 'component-latency';
+      latency.textContent = formatLatencyMs(comp.latency_ms);
+      right.append(latency);
+    }
+
+    const badge = document.createElement('span');
+    badge.className = 'state-badge';
+    badge.dataset.state = comp.status;
+    badge.textContent = healthLabel(comp.status, lang);
+
+    right.append(badge);
+    row.append(info, right);
+    return row;
+  }
+
+  function renderIncidentCard(inc: PublicIncidentView): HTMLElement {
+    const lang = currentLanguage();
+    const article = document.createElement('article');
+    article.className = 'incident-item';
+    article.dataset.impact = inc.impact;
+
+    const head = document.createElement('div');
+    head.className = 'incident-head';
+
+    const title = document.createElement('h3');
+    title.className = 'incident-title';
+    title.textContent = inc.title;
+
+    const badges = document.createElement('div');
+    badges.className = 'incident-badges';
+
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'incident-badge';
+    statusBadge.dataset.kind = inc.status;
+    statusBadge.textContent = incidentStatusLabel(inc.status, lang);
+
+    const impactBadge = document.createElement('span');
+    impactBadge.className = 'incident-badge';
+    impactBadge.dataset.impact = inc.impact;
+    impactBadge.textContent = incidentImpactLabel(inc.impact, lang);
+
+    badges.append(statusBadge, impactBadge);
+    head.append(title, badges);
+
+    const body = document.createElement('p');
+    body.className = 'incident-body';
+    body.textContent = inc.body;
+
+    const meta = document.createElement('p');
+    meta.className = 'incident-meta';
+    const started = formatIsoTimestamp(inc.started_at, lang);
+    const compNames = inc.affected_components
+      .map((cid) => {
+        const m = componentMeta(cid);
+        return lang === 'en' ? m.nameEn : m.nameNb;
+      })
+      .join(', ');
+    const parts: string[] = [
+      lang === 'en' ? `Started ${started}` : `Startet ${started}`,
+    ];
+    if (inc.resolved_at) {
+      const resolved = formatIsoTimestamp(inc.resolved_at, lang);
+      parts.push(lang === 'en' ? `Resolved ${resolved}` : `Løst ${resolved}`);
+    }
+    if (compNames) {
+      parts.push(compNames);
+    }
+    meta.textContent = parts.join(' · ');
+
+    article.append(head, body, meta);
+    return article;
+  }
+
+  function renderUptimeStrip(days: DailyUptimeView[]): void {
+    const lang = currentLanguage();
+    uptimeStrip.replaceChildren();
+    if (days.length === 0) {
+      show(uptimeSection, false);
+      return;
+    }
+
+    let selectedButton: HTMLButtonElement | null = null;
+    const selectDay = (day: DailyUptimeView, button: HTMLButtonElement): void => {
+      if (selectedButton) selectedButton.removeAttribute('aria-pressed');
+      selectedButton = button;
+      button.setAttribute('aria-pressed', 'true');
+      uptimeDetail.textContent = describeDailyBucket(day, lang);
+    };
+
+    for (const day of days) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'uptime-bar';
+      button.dataset.state = day.status;
+      const summary = describeDailyBucket(day, lang);
+      button.setAttribute('aria-label', summary);
+      button.title = summary;
+      button.addEventListener('click', () => selectDay(day, button));
+      button.addEventListener('mouseenter', () => {
+        uptimeDetail.textContent = summary;
+      });
+      button.addEventListener('focus', () => {
+        uptimeDetail.textContent = summary;
+      });
+      uptimeStrip.append(button);
+    }
+
+    const first = days[0];
+    const last = days[days.length - 1];
+    if (first) {
+      uptimeStartLabel.textContent = formatDayDate(first.date, lang);
+    }
+    const recordedDays = days.filter((d) => d.checks_total > 0).length;
+    uptimeMidLabel.textContent =
+      recordedDays > 0
+        ? lang === 'en'
+          ? `${recordedDays} of ${days.length} days with recorded checks`
+          : `${recordedDays} av ${days.length} dager med målinger`
+        : lang === 'en'
+          ? 'Automatic checks run every 5 minutes'
+          : 'Automatiske målinger lagres hvert 5. minutt';
+    if (last) {
+      uptimeDetail.textContent = describeDailyBucket(last, lang);
+    }
+    show(uptimeSection, true);
+  }
+
+  async function loadStatus(): Promise<void> {
+    const lang = currentLanguage();
+    refreshBtn.disabled = true;
+    banner.setAttribute('aria-busy', 'true');
+    const prevLabel = refreshBtn.textContent ?? 'Oppdater nå';
+    refreshBtn.textContent = lang === 'en' ? 'Checking …' : 'Sjekker …';
+
+    const result = await fetchResilientStatus();
+
+    banner.setAttribute('aria-busy', 'false');
+    refreshBtn.disabled = false;
+    refreshBtn.textContent = prevLabel;
+
+    if (!result.ok) {
+      banner.dataset.tone = 'outage';
+      headline.textContent =
+        lang === 'en'
+          ? 'Myntos API is currently unreachable'
+          : 'Myntos API svarer ikke akkurat nå';
+      checkedEl.textContent =
+        lang === 'en'
+          ? `Checked ${formatIsoTimestamp(result.checkedAt, lang)}. Try again in a moment.`
+          : `Sjekket ${formatIsoTimestamp(result.checkedAt, lang)}. Prøv igjen om et øyeblikk.`;
+      uptime90dEl.textContent = '–';
+      show(activeSection, false);
+      show(uptimeSection, false);
+      show(componentsSection, false);
+      show(historySection, false);
+      return;
+    }
+
+    const { data, source, originUnreachable } = result;
+    banner.dataset.tone = data.status;
+    headline.textContent = overallHeadline(data.status, lang);
+
+    const ts = formatIsoTimestamp(data.checked_at, lang);
+    if (originUnreachable || source === 'edge_monitor') {
+      checkedEl.textContent =
+        lang === 'en'
+          ? `Last edge check: ${ts} (independent Cloudflare monitor)`
+          : `Siste eksterne måling: ${ts} (uavhengig Cloudflare-overvåking)`;
+    } else {
+      checkedEl.textContent =
+        lang === 'en'
+          ? `Last live check: ${ts} (Europe/Oslo)`
+          : `Sist sjekket: ${ts} (norsk tid)`;
+    }
+
+    uptime90dEl.textContent = formatUptimePercent(data.uptime_90d_percent, lang);
+
+    if (data.active_incidents.length > 0) {
+      activeList.replaceChildren(...data.active_incidents.map(renderIncidentCard));
+      show(activeSection, true);
+    } else {
+      activeList.replaceChildren();
+      show(activeSection, false);
+    }
+
+    renderUptimeStrip(data.daily_history);
+
+    componentsList.replaceChildren(...data.components.map(renderComponentRow));
+    show(componentsSection, data.components.length > 0);
+
+    if (data.recent_incidents.length > 0) {
+      recentList.replaceChildren(...data.recent_incidents.map(renderIncidentCard));
+      show(historyEmpty, false);
+    } else {
+      recentList.replaceChildren();
+      show(historyEmpty, true);
+    }
+    show(historySection, true);
+  }
+
+  refreshBtn.addEventListener('click', () => {
+    void loadStatus();
+  });
+
+  window.addEventListener(LANG_EVENT, () => {
+    void loadStatus();
+  });
+
+  void loadStatus();
+</script>
+
+<style>
+  .status-hero {
+    margin-bottom: 1.5rem;
+  }
+
+  .status-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.25rem;
+    flex-wrap: wrap;
+    padding: 1.25rem 1.4rem;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    margin-bottom: 1.5rem;
+  }
+
+  .status-banner[data-tone='operational'] {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--fg-strong);
+  }
+
+  .status-banner[data-tone='degraded'] {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+    color: var(--gold-ink);
+  }
+
+  .status-banner[data-tone='maintenance'] {
+    background: var(--ultra-soft);
+    border-color: var(--ultra-line);
+    color: var(--ultra-ink);
+  }
+
+  .status-banner[data-tone='outage'] {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+    color: var(--danger);
+  }
+
+  .status-banner-main {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    min-width: 0;
+  }
+
+  .status-indicator {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .status-banner[data-tone='operational'] .status-indicator {
+    color: var(--accent);
+    border-color: var(--accent-line);
+  }
+
+  .status-banner[data-tone='degraded'] .status-indicator {
+    color: var(--gold);
+    border-color: var(--gold-line);
+  }
+
+  .status-banner[data-tone='maintenance'] .status-indicator {
+    color: var(--ultra);
+    border-color: var(--ultra-line);
+  }
+
+  .status-banner[data-tone='outage'] .status-indicator {
+    color: var(--danger);
+    border-color: var(--danger-line);
+  }
+
+  .status-banner-title {
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.25;
+  }
+
+  .status-banner-meta {
+    margin: 0.25rem 0 0;
+    font-size: 0.9rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .status-banner-metric {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.15rem;
+  }
+
+  .status-metric-label {
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  .status-metric-value {
+    font-size: 1.35rem;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+
+  .status-section {
+    margin-bottom: 1.5rem;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+  }
+
+  .section-head h2 {
+    margin: 0;
+  }
+
+  .section-note {
+    margin: 0.3rem 0 0;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+
+  .uptime-legend {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.8rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .legend-swatch {
+    display: inline-block;
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 3px;
+    background: var(--surface-3);
+  }
+
+  .legend-swatch[data-state='operational'] {
+    background: var(--accent);
+  }
+
+  .legend-swatch[data-state='degraded'] {
+    background: var(--gold);
+  }
+
+  .legend-swatch[data-state='outage'] {
+    background: var(--danger);
+  }
+
+  .uptime-strip {
+    display: grid;
+    grid-template-columns: repeat(90, minmax(0, 1fr));
+    gap: 2px;
+    align-items: stretch;
+    height: 2.5rem;
+    margin: 0.75rem 0 0.5rem;
+  }
+
+  .uptime-strip :global(.uptime-bar) {
+    appearance: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    border-radius: 3px;
+    background: var(--surface-3);
+    cursor: pointer;
+    min-width: 0;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+  }
+
+  .uptime-strip :global(.uptime-bar[data-state='operational']) {
+    background: var(--accent);
+  }
+
+  .uptime-strip :global(.uptime-bar[data-state='degraded']) {
+    background: var(--gold);
+  }
+
+  .uptime-strip :global(.uptime-bar[data-state='maintenance']) {
+    background: var(--ultra);
+  }
+
+  .uptime-strip :global(.uptime-bar[data-state='outage']) {
+    background: var(--danger);
+  }
+
+  .uptime-strip :global(.uptime-bar:hover),
+  .uptime-strip :global(.uptime-bar[aria-pressed='true']) {
+    transform: scaleY(1.12);
+    outline: 2px solid var(--fg);
+    outline-offset: 1px;
+    z-index: 1;
+  }
+
+  .uptime-strip :global(.uptime-bar:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    z-index: 2;
+  }
+
+  .uptime-axis {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.82rem;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .uptime-detail {
+    margin: 0.85rem 0 0;
+    padding: 0.65rem 0.85rem;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 0.9rem;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .component-ledger {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--border);
+  }
+
+  .component-ledger :global(.component-row) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.9rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .component-ledger :global(.component-info) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+    min-width: 0;
+  }
+
+  .component-ledger :global(.component-name) {
+    font-size: 0.98rem;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+
+  .component-ledger :global(.component-detail) {
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+
+  .component-ledger :global(.component-right) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-shrink: 0;
+  }
+
+  .component-ledger :global(.component-latency) {
+    font-size: 0.85rem;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .component-ledger :global(.state-badge) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.28rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+    white-space: nowrap;
+  }
+
+  .component-ledger :global(.state-badge[data-state='operational']) {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent);
+  }
+
+  .component-ledger :global(.state-badge[data-state='degraded']) {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+    color: var(--gold-ink);
+  }
+
+  .component-ledger :global(.state-badge[data-state='maintenance']) {
+    background: var(--ultra-soft);
+    border-color: var(--ultra-line);
+    color: var(--ultra-ink);
+  }
+
+  .component-ledger :global(.state-badge[data-state='outage']) {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+    color: var(--danger);
+  }
+
+  .incident-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .incident-list :global(.incident-item) {
+    padding: 1rem 1.15rem;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+
+  .incident-list :global(.incident-item[data-impact='major']) {
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+  }
+
+  .incident-list :global(.incident-item[data-impact='minor']) {
+    background: var(--gold-soft);
+    border-color: var(--gold-line);
+  }
+
+  .incident-list :global(.incident-item[data-impact='maintenance']) {
+    background: var(--ultra-soft);
+    border-color: var(--ultra-line);
+  }
+
+  .incident-list :global(.incident-head) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .incident-list :global(.incident-title) {
+    margin: 0;
+    font-size: 1.02rem;
+    color: var(--fg-strong);
+  }
+
+  .incident-list :global(.incident-badges) {
+    display: inline-flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+
+  .incident-list :global(.incident-badge) {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+  }
+
+  .incident-list :global(.incident-body) {
+    margin: 0.55rem 0 0;
+    white-space: pre-line;
+    color: var(--fg);
+  }
+
+  .incident-list :global(.incident-meta) {
+    margin: 0.55rem 0 0;
+    font-size: 0.84rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .history-empty {
+    margin: 0;
+    color: var(--muted);
+  }
+
+  .status-about p {
+    max-width: 72ch;
+  }
+
+  .status-about-links {
+    margin-bottom: 0;
+    color: var(--muted);
+  }
+
+  @media (max-width: 46rem) {
+    .status-banner {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .status-banner-metric {
+      align-items: flex-start;
+    }
+
+    .uptime-strip {
+      gap: 1px;
+      height: 2.25rem;
+    }
+
+    .component-ledger :global(.component-row) {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+  }
+</style>

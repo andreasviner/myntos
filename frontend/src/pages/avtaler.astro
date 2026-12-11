@@ -525,7 +525,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import {
     ALERT_SEVERITY_LABELS,
@@ -673,7 +674,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          if (!window.confirm(`Slette avtalen «${c.title}»?`)) return;
+          if (!window.confirm(t(`Slette avtalen «${c.title}»?`, `Delete contract "${c.title}"?`)))
+            return;
           void deleteContract(company.id, c.id).then(() => refreshContracts());
         });
         tdAct.appendChild(del);
@@ -737,7 +739,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          if (!window.confirm(`Slette leieforholdet ${ls.property_name} – ${ls.unit_label}?`))
+          if (
+            !window.confirm(
+              t(
+                `Slette leieforholdet ${ls.property_name} – ${ls.unit_label}?`,
+                `Delete lease ${ls.property_name} – ${ls.unit_label}?`,
+              ),
+            )
+          )
             return;
           void deletePropertyLease(company.id, ls.id).then(() => refreshLeases());
         });
@@ -779,7 +788,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          if (!window.confirm(`Slette kontrollskjema «${c.title}»?`)) return;
+          if (
+            !window.confirm(
+              t(`Slette kontrollskjema «${c.title}»?`, `Delete control checklist "${c.title}"?`),
+            )
+          )
+            return;
           void deleteControlChecklist(company.id, c.id).then(() => refreshChecklists());
         });
         head.appendChild(del);
@@ -1083,7 +1097,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const chosen = currentCompany(companies);
       if (chosen === undefined) return;
       company = chosen;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       renderWriteGates();
       await Promise.all([
         refreshContracts(),

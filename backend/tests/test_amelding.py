@@ -18,24 +18,51 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
+from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from lxml import etree as lxml_etree
 from pypdf import PdfReader
 
+from myntos.amelding import builder as amelding_builder
 from myntos.amelding import service as amelding_service
+from myntos.amelding import xmlwriter
 from myntos.amelding.xmlwriter import AMELDING_NAMESPACE
 from myntos.core.config import Settings, get_settings
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import amelding as ske_amelding
 from tests.conftest import agent_header, insert_system_user, register, write
 from tests.test_cashflow_api import THIS_YEAR, create_company
+
+AMELDING_XSD = Path(__file__).parent / "fixtures" / "amelding" / "a-meldingen_v2_3.xsd"
+_AMELDING_SCHEMA = lxml_etree.XMLSchema(lxml_etree.parse(str(AMELDING_XSD)))
+
+
+def _assert_valid_a02_xsd(xml_bytes: bytes, tmp_path: Path | None = None) -> None:
+    """Validate A02 XML against Skatteetaten's official a-meldingen_v2_3.xsd."""
+    doc = lxml_etree.fromstring(xml_bytes)
+    _AMELDING_SCHEMA.assertValid(doc)
+    if tmp_path is not None and shutil.which("xmllint") is not None:
+        target = tmp_path / "a02.xml"
+        target.write_bytes(xml_bytes)
+        res = subprocess.run(  # noqa: S603
+            ["xmllint", "--noout", "--schema", str(AMELDING_XSD), str(target)],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr
+
 
 TENOR_FNR_1 = "26829398612"
 TENOR_FNR_2 = "08866995401"
@@ -141,7 +168,7 @@ def _seed_employer_with_posted_run(client: TestClient) -> tuple[int, int]:
 
 
 def test_amelding_preview_a02_xml_and_agent_key_boundary(
-    client: TestClient, payroll_pii_key: str
+    client: TestClient, payroll_pii_key: str, tmp_path: Path
 ) -> None:
     del payroll_pii_key
     cid, _ = _seed_employer_with_posted_run(client)
@@ -200,29 +227,90 @@ def test_amelding_preview_a02_xml_and_agent_key_boundary(
     assert per["gross_total"] == "0.00"
     assert len(per["arbeidsforhold"]) == 1
 
-    # Raw A02 XML download works for human with ledger:write and is well-formed canonical XML.
+    # Raw A02 XML download works for human with ledger:write and validates against
+    # Skatteetaten's official a-meldingen_v2_3.xsd (lxml + xmllint).
     xml_resp = client.get(
         f"/api/v1/companies/{cid}/amelding/xml",
         params={"year": THIS_YEAR, "month": 3},
     )
     assert xml_resp.status_code == 200, xml_resp.text
+    _assert_valid_a02_xsd(xml_resp.content, tmp_path)
+
     root = ET.fromstring(xml_resp.content)  # noqa: S314
     ns = {"a": AMELDING_NAMESPACE}
-    assert root.findtext("a:leveranse/a:kalendermaaned", namespaces=ns) == f"{THIS_YEAR}-03"
+    assert AMELDING_NAMESPACE == "urn:ske:fastsetting:innsamling:a-meldingen:v2_3"
+    assert root.find("a:Leveranse/a:leveringstidspunkt", namespaces=ns) is not None
+    assert root.findtext("a:Leveranse/a:kalendermaaned", namespaces=ns) == f"{THIS_YEAR}-03"
+    assert root.findtext("a:Leveranse/a:meldingsId", namespaces=ns) == (
+        f"myntos-910000012-{THIS_YEAR}-03-utkast"
+    )
     assert root.findtext(
-        "a:leveranse/a:opplysningspliktig/a:norskIdentifikator", namespaces=ns
+        "a:Leveranse/a:opplysningspliktig/a:norskIdentifikator", namespaces=ns
     ) == ("910000012")
     assert (
-        root.findtext("a:leveranse/a:oppgave/a:virksomhet/a:norskIdentifikator", namespaces=ns)
+        root.findtext("a:Leveranse/a:oppgave/a:virksomhet/a:norskIdentifikator", namespaces=ns)
         == "910000047"
     )
-    # Negative forskuddstrekk in A02 XML!
+    # 2026+ betalingsinformasjon carries sumArbeidsgiveravgift and per-payday forskuddstrekk.
+    assert (
+        root.findtext(
+            "a:Leveranse/a:oppgave/a:betalingsinformasjon/a:sumArbeidsgiveravgift",
+            namespaces=ns,
+        )
+        == "7191"
+    )
+    assert (
+        root.find(
+            "a:Leveranse/a:oppgave/a:betalingsinformasjon/a:sumForskuddstrekk",
+            namespaces=ns,
+        )
+        is None
+    )
+    payday_rows = root.findall(
+        "a:Leveranse/a:oppgave/a:betalingsinformasjon/a:sumForskuddstrekkPerLoennsutbetalingsdato",
+        namespaces=ns,
+    )
+    assert [
+        (
+            r.findtext("a:loennsutbetalingsdato", namespaces=ns),
+            r.findtext("a:beloep", namespaces=ns),
+        )
+        for r in payday_rows
+    ] == [(f"{THIS_YEAR}-03-25", "15000")]
+
+    # Negative whole-kroner forskuddstrekk in A02 XML (BeloepSomHeltall)!
     tax_values = [
         el.text
         for el in root.findall(".//a:forskuddstrekk/a:beloep", namespaces=ns)
         if el.text is not None
     ]
-    assert tax_values == ["-15000.00"]
+    assert tax_values == ["-15000"]
+
+    # AGA lives inside <virksomhet><arbeidsgiveravgift> split into wage + OTP bases.
+    wage_aga = root.find(
+        "a:Leveranse/a:oppgave/a:virksomhet/a:arbeidsgiveravgift/a:loennOgGodtgjoerelse",
+        namespaces=ns,
+    )
+    assert wage_aga is not None
+    assert wage_aga.findtext("a:beregningskodeForArbeidsgiveravgift", namespaces=ns) == (
+        "generelleNaeringer"
+    )
+    assert wage_aga.findtext("a:avgiftsgrunnlagBeloep", namespaces=ns) == "50000.00"
+    otp_aga = root.find(
+        "a:Leveranse/a:oppgave/a:virksomhet/a:arbeidsgiveravgift/a:tilskuddOgPremieTilPensjon",
+        namespaces=ns,
+    )
+    assert otp_aga is not None
+    assert otp_aga.findtext("a:avgiftsgrunnlagBeloep", namespaces=ns) == "1000.00"
+
+    # Our own A07/A02 XML parser round-trips v2.3 A02 XML cleanly.
+    parsed_roundtrip = ske_amelding.parse_a07_xml(xml_resp.content)
+    assert parsed_roundtrip.opplysningspliktig_orgnr == "910000012"
+    assert parsed_roundtrip.virksomhet_orgnr == "910000047"
+    assert parsed_roundtrip.sum_gross == Decimal("50000.00")
+    assert parsed_roundtrip.sum_forskuddstrekk == Decimal("15000.00")
+    assert parsed_roundtrip.sum_aga_basis == Decimal("51000.00")
+    assert parsed_roundtrip.sum_aga == Decimal("7191.00")
 
     # Raw A02 XML MUST be closed to agent keys (contains plaintext fnr!).
     key_hdr = agent_header(client, cid, scopes=("read", "write", "post"))
@@ -236,7 +324,7 @@ def test_amelding_preview_a02_xml_and_agent_key_boundary(
 
 
 def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_pdf(
-    client: TestClient, payroll_pii_key: str, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, payroll_pii_key: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     del payroll_pii_key
     cid, e1_id = _seed_employer_with_posted_run(client)
@@ -429,7 +517,10 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
     )
     archived_xml = client.get(f"/api/v1/companies/{cid}/amelding/innsendinger/{sub_id}/xml")
     assert archived_xml.status_code == 200
-    assert b"<erstatningsmelding>" not in archived_xml.content
+    _assert_valid_a02_xsd(archived_xml.content, tmp_path)
+    assert b"<erstatterMeldingsId>" not in archived_xml.content
+    first_meldings_id = sub["idempotency_key"]
+    assert f"<meldingsId>{first_meldings_id}</meldingsId>".encode() in archived_xml.content
 
     # 3. Poll A03 feedback: updates to godkjent and stores 76940524802 + KIDs + due dates.
     polled = write(
@@ -444,7 +535,8 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
     assert pb["aga_kid"] == "9876543210987"
     assert pb["aga_forfall"] == f"{THIS_YEAR}-05-15"
 
-    # 4. Resubmitting same month automatically sends an erstatningsmelding!
+    # 4. Resubmitting same month automatically links erstatterMeldingsId to the prior
+    # accepted submission's meldingsId and still validates against a-meldingen_v2_3.xsd!
     resub = write(
         client,
         "POST",
@@ -453,7 +545,11 @@ def test_amelding_submit_a03_replacement_a07_reconciliation_and_sammenstilling_p
     )
     assert resub.status_code == 201, resub.text
     assert resub.json()["is_replacement"] is True
-    assert b"<erstatningsmelding>true</erstatningsmelding>" in sent_payloads[1][2]
+    _assert_valid_a02_xsd(sent_payloads[1][2], tmp_path)
+    assert (
+        f"<erstatterMeldingsId>{first_meldings_id}</erstatterMeldingsId>".encode()
+        in (sent_payloads[1][2])
+    )
 
     # 5. Local reconciliation against accepted A-melding matches LONN ledger to 0.00 kr!
     rec_local = client.get(
@@ -758,3 +854,128 @@ async def test_a07_virksomhet_fallback_fradrag_dedup_and_error_cases(
             settings=cfg,
         )
     assert fail_err.value.code == "A07_FEILET"
+
+
+def test_a02_xml_v2_3_pre_2026_landbruk_and_voluntary_extra_tax_xsd(tmp_path: Path) -> None:
+    """Validate pre-2026 sumForskuddstrekk, landbruk F197 code, and frivillig tax against XSD."""
+    payload = amelding_builder.AmeldingPayload(
+        company_id=1,
+        company_name="Fjord Gård AS",
+        year=2025,
+        month=6,
+        period="2025-06",
+        opplysningspliktig_orgnr="910000012",
+        virksomhet_orgnr="910000047",
+        run_ids=(1,),
+        inntektsmottakere=(
+            amelding_builder.AmeldingInntektsmottaker(
+                employee_id=1,
+                full_name="Ola Bonde",
+                fnr_masked="268293 *****",
+                fnr_plain=TENOR_FNR_1,
+                arbeidsforhold=(
+                    amelding_builder.AmeldingArbeidsforhold(
+                        arbeidsforhold_id="AF-1",
+                        employment_type="ordinaertArbeidsforhold",
+                        start_date=date(2025, 1, 1),
+                        end_date=date(2025, 6, 30),
+                        end_reason="arbeidstakerHarSagtOppSelv",
+                        occupation_code="6111101",
+                        fte_percent=Decimal("100.00"),
+                        hours_per_week=Decimal("37.50"),
+                        remuneration_type="fastloenn",
+                        working_time_scheme="ikkeSkift",
+                    ),
+                ),
+                inntekter=(
+                    amelding_builder.AmeldingInntekt(
+                        beskrivelse="fastloenn",
+                        beloep=Decimal("40000.00"),
+                        utloeser_arbeidsgiveravgift=True,
+                        inngaar_i_feriepengegrunnlag=True,
+                        trekkpliktig=True,
+                    ),
+                ),
+                forskuddstrekk=Decimal("-12500.00"),
+                extra_forskuddstrekk=Decimal("1500.00"),
+                gross_total=Decimal("40000.00"),
+                holiday_pay_payout=Decimal("0.00"),
+                otp_amount=Decimal("800.00"),
+            ),
+        ),
+        arbeidsgiveravgift=(
+            amelding_builder.AmeldingAgaLine(
+                sone="4a",
+                beregningsregel="landbruk",
+                sats=Decimal("0.0510"),
+                avgiftsgrunnlag=Decimal("40800.00"),
+                beregnet_avgift=Decimal("2080.80"),
+                wage_aga_basis=Decimal("40000.00"),
+                otp_aga_basis=Decimal("800.00"),
+            ),
+        ),
+        nav_refund_aga_lines=(),
+        nav_refund_aga_basis=Decimal("0.00"),
+        nav_refund_aga_amount=Decimal("0.00"),
+        total_gross=Decimal("40000.00"),
+        total_forskuddstrekk=Decimal("12500.00"),
+        total_aga_basis=Decimal("40800.00"),
+        total_aga=Decimal("2080.80"),
+        total_otp=Decimal("800.00"),
+        expected_forskuddstrekk_due_date=date(2025, 7, 15),
+        expected_aga_due_date=date(2025, 7, 15),
+        payment_account="76940524802",
+        findings=(),
+        forskuddstrekk_by_payday=(
+            amelding_builder.AmeldingPaydayWithholding(
+                payday=date(2025, 6, 25), amount=Decimal("12500.00")
+            ),
+        ),
+    )
+
+    xml_str = xmlwriter.build_a02_xml(
+        payload,
+        meldings_id="msg-2025-06-v2",
+        erstatter_meldings_id="msg-2025-06-v1",
+        leveringstidspunkt=datetime(2025, 7, 1, 8, 30, 0),
+    )
+    xml_bytes = xml_str.encode("utf-8")
+    _assert_valid_a02_xsd(xml_bytes, tmp_path)
+
+    root = ET.fromstring(xml_bytes)  # noqa: S314
+    ns = {"a": AMELDING_NAMESPACE}
+    # Pre-2026 uses sumForskuddstrekk (F522 forbids per-payday before 2026-01).
+    assert (
+        root.findtext(
+            "a:Leveranse/a:oppgave/a:betalingsinformasjon/a:sumForskuddstrekk", namespaces=ns
+        )
+        == "12500"
+    )
+    assert (
+        root.find(
+            "a:Leveranse/a:oppgave/a:betalingsinformasjon/a:sumForskuddstrekkPerLoennsutbetalingsdato",
+            namespaces=ns,
+        )
+        is None
+    )
+    assert (
+        root.findtext(
+            "a:Leveranse/a:oppgave/a:betalingsinformasjon/a:sumArbeidsgiveravgift", namespaces=ns
+        )
+        == "2081"
+    )
+    # Landbruk maps to F197 code jordOgSkogbrukFiskeri.
+    assert (
+        root.findtext(
+            "a:Leveranse/a:oppgave/a:virksomhet/a:arbeidsgiveravgift/"
+            "a:loennOgGodtgjoerelse/a:beregningskodeForArbeidsgiveravgift",
+            namespaces=ns,
+        )
+        == "jordOgSkogbrukFiskeri"
+    )
+    # Voluntary extra tax splits into ordinaert (-11000) and frivillig (-1500).
+    trekk_pairs = [
+        (el.findtext("a:beskrivelse", namespaces=ns), el.findtext("a:beloep", namespaces=ns))
+        for el in root.findall(".//a:inntektsmottaker/a:forskuddstrekk", namespaces=ns)
+    ]
+    assert trekk_pairs == [("ordinaert", "-11000"), ("frivillig", "-1500")]

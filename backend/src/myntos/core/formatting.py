@@ -8,12 +8,34 @@ _CENT = Decimal("0.01")
 _ZERO = Decimal("0.00")
 
 
-def format_orgnr(orgnr: str) -> str:
-    """Format a 9-digit Norwegian organisasjonsnummer as ``123 456 789``."""
+def format_orgnr(orgnr: str | None) -> str:
+    """Format a 9-digit Norwegian organisasjonsnummer as ``123 456 789``.
+
+    Returns an empty string for ``None`` or blank input (private individuals
+    without an organisasjonsnummer).
+    """
+    if not orgnr:
+        return ""
     digits = "".join(ch for ch in orgnr if ch.isdigit())
     if len(digits) == 9:
         return f"{digits[:3]} {digits[3:6]} {digits[6:]}"
     return orgnr
+
+
+def filename_orgnr(orgnr: str | None, company_id: int | None = None) -> str:
+    """Safe filename segment identifying a company even without an orgnr.
+
+    Returns the 9-digit ``orgnr`` when present, otherwise ``privat-<id>`` (or
+    ``privat``) so exported PDFs, CSVs, and ZIPs never carry ``None`` in their
+    filenames.
+    """
+    if orgnr:
+        digits = "".join(ch for ch in orgnr if ch.isdigit())
+        if digits:
+            return digits
+    if company_id is not None:
+        return f"privat-{company_id}"
+    return "privat"
 
 
 def format_kroner(

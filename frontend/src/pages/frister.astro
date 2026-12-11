@@ -288,7 +288,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { isoDate, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, isoDate } from '../lib/format';
   import { distance, placeFor, shiftText, sourceLabel, statusText, toneOf } from '../lib/frister';
   import { formatOsloDateTime } from '../lib/perioder';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -565,7 +565,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const company = currentCompany(companies);
       if (company === undefined) return;
       activeCompany = company;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       const [found, feed] = await Promise.all([
         getFrister(company.id),
         getCalendarFeedStatus(company.id),

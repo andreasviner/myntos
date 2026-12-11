@@ -1,0 +1,26 @@
+// Deployment Wrangler configuration for `ansatt.myntos.no`.
+//
+// `wrangler.jsonc` stays dedicated to `@astrojs/cloudflare` during `astro build`
+// / `astro dev` (which emits a static build into `dist/client/`). On deploy
+// (`pnpm run deploy`), Wrangler publishes `dist/client/` together with
+// `src/worker.ts` using asset-first routing (`not_found_handling: "none"`):
+// - Existing files (including `/_astro/*` 200 OK chunks) are served directly by
+//   Cloudflare Static Assets with `_headers` and zero Worker invocations.
+// - Missing paths fall through to `src/worker.ts`, which returns `404` with
+//   `Cache-Control: no-store` so browsers and edge caches never store a
+//   transient `/_astro/*` 404 under `_headers`'s 1-year `immutable` rule.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "myntos-ansatt",
+  "routes": [{ "pattern": "ansatt.myntos.no", "custom_domain": true }],
+  "compatibility_date": "2026-07-01",
+  "main": "./src/worker.ts",
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "none"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

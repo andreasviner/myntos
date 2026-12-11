@@ -624,8 +624,8 @@ function fireEventWithCallback(
 /**
  * Record an account sign-up conversion in Advanced Consent Mode v2.
  *
- * Sends only the sign-up method (`email`, `bankid`, `google`, or `microsoft`)
- * — never an e-mail address, name, or user id. When consent is `granted`,
+ * Sends only the sign-up method (`email`, `bankid`, `google`, or `microsoft`),
+ * never an e-mail address, name, or user id. When consent is `granted`,
  * Google attributes using first-party ad cookies (`gcs=G111`); when undecided
  * or `denied`, Google sends a cookieless, redacted ping (`gcs=G100`) for
  * aggregate conversion modeling. Resolves immediately with zero network
@@ -712,7 +712,7 @@ export async function completeSignUpHandoff(
  * Ads scripts into an authenticated accounting session (SEC-31).
  */
 export function trackFirstCompanyCreated(
-  _orgnr: string,
+  _orgnr: string | null,
   _env: GoogleAdsEnv = import.meta.env,
 ): void {
   // Intentionally a no-op: signed-in pages stay completely free of gtm.js.

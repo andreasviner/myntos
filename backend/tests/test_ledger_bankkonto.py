@@ -2,7 +2,7 @@
 
 Once a salgsdokument is issued it can only be corrected with a kreditnota, and
 the account number on it is printed and put in the EHF. So a wrong one is not a
-field to fix later — it is a document to write again.
+field to fix later; it is a document to write again.
 """
 
 import re
@@ -35,7 +35,7 @@ def test_the_separators_people_type_are_accepted(typed: str) -> None:
 @pytest.mark.parametrize(
     "typed",
     [
-        # A transposed pair — the case the check digit exists to catch.
+        # A transposed pair: the case the check digit exists to catch.
         "15062033518",
         "15062033142",
         "1506203315",

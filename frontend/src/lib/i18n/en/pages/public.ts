@@ -3,14 +3,22 @@ import core from './public_core';
 import dpa from './public_dpa';
 import geo from './public_geo';
 import guidesLegal from './public_guides_legal';
+import statusSecurity from './public_status_security';
 
 const bundle: TranslationBundle = {
-  exact: { ...core.exact, ...guidesLegal.exact, ...geo.exact, ...dpa.exact },
+  exact: {
+    ...core.exact,
+    ...guidesLegal.exact,
+    ...geo.exact,
+    ...dpa.exact,
+    ...statusSecurity.exact,
+  },
   patterns: [
     ...(core.patterns ?? []),
     ...(guidesLegal.patterns ?? []),
     ...(geo.patterns ?? []),
     ...(dpa.patterns ?? []),
+    ...(statusSecurity.patterns ?? []),
   ],
 };
 

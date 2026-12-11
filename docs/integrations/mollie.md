@@ -2,10 +2,10 @@
 
 Mollie takes the money for a month of a KI plan, and nothing else. The
 accounting program has no price, and «Lite» has none either; the one thing
-Myntos sells is a month of the paid KI levels («Medium» and «Smart»). What
-the levels and plans are, and why a request is never refused for want of
-quota, is in
-[ARCHITECTURE.md § KI levels](../ARCHITECTURE.md#ki-levels-and-the-plans-that-pay-for-two-of-them).
+Myntos sells is a month of the paid KI levels («Medium», «Smart», and on KI Pro
+and KI Ekspert, «Ultra»). What the levels and plans are, and why a request is
+never refused for want of quota, is in
+[ARCHITECTURE.md § KI levels](../ARCHITECTURE.md#ki-levels-and-the-plans-that-pay-for-three-of-them).
 
 It is the same provider and the same design as Løynd's own checkout
 (`loynd-backend/app/mollie.py`), so the owner runs one way of taking money.

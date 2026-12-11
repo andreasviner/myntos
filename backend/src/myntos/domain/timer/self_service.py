@@ -106,7 +106,7 @@ class SelfActivityPresetView:
 
 @dataclass(frozen=True)
 class SelfProjectView:
-    """Project metadata visible to an employee — zero rates, budgets, or customer financials."""
+    """Project metadata visible to an employee: zero rates, budgets, or customer financials."""
 
     id: int
     code: str
@@ -976,7 +976,7 @@ async def get_self_summary(
 
 
 def render_self_summary_csv(summary: SelfSummaryView) -> bytes:
-    """Render caller's own hours as Norwegian Excel CSV (UTF-8 BOM, ``;``) — zero NOK/rates."""
+    """Render caller's own hours as Norwegian Excel CSV (UTF-8 BOM, ``;``): zero NOK/rates."""
     from myntos.domain.ledger.report_csv import _safe_text
 
     buf = io.StringIO()

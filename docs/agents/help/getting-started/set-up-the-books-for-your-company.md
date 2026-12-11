@@ -44,9 +44,17 @@ client the same way, and each company's books are separate.
    The page is headed «Sett opp regnskapet», with the steps «1 Selskapet»,
    «2 Regnskapet», «3 Ferdig».
 
-2. **Step 1, «Selskapet».** Two ways; the first saves typing and confirms the
-   company at the same time.
-   - **From Altinn**, when the card «Selskapene dine i Altinn» is shown:
+2. **Step 1, «Selskapet».** First choose «Type regnskap»: «Selskap (med org.nr.)»
+   for a Norwegian business, or «Privatperson (uten org.nr.)» for a private
+   individual without an organisation number (for example invoicing annual ground
+   leases / grunnleie, festeavgift, private rent, or occasional non-commercial
+   billing without VAT).
+   - **Private individual («Privatperson (uten org.nr.)»)**: fill in «Fullt navn»
+     and «Gateadresse» (plus optional «Postnummer» and «Poststed») and press
+     «Neste». VAT, Foretaksregisteret, EHF/Peppol, and government filings are
+     turned off automatically, and a 9-digit organisation number can be added
+     later under «Innstillinger for selskapet» if they register a business.
+   - **From Altinn** (for «Selskap (med org.nr.)»), when the card «Selskapene dine i Altinn» is shown:
      press «Hent selskapene mine» and log in with ID-porten. Back on the page,
      the card lists the companies they have rights for in Altinn (including
      deleted ones marked «Slettet»). Press one, and the page moves straight to
@@ -135,6 +143,10 @@ client the same way, and each company's books are separate.
 
 ## Good to know
 
+- **Private individuals without an orgnr can still use full invoicing and simple
+  bookkeeping** (recurring templates, mass invoicing, KID, PDF download,
+  shareable invoice links, payment matching, and reminders) with 0 % VAT. They
+  are not marked «Ubekreftet» and do not see the EHF setup card in steps 2 or 3.
 - **The register decides some things, not the person.** Whether the company
   is VAT-registered, whether it is in Foretaksregisteret, its address and its
   company form are taken from Enhetsregisteret. They decide what every

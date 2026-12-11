@@ -1,7 +1,7 @@
 """The MVA-melding submission channel.
 
-The melding itself — a list of ``MvaSpesifikasjonslinje`` grouped from the
-ledger's SAF-T VAT codes — is built in the MVA milestone
+The melding itself (a list of ``MvaSpesifikasjonslinje`` grouped from the
+ledger's SAF-T VAT codes) is built in the MVA milestone
 (docs/integrations/mva.md, ROADMAP phase 4). This module is the channel it
 travels: validate, then instance, then the two ``process/next`` calls, then the
 three documents that come back and have to be kept.
@@ -22,7 +22,7 @@ than a permissions problem.
 instance carries a ``valideringsresultat`` (XML), a ``betalingsinformasjon``
 (XML, and it holds the payment KID), and a ``kvittering`` (PDF). They are
 retrieved together by :meth:`MvaMeldingClient.feedback` because they belong
-together — filed with the period's bilag, they are what documents the filing
+together: filed with the period's bilag, they are what documents the filing
 afterwards. A submitted melding whose receipt was never fetched is a filing
 nobody can show.
 """
@@ -106,7 +106,7 @@ class MvaValidation:
 
     Not parsed into a verdict here: validation compares ``grunnlag * sats``
     against ``merverdiavgift`` under its own tolerance rules and reports per-line
-    findings, and the user has to see those findings — the melding must be shown
+    findings, and the user has to see those findings: the melding must be shown
     in full and actively confirmed before anything is submitted.
     """
 
@@ -137,7 +137,7 @@ class MvaMeldingClient:
     async def validate(self, melding: bytes, *, id_porten_token: str) -> MvaValidation:
         """Validate the melding XML. Always the first step, never skipped.
 
-        The validation API takes the ID-porten access token directly — it is
+        The validation API takes the ID-porten access token directly: it is
         Skatteetaten's own endpoint rather than an Altinn app, so no exchange is
         involved here.
         """
@@ -248,7 +248,7 @@ class MvaMeldingClient:
         )
 
     async def submit(self, ref: InstanceRef, *, id_porten_altinn_token: str) -> Instance:
-        """Submit the melding — the two ``process/next`` calls.
+        """Submit the melding: the two ``process/next`` calls.
 
         Named for the token it must be given: the Altinn token exchanged from a
         person's ID-porten login. This is the point the user's confirmation
@@ -283,7 +283,7 @@ def build_client(settings: Settings | None = None) -> MvaMeldingClient:
     if not validation_url or not app_url:
         raise MvaNotConfiguredError(
             "the MVA integration needs SKATTEETATEN_MVA_API_BASE_URL and "
-            "ALTINN_MVA_APP_URL — see docs/integrations/mva.md."
+            "ALTINN_MVA_APP_URL. See docs/integrations/mva.md."
         )
     return MvaMeldingClient(
         validation_base_url=validation_url,

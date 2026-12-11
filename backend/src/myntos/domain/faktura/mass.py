@@ -3,7 +3,7 @@ debt-collection (inkasso) hand-off bundles.
 
 Key accounting invariants:
 - Mass invoicing **always** creates draft :class:`SalesDocument` rows
-  (``status = utkast``) in one atomic transaction — it never auto-issues or
+  (``status = utkast``) in one atomic transaction; it never auto-issues or
   posts silently to the general ledger.
 - Auto-purring plans enforce Norwegian statutory intervals (inkassoforskriften
   §§ 1-2/1-3 and inkassoloven § 9) and delegate every actual reminder creation
@@ -30,6 +30,7 @@ from sqlalchemy.orm import selectinload
 
 from myntos.core.clock import as_utc, utc_now
 from myntos.core.doc_mail import is_eea_doc_mail_configured
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.faktura import payments as payment_service
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import reminders as reminder_service
@@ -788,7 +789,7 @@ class InkassoExportBundle:
     exported_at: datetime
     as_of_date: date
     creditor_name: str
-    creditor_orgnr: str
+    creditor_orgnr: str | None
     creditor_bank_account: str | None
     creditor_iban: str | None
     total_principal: Decimal
@@ -1022,6 +1023,9 @@ async def build_inkasso_export_bundle(
         ),
         total_claim=sum((c.total_claim_amount for c in cases), start=ZERO),
         cases=tuple(cases),
-        csv_filename=f"inkasso-oversendelse-{company.orgnr}-{as_of.isoformat()}.csv",
+        csv_filename=(
+            f"inkasso-oversendelse-{filename_orgnr(company.orgnr, company.id)}-"
+            f"{as_of.isoformat()}.csv"
+        ),
         csv_content=buf.getvalue(),
     )

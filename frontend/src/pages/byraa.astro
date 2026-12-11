@@ -968,7 +968,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/byraa';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyFileSlug, isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#byraa-page-status');
@@ -1192,7 +1193,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             if (activeCompany === null) return;
             if (
               !window.confirm(
-                `Slette hvitvaskingskontrollen fra ${isoDate(item.reviewed_at)}? Dette kan ikke angres.`,
+                t(
+                  `Slette hvitvaskingskontrollen fra ${isoDate(item.reviewed_at)}? Dette kan ikke angres.`,
+                  `Delete the AML review from ${isoDate(item.reviewed_at)}? This cannot be undone.`,
+                ),
               )
             ) {
               return;
@@ -1289,7 +1293,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
               const url = URL.createObjectURL(blob);
               const link = document.createElement('a');
               link.href = url;
-              link.download = `oppdragsavtale-${activeCompany!.orgnr}-${letter.id}.pdf`;
+              link.download = `oppdragsavtale-${companyFileSlug(activeCompany!)}-${letter.id}.pdf`;
               link.click();
               window.setTimeout(() => URL.revokeObjectURL(url), 5000);
             })
@@ -1334,7 +1338,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             if (activeCompany === null) return;
             if (
               !window.confirm(
-                `Slette oppdragsavtalen med ${letter.firm_name}? Dette kan ikke angres.`,
+                t(
+                  `Slette oppdragsavtalen med ${letter.firm_name}? Dette kan ikke angres.`,
+                  `Delete the engagement letter with ${letter.firm_name}? This cannot be undone.`,
+                ),
               )
             ) {
               return;
@@ -1529,7 +1536,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             if (activeCompany === null) return;
             if (
               !window.confirm(
-                `Slette sjekklisten «${chk.title}» og alle kontrollpunkter? Dette kan ikke angres.`,
+                t(
+                  `Slette sjekklisten «${chk.title}» og alle kontrollpunkter? Dette kan ikke angres.`,
+                  `Delete checklist "${chk.title}" and all control items? This cannot be undone.`,
+                ),
               )
             ) {
               return;
@@ -1689,7 +1699,14 @@ import BaseLayout from '../layouts/BaseLayout.astro';
           delBtn.textContent = 'Slett';
           delBtn.addEventListener('click', () => {
             if (activeCompany === null) return;
-            if (!window.confirm(`Slette bilagskommentaren på bilag ${comment.voucher_no}?`)) {
+            if (
+              !window.confirm(
+                t(
+                  `Slette bilagskommentaren på bilag ${comment.voucher_no}?`,
+                  `Delete the voucher comment on voucher ${comment.voucher_no}?`,
+                ),
+              )
+            ) {
               return;
             }
             delBtn.disabled = true;

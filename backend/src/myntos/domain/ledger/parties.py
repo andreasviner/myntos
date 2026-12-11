@@ -1,4 +1,4 @@
-"""Customers and suppliers — SAF-T ``Customers`` / ``Suppliers``.
+"""Customers and suppliers: SAF-T ``Customers`` / ``Suppliers``.
 
 A payment records what it was for; a party records who it was with. Both are
 needed, for different reasons: the type drives the skattemelding, while the
@@ -7,7 +7,7 @@ SAF-T's ``CustomerID``/``SupplierID`` on a ledger line refer to.
 
 Two rules from SAF-T shape the model:
 
-- Every party settles against a **balance account** — kundefordringer for a
+- Every party settles against a **balance account**: kundefordringer for a
   customer, leverandørgjeld for a supplier (``BalanceAccountStructure``). It is
   derived from the type rather than chosen, because there is exactly one right
   answer per type in the seeded chart.
@@ -116,7 +116,7 @@ async def get_party(db: AsyncSession, *, company: Company, party_pk: int) -> Par
     """One party belonging to ``company``, or :class:`PartyNotFoundError`.
 
     Scoped to the company, so a party id from another tenant is simply not
-    found — the same answer as one that never existed.
+    found, the same answer as one that never existed.
     """
     party = await db.scalar(
         select(Party).where(Party.id == party_pk, Party.company_id == company.id)

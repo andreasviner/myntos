@@ -615,7 +615,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     return span;
   }
 
-  function isSandboxOrgnr(orgnr: string): boolean {
+  function isSandboxOrgnr(orgnr: string | null): boolean {
+    if (orgnr === null) return false;
     return /^999\d{6}$/.test(orgnr.replace(/\s+/g, ''));
   }
 
@@ -678,16 +679,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       meta.className = 'klient-meta';
       const orgTekst = document.createElement('span');
       orgTekst.textContent =
-        row.organisation_form !== null
-          ? `${orgnummer(row.orgnr)} · ${row.organisation_form}`
-          : orgnummer(row.orgnr);
+        row.orgnr === null
+          ? 'Privatperson (uten org.nr.)'
+          : row.organisation_form !== null
+            ? `${orgnummer(row.orgnr)} · ${row.organisation_form}`
+            : orgnummer(row.orgnr);
       meta.append(orgTekst);
       if (isSandboxOrgnr(row.orgnr)) {
         meta.append(lagMerke('Sandkasse', 'sandkasse'));
       }
-      meta.append(
-        row.verified ? lagMerke('Bekreftet', 'ok') : lagMerke('Ikke bekreftet', 'varsel'),
-      );
+      if (row.orgnr !== null) {
+        meta.append(
+          row.verified ? lagMerke('Bekreftet', 'ok') : lagMerke('Ikke bekreftet', 'varsel'),
+        );
+      }
       if (row.system_user_approved) {
         meta.append(lagMerke('Systembruker klar', 'ok'));
       }

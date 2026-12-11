@@ -294,7 +294,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, kroner } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'des'];
@@ -499,7 +500,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       if (value.lines === 0) {
         actions.append(
           button('Slett', () => {
-            if (!window.confirm(`Slette ${value.value} ${value.description}?`)) return;
+            if (
+              !window.confirm(
+                t(
+                  `Slette ${value.value} ${value.description}?`,
+                  `Delete ${value.value} ${value.description}?`,
+                ),
+              )
+            )
+              return;
             void act(() => deleteDimensionValue(company.id, value.id), 'Slettet.');
           }),
         );
@@ -594,7 +603,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         if (dimension.values.every((value) => value.lines === 0)) {
           head.append(
             button('Slett', () => {
-              if (!window.confirm(`Slette «${dimension.description}» med alle verdiene?`)) return;
+              if (
+                !window.confirm(
+                  t(
+                    `Slette «${dimension.description}» med alle verdiene?`,
+                    `Delete "${dimension.description}" and all its values?`,
+                  ),
+                )
+              )
+                return;
               void act(() => deleteDimension(company.id, dimension.id), 'Slettet.');
             }),
           );
@@ -801,7 +818,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const current = currentCompany(companies);
       if (current === undefined) return;
       company = current;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await refresh();
     } catch (error: unknown) {
       setStatus(pageStatus, error instanceof ApiError ? error.message : 'Vi fikk ikke hentet selskapet.');

@@ -72,7 +72,11 @@ from myntos.domain.identity.models import (
     UserRecoveryCode,
     UserTotp,
 )
-from myntos.domain.identity.service import get_user_by_email, is_bankid_account
+from myntos.domain.identity.service import (
+    get_user_by_email,
+    is_bankid_account,
+    validate_email_address,
+)
 
 _RATE_WINDOW = timedelta(hours=1)
 
@@ -169,10 +173,32 @@ async def issue_link(db: AsyncSession, user: User, purpose: EmailTokenPurpose) -
     return IssuedLink(user=user, token=token, row=row)
 
 
-async def issue_verification_link(db: AsyncSession, user: User) -> IssuedLink:
-    """A confirmation link for a signed-in account whose address is unconfirmed."""
+async def issue_verification_link(
+    db: AsyncSession, user: User, *, enforce_cooldown: bool = False
+) -> IssuedLink:
+    """A confirmation link for a signed-in account whose address is unconfirmed.
+
+    ``enforce_cooldown`` is set on the interactive resend route so rapid
+    double-clicks wait ``email_verification_cooldown_seconds`` instead of
+    burning the hourly quota in seconds.
+    """
     if user.email_verified:
         raise EmailAlreadyVerifiedError("e-postadressen er allerede bekreftet")
+    if enforce_cooldown:
+        cooldown_seconds = get_settings().email_verification_cooldown_seconds
+        if cooldown_seconds > 0:
+            latest_created = await db.scalar(
+                select(func.max(UserEmailToken.created_at)).where(
+                    UserEmailToken.user_id == user.id,
+                    UserEmailToken.purpose == EmailTokenPurpose.VERIFY_EMAIL,
+                )
+            )
+            if latest_created is not None:
+                elapsed = (utc_now() - as_utc(latest_created)).total_seconds()
+                if elapsed < cooldown_seconds:
+                    raise AccountMailRateLimitedError(
+                        "vent et øyeblikk før du ber om en ny bekreftelseslenke"
+                    )
     return await issue_link(db, user, EmailTokenPurpose.VERIFY_EMAIL)
 
 
@@ -202,7 +228,8 @@ async def request_password_reset(
     and it costs the same one insert as a link, a ``bankid_notice`` row that
     the cap counts, so the database work does not tell the two apart either.
     """
-    user = await get_user_by_email(db, email)
+    normalised = validate_email_address(email)
+    user = await get_user_by_email(db, normalised)
     if user is None or not user.is_active:
         return None
     try:

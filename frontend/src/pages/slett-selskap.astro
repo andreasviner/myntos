@@ -254,7 +254,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { asksForSaft, dayInWords, loginIsRecent, readyToClose } from '../lib/closure';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { orgnummer } from '../lib/format';
+  import { companyOrgnrLabel } from '../lib/format';
   import { canInCompany, loadSession, redirectToLogin, signInAgain } from '../lib/session';
   import { clearActiveCompany } from '../lib/tenant';
 
@@ -432,7 +432,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         return;
       }
       company = chosen;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       // Spurt her, der det tegnes, og ikke husket (frontend-conventions.md).
       if (!canInCompany(company, 'organization:delete')) {
         show(el('#ikke-eier'), true);

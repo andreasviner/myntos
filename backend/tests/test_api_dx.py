@@ -675,7 +675,11 @@ def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontopl
         d["id"]
         for d in client.get(
             f"/api/v1/companies/{cid}/faktura",
-            params={"fra": today.isoformat(), "til": today.isoformat(), "party_id": p_beta["id"]},
+            params={
+                "fra": f"{THIS_YEAR}-02-15",
+                "til": f"{THIS_YEAR}-02-15",
+                "party_id": p_beta["id"],
+            },
         ).json()
     ] == [inv_paid["id"]]
     assert (
@@ -720,6 +724,48 @@ def test_rich_collection_filtering_across_parties_faktura_cashflow_bilag_kontopl
             f"/api/v1/companies/{cid}/faktura", params={"overdue_only": "true"}
         ).json()
     ] == [inv_still_overdue["id"]]
+
+    # Create a draft to verify exclude_credited=true hides credit notes and
+    # fully credited invoices while keeping drafts and active/paid invoices.
+    inv_draft = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/faktura",
+        json={
+            "party_id": p_beta["id"],
+            "buyer_is_business": False,
+            "delivery_date": today.isoformat(),
+            "delivery_place": "Bergen",
+            "lines": [
+                {
+                    "description": "Utkast",
+                    "quantity": "1",
+                    "unit_price": "500.00",
+                    "tax_code": "3",
+                }
+            ],
+        },
+    ).json()
+    excluded_ids = {
+        d["id"]
+        for d in client.get(
+            f"/api/v1/companies/{cid}/faktura", params={"exclude_credited": "true"}
+        ).json()
+    }
+    assert excluded_ids == {inv_draft["id"], inv_still_overdue["id"], inv_paid["id"]}
+    assert inv_overdue["id"] not in excluded_ids
+    assert credit_note["id"] not in excluded_ids
+
+    # Combining document_type=faktura with exclude_credited=true also keeps
+    # non-credited invoices (including drafts) and drops credited invoices.
+    excluded_faktura_ids = {
+        d["id"]
+        for d in client.get(
+            f"/api/v1/companies/{cid}/faktura",
+            params={"document_type": "faktura", "exclude_credited": "true"},
+        ).json()
+    }
+    assert excluded_faktura_ids == {inv_draft["id"], inv_still_overdue["id"], inv_paid["id"]}
 
     # --- Cashflow filters (direction, fra/til, party_id, sok, include_reversed) ---
     cf_out = write(

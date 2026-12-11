@@ -8,6 +8,7 @@ import {
   productMargin,
   productToInvoiceLine,
   unitCodeForProductUnit,
+  unitLabelForCode,
 } from './produkter';
 
 function makeProduct(overrides: Partial<Product> = {}): Product {
@@ -43,6 +44,19 @@ describe('unitCodeForProductUnit', () => {
     expect(unitCodeForProductUnit('HUR')).toBe('HUR');
     expect(unitCodeForProductUnit('eske')).toBe('EA');
     expect(unitCodeForProductUnit('')).toBe('EA');
+  });
+});
+
+describe('unitLabelForCode', () => {
+  it('maps UN/ECE Rec 20 codes to readable Norwegian labels', () => {
+    expect(unitLabelForCode('HUR')).toBe('time');
+    expect(unitLabelForCode('EA')).toBe('stk');
+    expect(unitLabelForCode('C62')).toBe('stk');
+    expect(unitLabelForCode('MON')).toBe('måned');
+    expect(unitLabelForCode('MTK')).toBe('m²');
+    expect(unitLabelForCode('hur')).toBe('time');
+    expect(unitLabelForCode('XYZ')).toBe('XYZ');
+    expect(unitLabelForCode('')).toBe('');
   });
 });
 

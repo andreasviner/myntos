@@ -771,7 +771,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_fravaer';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
   import {
     ABSENCE_KIND_OPTIONS,
     INNTEKTSMELDING_STATUS_OPTIONS,
@@ -791,6 +791,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     summarizeFravaerKpis,
     ytelseLabel,
   } from '../lib/fravaer';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -1251,7 +1252,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             cancelBtn.className = 'btn btn-ghost btn-small';
             cancelBtn.textContent = 'Kanseller';
             cancelBtn.addEventListener('click', () => {
-              if (!window.confirm('Vil du kansellere dette godkjente fraværet?')) return;
+              if (
+                !window.confirm(
+                  t(
+                    'Vil du kansellere dette godkjente fraværet?',
+                    'Do you want to cancel this approved absence?',
+                  ),
+                )
+              )
+                return;
               cancelBtn.disabled = true;
               void updateAbsence(company.id, rec.id, { status: 'kansellert' })
                 .then(() => {
@@ -1277,7 +1286,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             delBtn.className = 'btn btn-ghost btn-small';
             delBtn.textContent = 'Slett';
             delBtn.addEventListener('click', () => {
-              if (!window.confirm('Vil du slette denne fraværsregistreringen?')) return;
+              if (
+                !window.confirm(
+                  t(
+                    'Vil du slette denne fraværsregistreringen?',
+                    'Do you want to delete this absence record?',
+                  ),
+                )
+              )
+                return;
               delBtn.disabled = true;
               void deleteAbsence(company.id, rec.id)
                 .then(() => {
@@ -1764,7 +1781,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const chosen = currentCompany(companies);
       if (chosen === undefined) return;
       company = chosen;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       await refreshAll();
       show(el('#fravaer-innhold'), true);
     } catch (err: unknown) {

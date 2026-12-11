@@ -72,7 +72,7 @@ FULL_UNIT: dict[str, Any] = UNIT | {
     "underAvvikling": False,
 }
 
-# The address key a subunit carries — and the one the lookup used to miss.
+# The address key a subunit carries, and the one the lookup used to miss.
 SUBUNIT: dict[str, Any] = {
     "organisasjonsnummer": ORGNR,
     "navn": "EQUINOR ASA AVD BERGEN",
@@ -260,7 +260,7 @@ def test_a_subunit_keeps_its_beliggenhetsadresse(
     """A subunit has no ``forretningsadresse`` at all.
 
     It carries ``beliggenhetsadresse`` instead, and a lookup that knew only the
-    two other keys returned a subunit with no address whatsoever — silently, as
+    two other keys returned a subunit with no address whatsoever, silently, as
     three nulls that look like a register which simply did not know.
     """
 
@@ -396,7 +396,7 @@ def test_invalid_orgnr_is_rejected_without_asking_the_register(
 ) -> None:
     requested = brreg_answers(lambda _request: httpx.Response(200, json=UNIT))
 
-    # Right length, wrong check digit — a typo, not an unknown company.
+    # Right length, wrong check digit: a typo, not an unknown company.
     response = signed_in(client).get("/api/v1/enhetsregisteret/923609011")
 
     assert response.status_code == 422
@@ -558,7 +558,7 @@ async def test_a_name_search_the_register_cannot_answer_raises(
 # --- Copying the register onto a company -----------------------------------------
 #
 # The lookup above is advisory: it fills a form somebody is looking at. These
-# are about the copy that gets *stored*, which is a different question — a stale
+# are about the copy that gets *stored*, which is a different question: a stale
 # VAT flag is not a slow form, it is a wrong claim repeated on every invoice.
 
 
@@ -585,7 +585,7 @@ def test_a_new_company_is_filled_in_from_the_register(
     """Set up with an orgnr and a name; get the address and the næringskode too.
 
     The signup form only ever looked up a name and an address. Every other field
-    the register holds was a field somebody typed later, or did not — and the
+    the register holds was a field somebody typed later, or did not, and the
     næringskode is one a næringsspesifikasjon asks for by name.
     """
     brreg_answers(lambda _request: httpx.Response(200, json=FULL_UNIT))
@@ -629,7 +629,7 @@ def test_a_refresh_says_what_it_moved(
     """A silent rewrite of the VAT flag is a change to every future invoice.
 
     So the answer names the fields rather than reporting success, and the second
-    refresh — where the register agrees with everything — reports nothing moved
+    refresh (where the register agrees with everything) reports nothing moved
     rather than repeating the list.
     """
     answers = [httpx.Response(200, json=FULL_UNIT | {"registrertIMvaregisteret": False})]
@@ -664,7 +664,7 @@ def test_a_refresh_never_overwrites_the_name(
     """A name somebody edited and a name gone stale look identical from here.
 
     Only one of those should be rewritten, and the server cannot tell which is
-    which — so neither is. The register's name is shown beside the stored one
+    which, so neither is. The register's name is shown beside the stored one
     instead, which is a fact the user can act on.
     """
 
@@ -749,7 +749,7 @@ def test_the_stored_answer_is_served_without_asking_the_register(
 ) -> None:
     """A page load should not spend a round trip on an answer we already have.
 
-    The company is created — which fetches once — and then the whole register
+    The company is created (which fetches once), and then the whole register
     picture is readable without Brønnøysund being asked a second time.
     """
 

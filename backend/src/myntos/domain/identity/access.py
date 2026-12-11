@@ -1,6 +1,6 @@
 """What each organization role is allowed to do.
 
-Pure functions over :class:`~myntos.domain.identity.models.OrganizationRole` —
+Pure functions over :class:`~myntos.domain.identity.models.OrganizationRole`:
 no database, no HTTP. Keeping the role → permission table in one place is the
 point: the alternative is ``if role == OWNER or role == ADMIN`` scattered across
 endpoints, which is how an authorization rule ends up being enforced in four
@@ -52,7 +52,7 @@ class Permission(enum.StrEnum):
     INTEGRATION_MANAGE = "integration:manage"
     # Creating and using AI agent keys for this company. Held by viewer and
     # above, and by ansatt (strictly narrowed to self-scoped time/employee
-    # routes — never ledger:read), but deliberately withheld from revisor: an
+    # routes, never ledger:read), but deliberately withheld from revisor: an
     # external auditor reads the books, exports SAF-T and checks the audit trail
     # directly without minting long-lived automated credentials.
     AGENT_KEY_CREATE = "agent_key:create"
@@ -140,7 +140,7 @@ def require_can_grant_role(actor_role: OrganizationRole, target_role: Organizati
     """Check that ``actor_role`` may hand out ``target_role``.
 
     Two rules. First, managing members at all needs
-    :attr:`Permission.MEMBER_MANAGE`. Second — the one that is easy to miss —
+    :attr:`Permission.MEMBER_MANAGE`. Second, the one that is easy to miss:
     only an owner may create another owner: without it an admin could promote
     themselves to owner and take over billing and deletion rights, which makes
     the owner/admin distinction decorative.
@@ -169,7 +169,7 @@ def require_owner_remains(
 
     ``new_role`` is ``None`` when the member is being removed. An organization
     without an owner cannot be billed, cannot appoint anyone, and cannot be
-    deleted — it is unrecoverable without operator intervention, so it must not
+    deleted; it is unrecoverable without operator intervention, so it must not
     be reachable through the API.
     """
     if current_role is not OrganizationRole.OWNER:

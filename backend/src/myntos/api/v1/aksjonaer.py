@@ -81,11 +81,13 @@ from myntos.auth.maskinporten.client import MaskinportenError, get_token_provide
 from myntos.core.clock import as_utc
 from myntos.core.clock import oslo_today as _today
 from myntos.core.config import Settings, get_settings
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.arsoppgjor.findings import Finding, Severity
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.integrations import brreg
 from myntos.integrations.altinn import systemregister
 from myntos.integrations.skatteetaten import aksjonaer as ske_aksjonaer
@@ -296,7 +298,7 @@ class RegisterPrefillResponse(BaseModel):
 class AksjonaerYearResponse(BaseModel):
     company_id: int
     company_name: str
-    orgnr: str
+    orgnr: str | None
     organisation_form: str | None
     year: int
     submission_available: bool
@@ -1086,6 +1088,9 @@ async def preview_aksjonaer_xml(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    orgnr = require_company_orgnr(
+        company, feature="Aksjeeierbok og aksjonærregisteroppgaven (RF-1086)"
+    )
     classes = await service.list_share_classes(db, company)
     shareholders = await service.list_shareholders(db, company)
     computed = compute.compute_year(
@@ -1106,7 +1111,7 @@ async def preview_aksjonaer_xml(
             phone=company.phone,
         )
         xml_text = xmlwriter.build_hovedskjema(target, company, contact)
-        filename = f"RF-1086-hovedskjema-{company.orgnr}-{aar}-{klasse}.xml"
+        filename = f"RF-1086-hovedskjema-{orgnr}-{aar}-{klasse}.xml"
     else:
         if aksjonaer_id is None:
             raise InvalidAksjonaerDataError("oppgi aksjonaer_id for å laste ned underskjema")
@@ -1118,7 +1123,7 @@ async def preview_aksjonaer_xml(
                 "finner ikke aksjonæren med beholdning eller hendelser i denne aksjeklassen"
             )
         xml_text = xmlwriter.build_underskjema(target, holder_state, company)
-        filename = f"RF-1086-U-{company.orgnr}-{aar}-{klasse}-{aksjonaer_id}.xml"
+        filename = f"RF-1086-U-{orgnr}-{aar}-{klasse}-{aksjonaer_id}.xml"
 
     return file_response(
         xml_text.encode("utf-8"),
@@ -1152,7 +1157,7 @@ async def download_aksjeeierbok_pdf(
         ledger_share_capital=ledger_cap,
     )
     pdf_bytes = aksjonaer_pdf.render_aksjeeierbok_pdf(company, computed, generated_on=_today())
-    filename = f"Aksjeeierbok-{company.orgnr}-{year}.pdf"
+    filename = f"Aksjeeierbok-{filename_orgnr(company.orgnr, company_id=company.id)}-{year}.pdf"
     return file_response(
         pdf_bytes,
         media_type="application/pdf",
@@ -1191,6 +1196,9 @@ async def fetch_aksjonaer_prefill(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    orgnr = require_company_orgnr(
+        company, feature="Aksjeeierbok og aksjonærregisteroppgaven (RF-1086)"
+    )
     settings = get_settings()
     if not is_submission_available(settings):
         raise AksjonaerSubmissionNotAvailableError(
@@ -1210,11 +1218,11 @@ async def fetch_aksjonaer_prefill(
     try:
         token = await get_token_provider().get_access_token(
             [ske_aksjonaer.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
         oppgave_status, docs = await ske_aksjonaer.fetch_all_prefill(
-            token, year=body.aar, orgnr=company.orgnr, settings=settings
+            token, year=body.aar, orgnr=orgnr, settings=settings
         )
     except (MaskinportenError, ske_aksjonaer.SkatteetatenAksjonaerError) as err:
         logger.exception("RF-1086 prefill failed for company %s year %s", company.id, body.aar)
@@ -1280,13 +1288,16 @@ async def fetch_aksjonaer_from_register(
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
     company = context.company
+    orgnr = require_company_orgnr(
+        company, feature="Aksjeeierbok og aksjonærregisteroppgaven (RF-1086)"
+    )
     req = body or RegisterPrefillBody()
     year = req.aar if req.aar is not None else _default_year(_today())
 
-    unit = await brreg.lookup_unit(company.orgnr)
+    unit = await brreg.lookup_unit(orgnr)
     roles: list[brreg.Role] | None = None
     with contextlib.suppress(brreg.BrregError):
-        roles = await brreg.fetch_roles(company.orgnr, parent_orgnr=unit.parent_orgnr)
+        roles = await brreg.fetch_roles(orgnr, parent_orgnr=unit.parent_orgnr)
 
     unit_response = RegisteredUnitResponse(**asdict(unit))
     role_responses = None if roles is None else [_role_to_response(role) for role in roles]
@@ -1540,12 +1551,15 @@ async def send_aksjonaer(
         role=(body.contact_role or "").strip() or None,
         phone=(body.contact_phone or company.phone or "").strip() or None,
     )
+    orgnr = require_company_orgnr(
+        company, feature="Aksjeeierbok og aksjonærregisteroppgaven (RF-1086)"
+    )
     built = xmlwriter.build_filing_xml(target_computed, company, contact)
 
     try:
         token = await get_token_provider().get_access_token(
             [ske_aksjonaer.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
     except MaskinportenError as err:
@@ -1630,7 +1644,7 @@ async def send_aksjonaer(
                 filing=filing,
                 storage=storage,
                 document_type="hovedskjema",
-                filename=f"RF-1086-hovedskjema-{company.orgnr}-{body.aar}-{target_sc.code}.xml",
+                filename=f"RF-1086-hovedskjema-{orgnr}-{body.aar}-{target_sc.code}.xml",
                 content_type="application/xml",
                 content=built.hovedskjema_xml.encode("utf-8"),
             )
@@ -1641,7 +1655,7 @@ async def send_aksjonaer(
                     filing=filing,
                     storage=storage,
                     document_type=f"underskjema_{holder_id}",
-                    filename=(f"RF-1086-U-{company.orgnr}-{body.aar}-{target_sc.code}-{idx}.xml"),
+                    filename=(f"RF-1086-U-{orgnr}-{body.aar}-{target_sc.code}-{idx}.xml"),
                     content_type="application/xml",
                     content=under_xml.encode("utf-8"),
                 )
@@ -1706,9 +1720,9 @@ async def get_aksjonaer_filing_document(
             fallback="RF-1086.xml",
         )
     if document_type == "hovedskjema":
+        slug = filename_orgnr(context.company.orgnr, company_id=context.company.id)
         filename = (
-            f"RF-1086-hovedskjema-{context.company.orgnr}-{filing.year}"
-            f"-{filing.share_class_code}-{filing.id}.xml"
+            f"RF-1086-hovedskjema-{slug}-{filing.year}-{filing.share_class_code}-{filing.id}.xml"
         )
         return file_response(
             filing.hovedskjema_xml.encode("utf-8"),

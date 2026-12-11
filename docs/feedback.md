@@ -24,8 +24,8 @@ any one of them breaks it:
 1. **The table has no automatic identity column.** `feedback` has no `user_id`,
    no `company_id`, no IP address, no user agent and no foreign key at all.
    `contact_email` (RFC 5321 max 254 chars) is nullable and populated **only**
-   when the sender explicitly types an e-mail address in the optional field —
-   never read from a session or account.
+   when the sender explicitly types an e-mail address in the optional field,
+   and never read from a session or account.
    `test_the_table_has_no_column_that_could_name_the_sender` lists the columns
    exactly, so adding one fails a test that sends you here.
 2. **The routes do not ask who is calling.** No `CurrentUser`,
@@ -133,7 +133,7 @@ uv run python -m myntos.domain.feedback.triage delete 12            # spam, or a
 When the sender provided a voluntary `contact_email`, `triage reply` commits
 the reply to the database first and then automatically sends **only the
 operator's reply** via the configured mailer (`feedback_reply` in
-`domain/feedback/mail.py`, `Reply-To: kontakt@myntos.no`) — never quoting the
+`domain/feedback/mail.py`, `Reply-To: kontakt@myntos.no`), never quoting the
 sender's raw submission text so no accounting data travels over outbound mail.
 Pass `--no-mail` to update the stored reply without sending an e-mail.
 

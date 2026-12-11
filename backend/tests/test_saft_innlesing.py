@@ -926,3 +926,68 @@ def test_throwing_an_import_away_deletes_its_files(client: TestClient) -> None:
     url = f"/api/v1/companies/{company['id']}/saft/innlesing/{uploaded['id']}"
     assert write(client, "DELETE", url).status_code == 204
     assert _kept(client) == []
+
+
+def test_upload_and_post_release_request_session_before_storage_and_background_work(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither working-store upload nor background jobs may hold an open request transaction.
+
+    FastAPI runs ``BackgroundTasks`` before ``get_session`` tears down; an open
+    transaction left behind by ``_response`` sits idle-in-transaction for the
+    entire duration of ``jobs.read`` / ``jobs.post`` until the database closes
+    the connection and ``get_session`` crashes on ``await session.commit()``.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from myntos.db.session import get_session
+    from myntos.saft import intake
+
+    company = _books(client)
+    observed: dict[str, bool] = {}
+    active: list[AsyncSession] = []
+
+    orig_get_session = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+    teardown_in_tx: list[bool] = []
+
+    async def tracked_session() -> AsyncIterator[AsyncSession]:
+        async for session in orig_get_session():
+            active.append(session)
+            try:
+                yield session
+                teardown_in_tx.append(session.in_transaction())
+            finally:
+                active.pop()
+
+    orig_keep = intake.keep_saft_files
+    orig_read = jobs.read
+    orig_post = jobs.post
+
+    async def tracked_keep(*args: Any, **kwargs: Any) -> Any:
+        observed["keep_saft_files"] = active[-1].in_transaction()
+        return await orig_keep(*args, **kwargs)
+
+    async def tracked_read(*args: Any, **kwargs: Any) -> None:
+        observed["jobs.read"] = active[-1].in_transaction()
+        await orig_read(*args, **kwargs)
+
+    async def tracked_post(*args: Any, **kwargs: Any) -> None:
+        observed["jobs.post"] = active[-1].in_transaction()
+        await orig_post(*args, **kwargs)
+
+    monkeypatch.setattr(intake, "keep_saft_files", tracked_keep)
+    monkeypatch.setattr(jobs, "read", tracked_read)
+    monkeypatch.setattr(jobs, "post", tracked_post)
+    client.app.dependency_overrides[get_session] = tracked_session  # type: ignore[attr-defined]
+    try:
+        uploaded = _upload(client, company["id"], (f"{EARLIER}.xml", earlier_file()))
+        assert observed["keep_saft_files"] is False
+        assert observed["jobs.read"] is False
+        assert teardown_in_tx[-1] is False
+
+        posted = _post(client, company["id"], uploaded["id"])
+        assert posted.status_code == 202, posted.text
+        assert observed["jobs.post"] is False
+        assert teardown_in_tx[-1] is False
+    finally:
+        client.app.dependency_overrides[get_session] = orig_get_session  # type: ignore[attr-defined]

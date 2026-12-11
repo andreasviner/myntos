@@ -4,14 +4,14 @@ What a Norwegian sales document must contain, what changes in 2027, and what
 this system does and does not do about it.
 
 Sources are linked inline. Where a rule is quoted, it is quoted rather than
-paraphrased — the wording is sometimes prescribed.
+paraphrased: the wording is sometimes prescribed.
 
 ## The two regimes
 
-**bokføringsforskriften kapittel 5-1 and 5-2** — in force now. Defines what a
+**bokføringsforskriften kapittel 5-1 and 5-2**: in force now. Defines what a
 salgsdokument must contain, when it must be issued, and how it is corrected.
 
-**Lov 19. juni 2026 nr. 39** — *Lov om endringer i bokføringsloven og enkelte
+**Lov 19. juni 2026 nr. 39**: *Lov om endringer i bokføringsloven og enkelte
 andre lover på finansmarkedsområdet (pliktig digital bokføring og e-fakturering
 mv.)*, [LTI/lov/2026-06-19-39](https://lovdata.no/dokument/LTI/lov/2026-06-19-39).
 Documentation of sales of goods and services to another bokføringspliktig must
@@ -30,25 +30,25 @@ Dates, from Prop. 62 LS and the departmental transitional rules:
 Exemptions were signalled during the hearing for very small entities (turnover
 below ~50 000 kroner without bookkeeping or VAT obligations) and possibly for
 businesses already on other electronic formats. **The exemption list is not
-settled** — do not implement one from this document.
+settled**; do not implement one from this document.
 
 Consumers (B2C) are outside the requirement entirely. That is why
 `SalesDocument.buyer_is_business` is asked rather than inferred: a missing orgnr
 is evidence of nothing.
 
-## § 5-1-1 — what a salgsdokument must contain
+## § 5-1-1: what a salgsdokument must contain
 
 Implemented in `myntos.domain.faktura.compliance`, one check per numbered
 requirement, each carrying its own rule reference so the interface can say *why*.
 
 1. **Nummer og dokumentasjonsdato.** Assigned by `service.issue()` from the
-   company's `DocumentSeries` counter. Never on a draft — see § 5-1-3 below.
+   company's `DocumentSeries` counter. Never on a draft; see § 5-1-3 below.
 2. **Partene** (§ 5-1-2, detail below).
 3. **Ytelsens art og omfang.** Every line needs a description and a quantity.
 4. **Leveringstidspunkt og leveringssted.** Both mandatory. In EHF these become
    `cac:Delivery/cbc:ActualDeliveryDate` and `cac:DeliveryLocation`.
-5. **Vederlag og forfallsdato.** A due date in the past is *lawful* — an invoice
-   issued late with terms counted from delivery produces one — so it warns rather
+5. **Vederlag og forfallsdato.** A due date in the past is *lawful* (an invoice
+   issued late with terms counted from delivery produces one), so it warns rather
    than blocks, and there is deliberately no database constraint on it.
 6. **Merverdiavgift i norske kroner.** VAT must be stated in NOK even on a
    foreign-currency invoice. Supported ISO 4217 currencies (`NOK`, `EUR`,
@@ -68,28 +68,28 @@ requirement, each carrying its own rule reference so the interface can say *why*
    prescribed wording is in `vat.REVERSE_CHARGE_MARKING`; it appears in the PDF
    and as a `cbc:Note` and `TaxExemptionReason` in the XML.
 
-### § 5-1-2 — the parties
+### § 5-1-2: the parties
 
 **Buyer**: name, plus address *or* organisasjonsnummer. The name alone is not
 enough.
 
 **Seller**: name and orgnr. When VAT-registered, the orgnr must be followed by
-the letters **MVA** — hence `company.vat_registered`, which also gates whether
+the letters **MVA**, hence `company.vat_registered`, which also gates whether
 output VAT may be charged at all (charging it unregistered means owing it
 anyway). Aksjeselskap, allmennaksjeselskap and NUF must additionally show the
-word **Foretaksregisteret** and the head-office address — hence
+word **Foretaksregisteret** and the head-office address, hence
 `company.in_foretaksregisteret` and `company.organisation_form`, both of which
 the signup flow takes from Enhetsregisteret (`registrertIForetaksregisteret`)
 rather than asking for. All three are editable afterwards at
 `/organisasjon/#selskap`, which is also the only place they can be edited.
 
-### Kontonummer — not in § 5-1, and blocking anyway
+### Kontonummer: not in § 5-1, and blocking anyway
 
 A kontonummer is not something the regulation asks for. Having **none** blocks
 an issue regardless (`compliance._check_payment_account`), because an invoice
 without it is a demand for money with no account on it: the PDF omits the line,
 and `cac:PaymentMeans` is left out of the XML **entirely** rather than emitted
-incomplete — an empty one fails BR-49 — so the KID goes with it. There is no
+incomplete (an empty one fails BR-49), so the KID goes with it. There is no
 edit path afterwards; the only correction is a kreditnota and a second invoice.
 
 **A company has as many accounts as its bank gave it**, so this is a table
@@ -106,8 +106,8 @@ depends on:
   invoice is paid when it names no account itself.
 - **A document names its own account** (`SalesDocument.bank_account_id`), and
   that is the choice. `/faktura/` offers the picker **only** when the company has
-  more than one account — a select with one option is a question nobody was
-  asked — so a one-account company behaves exactly as it did before.
+  more than one account (a select with one option is a question nobody was
+  asked), so a one-account company behaves exactly as it did before.
 - **`seller_bank_account` on the document is still the snapshot**, and it is what
   the PDF and the XML read. The key is `ON DELETE SET NULL`, so closing a bank
   account cannot change what an issued invoice said, and cannot be blocked by a
@@ -125,24 +125,52 @@ and `seller_bic` at issue. When present, EHF emits `seller_iban` in
 `seller_bic` in `cac:FinancialInstitutionBranch/cbc:ID`, and the PDF prints
 both formatted on the international payment line.
 
-### § 5-1-3 — numbering
+### § 5-1-3: numbering
 
 > forhåndsnummerert på trykte blanketter eller ved maskinelt tildelte nummer
 
-The series must be complete enough to check. Two consequences in the code:
+The series must be complete enough to check. Three consequences in the code:
 
 - A **draft has no number at all.** Numbering drafts is how a series acquires
   gaps, and a gap reads to an auditor as a deleted invoice. The
   `number_iff_issued` check constraint enforces the pairing in the database
   rather than trusting every code path that writes a status.
-- Numbers come from a **counter row** (`sales_document_series`), not from
-  `MAX(...) + 1`. The unique constraint on `(company_id, document_number)` is
-  the backstop that turns a concurrent double-issue into one failed request.
+- Numbers come from **monotonic counter rows** (`sales_document_series` and, for
+  yearly `YYYY-XXXX` series, `sales_document_year_series` keyed by
+  `(company_id, year)`), never from `MAX(...) + 1`. The unique constraint on
+  `(company_id, document_number)` is the backstop that turns a concurrent
+  double-issue into one failed request.
+- **Two compliant formats (`DocumentNumberFormat`) with configurable digits &
+  separator:** new companies default to `year_sequence` (leading four-digit year
+  with configurable `year_digits` 2–6, default 4, and `year_separator` `"-"` or
+  `""`, default `"-"`, e.g. `2026-0001`, `2026-001`, or `20260001`, resetting
+  each calendar year, globally unique across years because of the year prefix,
+  with a per-year counter so backdated December invoices in January keep the
+  prior year's sequence unbroken). Existing companies with an active
+  `sales_document_series` row stay on `sequential` (`1, 2, 3 …` with
+  `sequential_digits = 1`, or optional zero-padding 2–6 digits such as
+  `0001, 0002`, or a continued series from another program) unless they switch
+  under `/faktura/` → «Innstillinger»
+  (`GET`/`PUT /api/v1/companies/{company_id}/faktura/nummerserie`). Neither
+  switching format, changing digit width/separator, nor advancing the sequence
+  number ever alters already-issued documents or allows a counter to move
+  backwards or collide with an already-issued number.
 
 Faktura and kreditnota share one series, so completeness stays provable by
 counting.
 
-### KID — and why it can only exist after numbering
+### Units on EHF XML vs. human-readable PDFs
+
+Lines store UN/ECE Recommendation 20 unit codes (`HUR`, `EA`, `MON`, `MTK`, …)
+because EN 16931 / Peppol BIS Billing 3.0 requires `@unitCode` in the EHF XML.
+Human-readable surfaces, namely outgoing invoice PDFs (`domain/faktura/pdf.py`),
+packing slips (`domain/faktura/pakkseddel.py`), the public customer portal
+(`domain/faktura/portal.py`), and incoming EHF PDFs
+(`domain/peppol/incoming_pdf.py`), translate those codes through
+`domain/faktura/catalogue.unit_label()` so recipients read `time` / `hour`,
+`stk` / `pcs`, `måned` / `month`, `m²`, or `km` rather than raw UN/ECE codes.
+
+### KID, and why it can only exist after numbering
 
 A KID is not a legal requirement; nothing in § 5-1 asks for one. It is what makes
 an incoming payment reconcilable, and it does that by carrying the number of the
@@ -183,7 +211,7 @@ keep the KID they were issued with.
 
 The invoice number puts all of this downstream of § 5-1-3: a draft has no number,
 so a draft has no KID either. `myntos.domain.faktura.kid` builds it and
-`service.issue()` calls that in the same breath as assigning the number — before
+`service.issue()` calls that in the same breath as assigning the number, before
 the EHF and the PDF are rendered, since a payment reference the documents do not
 show is one nobody can pay by.
 
@@ -212,15 +240,15 @@ the scheme, and Myntos does not model that agreement. When it does, the length
 belongs in `kid.build()`, padded from the agreement rather than always. Until
 then, a seller whose bank agreed a fixed format types their own.
 
-### § 5-1-5 — separate presentation
+### § 5-1-5: separate presentation
 
 Taxable, zero-rated and exempt sales must each appear and be summed *for
-themselves*, and each rate separately. This is one grouping — by VAT category
-and rate — and it is the same structure EN 16931 wants as `TaxSubtotal`, so
+themselves*, and each rate separately. This is one grouping (by VAT category
+and rate), and it is the same structure EN 16931 wants as `TaxSubtotal`, so
 `myntos.domain.faktura.totals.breakdown` serves the regulation and the standard
 with one computation instead of two that could disagree.
 
-## § 5-2 — when, and how it is corrected
+## § 5-2: when, and how it is corrected
 
 - **§ 5-2-2**: issue *snarest mulig og senest en måned etter levering*. Past the
   deadline this system **warns** and issues anyway: the document is late either
@@ -268,7 +296,7 @@ Things that bite:
   rejects unqualified *attribute* names, and `currencyID`, `schemeID` and
   `unitCode` are all unqualified. The root is built with a literal `xmlns`
   attribute instead.
-- **Zero-rate categories need a reason** (BR-E-10, BR-G-10, BR-AE-10) —
+- **Zero-rate categories need a reason** (BR-E-10, BR-G-10, BR-AE-10),
   **except `Z`, which must not have one** (BR-Z-10): a zero rate is a rate, not
   an exemption. The PDF prints the reason for `Z` anyway; the XML leaves it out.
 - **Category `O` cannot be mixed** (BR-O-11). Norwegian *unntatt* omsetning is
@@ -279,7 +307,7 @@ Things that bite:
   refused.
 - **A buyer reference or an order reference is mandatory** (PEPPOL-EN16931-R003),
   though nothing in § 5-1 asks for either and most small buyers never give one.
-  When the document has neither, `BuyerReference` says `Ikke oppgitt` — not the
+  When the document has neither, `BuyerReference` says `Ikke oppgitt`, not the
   buyer's name or our invoice number, because BT-10 is the *buyer's* routing key
   and a plausible value that is not theirs would be routed on as if it were.
 - **Foretaksregisteret is a tax registration, to Peppol.** NO-R-002 reads the
@@ -292,8 +320,8 @@ Things that bite:
   A seller in Foretaksregisteret already has the marking in that slot, and
   UBL-SR-13 allows one.
 - **No buyer orgnr, no Peppol document** (PEPPOL-EN16931-R010). The buyer's
-  `EndpointID` is mandatory, and for a buyer without a Norwegian orgnr — a
-  consumer, or typically a foreign business — there is nothing honest to put in
+  `EndpointID` is mandatory, and for a buyer without a Norwegian orgnr (a
+  consumer, or typically a foreign business), there is nothing honest to put in
   it. The XML is still produced (it is the frozen record of what was issued),
   but it fails R010, and the compliance check is what stops it being sent to a
   business: a warning now, blocking from 2027-01-01. The validation test pins
@@ -319,8 +347,8 @@ Things that bite:
 ### Validation against the published rule sets
 
 `backend/tests/test_faktura_ehf_validation.py` runs what the real code path
-produces — company, draft, issue and kreditnota over HTTP, then the frozen XML
-off the download endpoint — through the three validators an access point runs:
+produces (company, draft, issue and kreditnota over HTTP, then the frozen XML
+off the download endpoint) through the three validators an access point runs:
 
 | Layer | Artefact | Version |
 | --- | --- | --- |
@@ -346,7 +374,7 @@ without KID, a seller outside the VAT register, a seller in Foretaksregisteret,
 and the buyer-without-orgnr case above.
 
 Two controls keep the test honest. Every official Peppol example (and the
-Norwegian national example) must pass — if one fails, the validator is broken,
+Norwegian national example) must pass: if one fails, the validator is broken,
 not the generator. And a deliberately broken document must fail at each layer
 (BR-CO-16, PEPPOL-EN16931-R010, an XSD sequence error), because a validator
 that passes everything is worse than none.
@@ -466,6 +494,38 @@ top of standard full and partial NOK payments:
   customer `party_id` and `settles_document_pk = credit_note.id` / `Cr 1920` or
   `1900`, plus realized `8060`/`8160` for FX credit notes), capped at the
   credit note total and fully reversible.
+
+## Editable invoice date and atomic date change (`/endre-dato`)
+
+Drafts accept an optional `issue_date` (`Fakturadato`, defaulting to today at
+issue; `POST .../utsted` also accepts an optional `{"issue_date": "YYYY-MM-DD"}`
+body). `check_with_books()` enforces open financial years and unlocked monthly
+periods (`period_locks`) as blocking checks, and emits warnings for:
+
+- **bokføringsforskriften § 5-1-3 tredje ledd**: backdating a new sales document
+  outside the first 15 Norwegian business days of the month (calculated with
+  `myntos.core.holidays.is_norwegian_business_day`) or to any date other than
+  the last calendar day of the preceding month (when delivered by then).
+- **merverdiavgiftsloven § 15-10 tredje ledd**: dating a VAT-bearing invoice
+  earlier than its `delivery_date`.
+- **Filed MVA terms** (`MvaFiling` with status `sendt`, `mottatt`, or
+  `annet_program`) and non-chronological dates within the same year.
+
+For an already-issued invoice (`POST .../faktura/{id}/endre-dato/forhandsvis`
+and `POST .../faktura/{id}/endre-dato`), Myntos preserves statutory immutability
+(bokføringsforskriften § 5-2-7 and GBS 1 *Kreditnota*) by executing one atomic
+transaction:
+
+1. Issues a full `kreditnota` dated **today** (GBS 1; never backdated).
+2. Creates and issues a replacement `faktura` copied from the original (carrying
+   any extra EHF attachments) with the chosen `issue_date`, shifted `due_date`,
+   new gapless document number, fresh KID, frozen EHF XML, archived PDF, and
+   `SALG` voucher on `issue_date`.
+3. When standing customer payments exist on the original invoice, posts one
+   balanced `omforing_innbetaling` voucher in `SALG` (`Dr 1500` relieving the
+   credited invoice / `Cr 1500` settling the replacement invoice, plus realized
+   `8060`/`8160` if an FX rate changed) so `1920`/`1900` and bank reconciliation
+   remain untouched.
 
 ## Known gaps
 

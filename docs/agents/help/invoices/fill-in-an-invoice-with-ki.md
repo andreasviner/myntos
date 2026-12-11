@@ -97,9 +97,12 @@ may be a private person.
 
 ## Good to know
 
-- The text goes to Løynd, the KI service Myntos uses, inside the EEA. What
-  it sees is explained on the KI about page (`https://myntos.no/ki/about/`). The
-  company's customer list is not sent to it.
+- The text goes to Myntos's built-in KI inside the EEA (Løynd in Norway/France
+  for «Lite», «Medium» and «Smart», or Google Cloud Vertex AI in the EU for
+  «Ultra» on KI Pro/Ekspert), or to the company's opt-in custom backend under
+  `/utvikler/`. What it sees is explained on the KI about page
+  (`https://myntos.no/ki/about/`). The company's customer list is not sent to
+  it.
 - A picture added with «Legg ved bilde» is read on Løynd's own machines in
   Norway and is not kept. Only the text in the box is sent when they press
   «Fyll ut fakturaen».

@@ -54,7 +54,9 @@ They need the role «Medlem» or more, and the form open on
 - If the box is empty when they register, the payment is filed under the name
   of the type they chose, such as «Varekjøp».
 - At most 255 characters.
-- The sentence is shown only to Myntos's own AI (Løynd, inside the EEA) and
+- The sentence is shown to Myntos's built-in KI inside the EEA (Løynd in
+  Norway/France, or Google Cloud Vertex AI in the EU when «Ultra» is chosen on
+  KI Pro/Ekspert; or a company's opt-in custom backend under `/utvikler/`) and
   stored as the payment's text. Write it as you would want an
   auditor to read it.
 - After the payment is registered, the description can only be changed with

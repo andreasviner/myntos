@@ -567,7 +567,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api';
   import { currentCompany as pickCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import {
     canBookDrawdown,
     canBookInstalment,
@@ -958,7 +959,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         btnDel.textContent = 'Slett lån';
         btnDel.addEventListener('click', async () => {
           if (!currentCompany) return;
-          if (!window.confirm(`Slette lånet «${loan.name}»?`)) return;
+          if (!window.confirm(t(`Slette lånet «${loan.name}»?`, `Delete loan "${loan.name}"?`)))
+            return;
           btnDel.disabled = true;
           clearStatus(loansListStatus);
           try {
@@ -1503,7 +1505,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         btnDel.textContent = 'Slett utkast';
         btnDel.addEventListener('click', async () => {
           if (!currentCompany) return;
-          if (!window.confirm('Slette dette utkastet til utbyttevedtak?')) return;
+          if (
+            !window.confirm(
+              t(
+                'Slette dette utkastet til utbyttevedtak?',
+                'Delete this draft dividend resolution?',
+              ),
+            )
+          )
+            return;
           btnDel.disabled = true;
           clearStatus(dividendsListStatus);
           try {
@@ -1953,7 +1963,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       for (const slot of document.querySelectorAll<HTMLElement>('[data-session-company]')) {
         slot.textContent = active.name;
       }
-      orgnrEl.textContent = `Org.nr. ${orgnummer(active.orgnr)}`;
+      orgnrEl.textContent = companyOrgnrLabel(active.orgnr);
 
       const [yearsRes, partiesRes] = await Promise.all([
         listFinancialYears(active.id).catch(() => []),

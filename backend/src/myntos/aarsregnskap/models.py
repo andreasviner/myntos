@@ -27,13 +27,13 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
-    Text,
     UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from myntos.core.field_crypto import EncryptedText
 from myntos.db.base import Base
 from myntos.domain.ledger.models import MONEY
 
@@ -150,8 +150,12 @@ class AarsregnskapFiling(Base):
     fastsettelsedato: Mapped[date | None] = mapped_column(Date)
     bekreftende_representant: Mapped[str | None] = mapped_column(String(70))
 
-    hovedskjema_xml: Mapped[str] = mapped_column(Text)
-    underskjema_xml: Mapped[str] = mapped_column(Text)
+    hovedskjema_xml: Mapped[str] = mapped_column(
+        EncryptedText(aad="aarsregnskap_filing.hovedskjema_xml")
+    )
+    underskjema_xml: Mapped[str] = mapped_column(
+        EncryptedText(aad="aarsregnskap_filing.underskjema_xml")
+    )
 
     validation_issues: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"),

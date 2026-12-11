@@ -42,6 +42,8 @@ from myntos.domain.operator import stats as operator_stats
 from myntos.domain.server_errors import service as server_errors
 from myntos.domain.server_errors.models import ServerError
 from myntos.domain.server_errors.service import ServerErrorStatus
+from myntos.domain.status import service as status_service
+from myntos.domain.status.models import IncidentImpact, IncidentStatus, StatusIncident
 
 router = APIRouter(prefix="/drift", tags=["drift"], dependencies=[Depends(require_operator)])
 
@@ -624,3 +626,115 @@ async def get_operator_stats(db: DbSession) -> OperatorStatsView:
             revisor_reports=summary.ki_analyse.revisor_reports,
         ),
     )
+
+
+class OperatorStatusIncident(BaseModel):
+    """One public status incident or scheduled maintenance notice managed on ``/drift/``."""
+
+    id: int
+    title: str
+    body: str
+    status: IncidentStatus
+    impact: IncidentImpact
+    affected_components: list[str]
+    started_at: datetime
+    resolved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class OperatorStatusIncidentCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=4000)
+    status: IncidentStatus = IncidentStatus.INVESTIGATING
+    impact: IncidentImpact = IncidentImpact.MINOR
+    affected_components: list[str] = Field(default_factory=list)
+    started_at: datetime | None = None
+
+
+class OperatorStatusIncidentUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    body: str | None = Field(default=None, min_length=1, max_length=4000)
+    status: IncidentStatus | None = None
+    impact: IncidentImpact | None = None
+    affected_components: list[str] | None = None
+
+
+def _incident_to_view(inc: StatusIncident) -> OperatorStatusIncident:
+    return OperatorStatusIncident(
+        id=inc.id,
+        title=inc.title,
+        body=inc.body,
+        status=IncidentStatus(inc.status),
+        impact=IncidentImpact(inc.impact),
+        affected_components=list(inc.affected_components),
+        started_at=as_utc(inc.started_at),
+        resolved_at=as_utc(inc.resolved_at) if inc.resolved_at is not None else None,
+        created_at=as_utc(inc.created_at),
+        updated_at=as_utc(inc.updated_at),
+    )
+
+
+@router.get("/status/hendelser", response_model=list[OperatorStatusIncident])
+async def list_status_incidents(db: DbSession) -> list[OperatorStatusIncident]:
+    """List the incidents and maintenance notices on the public status page, newest first.
+
+    Open and resolved entries alike (up to 100), so the operator can edit or close them.
+    """
+    items = await status_service.list_incidents(db)
+    return [_incident_to_view(item) for item in items]
+
+
+@router.post("/status/hendelser", response_model=OperatorStatusIncident, status_code=201)
+async def create_status_incident(
+    payload: OperatorStatusIncidentCreate,
+    db: DbSession,
+) -> OperatorStatusIncident:
+    """Publish a new incident or scheduled maintenance notice on the public status page.
+
+    It shows in `GET /api/v1/status` at once, among the open incidents until it is resolved.
+    """
+    created = await status_service.create_incident(
+        db,
+        title=payload.title,
+        body=payload.body,
+        status=payload.status,
+        impact=payload.impact,
+        affected_components=payload.affected_components,
+        started_at=payload.started_at,
+    )
+    await db.commit()
+    return _incident_to_view(created)
+
+
+@router.patch("/status/hendelser/{incident_id}", response_model=OperatorStatusIncident)
+async def update_status_incident(
+    incident_id: int,
+    payload: OperatorStatusIncidentUpdate,
+    db: DbSession,
+) -> OperatorStatusIncident:
+    """Change an incident or maintenance notice on the public status page, or resolve it.
+
+    Resolving stamps when it ended and moves it to the page's 90-day history.
+    """
+    updated = await status_service.update_incident(
+        db,
+        incident_id,
+        title=payload.title,
+        body=payload.body,
+        status=payload.status,
+        impact=payload.impact,
+        affected_components=payload.affected_components,
+    )
+    await db.commit()
+    return _incident_to_view(updated)
+
+
+@router.delete("/status/hendelser/{incident_id}", status_code=204)
+async def delete_status_incident(incident_id: int, db: DbSession) -> None:
+    """Delete an incident or maintenance notice from the public status page for good.
+
+    Unlike resolving it, which keeps it in the 90-day history, this leaves no trace.
+    """
+    await status_service.delete_incident(db, incident_id)
+    await db.commit()

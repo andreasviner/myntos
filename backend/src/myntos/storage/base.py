@@ -26,7 +26,7 @@ class StorageError(RuntimeError):
 class ObjectNotFoundError(StorageError):
     """The key is valid but nothing is stored under it.
 
-    Always an inconsistency — the database row that names the key exists — so
+    Always an inconsistency (the database row that names the key exists), so
     it is reported loudly rather than as an empty download.
     """
 

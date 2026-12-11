@@ -2,7 +2,7 @@
 
 The API tests run the real application against a real (SQLite) database, so a
 signup exercises the endpoint, the service layer, the ORM and the schema
-together — the seams where an auth bug actually hides.
+together: the seams where an auth bug actually hides.
 
 Two details are deliberate:
 
@@ -15,7 +15,7 @@ Two details are deliberate:
 
 - **The client speaks ``https://testserver``.** Outside development the session
   cookie is marked ``Secure``, and an HTTP test client would silently refuse to
-  send it back — the tests would then be exercising a code path no browser uses.
+  send it back. The tests would then be exercising a code path no browser uses.
 """
 
 import contextlib
@@ -24,7 +24,7 @@ import shutil
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -59,9 +59,14 @@ from myntos.auth import (
     passkey_models,  # noqa: F401  (registers tables)
     passwords,
 )
+from myntos.auth import (
+    rate_limit as auth_rate_limit,
+)
 from myntos.auth.idporten import client as idporten_client
 from myntos.auth.maskinporten import client as maskinporten_client
 from myntos.auth.oidc import providers as oidc_providers
+from myntos.core import mail_guard
+from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.core.mail import Delivery, Mail
 from myntos.db.base import Base
@@ -122,6 +127,7 @@ from myntos.domain.server_errors.recorder import RECORDER
 from myntos.domain.skatt_ekstra import (
     models as skatt_ekstra_models,  # noqa: F401  (registers tables)
 )
+from myntos.domain.status import models as status_models  # noqa: F401  (registers tables)
 from myntos.domain.tilbud import models as tilbud_models  # noqa: F401  (registers tables)
 from myntos.domain.timer import models as timer_models  # noqa: F401  (registers tables)
 from myntos.domain.vaktplan import models as vaktplan_models  # noqa: F401  (registers tables)
@@ -174,7 +180,7 @@ def test_settings() -> Iterator[None]:
     # Low enough to lock out inside a test without twenty requests.
     patcher.setenv("LOGIN_MAX_FAILED_ATTEMPTS", "3")
     # No model, ever. Environment variables outrank the repo-root .env, so this
-    # holds even for a developer whose own key is sitting in one — a suite that
+    # holds even for a developer whose own key is sitting in one: a suite that
     # reaches the network is a suite that fails for reasons unrelated to the
     # code. The tests that want a model stub it themselves.
     patcher.setenv("LOYND_KEY", "")
@@ -182,7 +188,7 @@ def test_settings() -> Iterator[None]:
     patcher.setenv("VERTEX_AI_PROJECT_ID", "")
     # And no federated provider, for the same reason. Several tests assert on
     # what an *unconfigured* deployment offers, so a developer with real client
-    # credentials in their .env would see them fail while CI — which has none —
+    # credentials in their .env would see them fail while CI (which has none)
     # passes. The OIDC tests do not need these set: they replace the client
     # itself (`auth_endpoints._client_for`), not the configuration.
     for provider in ("GOOGLE", "MICROSOFT", "BANKID"):
@@ -208,6 +214,10 @@ def test_settings() -> Iterator[None]:
         "TOTP_ENCRYPTION_KEY",
         "WEBHOOK_ENCRYPTION_KEY",
         "PAYROLL_PII_ENCRYPTION_KEY",
+        "STORAGE_ENCRYPTION_KEY",
+        "STORAGE_ENCRYPTION_LEGACY_KEYS",
+        "DATA_ENCRYPTION_KEY",
+        "DATA_ENCRYPTION_LEGACY_KEYS",
         "MASKINPORTEN_CLIENT_ID",
         "MASKINPORTEN_JWK_PATH",
         "MASKINPORTEN_JWK",
@@ -227,12 +237,30 @@ def test_settings() -> Iterator[None]:
         "INBOUND_EMAIL_WEBHOOK_SECRET",
         "SERVER_ERROR_NOTIFY_TO",
         "DEVELOPER_MAIL",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_EMAIL_TOKEN",
+        "SMTP_HOST",
+        "MAIL_FROM",
+        "EEA_DOC_MAIL_SMTP_HOST",
+        "EEA_DOC_MAIL_HTTP_URL",
+        "TURNSTILE_SITE_KEY",
+        "TURNSTILE_SECRET_KEY",
     ):
         patcher.setenv(name, "")
+    # Never run real DNS MX lookups or choke multi-user test fixtures on IP/cooldown
+    # limits by default; dedicated guard/rate-limit tests override these explicitly.
+    patcher.setenv("MAIL_CHECK_MX", "false")
+    patcher.setenv("EMAIL_VERIFICATION_COOLDOWN_SECONDS", "0")
+    patcher.setenv("AUTH_REGISTER_MAX_PER_IP_PER_HOUR", "0")
+    patcher.setenv("AUTH_PASSWORD_RESET_MAX_PER_IP_PER_HOUR", "0")
+    patcher.setenv("INVITATION_MAX_PER_USER_PER_HOUR", "0")
+    patcher.setenv("INVITATION_MAX_PER_COMPANY_PER_HOUR", "0")
+    patcher.setenv("INVITATION_UNVERIFIED_MAX_PER_HOUR", "0")
     for name in ("ADEMICO_OAUTH2_TOKEN_URL", "ADEMICO_OAUTH2_SCOPE"):
         patcher.delenv(name, raising=False)
-    # Never start the background Ademico or KI billing sweeps inside unrelated tests.
+    # Never start the background Ademico, KI billing, or status check loops inside unrelated tests.
     patcher.setenv("PEPPOL_SWEEP_INTERVAL_SECONDS", "0")
+    patcher.setenv("STATUS_CHECK_INTERVAL_SECONDS", "0")
     patcher.setenv("KI_BILLING_COMPANY_ID", "")
     patcher.setenv("KI_BILLING_INTERVAL_SECONDS", "0")
     # And no payment provider: KI plans are not on sale unless a test says so,
@@ -303,6 +331,8 @@ def fresh_key_counters() -> Iterator[None]:
     unrelated test's key was stopped for probing.
     """
     agent_keys.forget_counts()
+    auth_rate_limit.reset_auth_rate_limits()
+    mail_guard.reset_mail_guard()
     feedback_service.forget_rate_limits()
     client_errors_api.reset_rate_limit()
     passkeys_api.reset_passkey_login_rate_limits()
@@ -320,6 +350,8 @@ def fresh_key_counters() -> Iterator[None]:
     get_working_store.cache_clear()
     yield
     agent_keys.forget_counts()
+    auth_rate_limit.reset_auth_rate_limits()
+    mail_guard.reset_mail_guard()
     feedback_service.forget_rate_limits()
     client_errors_api.reset_rate_limit()
     passkeys_api.reset_passkey_login_rate_limits()
@@ -382,7 +414,7 @@ def no_register_lookups(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     Creating a company now reads the register to fill in the næringskode and
     contact details, and confirming one reads it again. Both are best effort and
     swallow a failure, so a suite that reached the network would pass either way
-    while quietly depending on Brønnøysund being up — and would spend a real
+    while quietly depending on Brønnøysund being up, and would spend a real
     round trip in every test that sets up a set of books.
 
     Refusing by default makes "the register said nothing" the tested default.
@@ -542,6 +574,11 @@ def open_test_client(
                 raise
 
     target_app = _cached_test_app() if app is None else app
+    # Snapshot routes because tests like test_server_errors.py and test_cors.py
+    # attach ad-hoc routes (sometimes with function-local Pydantic models) onto
+    # the cached FastAPI instance. Restoring them on teardown keeps later tests
+    # in the same xdist worker from hitting stale ForwardRefs in app.openapi().
+    saved_routes = list(target_app.router.routes)
     target_app.dependency_overrides.clear()
     target_app.dependency_overrides[get_session] = override_session
     # Bilag uploads must not land in the developer's repository. A per-test
@@ -559,6 +596,12 @@ def open_test_client(
         with TestClient(target_app, base_url=TEST_ORIGIN) as test_client:
             yield test_client
     finally:
+        if (
+            len(target_app.router.routes) != len(saved_routes)
+            or target_app.router.routes != saved_routes
+        ):
+            target_app.router.routes[:] = saved_routes
+            target_app.openapi_schema = None
         target_app.dependency_overrides.clear()
         engine.sync_engine.dispose()
 
@@ -644,7 +687,7 @@ def join_company(
     The whole round trip the product actually asks of a colleague: the person
     signed in invites an address, signs out, that address registers an account
     of its own, and accepts. Returns the invitee's session body, and leaves the
-    client signed in **as the invitee** — which is what every test using this
+    client signed in **as the invitee**, which is what every test using this
     goes on to assert about.
 
     Their new account has a set of books of its own (signup makes none, so it is
@@ -1343,4 +1386,134 @@ def insert_webhook_delivery(
 
     portal = client.portal
     assert portal is not None, "insert_webhook_delivery needs the client inside its with-block"
+    return portal.call(insert)
+
+
+def insert_bank_consent(
+    client: TestClient,
+    company_id: int,
+    *,
+    status: str = "aktiv",
+    bic: str = "DNBANOKK",
+) -> int:
+    """A PSD2 BankConsent row written directly into the app's DB (offline-safe)."""
+    from myntos.domain.bank.payment_models import BankConsent
+
+    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+
+    async def insert() -> int:
+        sessions = override()
+        session = await sessions.__anext__()
+        row = BankConsent(
+            company_id=company_id,
+            provider="ztl",
+            bic=bic,
+            bank_name="DNB",
+            usage="BUSINESS",
+            provider_status="VALID" if status == "aktiv" else "AWAITING_AUTHORIZATION",
+            external_consent_id=str(uuid.uuid4()),
+            status=status,
+            valid_days=180,
+            expires_at=utc_now() + timedelta(days=180),
+        )
+        session.add(row)
+        await session.flush()
+        row_id = int(row.id)
+        with contextlib.suppress(StopAsyncIteration):
+            await sessions.__anext__()
+        return row_id
+
+    portal = client.portal
+    assert portal is not None, "insert_bank_consent needs the client inside its with-block"
+    return portal.call(insert)
+
+
+def insert_bank_connected_account(
+    client: TestClient,
+    company_id: int,
+    consent_id: int,
+    *,
+    bban: str = "15062033158",
+) -> int:
+    """A PSD2 BankConnectedAccount row written directly into the app's DB (offline-safe)."""
+    from myntos.domain.bank.payment_models import BankConnectedAccount
+
+    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+
+    async def insert() -> int:
+        sessions = override()
+        session = await sessions.__anext__()
+        row = BankConnectedAccount(
+            company_id=company_id,
+            consent_id=consent_id,
+            provider="ztl",
+            external_account_id=str(uuid.uuid4()),
+            name="Driftskonto",
+            bic="DNBANOKK",
+            bban=bban,
+            iban=f"NO00{bban}",
+            country="NO",
+            currency="NOK",
+        )
+        session.add(row)
+        await session.flush()
+        row_id = int(row.id)
+        with contextlib.suppress(StopAsyncIteration):
+            await sessions.__anext__()
+        return row_id
+
+    portal = client.portal
+    assert portal is not None, (
+        "insert_bank_connected_account needs the client inside its with-block"
+    )
+    return portal.call(insert)
+
+
+def insert_bank_payment_instruction(
+    client: TestClient,
+    company_id: int,
+    consent_id: int,
+    connected_account_id: int,
+    *,
+    kind: str = "domestic",
+) -> int:
+    """A PSD2 BankPaymentInstruction row written directly into the app's DB (offline-safe)."""
+    from myntos.domain.bank.payment_models import BankPaymentInstruction
+
+    override = client.app.dependency_overrides[get_session]  # type: ignore[attr-defined]
+
+    async def insert() -> int:
+        sessions = override()
+        session = await sessions.__anext__()
+        row = BankPaymentInstruction(
+            company_id=company_id,
+            provider="ztl",
+            kind=kind,
+            consent_id=consent_id,
+            connected_account_id=connected_account_id,
+            external_payment_id=str(uuid.uuid4()),
+            end_to_end_id=f"E2E-{uuid.uuid4().hex[:12]}",
+            source_account="15062033158",
+            source_currency="NOK",
+            creditor_name="Mottaker AS",
+            creditor_account="12345678903",
+            creditor_country="NO",
+            amount=Decimal("250.00"),
+            currency="NOK",
+            due_date=utc_now().date(),
+            remittance_type="message",
+            message="Testbetaling",
+            status="Unsigned",
+        )
+        session.add(row)
+        await session.flush()
+        row_id = int(row.id)
+        with contextlib.suppress(StopAsyncIteration):
+            await sessions.__anext__()
+        return row_id
+
+    portal = client.portal
+    assert portal is not None, (
+        "insert_bank_payment_instruction needs the client inside its with-block"
+    )
     return portal.call(insert)

@@ -3,7 +3,7 @@
 Split by auth plane, because Skatteetaten splits them and the split has legal
 force: :mod:`.client` reads and validates the skattemelding over a Maskinporten
 token and submits it with a person's, while everything in :mod:`.mva` needs a
-person from the first call onwards. Neither module builds the XML — that is the
+person from the first call onwards. Neither module builds the XML; that is the
 domain's work, in the MVA and skattemelding milestones.
 """
 

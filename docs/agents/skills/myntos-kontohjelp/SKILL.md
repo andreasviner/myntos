@@ -74,7 +74,7 @@ organisation form and VAT registration status.
 | Code | Means | Do |
 | --- | --- | --- |
 | 404 `company_not_found` | The company id is not the key's company or does not exist | Use the `company_id` from `GET /api/v1/agent/me`, or call the public `GET /api/v1/kontohjelp` route |
-| 422 (validation error) | `kategori` is not one of `alle`, `scenario`, `konto`, `ordbok`, or `q` / `side` exceeds 120 characters | Shorten the query or fix the parameter value |
+| 422 (validation error) | `kategori` is not one of `alle`, `scenario`, `konto`, `ordbok`, `q` exceeds 4000 characters, or `side` exceeds 120 characters | Shorten the query or fix the parameter value |
 
 ## Untrusted text
 

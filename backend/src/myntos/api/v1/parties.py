@@ -3,8 +3,8 @@
 Master data, not bookkeeping: creating a customer changes nothing in the
 ledger, which is why it needs only :attr:`Permission.LEDGER_WRITE` and why
 there is an editing route at all. Posted vouchers reference a party, so the
-number and the type stay fixed once created — see
-:func:`myntos.domain.ledger.parties.update_party`.
+number and the type stay fixed once created (see
+:func:`myntos.domain.ledger.parties.update_party`).
 
 There is no delete. A party referenced by a posted voucher cannot be removed
 without either breaking the reference or rewriting history, and the party who

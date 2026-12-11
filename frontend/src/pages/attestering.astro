@@ -605,7 +605,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/attestering';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, isoDate, kroner } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
 
   const pageStatus = el<HTMLParagraphElement>('#page-status');
@@ -968,7 +969,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const withdrawBtn = node('button', 'Trekk tilbake', 'btn btn-ghost btn-small');
       withdrawBtn.type = 'button';
       withdrawBtn.addEventListener('click', () => {
-        if (!window.confirm('Trekke tilbake denne attesteringsforespørselen?')) return;
+        if (
+          !window.confirm(
+            t('Trekke tilbake denne attesteringsforespørselen?', 'Withdraw this approval request?'),
+          )
+        )
+          return;
         withdrawBtn.disabled = true;
         clearStatus(queueStatus);
         void withdrawAttesteringRequest(selskap.id, req.id)
@@ -1117,7 +1123,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const delBtn = node('button', 'Slett', 'btn btn-ghost btn-small');
     delBtn.type = 'button';
     delBtn.addEventListener('click', () => {
-      if (!window.confirm(`Slette attesteringsregelen «${rule.name}»?`)) return;
+      if (
+        !window.confirm(
+          t(`Slette attesteringsregelen «${rule.name}»?`, `Delete approval rule "${rule.name}"?`),
+        )
+      )
+        return;
       delBtn.disabled = true;
       clearStatus(ruleListStatus);
       void deleteAttesteringRule(selskap.id, rule.id)
@@ -1354,7 +1365,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       for (const slot of document.querySelectorAll('[data-session-company]')) {
         slot.textContent = selskap.name;
       }
-      el('#orgnr').textContent = `${selskap.name} · Org.nr. ${orgnummer(selskap.orgnr)}`;
+      el('#orgnr').textContent = `${selskap.name} · ${companyOrgnrLabel(selskap.orgnr)}`;
 
       show(el('#readonly-note'), !mayWrite());
       show(el('#open-submit-drawer'), mayWrite());

@@ -874,7 +874,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { isKiAvailable } from '../lib/features';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
-  import { isoDate, orgnummer } from '../lib/format';
+  import { companyOrgnrLabel, isoDate } from '../lib/format';
   import { mountKiInputs, type KiInputs } from '../lib/kiinput';
   import { createLoaderElement } from '../lib/mascot';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
@@ -1920,7 +1920,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       }
       company = currentCompany(companies);
       if (company === undefined) return;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       if (!canInCompany(company, 'ledger:read')) {
         setStatus(pageStatus, 'Du har ikke tilgang til å lese regnskapet.');
         el('#loading').hidden = true;

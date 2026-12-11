@@ -16,6 +16,9 @@ import {
   handleRequest,
   hasSensitiveQuery,
   hasSessionCookie,
+  IMMUTABLE_CACHE_CONTROL,
+  isHashedAssetPath,
+  NO_STORE_CACHE_CONTROL,
   SECURITY_HEADERS,
   shouldStripGoogleTag,
   type WorkerEnv,
@@ -23,6 +26,9 @@ import {
 
 const SAMPLE_HTML = `<!doctype html>
 <html lang="nb"><head><meta charset="utf-8"><script data-myntos-google-tag-init>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('config','AW-847451431');</script><script async src="https://www.googletagmanager.com/gtag/js?id=AW-847451431" data-myntos-google-tag="AW-847451431"></script><title>Myntos</title></head><body><h1>Myntos</h1></body></html>`;
+
+const SAMPLE_404_HTML = `<!doctype html>
+<html lang="nb"><head><meta charset="utf-8"><title>Ikke funnet</title></head><body><h1>Siden finnes ikke</h1></body></html>`;
 
 function fakeAssets(body: string, contentType = 'text/html; charset=utf-8'): WorkerEnv {
   return {
@@ -34,6 +40,28 @@ function fakeAssets(body: string, contentType = 'text/html; charset=utf-8'): Wor
             'Content-Type': contentType,
             ETag: '"abc123"',
           },
+        });
+      },
+    },
+  };
+}
+
+function fakeRoutedAssets(routes: Record<string, () => Response>): WorkerEnv {
+  return {
+    ASSETS: {
+      async fetch(request: Request) {
+        const pathname = new URL(request.url).pathname;
+        const handler = routes[pathname];
+        if (handler) return handler();
+        return new Response(null, {
+          status: 404,
+          headers: pathname.startsWith('/_astro/')
+            ? {
+                // Simulate Cloudflare Static Assets applying `_headers` by URL path even on 404.
+                'Cache-Control': IMMUTABLE_CACHE_CONTROL,
+                ETag: '"stale-404-etag"',
+              }
+            : {},
         });
       },
     },
@@ -129,5 +157,158 @@ describe('edge Google tag stripping (SEC-31)', () => {
       const value = line.slice(idx + 1).trim();
       expect(SECURITY_HEADERS[name]).toBe(value);
     }
+  });
+});
+
+describe('hashed asset caching and 404 protection', () => {
+  it('recognizes /_astro/ build artifacts', () => {
+    expect(isHashedAssetPath('/_astro/company.C2HJWaP9.js')).toBe(true);
+    expect(isHashedAssetPath('/_astro/index.abc.css')).toBe(true);
+    expect(isHashedAssetPath('/kontantstrom/')).toBe(false);
+    expect(isHashedAssetPath('/favicon-96.png')).toBe(false);
+  });
+
+  it('serves existing /_astro/* chunks with immutable Cache-Control and security headers', async () => {
+    const env = fakeRoutedAssets({
+      '/_astro/company.D5kjh8m6.js': () =>
+        new Response('export const ok = true;', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/javascript; charset=utf-8',
+            ETag: '"chunk-etag"',
+          },
+        }),
+    });
+    const res = await handleRequest(
+      new Request('https://myntos.no/_astro/company.D5kjh8m6.js'),
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('export const ok = true;');
+    expect(res.headers.get('Cache-Control')).toBe(IMMUTABLE_CACHE_CONTROL);
+    expect(res.headers.get('ETag')).toBe('"chunk-etag"');
+    for (const [header, value] of Object.entries(SECURITY_HEADERS)) {
+      expect(res.headers.get(header)).toBe(value);
+    }
+  });
+
+  it('preserves immutable Cache-Control on 304 Not Modified for /_astro/* chunks', async () => {
+    const env = fakeRoutedAssets({
+      '/_astro/company.D5kjh8m6.js': () =>
+        new Response(null, {
+          status: 304,
+          headers: { ETag: '"chunk-etag"' },
+        }),
+    });
+    const res = await handleRequest(
+      new Request('https://myntos.no/_astro/company.D5kjh8m6.js', {
+        headers: { 'If-None-Match': '"chunk-etag"' },
+      }),
+      env,
+    );
+    expect(res.status).toBe(304);
+    expect(res.headers.get('Cache-Control')).toBe(IMMUTABLE_CACHE_CONTROL);
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+  });
+
+  it('never caches 404 responses for missing /_astro/* chunks as immutable', async () => {
+    const env = fakeRoutedAssets({
+      '/404': () =>
+        new Response(SAMPLE_404_HTML, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', ETag: '"404-etag"' },
+        }),
+    });
+    const res = await handleRequest(
+      new Request('https://myntos.no/_astro/company.C2HJWaP9.js'),
+      env,
+    );
+    expect(res.status).toBe(404);
+    expect(res.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+    expect(res.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+    expect(res.headers.get('ETag')).toBeNull();
+    expect(await res.text()).toBe('Not Found');
+    for (const [header, value] of Object.entries(SECURITY_HEADERS)) {
+      expect(res.headers.get(header)).toBe(value);
+    }
+  });
+
+  it('serves /404 HTML with status 404 and Cache-Control: no-store for missing pages', async () => {
+    const env = fakeRoutedAssets({
+      '/404': () =>
+        new Response(SAMPLE_404_HTML, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8', ETag: '"404-etag"' },
+        }),
+    });
+    const res = await handleRequest(new Request('https://myntos.no/finnes-ikke'), env);
+    expect(res.status).toBe(404);
+    expect(res.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+    expect(res.headers.get('ETag')).toBeNull();
+    expect(res.headers.get('Vary')).toContain('Cookie');
+    expect(await res.text()).toContain('Siden finnes ikke');
+    for (const [header, value] of Object.entries(SECURITY_HEADERS)) {
+      expect(res.headers.get(header)).toBe(value);
+    }
+  });
+
+  it('supports HEAD on missing assets and missing pages without caching', async () => {
+    const env = fakeRoutedAssets({
+      '/404': () =>
+        new Response(null, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        }),
+    });
+    const missingAsset = await handleRequest(
+      new Request('https://myntos.no/_astro/missing.js', { method: 'HEAD' }),
+      env,
+    );
+    expect(missingAsset.status).toBe(404);
+    expect(missingAsset.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+    expect(await missingAsset.text()).toBe('');
+
+    const missingPage = await handleRequest(
+      new Request('https://myntos.no/finnes-ikke', { method: 'HEAD' }),
+      env,
+    );
+    expect(missingPage.status).toBe(404);
+    expect(missingPage.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+    expect(await missingPage.text()).toBe('');
+  });
+
+  it('returns 405 with Cache-Control: no-store for non-GET/HEAD requests', async () => {
+    const res = await handleRequest(
+      new Request('https://myntos.no/_astro/company.C2HJWaP9.js', { method: 'POST' }),
+      fakeRoutedAssets({}),
+    );
+    expect(res.status).toBe(405);
+    expect(res.headers.get('Allow')).toBe('GET, HEAD');
+    expect(res.headers.get('Cache-Control')).toBe(NO_STORE_CACHE_CONTROL);
+  });
+
+  it('preserves trailing-slash redirects from Cloudflare Static Assets', async () => {
+    const env = fakeRoutedAssets({
+      '/kontantstrom': () =>
+        new Response(null, {
+          status: 307,
+          headers: { Location: '/kontantstrom/' },
+        }),
+    });
+    const res = await handleRequest(new Request('https://myntos.no/kontantstrom'), env);
+    expect(res.status).toBe(307);
+    expect(res.headers.get('Location')).toBe('/kontantstrom/');
+    expect(res.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+  });
+
+  it('routes /_astro/* through the Worker in wrangler.deploy.jsonc with not_found_handling: none', () => {
+    const raw = readFileSync(join(process.cwd(), 'wrangler.deploy.jsonc'), 'utf8');
+    // Strip // line comments before parsing JSONC.
+    const parsed = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, '')) as {
+      assets?: { not_found_handling?: string; run_worker_first?: string[] };
+    };
+    expect(parsed.assets?.not_found_handling).toBe('none');
+    expect(parsed.assets?.run_worker_first).toContain('/*');
+    expect(parsed.assets?.run_worker_first).not.toContain('!/_astro/*');
   });
 });

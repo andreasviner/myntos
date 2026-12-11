@@ -162,7 +162,7 @@ def test_a_company_altinn_does_not_list_cannot_be_confirmed(
 ) -> None:
     """The whole point: the evidence is Altinn's, not the caller's assertion.
 
-    403 rather than 404, because the company is one the caller can plainly see —
+    403 rather than 404, because the company is one the caller can plainly see;
     what is missing is the right to act for it, and that is granted in Altinn.
     """
     session = register(client)

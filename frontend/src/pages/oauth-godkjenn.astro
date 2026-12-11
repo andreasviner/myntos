@@ -370,7 +370,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         ...allCompanies.map((c) => {
           const opt = document.createElement('option');
           opt.value = String(c.id);
-          opt.textContent = `${c.name} (${orgnummer(c.orgnr)})${c.agent_access_enabled ? '' : ' – API avslått'}`;
+          const orgLabel = c.orgnr ? orgnummer(c.orgnr) : 'Privatperson';
+          opt.textContent = `${c.name} (${orgLabel})${c.agent_access_enabled ? '' : ' – API avslått'}`;
           return opt;
         }),
       );

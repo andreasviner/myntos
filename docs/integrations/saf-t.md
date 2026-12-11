@@ -2,11 +2,11 @@
 
 Researched and verified against official sources (Lovdata, Skatteetaten,
 the official GitHub repo) 2026-07-18. Official repo:
-`github.com/Skatteetaten/saf-t` — XSDs (`SAF-T_Financial_1.3` and `…_1.4`),
+`github.com/Skatteetaten/saf-t`, with XSDs (`SAF-T_Financial_1.3` and `…_1.4`),
 year-versioned code lists, example files (golden test fixtures),
 Skatteetaten's XML validator.
 
-## Versions — the exporter must be version-parameterized
+## Versions: the exporter must be version-parameterized
 
 | Version | Status |
 | --- | --- |
@@ -18,7 +18,7 @@ IDs, higher-precision currency/exchange-rate fields, optional
 virtual-currency and country fields, and **NOK debit/credit tax amounts
 required when the transaction currency isn't NOK** (VAT is fixed in NOK,
 bokføringsforskriften § 4-2). Select the schema by financial year; keep both.
-v2.0 is in active design (SourceDocuments — invoices/payments — targeted
+v2.0 is in active design (SourceDocuments, i.e. invoices/payments, targeted
 around 2027): keep bilag metadata structured (parties, amounts, dates,
 invoice numbers), not just PDF blobs.
 
@@ -30,7 +30,7 @@ by Skattedirektoratet) → bokføringsloven **§ 13b** (electronic availability,
 **§ 7-7 tredje ledd**; the 600-bilag rule is a separate provision about
 spreadsheet bookkeeping. None of it matters for us: **anyone whose records
 are electronically available is in scope** (§ 7-8 second sentence re-captures
-them) — i.e. *every* Myntos user. Never market the exemptions.
+them), i.e. *every* Myntos user. Never market the exemptions.
 
 There is **no periodic SAF-T filing**: the file is produced **on demand at an
 audit**, uploaded via Altinn form **RF-1363**. Limits: 200 MB/attachment,
@@ -43,22 +43,22 @@ kontrollopplysninger)»** as a reporting API, under the access form's area
 instead of the person downloading the file and uploading it themselves. Nothing
 is built. If it is, it is a `key_send`, like every filing.
 
-## Account mapping — the old standard kontoplan is DEAD
+## Account mapping: the old standard kontoplan is DEAD
 
 Since v1.30 (periods from 2025-01-01), the 2-/4-digit `StandardAccountID`
 mapping is gone. Each GL account instead carries a mandatory
-**`GroupingCategory` + `GroupingCode`** — næringsspesifikasjon
+**`GroupingCategory` + `GroupingCode`**: næringsspesifikasjon
 income-statement post numbers (e.g. `salgsinntekt`/3000), `NA` for
 unmappable interim accounts. The code lists are **year-versioned** (repo
 folders "Grouping Category Code 2024", "… 2025-2026") and the mapping is
-**per financial year with history retained** — a single static column on the
+**per financial year with history retained**; a single static column on the
 account table is insufficient. Ignore older articles (and the repo's legacy
 standard-accounts folder) describing the pre-2025 regime.
 
 ## VAT
 
 Internal VAT codes are free-form, but the TaxTable must map every internal
-code to a Norwegian **`StandardTaxCode`** (mandatory since v1.30) — the same
+code to a Norwegian **`StandardTaxCode`** (mandatory since v1.30), the same
 code dimension that feeds the MVA-melding. Classic exporter bug:
 `TaxInformation` belongs on the **VAT basis line**, not the VAT-account line
 (exception: reverse-charge codes 14/15). `DebitTaxAmount`/`CreditTaxAmount`
@@ -70,7 +70,7 @@ are mandatory whenever TaxInformation is present (`0.00` allowed).
   SelectionCriteria (mandatory since v1.30), software info
 - **MasterFiles:** GL accounts (ID, description, per-year grouping mapping,
   opening/closing debit/credit balances); customers & suppliers (IDs, orgnr,
-  addresses, balance account + opening/closing balances —
+  addresses, balance account + opening/closing balances,
   `BalanceAccountStructure`); TaxTable; analysis/dimension types
   (department, project, cost centre…); owners
 - **GeneralLedgerEntries:** journal → transaction (ID, period, dates:
@@ -84,12 +84,12 @@ are mandatory whenever TaxInformation is present (`0.00` allowed).
 Two sharp edges: XSD-"optional" elements become **mandatory for us** for any
 data our DB actually holds (official rule); and mandatory-but-missing values
 use prescribed placeholders (`NA`/`NotAvailable`, `0001-01-01`, `00:00:00`,
-`0.00`) — empty elements fail validation.
+`0.00`); empty elements fail validation.
 
 ## Validation strategy
 
 1. XSD validation in CI (vendored schemas)
-2. **Own cross-reference validation** — Altinn only checks the XSD; broken
+2. **Own cross-reference validation**: Altinn only checks the XSD; broken
    AccountID/CustomerID/TaxCode references surface at audit otherwise
 3. Skatteetaten's `Norwegian_SAF-T_XML_Validator` + their test-submission
    scheme for system suppliers

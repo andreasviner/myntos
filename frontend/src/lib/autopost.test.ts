@@ -265,11 +265,47 @@ describe('autopost helpers', () => {
     expect(revRows[2]?.amount).toContain('D ');
     expect(revRows[3]?.detail).toContain('mva 1');
     expect(revRows[3]?.amount).toContain('K ');
+
+    expect(actionTypeLabel('api_utfor')).toBe('Handling');
+    expect(actionConfirmButtonLabel('api_utfor')).toBe('Godkjenn og utfør');
+    expect(actionOpenLinkLabel('api_handling')).toBe('Åpne side');
+
+    const apiProposal: ChatActionProposal = {
+      action_id: 10,
+      action_type: 'api_utfor',
+      title: 'Endre fakturadato på faktura 2026-0048',
+      summary: 'Flytter faktura 2026-0048 til 2026-01-15.',
+      requires_confirmation: true,
+      preview_total: null,
+      warnings: [],
+      payload: {
+        method: 'POST',
+        path: '/api/v1/companies/1/faktura/48/endre-dato',
+        summary_rows: [
+          { label: 'Opprinnelig faktura', detail: 'Nåværende dato 2026-12-11', value: '2026-0048' },
+          { label: 'Ny fakturadato', detail: 'Forfall 2026-01-29', value: '2026-01-15' },
+          { label: 'Kreditnota', detail: 'Bokføres 2026-12-11', value: '2026-0049' },
+          { label: 'Ny faktura', detail: 'Nytt fakturanummer og ny KID', value: '2026-0050' },
+        ],
+      },
+      executed: false,
+      result_kind: null,
+      result_id: null,
+      result_label: null,
+      result_url: null,
+    };
+    const apiRows = extractActionPreviewRows(apiProposal);
+    expect(apiRows).toHaveLength(4);
+    expect(apiRows[0]?.label).toBe('Opprinnelig faktura');
+    expect(apiRows[0]?.amount).toBe('2026-0048');
+    expect(apiRows[3]?.label).toBe('Ny faktura');
+    expect(apiRows[3]?.amount).toBe('2026-0050');
   });
 
   it('parses KI chat action deep-link hashes strictly', () => {
     expect(parseActionHashId('#bilag-5365', 'bilag')).toBe(5365);
     expect(parseActionHashId('utkast-12', 'utkast')).toBe(12);
+    expect(parseActionHashId('#faktura-42', 'faktura')).toBe(42);
     expect(parseActionHashId('#tilbud-4', 'tilbud')).toBe(4);
     expect(parseActionHashId('#bilag-0', 'bilag')).toBeNull();
     expect(parseActionHashId('#bilag-5365', 'utkast')).toBeNull();

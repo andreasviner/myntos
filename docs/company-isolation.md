@@ -119,7 +119,7 @@ company, so every name it can return is one of these books' own keys.
 
 What would turn either into a hole is passing it anything a caller supplied. If a
 future endpoint wants "entries by person", the person is a `CompanyMembership`
-on `context.company` first and a `user_id` second — resolve the membership, then
+on `context.company` first and a `user_id` second: resolve the membership, then
 use its `user_id`. Never the other way round.
 
 ### Rules for a new endpoint
@@ -247,7 +247,7 @@ portals (`timelister.myntos.no` and `ansatt.myntos.no`):
 
 - **Role `OrganizationRole.EMPLOYEE` (`ansatt`)** holds ONLY
   `time:self:read`, `time:self:write`, `employee:self:read`,
-  `employee:self:write`, `employee:ki`, and `agent_key:create` — never
+  `employee:self:write`, `employee:ki`, and `agent_key:create`, never
   `ledger:read`, `ledger:write`, `ledger:close`, `member:read`,
   `organization:read`, or `billing:manage`.
 - **Every books route refuses `ansatt` with 403**, verified exhaustively against

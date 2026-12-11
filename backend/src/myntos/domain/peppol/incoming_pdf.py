@@ -16,6 +16,7 @@ import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+from myntos.domain.faktura.catalogue import unit_label
 from myntos.domain.faktura.pdf import (
     MARGIN,
     PAGE_HEIGHT,
@@ -37,12 +38,12 @@ _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9æøåÆØÅ._-]+")
 
 
 def _dato(value: date | None) -> str:
-    return value.strftime("%d.%m.%Y") if value is not None else "—"
+    return value.strftime("%d.%m.%Y") if value is not None else "-"
 
 
 def _amount(value: Decimal | str | None, currency: str = "") -> str:
     if value is None:
-        return "—"
+        return "-"
     if isinstance(value, str):
         try:
             num = Decimal(value)
@@ -164,8 +165,11 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
         if y < MARGIN + 120:
             page, y = new_page(len(pages) + 1)
         desc = truncate(str(item.get("description") or ""), 9, 255)
-        qty = f"{item.get('quantity') or ''} {item.get('unit_code') or ''}".strip()
-        vat = f"{item.get('vat_percent')} %" if item.get("vat_percent") is not None else "—"
+        raw_unit = str(item.get("unit_code") or "")
+        qty = (
+            f"{item.get('quantity') or ''} {unit_label(raw_unit, lang='nb', compact=True)}".strip()
+        )
+        vat = f"{item.get('vat_percent')} %" if item.get("vat_percent") is not None else "-"
         net = _amount(item.get("net_amount"))
         page.text(MARGIN, y, desc, size=9)
         page.right(MARGIN + 320, y, truncate(qty, 8.5, 65), size=8.5)
@@ -178,7 +182,7 @@ def render_summary(document: PeppolIncomingDocument) -> bytes:
             page, y = new_page(len(pages) + 1)
         prefix = "Tillegg" if ac.is_charge else "Rabatt"
         label = f"{prefix}: {ac.reason}" if ac.reason else prefix
-        vat = f"{ac.vat_percent} %" if ac.vat_percent is not None else "—"
+        vat = f"{ac.vat_percent} %" if ac.vat_percent is not None else "-"
         signed = ac.amount if ac.is_charge else -ac.amount
         page.text(MARGIN, y, truncate(label, 9, 255), size=9)
         page.right(MARGIN + 380, y, vat, size=8.5)

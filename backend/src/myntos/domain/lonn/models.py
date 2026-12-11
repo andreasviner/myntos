@@ -27,10 +27,12 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from myntos.core.clock import utc_now
+from myntos.core.field_crypto import EncryptedText
 from myntos.db.base import Base
 
 AMOUNT = Numeric(38, 2)
@@ -139,6 +141,11 @@ class PayrollSettings(Base):
     otp_provider_name: Mapped[str | None] = mapped_column(String(128))
     otp_provider_orgnr: Mapped[str | None] = mapped_column(String(9))
     default_payday_day: Mapped[int] = mapped_column(Integer, nullable=False, default=25)
+    # Opt-in UI toggle: when True, payroll run tables show a direct "Skattetrekk denne måneden"
+    # input column between base salary and bonus (still enforcing skattebetalingsloven § 5-5).
+    show_manual_tax_withholding: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
@@ -162,6 +169,15 @@ class Employee(Base):
             name="skattekort_prosent",
         ),
         CheckConstraint("skattekort_frikort_brukt >= 0", name="frikort_brukt"),
+        CheckConstraint(
+            "extra_tax_amount IS NULL OR extra_tax_amount >= 0",
+            name="extra_tax_amount",
+        ),
+        CheckConstraint(
+            "extra_tax_min_percent IS NULL OR "
+            "(extra_tax_min_percent > 0 AND extra_tax_min_percent <= 100)",
+            name="extra_tax_min_percent",
+        ),
         Index("ix_employee_company_active", "company_id", "is_active"),
         Index("ix_employee_company_user", "company_id", "user_id"),
     )
@@ -180,7 +196,8 @@ class Employee(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255))
     # 11-digit Norwegian bank account for salary payout; never modifiable by agent keys.
-    bank_account: Mapped[str | None] = mapped_column(String(11))
+    # Encrypted with AES-256-GCM at rest when DATA_ENCRYPTION_KEY (or fallback) is set.
+    bank_account: Mapped[str | None] = mapped_column(EncryptedText(aad="employee.bank_account"))
     # Fernet-encrypted 11-digit fødselsnummer / D-nummer; never stored in plaintext.
     fnr_encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     # Keyed HMAC-SHA256(company_id, fnr) for per-company uniqueness without plaintext index.
@@ -188,7 +205,7 @@ class Employee(Base):
     # Masked display string ``DDMMYY *****`` safe for UI and JSON responses.
     fnr_masked: Mapped[str] = mapped_column(String(16), nullable=False)
     birth_date: Mapped[date | None] = mapped_column(Date)
-    address_line: Mapped[str | None] = mapped_column(String(255))
+    address_line: Mapped[str | None] = mapped_column(EncryptedText(aad="employee.address_line"))
     postal_code: Mapped[str | None] = mapped_column(String(16))
     city: Mapped[str | None] = mapped_column(String(128))
     country_code: Mapped[str] = mapped_column(String(2), nullable=False, default="NO")
@@ -205,6 +222,14 @@ class Employee(Base):
     skattekort_source: Mapped[str | None] = mapped_column(String(16))
     skattekort_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     skattekort_identifikator: Mapped[str | None] = mapped_column(String(64))
+
+    # Voluntary extra tax withholding (skattebetalingsloven § 5-5 andre ledd).
+    # Stored strictly separately from the official skattekort snapshot so
+    # electronic Skatteetaten fetches never overwrite the employee's request.
+    extra_tax_amount: Mapped[Decimal | None] = mapped_column(AMOUNT, nullable=True, default=None)
+    extra_tax_min_percent: Mapped[Decimal | None] = mapped_column(
+        PERCENT, nullable=True, default=None
+    )
 
     # Optional per-employee feriepenger rate override; NULL uses company default (+60+ rule).
     feriepenger_rate: Mapped[Decimal | None] = mapped_column(RATE)
@@ -390,6 +415,20 @@ class PayrollRunLine(Base):
         CheckConstraint("vacation_deduction >= 0", name="vacation_deduction"),
         CheckConstraint("holiday_pay_payout >= 0", name="holiday_pay_payout"),
         CheckConstraint("forskuddstrekk >= 0", name="forskuddstrekk"),
+        CheckConstraint("extra_forskuddstrekk >= 0", name="extra_forskuddstrekk"),
+        CheckConstraint(
+            "extra_tax_override_amount IS NULL OR extra_tax_override_amount >= 0",
+            name="extra_tax_override_amount",
+        ),
+        CheckConstraint(
+            "extra_tax_override_min_percent IS NULL OR "
+            "(extra_tax_override_min_percent >= 0 AND extra_tax_override_min_percent <= 100)",
+            name="extra_tax_override_min_percent",
+        ),
+        CheckConstraint(
+            "target_forskuddstrekk_override IS NULL OR target_forskuddstrekk_override >= 0",
+            name="target_forskuddstrekk_override",
+        ),
         CheckConstraint("travel_tax_free >= 0", name="travel_tax_free"),
         CheckConstraint("travel_taxable >= 0", name="travel_taxable"),
         CheckConstraint("net_deduction >= 0", name="net_deduction"),
@@ -429,6 +468,22 @@ class PayrollRunLine(Base):
     )
     gross_salary: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
     forskuddstrekk: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
+    extra_forskuddstrekk: Mapped[Decimal] = mapped_column(
+        AMOUNT, nullable=False, default=Decimal("0.00"), server_default="0.00"
+    )
+    # Optional per-run voluntary extra tax override inputs (NULL = inherit standing
+    # employee setting, 0.00 = explicitly disabled for this run, > 0 = explicit override).
+    extra_tax_override_amount: Mapped[Decimal | None] = mapped_column(
+        AMOUNT, nullable=True, default=None
+    )
+    extra_tax_override_min_percent: Mapped[Decimal | None] = mapped_column(
+        PERCENT, nullable=True, default=None
+    )
+    # Optional per-run target total withholding in NOK (skattebetalingsloven § 5-5 andre ledd:
+    # must be >= statutory skattekort amount; NULL = automatic from skattekort / extra-tax rules).
+    target_forskuddstrekk_override: Mapped[Decimal | None] = mapped_column(
+        AMOUNT, nullable=True, default=None
+    )
     net_pay: Mapped[Decimal] = mapped_column(AMOUNT, nullable=False, default=Decimal("0.00"))
 
     feriepenger_basis: Mapped[Decimal] = mapped_column(

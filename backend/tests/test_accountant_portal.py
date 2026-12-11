@@ -469,6 +469,7 @@ def test_klienter_overview_aggregates_metrics_and_enforces_strict_isolation(
 
     # Issue 2 customer invoices: 1 overdue (due 2026-05-01), 1 not yet due (due 2026-07-01),
     # and 1 paid invoice that must NOT count as open.
+    latest_issued_date = ""
     for issue_date, due_date, pay in (
         ("2026-04-15", "2026-05-01", False),
         ("2026-06-01", "2026-07-01", False),
@@ -498,7 +499,7 @@ def test_klienter_overview_aggregates_metrics_and_enforces_strict_isolation(
         doc_id = draft.json()["id"]
         issued = write(client, "POST", f"/api/v1/companies/{cid}/faktura/{doc_id}/utsted")
         assert issued.status_code == 201, issued.text
-        latest_issued_date = issued.json()["issue_date"]
+        latest_issued_date = max(latest_issued_date, issued.json()["issue_date"])
         if pay:
             paid = write(
                 client,

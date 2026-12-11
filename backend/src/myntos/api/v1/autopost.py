@@ -643,7 +643,7 @@ async def run_autopost(
     Refuses with 409 ``autopost_disabled`` if the company has not opted in
     (``enabled=false``). Every eligible invoice is booked onto account 2400
     (Leverandørgjeld, journal ``KJOP``) with its PDF archived in the bilag
-    archive — including multi-line EHF split coding across accounts/VAT/dimensions.
+    archive, including multi-line EHF split coding across accounts/VAT/dimensions.
     Every held invoice remains unbooked in Mottatt with a concrete Norwegian
     explanation written to ``autopost_audit_entry``. Requires ``ledger:write``.
     """

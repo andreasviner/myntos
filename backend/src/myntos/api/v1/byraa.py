@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from myntos.api.deps import KEY_READ, CurrentCompany, CurrentUser, DbSession, key_write
 from myntos.api.files import file_response
 from myntos.core.clock import as_utc
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.byraa import service as byraa_service
 from myntos.domain.byraa.models import (
     AmlKycCheck,
@@ -637,7 +638,10 @@ async def byraa_download_engagement_letter_pdf(
     letter, pdf_bytes = await byraa_service.build_engagement_letter_pdf(
         db, company=context.company, letter_id=letter_id
     )
-    filename = f"oppdragsavtale-{context.company.orgnr}-{letter.id}.pdf"
+    filename = (
+        f"oppdragsavtale-{filename_orgnr(context.company.orgnr, company_id=context.company.id)}"
+        f"-{letter.id}.pdf"
+    )
     return file_response(
         pdf_bytes,
         media_type="application/pdf",

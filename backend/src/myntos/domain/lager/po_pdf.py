@@ -62,7 +62,7 @@ class PurchaseOrderPdfData:
     currency: str
     notes: str | None
     company_name: str
-    company_orgnr: str
+    company_orgnr: str | None
     company_address: str | None
     company_email: str | None
     company_phone: str | None
@@ -94,7 +94,7 @@ class PickListPdfData:
     """All fields rendered on an A4 Norwegian Plukkliste PDF."""
 
     company_name: str
-    company_orgnr: str
+    company_orgnr: str | None
     warehouse_code: str
     warehouse_name: str
     warehouse_address: str | None
@@ -131,8 +131,9 @@ def _po_header(page: _Page, data: PurchaseOrderPdfData, *, page_no: int, page_co
     if data.company_address:
         page.text(MARGIN, y, truncate(data.company_address, 8.5, 280), size=8.5)
         y -= 11
-    page.text(MARGIN, y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.5)
-    y -= 11
+    if data.company_orgnr:
+        page.text(MARGIN, y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.5)
+        y -= 11
     contact = " | ".join(filter(None, (data.company_email, data.company_phone)))
     if contact:
         page.text(MARGIN, y, truncate(contact, 8.0, 280), size=8.0)
@@ -273,8 +274,9 @@ def _pick_header(page: _Page, data: PickListPdfData, *, page_no: int, page_count
     page.right(RIGHT_X, top - 4, "PLUKKLISTE", size=15, bold=True)
 
     y = float(top - 20)
-    page.text(MARGIN, y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.5)
-    y -= 12
+    if data.company_orgnr:
+        page.text(MARGIN, y, f"Org.nr. {_fmt_orgnr(data.company_orgnr)}", size=8.5)
+        y -= 12
     page.text(
         MARGIN,
         y,

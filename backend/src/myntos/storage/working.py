@@ -54,6 +54,11 @@ import httpx
 
 from myntos.core.clock import utc_now
 from myntos.storage.base import ObjectNotFoundError, StorageError
+from myntos.storage.crypto import (
+    STREAM_MAGIC,
+    StorageCipher,
+    is_encrypted_stream_prefix,
+)
 from myntos.storage.keys import UnknownStorageKeyError
 from myntos.storage.r2 import REGION, SERVICE, TIMEOUT, host_header
 from myntos.storage.sigv4 import EMPTY_PAYLOAD_HASH, canonical_query, payload_hash, sign
@@ -133,8 +138,9 @@ class WorkingStore(Protocol):
 class LocalWorkingStore:
     """Working copies as files under ``root``. Development and tests only."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, cipher: StorageCipher | None = None) -> None:
         self._root = root
+        self._cipher = cipher
 
     def _path(self, key: str) -> Path:
         return self._root / validate_key(key)
@@ -146,9 +152,14 @@ class LocalWorkingStore:
         # Written beside and renamed into place, so the sweep never lists half a file.
         partial = path.with_name(f".{path.name}.part")
         size = 0
+        source = (
+            self._cipher.encrypt_stream_chunks(chunks, aad=key)
+            if self._cipher is not None
+            else chunks
+        )
         try:
             with partial.open("xb") as handle:
-                async for chunk in chunks:
+                async for chunk in source:
                     await asyncio.to_thread(handle.write, chunk)
                     size += len(chunk)
             partial.replace(path)
@@ -157,20 +168,53 @@ class LocalWorkingStore:
             raise
         return Stored(key=key, size=size)
 
-    def open(self, key: str) -> BinaryIO:
+    def _open_raw(self, key: str) -> BinaryIO:
         try:
             return self._path(key).open("rb")
         except FileNotFoundError as error:
             raise ObjectNotFoundError(f"arbeidskopien {key} finnes ikke") from error
 
+    def open(self, key: str) -> BinaryIO:
+        validated = validate_key(key)
+        raw = self._open_raw(validated)
+        if self._cipher is not None:
+            return self._cipher.wrap_stream_reader(raw, aad=validated)
+        prefix = raw.read(len(STREAM_MAGIC))
+        raw.seek(0)
+        if is_encrypted_stream_prefix(prefix):
+            raw.close()
+            raise StorageError(
+                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+            )
+        return raw
+
     def open_seekable(self, key: str) -> BinaryIO:
-        return self.open(key)
+        validated = validate_key(key)
+        raw = self._open_raw(validated)
+        if self._cipher is not None:
+            return self._cipher.wrap_seekable_reader(raw, aad=validated)
+        prefix = raw.read(len(STREAM_MAGIC))
+        raw.seek(0)
+        if is_encrypted_stream_prefix(prefix):
+            raw.close()
+            raise StorageError(
+                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+            )
+        return raw
 
     async def load(self, key: str) -> bytes:
+        validated = validate_key(key)
         try:
-            return await asyncio.to_thread(self._path(key).read_bytes)
+            raw = await asyncio.to_thread(self._path(validated).read_bytes)
         except FileNotFoundError as error:
             raise ObjectNotFoundError(f"arbeidskopien {key} finnes ikke") from error
+        if self._cipher is not None:
+            return self._cipher.decrypt_stream_bytes(raw, aad=validated)
+        if is_encrypted_stream_prefix(raw):
+            raise StorageError(
+                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+            )
+        return raw
 
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(self._path(key).unlink, missing_ok=True)
@@ -215,6 +259,7 @@ class R2WorkingStore:
         endpoint_url: str,
         client: httpx.AsyncClient | None = None,
         sync_transport: httpx.BaseTransport | None = None,
+        cipher: StorageCipher | None = None,
     ) -> None:
         self._access_key_id = access_key_id
         self._secret_access_key = secret_access_key
@@ -223,6 +268,7 @@ class R2WorkingStore:
         # Injectable so the tests can drive a transport instead of the network.
         self._client = client or httpx.AsyncClient(timeout=TIMEOUT)
         self._sync_transport = sync_transport
+        self._cipher = cipher
 
     def _path(self, key: str | None) -> str:
         bucket = f"{self._endpoint.path.rstrip('/')}/{self._bucket}"
@@ -279,8 +325,13 @@ class R2WorkingStore:
         size = 0
         upload_id: str | None = None
         parts: list[str] = []
+        source = (
+            self._cipher.encrypt_stream_chunks(chunks, aad=key)
+            if self._cipher is not None
+            else chunks
+        )
         try:
-            async for chunk in chunks:
+            async for chunk in source:
                 buffer += chunk
                 size += len(chunk)
                 while len(buffer) >= PART_SIZE:
@@ -352,7 +403,8 @@ class R2WorkingStore:
             await self._send("DELETE", key, query={"uploadId": upload_id})
 
     def open(self, key: str) -> BinaryIO:
-        url, headers = self._request("GET", key)
+        validated = validate_key(key)
+        url, headers = self._request("GET", validated)
         client = httpx.Client(timeout=TIMEOUT, transport=self._sync_transport)
         try:
             response = client.send(client.build_request("GET", url, headers=headers), stream=True)
@@ -365,16 +417,26 @@ class R2WorkingStore:
             if response.status_code == 404:
                 raise ObjectNotFoundError(f"arbeidskopien {key} finnes ikke")
             raise StorageError(f"kunne ikke hente arbeidskopien (HTTP {response.status_code})")
-        return io.BufferedReader(_Download(response, client), buffer_size=_READ_CHUNK)
+        raw: BinaryIO = io.BufferedReader(_Download(response, client), buffer_size=_READ_CHUNK)
+        if self._cipher is not None:
+            return self._cipher.wrap_stream_reader(raw, aad=validated)
+        prefix = raw.peek(len(STREAM_MAGIC))[: len(STREAM_MAGIC)] if hasattr(raw, "peek") else b""
+        if is_encrypted_stream_prefix(prefix):
+            raw.close()
+            raise StorageError(
+                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+            )
+        return raw
 
     def open_seekable(self, key: str) -> BinaryIO:
         # A ZIP's table of contents is at its end, and its members are read
         # where the table says they start. Downloading 600 MB to a temporary
         # file first would put it in /tmp, which on the production host is
         # memory (PrivateTmp on tmpfs), so it is read in ranges instead.
+        validated = validate_key(key)
         client = httpx.Client(timeout=TIMEOUT, transport=self._sync_transport)
         try:
-            url, headers = self._request("HEAD", key)
+            url, headers = self._request("HEAD", validated)
             try:
                 response = client.send(client.build_request("HEAD", url, headers=headers))
             except httpx.HTTPError as error:
@@ -391,14 +453,32 @@ class R2WorkingStore:
         except BaseException:
             client.close()
             raise
-        ranges = _Ranges(lambda: self._request("GET", key), client, key, size)
-        return io.BufferedReader(ranges, buffer_size=_RANGE_CHUNK)
+        ranges = _Ranges(lambda: self._request("GET", validated), client, validated, size)
+        raw: BinaryIO = io.BufferedReader(ranges, buffer_size=_RANGE_CHUNK)
+        if self._cipher is not None:
+            return self._cipher.wrap_seekable_reader(raw, aad=validated)
+        prefix = raw.read(len(STREAM_MAGIC))
+        raw.seek(0)
+        if is_encrypted_stream_prefix(prefix):
+            raw.close()
+            raise StorageError(
+                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+            )
+        return raw
 
     async def load(self, key: str) -> bytes:
-        response = await self._send("GET", key)
+        validated = validate_key(key)
+        response = await self._send("GET", validated)
         if response.status_code == 404:
             raise ObjectNotFoundError(f"arbeidskopien {key} finnes ikke")
-        return self._check(response, "henting", 200).content
+        raw = self._check(response, "henting", 200).content
+        if self._cipher is not None:
+            return self._cipher.decrypt_stream_bytes(raw, aad=validated)
+        if is_encrypted_stream_prefix(raw):
+            raise StorageError(
+                "arbeidskopien er kryptert, men ingen krypteringsnøkkel er konfigurert"
+            )
+        return raw
 
     async def delete(self, key: str) -> None:
         # S3, and R2 with it, answers 204 whether or not the object was there.

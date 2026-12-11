@@ -200,19 +200,49 @@ const PATTERNS: readonly PatternRule[] = [
       `Org. no. ${orgnr}. Deleted ${nbDateToEn(closedAt)}, retained until ${nbDateToEn(retainUntil)}.`,
   },
   {
+    pattern: /^Privatperson \(uten org\.nr\.\)\. Slettet (.+?), oppbevares til (.+)\.$/,
+    replace: (_m, closedAt, retainUntil) =>
+      `Private individual (no org. no.). Deleted ${nbDateToEn(closedAt)}, retained until ${nbDateToEn(retainUntil)}.`,
+  },
+  {
     pattern: /^Slettes for godt (.+)$/,
     replace: (_m, when) => `Permanently deleted ${nbDateToEn(when)}`,
+  },
+  // OAuth company selector option for private individuals (with or without API disabled)
+  {
+    pattern: /^(.+) \(Privatperson\)( – API avslått)?$/,
+    replace: (_m, name, disabled) =>
+      `${name} (Private individual)${disabled ? ' – API disabled' : ''}`,
   },
   // OAuth company selector option with API disabled
   {
     pattern: /^(.+) – API avslått$/,
     replace: '$1 – API disabled',
   },
+  {
+    pattern: /^Vi fikk ikke startet kobling til (.+)\.$/,
+    replace: 'Could not start linking to $1.',
+  },
+  {
+    pattern: /^Du logger inn med (.+)\.$/,
+    replace: (_m, methods) => {
+      const translated = methods
+        .replace(/\be-post og passord\b/g, 'email and password')
+        .replace(/\b eller \b/g, ' or ')
+        .replace(/\b og \b/g, ' and ');
+      return `You sign in with ${translated}.`;
+    },
+  },
 ];
 
 const bundle: TranslationBundle = {
   exact: {
     // --- /bekreft-epost/ ---
+    'Ugyldig videresendingslenke fra serveren.': 'Invalid redirect URL from the server.',
+    'Ugyldig OAuth-klient eller uregistrert tilbakekoblingsadresse.':
+      'Invalid OAuth client or unregistered callback URL.',
+    'Du logger inn med BankID.': 'You sign in with BankID.',
+    'Kontoen har ingen innlogging.': 'This account has no sign-in method.',
     'Bekreft e-post | Myntos': 'Confirm email | Myntos',
     'Bekrefter adressen …': 'Confirming address …',
     'Adressen er bekreftet': 'Address confirmed',
@@ -281,6 +311,8 @@ const bundle: TranslationBundle = {
     'Tilbake til innlogging': 'Back to sign in',
     'Sjekk innboksen din': 'Check your inbox',
     'Skriv e-postadressen du logger inn med.': 'Enter the email address you sign in with.',
+    'Fullfør sikkerhetskontrollen før du sender forespørselen.':
+      'Complete the security check before submitting your request.',
     'Denne installasjonen av Myntos sender ikke e-post, så passordet kan ikke tilbakestilles herfra. Kontakt den som drifter den.':
       'This Myntos installation does not send email, so passwords cannot be reset here. Contact your administrator.',
     'Vi fikk ikke sendt forespørselen. Prøv en gang til.':
@@ -651,6 +683,8 @@ const bundle: TranslationBundle = {
       'An account created with BankID signs in only with BankID. You can switch to email and password later under "Your account".',
     'Vi fikk ikke opprettet kontoen.': 'We could not create the account.',
     'Fyll inn navn, e-postadresse og passord.': 'Enter your name, email address, and password.',
+    'Fullfør sikkerhetskontrollen før du oppretter konto.':
+      'Complete the security check before creating an account.',
 
     // --- /registrert/ ---
     'Konto opprettet | Myntos': 'Account created | Myntos',

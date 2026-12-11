@@ -36,10 +36,10 @@ MVA-melding.
 ## Steps
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. In the list «Fakturaer», find the unpaid invoice and press **«Tapsfør fordring»** on
-   its row.
-3. A card titled «Tapsfør fordring for faktura …» opens above the list, showing the
-   original amount and the remaining open balance to be written off.
+2. In the list «Utstedte fakturaer og utkast», click the unpaid invoice to open
+   its detail card, then press **«Tapsfør fordring»**.
+3. A card titled «Tapsfør fordring for faktura …» opens below the compact list,
+   showing the original amount and the remaining open balance to be written off.
 4. Fill in:
    - **«Tapsføringsdato»**: defaults to today (cannot be before the invoice date or in the
      future).

@@ -6,21 +6,21 @@ through the three validators a receiving Peppol access point runs, from the
 artefacts their owners publish, vendored under ``tests/fixtures/ehf`` (see the
 README there for versions, sources and licences):
 
-1. the **OASIS UBL 2.1 XSD** — element names, order and data types;
-2. the **CEN EN 16931 Schematron** — the semantic model: totals, VAT breakdown,
-   which category needs which reason;
-3. the **Peppol BIS Billing 3.0 Schematron** — Peppol's restrictions on top,
+1. the **OASIS UBL 2.1 XSD**: element names, order and data types;
+2. the **CEN EN 16931 Schematron**: the semantic model (totals, VAT breakdown,
+   which category needs which reason);
+3. the **Peppol BIS Billing 3.0 Schematron**: Peppol's restrictions on top,
    including the Norwegian national rules (NO-R-*).
 
 Golden fixtures in the sense the SAF-T plan uses the word: the official
 artefacts, unmodified, plus the official example documents as a control. If the
-examples ever stop validating, the validator is broken, not the generator — and
-a validator that passes everything is worse than none, so a deliberately broken
+examples ever stop validating, the validator is broken, not the generator.
+And a validator that passes everything is worse than none, so a deliberately broken
 document has to fail as well.
 
-The documents under test come from the **real code path** — company, draft,
+The documents under test come from the **real code path** (company, draft,
 issue, kreditnota over HTTP, and the frozen ``ehf_xml`` read back from the
-download endpoint — so a fix that only made a hand-built fixture pass would not
+download endpoint), so a fix that only made a hand-built fixture pass would not
 show up as a pass here.
 
 Saxon-HE (``saxonche``) runs the Schematron because both rule sets are XSLT 2.0
@@ -94,8 +94,8 @@ class Validator:
         # CEN publishes its rules pre-compiled to XSLT; that file is used as is.
         self._cen = xslt.compile_stylesheet(stylesheet_file=str(CEN_XSLT))
 
-        # Peppol publishes only the .sch — its own tooling compiles it at run
-        # time — so it is compiled here, with SchXslt, from the unmodified
+        # Peppol publishes only the .sch (its own tooling compiles it at run
+        # time), so it is compiled here, with SchXslt, from the unmodified
         # upstream file. Vendoring a generated XSLT instead would put a file in
         # the tree that no upstream checksum can vouch for.
         compiler = xslt.compile_stylesheet(stylesheet_file=str(SCHXSLT))
@@ -130,8 +130,8 @@ class Validator:
 def _findings(source: str, report: str) -> list[Finding]:
     """The failed assertions and successful reports in an SVRL document.
 
-    Both count. ISO Schematron lets a rule be written either way round — assert
-    something must hold, or report when something does — and an SVRL reader
+    Both count. ISO Schematron lets a rule be written either way round (assert
+    something must hold, or report when something does), and an SVRL reader
     that only looked at ``failed-assert`` would silently skip every rule written
     as a report.
     """
@@ -195,7 +195,7 @@ def test_the_official_examples_are_all_there() -> None:
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=[path.name for path in EXAMPLES])
 def test_the_official_peppol_examples_validate(example: Path) -> None:
-    """If these fail, the validator is wrong — not the generator."""
+    """If these fail, the validator is wrong, not the generator."""
     findings = validator().validate(example.read_text(encoding="utf-8"))
     assert fatal(findings) == []
 
@@ -229,7 +229,7 @@ def test_a_broken_document_is_caught_by_every_layer() -> None:
 
 # Warnings the generator is allowed to produce, each for a reason that is written
 # down in docs/integrations/efaktura.md. Anything else is either a fix or a new
-# line here and there — never a silent pass.
+# line here and there, never a silent pass.
 #
 # NO-R-002 asks every Norwegian seller for "Foretaksregisteret", but § 5-1-2
 # requires it only of the forms that are registered there (AS, ASA, NUF). An
@@ -280,7 +280,7 @@ def test_awkward_arithmetic_still_adds_up_for_the_validator(client: TestClient) 
 
     The validators recompute every line (PEPPOL-EN16931-R120) and every group
     (BR-CO-17) from what the document says, with a rounding tolerance of their
-    own — so this is where a disagreement between our rounding and theirs would
+    own, so this is where a disagreement between our rounding and theirs would
     surface.
     """
     company = signed_in_company(client)
@@ -381,7 +381,7 @@ def test_the_foretaksregisteret_marking_validates(client: TestClient) -> None:
 
 
 def test_a_buyer_without_an_orgnr_is_unroutable_and_stays_refused(client: TestClient) -> None:
-    """A business buyer with no Norwegian orgnr — a foreign one, typically.
+    """A business buyer with no Norwegian orgnr (a foreign one, typically).
 
     There is no Peppol address to put in ``EndpointID``, so the document fails
     PEPPOL-EN16931-R010 and nothing in the generator can honestly fix that:

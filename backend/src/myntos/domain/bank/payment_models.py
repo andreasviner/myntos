@@ -112,6 +112,14 @@ class BankConsentStatus(enum.StrEnum):
     FEILET = "feilet"
 
 
+class BankPaymentKind(enum.StrEnum):
+    """Category of a live PSD2 outgoing payment or payroll instruction."""
+
+    DOMESTIC = "domestic"
+    CROSS_BORDER = "cross_border"
+    PAYROLL = "payroll"
+
+
 class PaymentBatch(Base):
     """One ISO 20022 pain.001.001.03 remittering batch awaiting approval, export, and status."""
 
@@ -283,6 +291,13 @@ class BankConsent(Base):
         nullable=True,
     )
     external_consent_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    bic: Mapped[str | None] = mapped_column(String(11), nullable=True)
+    bank_name: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    bank_branch: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    usage: Mapped[str] = mapped_column(String(16), nullable=False, default="BUSINESS")
+    provider_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sca_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    last_ztl_request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=BankConsentStatus.VENTER.value
     )
@@ -290,6 +305,7 @@ class BankConsent(Base):
     valid_days: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
     granted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("app_user.id", ondelete="SET NULL", name="fk_bank_consent_user"),
@@ -300,6 +316,254 @@ class BankConsent(Base):
     )
 
     bank_account: Mapped[CompanyBankAccount | None] = relationship()
+    connected_accounts: Mapped[list[BankConnectedAccount]] = relationship(
+        back_populates="consent",
+        cascade="all, delete-orphan",
+        order_by="BankConnectedAccount.id",
+    )
+
+
+class BankOnboarding(Base):
+    """Per-company PSD2 aggregator onboarding record (KYC and agreement signing).
+
+    Preserves the provider's raw lifecycle status (``Created``,
+    ``AwaitingCustomerAction``, ``Processing``, ``ManualHandling``, ``Accepted``,
+    ``Rejected``) and non-sensitive signer progress so multi-signer and
+    resume/cancel flows work cleanly across browser sessions without storing
+    personal identity numbers (``personalNumber``).
+    """
+
+    __tablename__ = "bank_onboarding"
+    __table_args__ = (
+        CheckConstraint("provider IN ('ztl','aritma','neonomics')", name="provider"),
+        Index("ix_bank_onboarding_company_prov", "company_id", "provider"),
+        Index("ix_bank_onboarding_ext_id", "external_onboarding_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_bank_onboard_company"),
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(String(24), nullable=False, default="ztl")
+    country_code: Mapped[str] = mapped_column(String(2), nullable=False, default="NO")
+    organization_number: Mapped[str] = mapped_column(String(32), nullable=False)
+    external_onboarding_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="Created")
+    signing_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    signers_json: Mapped[list[dict[str, object]]] = mapped_column(
+        _JSON_PAYLOAD, nullable=False, default=list
+    )
+    onboarding_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    redirect_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    international_payments_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    international_payments_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    last_ztl_request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_bank_onboard_user"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class BankConnectedAccount(Base):
+    """Bank-assigned AIS account ID discovered under an active :class:`BankConsent`.
+
+    Account IDs are opaque per-consent identifiers issued by the bank: they can
+    differ across consents and change when a consent is renewed, so they are
+    stored explicitly here rather than reconstructed from BBAN or IBAN.
+    """
+
+    __tablename__ = "bank_connected_account"
+    __table_args__ = (
+        CheckConstraint("provider IN ('ztl','aritma','neonomics')", name="provider"),
+        UniqueConstraint("consent_id", "external_account_id", name="uq_bank_conn_acct_ext"),
+        Index("ix_bank_conn_acct_company", "company_id", "provider"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_bank_conn_acct_company"),
+        nullable=False,
+    )
+    consent_id: Mapped[int] = mapped_column(
+        ForeignKey("bank_consent.id", ondelete="CASCADE", name="fk_bank_conn_acct_consent"),
+        nullable=False,
+    )
+    company_bank_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("company_bank_account.id", ondelete="SET NULL", name="fk_bank_conn_acct_ba"),
+        nullable=True,
+    )
+    provider: Mapped[str] = mapped_column(String(24), nullable=False, default="ztl")
+    external_account_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    bic: Mapped[str | None] = mapped_column(String(11), nullable=True)
+    bban: Mapped[str | None] = mapped_column(String(34), nullable=True)
+    iban: Mapped[str | None] = mapped_column(String(34), nullable=True)
+    country: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    account_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NOK")
+    owner_name: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    booked_balance: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    available_balance: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    balance_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    balance_fetched_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    consent: Mapped[BankConsent] = relationship(back_populates="connected_accounts")
+    company_bank_account: Mapped[CompanyBankAccount | None] = relationship()
+
+
+class BankPaymentInstruction(Base):
+    """Persisted live PSD2 payment or payroll instruction (domestic, cross-border/FX, payroll).
+
+    Payment creation and bank approval (SCA) are separate resources in ZTL V2.
+    Persisting the instruction before approval guarantees that aborting BankID
+    or closing the browser never orphans an unsigned payment: the user can
+    resume and start a fresh approval (or 2nd-approver four-eyes signing for
+    ``PartlySigned``) directly from Myntos.
+    """
+
+    __tablename__ = "bank_payment_instruction"
+    __table_args__ = (
+        CheckConstraint("provider IN ('ztl','aritma','neonomics')", name="provider"),
+        CheckConstraint("kind IN ('domestic','cross_border','payroll')", name="kind"),
+        CheckConstraint("amount > 0", name="pos_amount"),
+        Index("ix_bank_pay_instr_company_at", "company_id", "created_at"),
+        Index("ix_bank_pay_instr_ext_id", "external_payment_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("company.id", ondelete="CASCADE", name="fk_bank_pay_instr_company"),
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(String(24), nullable=False, default="ztl")
+    kind: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=BankPaymentKind.DOMESTIC.value
+    )
+    basket_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payment_batch_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payment_batch.id", ondelete="SET NULL", name="fk_bank_pay_instr_batch"),
+        nullable=True,
+    )
+    payment_batch_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payment_batch_item.id", ondelete="SET NULL", name="fk_bank_pay_instr_bitem"),
+        nullable=True,
+    )
+    consent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bank_consent.id", ondelete="SET NULL", name="fk_bank_pay_instr_consent"),
+        nullable=True,
+    )
+    connected_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bank_connected_account.id", ondelete="SET NULL", name="fk_bank_pay_instr_acct"),
+        nullable=True,
+    )
+    payroll_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payroll_run.id", ondelete="SET NULL", name="fk_bank_pay_instr_prun"),
+        nullable=True,
+    )
+
+    external_payment_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    external_approval_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    external_cancellation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    end_to_end_id: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    source_account: Mapped[str] = mapped_column(String(34), nullable=False)
+    source_currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NOK")
+    creditor_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    creditor_account: Mapped[str] = mapped_column(String(34), nullable=False)
+    creditor_bic: Mapped[str | None] = mapped_column(String(11), nullable=True)
+    creditor_country: Mapped[str] = mapped_column(String(2), nullable=False, default="NO")
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NOK")
+    due_date: Mapped[date] = mapped_column(Date, nullable=False)
+    remittance_type: Mapped[str] = mapped_column(String(20), nullable=False, default="message")
+    kid: Mapped[str | None] = mapped_column(String(25), nullable=True)
+    message: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    purpose_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
+
+    # Cross-border / FX quote snapshot returned verbatim by ZTL (never recomputed).
+    cost_amount: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    cost_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    exchange_rate: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    quote_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    is_forward: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    fx_terms_accepted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    insufficient_balance_warned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+
+    # Raw provider status and reason preserved verbatim to tolerate contract growth.
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="Unsigned")
+    status_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status_reason_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    approval_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    approval_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    cancellation_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cancellation_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    # Per-recipient payroll status entries for kind="payroll".
+    payroll_transactions_json: Mapped[list[dict[str, object]] | None] = mapped_column(
+        _JSON_PAYLOAD, nullable=True
+    )
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_detail: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_ztl_request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL", name="fk_bank_pay_instr_user"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+
+class BankWebhookEvent(Base):
+    """Idempotency ledger for verified inbound Open Banking lifecycle webhooks.
+
+    Deduplicates retries by ``(provider, event_id)`` and records ``occurred_at``
+    so out-of-order delayed deliveries never overwrite a newer resource state.
+    Contains only event envelope metadata, never secrets or personal data.
+    """
+
+    __tablename__ = "bank_webhook_event"
+    __table_args__ = (
+        UniqueConstraint("provider", "event_id", name="uq_bank_webhook_event_id"),
+        Index("ix_bank_webhook_event_res", "provider", "resource_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(24), nullable=False, default="ztl")
+    event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    delivery_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    processed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class OcrImportFile(Base):

@@ -285,6 +285,10 @@ export const EN_EXACT: TranslationDict = {
   'Ingen vaktbytte-forespørsler.': 'No shift swap requests.',
   Vakt: 'Shift',
   Årsak: 'Reason',
+  'F.eks. Tannlegetime eller bytter gjerne med fredag':
+    'E.g. Dentist appointment or happy to swap with Friday',
+  'Lagrer …': 'Saving …',
+  'Kunne ikke laste vaktplanen.': 'Could not load the shift schedule.',
 
   // --- ferie.astro (Vacation & absence) ---
   'Be arbeidsgiver koble kontoen din til en ansattoppføring for å se feriesaldo og søke ferie.':
@@ -308,6 +312,8 @@ export const EN_EXACT: TranslationDict = {
   'Kunne ikke trekke tilbake.': 'Could not withdraw request.',
   'Søknaden er sendt til leder for godkjenning.': 'Request submitted to your manager for approval.',
   'Kunne ikke sende inn søknaden.': 'Could not submit request.',
+  'Sender inn …': 'Submitting …',
+  'Kunne ikke laste ferie og fravær.': 'Could not load vacation and absence.',
 
   // --- utlegg.astro (Expenses & travel) ---
   'Nytt utlegg eller reiseregning': 'New expense or travel claim',
@@ -348,7 +354,23 @@ export const EN_EXACT: TranslationDict = {
   'Oppgi antall kilometer.': 'Enter number of kilometres.',
   'Utlegg/reiseregning sendt inn som utkast til godkjenning.':
     'Expense/travel claim submitted as draft for approval.',
+  'Utlegg/reiseregning lagret som utkast med kvittering vedlagt.':
+    'Expense/travel claim saved as draft with receipt attached.',
   'Kunne ikke lagre utlegget.': 'Could not save the expense.',
+  'Bekreft sletting': 'Confirm delete',
+  'Sletter …': 'Deleting …',
+  'Laster opp …': 'Uploading …',
+  'Legger ved kvittering …': 'Attaching receipt …',
+  'Kunne ikke legge ved kvitteringen.': 'Could not attach receipt.',
+  'Fant ingen tekst på bildet, men kvitteringen legges ved når du sender inn.':
+    'No text detected, but the receipt will still be attached on submit.',
+  'Kvittering lest og klar som vedlegg:': 'Receipt scanned and queued to attach:',
+  'Oppgi en tittel for utlegget.': 'Enter a title for the expense.',
+  'Velg en dato.': 'Choose a date.',
+  'Oppgi en kort beskrivelse.': 'Enter a brief description.',
+  'Kunne ikke laste utlegg og satser.': 'Could not load expenses and rates.',
+  'Laster ned …': 'Downloading …',
+  'Kunne ikke laste ned PDF.': 'Could not download PDF.',
 
   // Backend per diem (diett) rate labels
   'Dagsreise 6 til 12 timer': 'Day trip 6 to 12 hours',
@@ -378,6 +400,14 @@ export const EN_EXACT: TranslationDict = {
   'Velg KI-nivå': 'Choose AI level',
   Lite: 'Lite',
   Gratis: 'Free',
+  Tenkende: 'Thinking',
+  'KI-assistent er ikke aktivert på denne installasjonen':
+    'AI assistant is not enabled on this installation',
+  'Denne selvhostede installasjonen kjører Myntos uten KI-tillegg. Alle andre sider i ansattportalen fungerer som vanlig.':
+    'This self-hosted installation runs Myntos without the AI plugin. All other pages in the employee portal work as normal.',
+  'Kunne ikke slette samtalen.': 'Could not delete the conversation.',
+  'Kunne ikke åpne samtalen.': 'Could not open the conversation.',
+  'Kunne ikke laste KI-assistenten.': 'Could not load the AI assistant.',
   'Spør om dine egne vakter, feriedager, lønnsslipper, utlegg eller timer.':
     'Ask about your own shifts, vacation days, payslips, expenses, or hours.',
   'Hvor mange feriedager har jeg igjen i år?': 'How many vacation days do I have left this year?',
@@ -421,6 +451,9 @@ export const EN_EXACT: TranslationDict = {
   Opprettet: 'Created',
   'Agentnøkkelen ble trukket tilbake.': 'The agent key was revoked.',
   'Kunne ikke opprette nøkkel.': 'Could not create key.',
+  'Kunne ikke trekke tilbake nøkkelen.': 'Could not revoke the key.',
+  'Kunne ikke hente agentnøkler.': 'Could not load agent keys.',
+  'Kunne ikke laste kontoinformasjon.': 'Could not load account information.',
 
   // --- logg-inn.astro (Sign in) ---
   'Logg inn på Ansattportal': 'Sign in to Employee Portal',
@@ -440,7 +473,33 @@ export const EN_EXACT: TranslationDict = {
   Engangskode: 'One-time code',
   'Bekreft kode': 'Verify code',
   'Innlogging feilet.': 'Sign in failed.',
+  'Innloggingen feilet. Prøv en gang til.': 'Sign-in failed. Please try again.',
   'Ugyldig kode.': 'Invalid code.',
+  'Bekrefter …': 'Verifying …',
+  'Logger inn …': 'Signing in …',
+  'Fyll ut både e-postadresse og passord.': 'Enter both email address and password.',
+  'Skriv inn engangskoden.': 'Enter the one-time code.',
+  'Vi fikk ikke hentet innloggingsmetodene. Passord virker fortsatt.':
+    'Could not load external sign-in methods. Password sign-in still works.',
+  'Innloggingen ble avbrutt.': 'Sign-in was cancelled.',
+  'Innloggingen kunne ikke starte. Prøv igjen senere.':
+    'Sign-in could not be started. Please try again later.',
+  'Innloggingen tok for lang tid. Prøv en gang til.': 'Sign-in took too long. Please try again.',
+  'Innloggingen ble startet i en annen nettleser. Prøv igjen herfra.':
+    'Sign-in was started in another browser. Please try again from here.',
+  'Vi fikk ikke bekreftet kontoen din hos leverandøren. Prøv en gang til.':
+    'We could not verify your account with the provider. Please try again.',
+  'Leverandøren har ikke bekreftet e-postadressen din. Logg inn med e-post og passord i stedet.':
+    'The provider has not verified your email address. Sign in with email and password instead.',
+  'Kontoen er deaktivert.': 'This account is disabled.',
+  'Ingen Myntos-konto er koblet til denne BankID-en ennå. Logg inn på vanlig måte eller åpne invitasjonslenken på nytt.':
+    'No Myntos account is linked to this BankID yet. Sign in normally or reopen the invitation link.',
+  'Kontoen logger inn med BankID, og bare med BankID.':
+    'This account signs in with BankID, and only with BankID.',
+  'Kontoen logger inn med BankID. Velg BankID i stedet.':
+    'This account signs in with BankID. Choose BankID instead.',
+  'Innloggingen hos leverandøren ble avbrutt eller feilet. Prøv igjen.':
+    'Sign-in with the provider was cancelled or failed. Please try again.',
 
   // --- invitasjon.astro (Invitation) ---
   'Sjekker invitasjonen …': 'Checking invitation …',
@@ -479,6 +538,24 @@ export const EN_EXACT: TranslationDict = {
     'We blocked a request for a different company than the one you are viewing. Please reload the page.',
   'Fikk ikke kontakt med serveren.': 'Could not reach the server.',
   'KI svarte ikke akkurat nå.': 'AI did not respond right now.',
+
+  // --- Shared layout, accessibility, dialogs & auth actions ---
+  'Bytt til mørkt tema': 'Switch to dark theme',
+  'Bytt til lyst tema': 'Switch to light theme',
+  'Åpne meny': 'Open menu',
+  'Laster oversikten': 'Loading overview',
+  'Laster lønnsdata': 'Loading payroll data',
+  'Laster vaktplan': 'Loading shift schedule',
+  'Laster utlegg': 'Loading expenses',
+  'Laster ferie og fravær': 'Loading vacation and absence',
+  Nøkkeltall: 'Key figures',
+  Snarveier: 'Shortcuts',
+  'Logg ut og bytt konto': 'Sign out and switch account',
+  'Navn på nøkkel': 'Key name',
+  'Be om vaktbytte': 'Request shift swap',
+  'Begrunnelse (valgfri)': 'Reason (optional)',
+  Avbryt: 'Cancel',
+  'Send forespørsel': 'Send request',
 };
 
 function lookupExact(dict: Readonly<Record<string, string>>, key: string): string | undefined {
@@ -546,8 +623,25 @@ export const EN_PATTERNS: readonly PatternRule[] = [
     replace: (_m, amt) => `Tax-free card (${convertNorwegianKrToEn(amt)} used)`,
   },
   {
+    pattern: /^Kildeskatt\s+([\d.,]+)\s*%$/,
+    replace: (_m, pct) => `PAYE ${pct.replace(',', '.')}%`,
+  },
+  {
     pattern: /^Last ned (\d{4}) \(PDF\)$/,
     replace: 'Download $1 (PDF)',
+  },
+  {
+    pattern: /^inkl\.\s+ekstra\s+(.+)$/,
+    replace: (_m, amt) => `incl. extra ${convertNorwegianKrToEn(amt)}`,
+  },
+  {
+    pattern: /^Ekstra trekk:\s+(.+)$/,
+    replace: (_m, detail) =>
+      `Extra withholding: ${detail
+        .replace(/(-?[\d\s\u00a0]+,\d{2}\s*kr)/g, (v: string) => convertNorwegianKrToEn(v))
+        .replace(/\/mnd/g, '/mo')
+        .replace(/(\d+),(\d+)\s*%/g, '$1.$2%')
+        .replace(/(\d+)\s*%/g, '$1%')}`,
   },
   // ferie.astro dynamic strings
   {
@@ -563,6 +657,19 @@ export const EN_PATTERNS: readonly PatternRule[] = [
       const attText = att === '1' ? '1 attachment' : `${att} attachments`;
       return `${lineText} · ${attText}`;
     },
+  },
+  {
+    pattern: /^·\s*(\d+)\s+vedlegg$/,
+    replace: (_m, att) => `· ${att === '1' ? '1 attachment' : `${att} attachments`}`,
+  },
+  {
+    pattern:
+      /^Utkastet ble lagret, men vedlegget feilet:\s+(.+)\.\s+Du kan legge ved kvitteringen i listen under\.$/,
+    replace: 'Draft saved, but attaching receipt failed: $1. You can attach it in the list below.',
+  },
+  {
+    pattern: /^(\d+)\s+%$/,
+    replace: '$1%',
   },
   {
     pattern: /^Km-sats\s+(\d{4}):\s+(\d+)[.,](\d+)\s+kr\/km$/,
@@ -591,6 +698,12 @@ export const EN_PATTERNS: readonly PatternRule[] = [
   {
     pattern: /^Du er invitert til (.+)\.$/,
     replace: 'You have been invited to $1.',
+  },
+  {
+    pattern:
+      /^Du er innlogget som (.+), men invitasjonen er sendt til (.+)\. Logg ut for å godta med riktig konto\.$/,
+    replace:
+      'You are signed in as $1, but this invitation was sent to $2. Sign out to accept with the invited account.',
   },
   {
     pattern: /^Du er innlogget som (.+)\.$/,

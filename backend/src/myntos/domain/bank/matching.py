@@ -5,7 +5,7 @@ module ranks them, so the rule can be read and tested without a database.
 
 **A suggestion is never a match.** Nothing here writes anything. The register
 is the record, and a voucher becomes "the booking of this bank line" only when a
-person confirms it — the same rule that keeps a model's proposal off the ledger
+person confirms it: the same rule that keeps a model's proposal off the ledger
 until somebody has looked at it. A ranked list is the most this can honestly
 offer, because the evidence is circumstantial: the same amount, a date nearby,
 a name that resembles another name.
@@ -80,7 +80,7 @@ _WORD = re.compile(r"[0-9a-zæøå]+")
 
 @dataclass(frozen=True)
 class LineFacts:
-    """What the bank says about one movement — the half of the match we trust."""
+    """What the bank says about one movement: the half of the match we trust."""
 
     booking_date: date
     amount: Decimal

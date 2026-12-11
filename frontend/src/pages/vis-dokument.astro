@@ -460,6 +460,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_portal';
   import { clearStatus, el, setStatus, show } from '../lib/dom';
   import { fileSize, isoDate, kontonummer, orgnummer } from '../lib/format';
+  import { translateText } from '../lib/i18n';
   import { tokenFromFragment } from '../lib/links';
   import {
     formatCurrencyAmount,
@@ -545,7 +546,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
   function renderDocument(doc: PublicDocument): void {
     currentDoc = doc;
-    document.title = `${doc.document_subtitle} ${doc.document_number} | Myntos`;
+    document.title = `${translateText(doc.document_subtitle)} ${doc.document_number} | Myntos`;
 
     el('#doc-seller-eyebrow').textContent = doc.seller.name;
     el('#doc-heading').textContent = `${doc.document_subtitle} ${doc.document_number}`;
@@ -569,7 +570,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     const sellerLines = [
       doc.seller.address_line,
       [doc.seller.postal_code, doc.seller.city].filter(Boolean).join(' '),
-      `Org.nr. ${orgnummer(doc.seller.orgnr)}${doc.seller.vat_registered ? ' MVA' : ''}`,
+      doc.seller.orgnr
+        ? `Org.nr. ${orgnummer(doc.seller.orgnr)}${doc.seller.vat_registered ? ' MVA' : ''}`
+        : null,
       doc.seller.in_foretaksregisteret ? 'Foretaksregisteret' : null,
       [doc.seller.email, doc.seller.phone].filter(Boolean).join(' · '),
     ].filter((line): line is string => Boolean(line));

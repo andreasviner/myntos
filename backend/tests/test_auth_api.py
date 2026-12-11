@@ -1,11 +1,17 @@
 """Sign-up, sign-in and session handling over HTTP."""
 
-from typing import Any
+from datetime import timedelta
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from myntos.auth.sessions import resolve_session
+from myntos.core.clock import utc_now
 from myntos.core.config import get_settings
+from myntos.domain.identity.models import UserSession
 from myntos.domain.server_errors.recorder import RECORDER
 from tests.conftest import PASSWORD, TEST_ORIGIN, register, write
 
@@ -197,7 +203,7 @@ def test_cookie_writes_require_a_trusted_origin(client: TestClient) -> None:
     )
     assert response.status_code == 403
 
-    # Reads are unaffected — they change nothing.
+    # Reads are unaffected: they change nothing.
     assert (
         client.get("/api/v1/auth/me", headers={"Origin": "https://evil.example"}).status_code == 200
     )
@@ -312,6 +318,7 @@ def test_providers_endpoint_reports_nothing_unconfigured(client: TestClient) -> 
         "providers": [],
         # The test mailer counts as configured; see RecordingMailer.
         "email_delivery": True,
+        "turnstile_site_key": None,
     }
 
 
@@ -371,3 +378,117 @@ def test_register_rejects_blank_name_and_invalid_email_without_server_error(
     recorded = RECORDER.take()
     assert len(recorded) == 1
     assert recorded[0].exception == "fastapi.exceptions.RequestValidationError"
+
+
+def test_login_rejects_invalid_email_without_server_error(client: TestClient) -> None:
+    """User email typos on /auth/login return localized domain 422s, not ERROR logs."""
+    RECORDER.take()
+
+    bad_nb = write(
+        client,
+        "POST",
+        "/api/v1/auth/login",
+        json={"email": "ikke-en-epost", "password": PASSWORD},
+    )
+    assert bad_nb.status_code == 422
+    assert bad_nb.json()["code"] == "invalid_email"
+    assert "e-post" in bad_nb.json()["detail"].lower()
+
+    bad_en = client.post(
+        "/api/v1/auth/login",
+        json={"email": "kari@invalid", "password": PASSWORD},
+        headers={"Origin": TEST_ORIGIN, "Accept-Language": "en"},
+    )
+    assert bad_en.status_code == 422
+    assert bad_en.json()["code"] == "invalid_email"
+    assert bad_en.json()["detail"] == "Enter a valid email address."
+
+    assert RECORDER.take() == []
+
+    broken_contract = write(client, "POST", "/api/v1/auth/login", json={})
+    assert broken_contract.status_code == 422
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].exception == "fastapi.exceptions.RequestValidationError"
+
+
+class _StubSessionDb:
+    """Minimal AsyncSession double for exercising pool-disconnect retry paths."""
+
+    def __init__(self, outcomes: list[Any], *, in_tx: bool = False) -> None:
+        self._outcomes = list(outcomes)
+        self._in_tx = in_tx
+        self.scalar_calls = 0
+        self.rollback_calls = 0
+
+    def in_transaction(self) -> bool:
+        return self._in_tx
+
+    async def scalar(self, _query: Any) -> Any:
+        self.scalar_calls += 1
+        outcome = self._outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    async def rollback(self) -> None:
+        self.rollback_calls += 1
+        self._in_tx = False
+
+
+async def test_resolve_session_retries_once_after_invalidated_pool_connection() -> None:
+    """A dead pooled connection before the first read is rolled back and retried once."""
+    now = utc_now()
+    live_session = UserSession(
+        user_id=7,
+        token_hash="unused",
+        created_at=now,
+        last_seen_at=now,
+        expires_at=now + timedelta(days=1),
+    )
+    disconnect = OperationalError(
+        "SELECT 1",
+        {},
+        ConnectionResetError("connection was closed in the middle of operation"),
+        connection_invalidated=True,
+    )
+
+    db = _StubSessionDb([disconnect, live_session], in_tx=False)
+    resolved = await resolve_session(cast(AsyncSession, db), "opaque-token")
+    assert resolved is live_session
+    assert db.scalar_calls == 2
+    assert db.rollback_calls == 1
+
+    # Persistent outage still raises on the second attempt (never swallowed).
+    db_down = _StubSessionDb([disconnect, disconnect], in_tx=False)
+    with pytest.raises(OperationalError):
+        await resolve_session(cast(AsyncSession, db_down), "opaque-token")
+    assert db_down.scalar_calls == 2
+    assert db_down.rollback_calls == 1
+
+
+async def test_resolve_session_does_not_retry_inside_existing_tx_or_non_disconnect_error() -> None:
+    """Never roll back an active transaction or retry non-disconnect DB errors."""
+    disconnect = OperationalError(
+        "SELECT 1",
+        {},
+        ConnectionResetError("connection was closed"),
+        connection_invalidated=True,
+    )
+    in_tx_db = _StubSessionDb([disconnect], in_tx=True)
+    with pytest.raises(OperationalError):
+        await resolve_session(cast(AsyncSession, in_tx_db), "opaque-token")
+    assert in_tx_db.scalar_calls == 1
+    assert in_tx_db.rollback_calls == 0
+
+    non_disconnect = OperationalError(
+        "SELECT 1",
+        {},
+        RuntimeError("statement timeout"),
+        connection_invalidated=False,
+    )
+    other_err_db = _StubSessionDb([non_disconnect], in_tx=False)
+    with pytest.raises(OperationalError):
+        await resolve_session(cast(AsyncSession, other_err_db), "opaque-token")
+    assert other_err_db.scalar_calls == 1
+    assert other_err_db.rollback_calls == 0

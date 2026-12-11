@@ -16,7 +16,8 @@ import type {
 
 export const EKOM_ANNUAL_CAP_2026 = 4392;
 export const EKOM_MONTHLY_CAP_2026 = 366;
-export const FIRMABIL_BRACKET_2026 = 362300;
+export const FIRMABIL_BRACKET_2025 = 362300;
+export const FIRMABIL_BRACKET_2026 = 370300;
 
 export const BENEFIT_KIND_OPTIONS: ReadonlyArray<{ code: BenefitKind; label: string; account: string }> = [
   { code: 'ekom', label: 'EKOM (telefon / bredbånd, 366 kr/mnd)', account: '5210' },
@@ -140,9 +141,10 @@ export function contractStatusMeta(status: string): { label: string; tone: Statu
 }
 
 /**
- * Estimate 2026 monthly taxable company-car benefit (firmabil) for live form preview.
+ * Estimate monthly taxable company-car benefit (firmabil) for live form preview.
  * Mirrors backend `myntos.domain.lonn.benefits.compute_firmabil_monthly_value`:
- * 30 % up to 362 300 kr + 20 % above, with 75 % basis when car is older than 3 years on Jan 1.
+ * 30 % up to 370 300 kr (2026; 362 300 kr in 2025) + 20 % above, with 75 % basis
+ * when car is older than 3 years on Jan 1.
  */
 export function estimateFirmabilMonthly2026(
   listPriceNok: number,
@@ -155,8 +157,9 @@ export function estimateFirmabilMonthly2026(
     Number.isFinite(firstRegYear) &&
     incomeYear - firstRegYear > 3;
   const basis = isOlderThan3Years ? listPriceNok * 0.75 : listPriceNok;
-  const low = Math.min(basis, FIRMABIL_BRACKET_2026);
-  const high = Math.max(0, basis - FIRMABIL_BRACKET_2026);
+  const bracket = incomeYear <= 2025 ? FIRMABIL_BRACKET_2025 : FIRMABIL_BRACKET_2026;
+  const low = Math.min(basis, bracket);
+  const high = Math.max(0, basis - bracket);
   const annual = low * 0.3 + high * 0.2;
   const monthly = Math.round((annual / 12) * 100) / 100;
   return monthly.toFixed(2);

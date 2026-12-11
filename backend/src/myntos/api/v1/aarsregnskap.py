@@ -82,6 +82,7 @@ from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.altinn.errors import SystemUserNotApprovedError
 from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.identity.access import Permission, require_permission
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.integrations import brreg as brreg_client
 from myntos.integrations.aarsregnskap import (
     AarsregnskapClient,
@@ -284,7 +285,7 @@ class AarsregnskapFilingResponse(BaseModel):
 
 class AarsregnskapOverviewResponse(BaseModel):
     company_id: int
-    orgnr: str
+    orgnr: str | None
     company_name: str
     organisation_form: str | None
     year: int
@@ -788,7 +789,8 @@ async def fetch_aarsregnskap_from_brreg(
     Does not touch the general ledger or Altinn. Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
-    records = await _fetch_brreg_regnskap(context.company.orgnr)
+    orgnr = require_company_orgnr(context.company, feature="Årsregnskap (RR-0002)")
+    records = await _fetch_brreg_regnskap(orgnr)
     before = await aarsregnskap_service.build_computed(
         db, context.company, payload.aar, today=_today_norway()
     )
@@ -894,6 +896,7 @@ async def preview_aarsregnskap_xml(
     ``brg/aarsregnskap-vanlig-202406`` schemas. Needs ``ledger:read``.
     """
     require_permission(context.membership.role, Permission.LEDGER_READ)
+    require_company_orgnr(context.company, feature="Årsregnskap (RR-0002)")
     year = aar if aar is not None else _default_year()
     computed = await aarsregnskap_service.build_computed(
         db, context.company, year, today=_today_norway()
@@ -988,6 +991,7 @@ async def prepare_with_systembruker(
     Needs ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    orgnr = require_company_orgnr(context.company, feature="Årsregnskap (RR-0002)")
     app_url = _require_app_url()
     settings = get_settings()
     if not is_systemuser_available(settings):
@@ -1031,11 +1035,11 @@ async def prepare_with_systembruker(
 
     try:
         altinn_token = await machine_tokens().get_token(
-            systemuser_org=context.company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sys_user.external_ref,
         )
         prepared = await _client_for(app_url).prepare_and_lock(
-            organisation_number=context.company.orgnr,
+            organisation_number=orgnr,
             hovedskjema_xml=hoved_xml,
             underskjema_xml=under_xml,
             token=altinn_token,
@@ -1180,6 +1184,7 @@ async def prepare_or_submit_with_idporten(
     ``ledger:write``.
     """
     require_permission(context.membership.role, Permission.LEDGER_WRITE)
+    orgnr = require_company_orgnr(context.company, feature="Årsregnskap (RR-0002)")
     app_url = _require_app_url()
     computed = await aarsregnskap_service.build_computed(
         db, context.company, payload.aar, today=_today_norway()
@@ -1215,7 +1220,7 @@ async def prepare_or_submit_with_idporten(
     try:
         altinn_token = (await exchange_id_porten_token(id_porten_token)).value
         prepared = await client.prepare_and_lock(
-            organisation_number=context.company.orgnr,
+            organisation_number=orgnr,
             hovedskjema_xml=hoved_xml,
             underskjema_xml=under_xml,
             token=altinn_token,

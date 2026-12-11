@@ -39,7 +39,11 @@ from myntos.domain.faktura import mass as mass_service
 from myntos.domain.faktura import pakkseddel as pakkseddel_pdf
 from myntos.domain.faktura import portal as portal_service
 from myntos.domain.faktura import service as faktura_service
-from myntos.domain.faktura.models import DEFAULT_UNIT_CODE, ReminderKind
+from myntos.domain.faktura.models import (
+    DEFAULT_UNIT_CODE,
+    MAX_INVOICE_NOTE_LENGTH,
+    ReminderKind,
+)
 from myntos.domain.faktura.portal import PublicDocumentView
 from myntos.domain.faktura.portal_models import (
     CustomerGroup,
@@ -99,7 +103,7 @@ class CreatedShareLinkResponse(ShareLinkResponse):
 
 class PublicSellerResponse(BaseModel):
     name: str
-    orgnr: str
+    orgnr: str | None
     address_line: str | None
     postal_code: str | None
     city: str | None
@@ -317,7 +321,7 @@ class MassInvoiceRequest(BaseModel):
     delivery_date: date | None = None
     delivery_place: str | None = Field(default=None, max_length=255)
     order_reference: str | None = Field(default=None, max_length=128)
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     language: str | None = Field(default=None, max_length=8)
     currency_code: str = Field(default="NOK", min_length=3, max_length=3)
     exchange_rate: Decimal | None = None
@@ -471,7 +475,7 @@ class InkassoExportResponse(BaseModel):
     exported_at: datetime
     as_of_date: date
     creditor_name: str
-    creditor_orgnr: str
+    creditor_orgnr: str | None
     creditor_bank_account: str | None
     creditor_iban: str | None
     case_count: int
@@ -1029,7 +1033,7 @@ async def upload_faktura_vedlegg(
     drafts) to travel alongside the sales invoice.
 
     When uploaded on a draft invoice in a Peppol BIS Billing 3.0 format
-    (PDF, PNG, JPEG, CSV, XLSX, or ODS — ``ehf_compatible: true``), the file is
+    (PDF, PNG, JPEG, CSV, XLSX, or ODS; ``ehf_compatible: true``), the file is
     automatically embedded as Base64 inside ``cac:AdditionalDocumentReference``
     when the invoice is issued and delivered with the EHF over Peppol. Optional
     ``description`` is written to ``cbc:DocumentDescription``. Attachments
@@ -1313,7 +1317,7 @@ async def create_massefaktura_utkast(
     within one atomic database transaction.
 
     Never auto-issues invoices, never assigns invoice numbers, and never posts to the general
-    ledger — every generated draft must be reviewed and issued under Faktura (bokføringsforskriften
+    ledger; every generated draft must be reviewed and issued under Faktura (bokføringsforskriften
     § 5-1). Uses the group's ``default_payment_terms_days`` unless ``due_days`` is supplied.
 
     Refusals: 404 ``customer_group_not_found``; 422 ``invalid_customer_group`` if the group has

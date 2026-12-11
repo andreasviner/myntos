@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
-from myntos.core.clock import utc_now
+from myntos.core.clock import oslo_today, utc_now
 from myntos.core.config import Settings, get_settings
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.bilag.models import PDF_CONTENT_TYPE, VoucherExplanation
@@ -74,7 +74,7 @@ from myntos.domain.ledger.models import (
     Transaction,
     TransactionLine,
 )
-from myntos.domain.ledger.orgnr import validate_orgnr
+from myntos.domain.ledger.orgnr import require_company_orgnr, validate_orgnr
 from myntos.domain.ledger.posting import ZERO, quantize_money
 from myntos.domain.lonn import aga, benefits, feriepenger, payslip_pdf, pii, skattetrekk
 from myntos.domain.lonn.errors import (
@@ -215,6 +215,7 @@ async def get_settings_for_company(db: AsyncSession, company: Company) -> Payrol
         otp_provider_name=None,
         otp_provider_orgnr=None,
         default_payday_day=25,
+        show_manual_tax_withholding=False,
         updated_at=utc_now(),
     )
 
@@ -232,6 +233,7 @@ async def upsert_settings(
     otp_provider_name: str | None = None,
     otp_provider_orgnr: str | None = None,
     default_payday_day: int = 25,
+    show_manual_tax_withholding: bool | None = None,
 ) -> PayrollSettings:
     """Validate and save company payroll settings."""
     zone = aga.validate_aga_zone(aga_zone)
@@ -271,6 +273,7 @@ async def upsert_settings(
             otp_provider_name=clean_otp_name,
             otp_provider_orgnr=clean_otp_orgnr,
             default_payday_day=default_payday_day,
+            show_manual_tax_withholding=bool(show_manual_tax_withholding),
             updated_at=now,
             updated_by_user_id=user_id,
         )
@@ -284,6 +287,8 @@ async def upsert_settings(
         row.otp_provider_name = clean_otp_name
         row.otp_provider_orgnr = clean_otp_orgnr
         row.default_payday_day = default_payday_day
+        if show_manual_tax_withholding is not None:
+            row.show_manual_tax_withholding = show_manual_tax_withholding
         row.updated_at = now
         row.updated_by_user_id = user_id
 
@@ -317,6 +322,53 @@ def _validate_occupation_code(raw: str) -> str:
             "yrkeskode (STYRK-08) må være 7 siffer (for eksempel 1120105 for daglig leder)"
         )
     return cleaned
+
+
+def _validate_standing_extra_tax_amount(raw: Decimal | None) -> Decimal | None:
+    """Validate standing monthly voluntary extra tax in NOK (>= 0; 0 or None means none)."""
+    if raw is None:
+        return None
+    if raw < ZERO:
+        raise InvalidPayrollDataError("frivillig ekstra skattetrekk (beløp) kan ikke være negativt")
+    if raw == ZERO:
+        return None
+    return quantize_money(raw)
+
+
+def _validate_standing_extra_tax_min_percent(raw: Decimal | None) -> Decimal | None:
+    """Validate standing voluntary minimum tax rate in percent (> 0 and <= 100, or None)."""
+    if raw is None:
+        return None
+    if raw <= ZERO or raw > Decimal("100"):
+        raise InvalidPayrollDataError("minimum skatteprosent må være større enn 0 og høyst 100 %")
+    return raw.quantize(Decimal("0.01"))
+
+
+def _validate_override_extra_tax_amount(raw: Decimal | None) -> Decimal | None:
+    """Validate per-run override extra withholding in NOK (None=inherit, 0=disable, >0=set)."""
+    if raw is None:
+        return None
+    if raw < ZERO:
+        raise InvalidPayrollDataError("frivillig ekstra skattetrekk (beløp) kan ikke være negativt")
+    return quantize_money(raw)
+
+
+def _validate_override_extra_tax_min_percent(raw: Decimal | None) -> Decimal | None:
+    """Validate per-run override minimum tax rate (None=inherit, 0=disable, >0..100=set)."""
+    if raw is None:
+        return None
+    if raw < ZERO or raw > Decimal("100"):
+        raise InvalidPayrollDataError("minimum skatteprosent må være mellom 0 og 100 %")
+    return raw.quantize(Decimal("0.01"))
+
+
+def _validate_override_target_forskuddstrekk(raw: Decimal | None) -> Decimal | None:
+    """Validate per-run target total withholding tax in NOK (None=automatic, >=0=set)."""
+    if raw is None:
+        return None
+    if raw < ZERO:
+        raise InvalidPayrollDataError("skattetrekk denne måneden kan ikke være negativt")
+    return quantize_money(raw)
 
 
 async def list_employees(
@@ -359,9 +411,12 @@ async def create_employee(
     city: str | None = None,
     country_code: str = "NO",
     feriepenger_rate: Decimal | None = None,
+    extra_tax_amount: Decimal | None = None,
+    extra_tax_min_percent: Decimal | None = None,
     settings: Settings | None = None,
 ) -> Employee:
     """Validate, encrypt ``fnr``, and create an employee on ``company``."""
+    require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     name = full_name.strip()
     if not name:
         raise InvalidPayrollDataError("den ansatte må ha et navn")
@@ -377,6 +432,8 @@ async def create_employee(
         if feriepenger_rate is not None
         else None
     )
+    clean_extra_amt = _validate_standing_extra_tax_amount(extra_tax_amount)
+    clean_extra_pct = _validate_standing_extra_tax_min_percent(extra_tax_min_percent)
 
     existing = await db.scalar(
         select(Employee.id).where(Employee.company_id == company.id, Employee.fnr_hmac == digest)
@@ -401,6 +458,8 @@ async def create_employee(
         postal_code=(postal_code or "").strip()[:16] or None,
         city=(city or "").strip()[:128] or None,
         country_code=clean_country,
+        extra_tax_amount=clean_extra_amt,
+        extra_tax_min_percent=clean_extra_pct,
         feriepenger_rate=clean_fp,
         is_active=True,
         created_at=now,
@@ -434,6 +493,12 @@ async def update_employee(
     country_code: str | None = None,
     feriepenger_rate: Decimal | None = None,
     clear_feriepenger_rate: bool = False,
+    extra_tax_amount: Decimal | None = None,
+    update_extra_tax_amount: bool = False,
+    clear_extra_tax_amount: bool = False,
+    extra_tax_min_percent: Decimal | None = None,
+    update_extra_tax_min_percent: bool = False,
+    clear_extra_tax_min_percent: bool = False,
     is_active: bool | None = None,
 ) -> Employee:
     emp = await get_employee(db, company, employee_id)
@@ -462,6 +527,14 @@ async def update_employee(
         emp.feriepenger_rate = None
     elif feriepenger_rate is not None:
         emp.feriepenger_rate = feriepenger.validate_feriepenger_rate(feriepenger_rate)
+    if clear_extra_tax_amount:
+        emp.extra_tax_amount = None
+    elif update_extra_tax_amount or extra_tax_amount is not None:
+        emp.extra_tax_amount = _validate_standing_extra_tax_amount(extra_tax_amount)
+    if clear_extra_tax_min_percent:
+        emp.extra_tax_min_percent = None
+    elif update_extra_tax_min_percent or extra_tax_min_percent is not None:
+        emp.extra_tax_min_percent = _validate_standing_extra_tax_min_percent(extra_tax_min_percent)
     if is_active is not None:
         emp.is_active = is_active
     emp.updated_at = utc_now()
@@ -539,6 +612,7 @@ async def fetch_skattekort_from_skatteetaten(
     settings: Settings | None = None,
 ) -> tuple[list[Employee], int]:
     """Fetch electronic tax cards from Skatteetaten via Maskinporten systembruker."""
+    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     cfg = settings or get_settings()
     if not is_skattekort_available(cfg):
         raise SkattekortNotAvailableError(
@@ -575,12 +649,12 @@ async def fetch_skattekort_from_skatteetaten(
     try:
         token = await get_token_provider().get_access_token(
             [ske_skattekort.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
         cards = await ske_skattekort.fetch_skattekort_for_employees(
             token,
-            orgnr=company.orgnr,
+            orgnr=orgnr,
             year=year,
             fnrs=list(fnr_to_emp.keys()),
             settings=cfg,
@@ -617,6 +691,8 @@ async def fetch_skattekort_from_skatteetaten(
         matched_emp.skattekort_source = "skatteetaten"
         matched_emp.skattekort_fetched_at = now
         matched_emp.skattekort_identifikator = card.identifikator
+        # Deliberately preserve extra_tax_amount and extra_tax_min_percent
+        # (skattebetalingsloven § 5-5 andre ledd) across Skatteetaten refreshes.
         matched_emp.updated_at = now
         updated_count += 1
 
@@ -709,6 +785,7 @@ async def update_employment(
     *,
     company: Company,
     employment_id: int,
+    start_date: date | None = None,
     monthly_salary: Decimal | None = None,
     fte_percent: Decimal | None = None,
     hours_per_week: Decimal | None = None,
@@ -719,6 +796,12 @@ async def update_employment(
     is_primary: bool | None = None,
 ) -> Employment:
     emp = await get_employment(db, company, employment_id)
+    effective_start = start_date if start_date is not None else emp.start_date
+    effective_end = None if clear_end_date else (end_date if end_date is not None else emp.end_date)
+    if effective_end is not None and effective_end < effective_start:
+        raise InvalidPayrollDataError("sluttdato kan ikke være før startdato")
+    if start_date is not None:
+        emp.start_date = start_date
     if monthly_salary is not None:
         if monthly_salary < ZERO:
             raise InvalidPayrollDataError("månedslønn kan ikke være negativ")
@@ -737,8 +820,6 @@ async def update_employment(
         emp.end_date = None
         emp.end_reason = None
     elif end_date is not None:
-        if end_date < emp.start_date:
-            raise InvalidPayrollDataError("sluttdato kan ikke være før startdato")
         emp.end_date = end_date
         if end_reason is not None:
             emp.end_reason = end_reason.strip()[:64] or None
@@ -891,6 +972,37 @@ async def create_employee_benefit(
     return await get_employee_benefit(db, company, row.id)
 
 
+def _display_year_for_benefit(row: EmployeeBenefit, today: date) -> int:
+    """Income year to show or recalculate a benefit's statutory value against.
+
+    Ended benefits stay anchored to their end year; ongoing benefits use the
+    current income year (or the start year if scheduled in the future) so cars
+    crossing the 3-year FSFIN § 5-13-5 threshold reflect the 75 % basis.
+    """
+    if row.end_date is not None and row.end_date < today:
+        return row.end_date.year
+    return max(row.start_date.year, today.year)
+
+
+def effective_benefit_monthly_value(
+    row: EmployeeBenefit,
+    *,
+    year: int | None = None,
+) -> Decimal:
+    """Return the effective monthly taxable value of ``row`` for ``year`` (default current year)."""
+    today = oslo_today()
+    target_year = year if year is not None else _display_year_for_benefit(row, today)
+    return benefits.resolve_benefit_for_year(
+        benefit_kind=row.benefit_kind,
+        stored_monthly_value=row.monthly_taxable_value,
+        car_list_price=row.car_list_price,
+        car_first_reg_year=row.car_first_reg_year,
+        start_year=row.start_date.year,
+        year=target_year,
+        reference_year=today.year,
+    ).monthly_taxable_value
+
+
 async def update_employee_benefit(
     db: AsyncSession,
     *,
@@ -901,6 +1013,7 @@ async def update_employee_benefit(
     car_list_price: Decimal | None = None,
     car_first_reg_year: int | None = None,
     recalculate_value: bool = False,
+    year: int | None = None,
     active: bool | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
@@ -929,12 +1042,13 @@ async def update_employee_benefit(
             raise InvalidPayrollDataError("ugyldig førstegangsregistreringsår for firmabil")
         row.car_first_reg_year = car_first_reg_year
     if recalculate_value or monthly_taxable_value is not None:
+        target_year = year if year is not None else _display_year_for_benefit(row, oslo_today())
         row.monthly_taxable_value = benefits.resolve_benefit_monthly_value(
             benefit_kind=row.benefit_kind,
             monthly_taxable_value=None if recalculate_value else monthly_taxable_value,
             car_list_price=row.car_list_price,
             car_first_reg_year=row.car_first_reg_year,
-            year=row.start_date.year,
+            year=target_year,
         )
     if active is not None:
         row.active = active
@@ -1331,7 +1445,14 @@ async def delete_pay_code(db: AsyncSession, *, company: Company, pay_code_id: in
 
 @dataclass(frozen=True)
 class LineOverrideInput:
-    """Optional per-employee adjustments when creating/previewing a payroll run."""
+    """Optional per-employee adjustments when creating/previewing a payroll run.
+
+    ``extra_tax_amount`` and ``extra_tax_min_percent`` follow a three-state
+    override contract: ``None`` inherits the employee's standing setting,
+    ``Decimal("0.00")`` explicitly disables voluntary extra withholding for this
+    run, and ``> 0`` overrides it for this run only (including on ``halv_skatt``
+    runs).
+    """
 
     employee_id: int
     base_salary: Decimal | None = None
@@ -1339,6 +1460,27 @@ class LineOverrideInput:
     other_taxable: Decimal = ZERO
     vacation_deduction: Decimal = ZERO
     holiday_pay_payout: Decimal | None = None
+    extra_tax_amount: Decimal | None = None
+    extra_tax_min_percent: Decimal | None = None
+    target_forskuddstrekk: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class DraftLineOverridePatch:
+    """Partial per-employee adjustment when editing an existing draft payroll run."""
+
+    employee_id: int
+    base_salary: Decimal | None = None
+    bonus: Decimal | None = None
+    other_taxable: Decimal | None = None
+    vacation_deduction: Decimal | None = None
+    holiday_pay_payout: Decimal | None = None
+    extra_tax_amount: Decimal | None = None
+    extra_tax_min_percent: Decimal | None = None
+    clear_extra_tax_amount_override: bool = False
+    clear_extra_tax_min_percent_override: bool = False
+    target_forskuddstrekk: Decimal | None = None
+    clear_target_forskuddstrekk_override: bool = False
 
 
 @dataclass(frozen=True)
@@ -1471,6 +1613,10 @@ class ComputedRunLine:
     otp_basis: Decimal
     otp_amount: Decimal
     prior_year_accrued_aga_released: Decimal
+    extra_forskuddstrekk: Decimal = ZERO
+    extra_tax_override_amount: Decimal | None = None
+    extra_tax_override_min_percent: Decimal | None = None
+    target_forskuddstrekk_override: Decimal | None = None
     travel_tax_free: Decimal = ZERO
     travel_taxable: Decimal = ZERO
     net_deduction: Decimal = ZERO
@@ -1783,6 +1929,7 @@ async def _load_travel_claims_for_payroll(
     company: Company,
     travel_claim_ids: Sequence[int],
     employees: Sequence[Employee],
+    allow_run_id: int | None = None,
 ) -> list[tuple[TravelClaim, Employee]]:
     """Validate and resolve travel claims to include in a payroll run."""
     if not travel_claim_ids:
@@ -1809,7 +1956,7 @@ async def _load_travel_claims_for_payroll(
             raise TravelClaimNotFoundError("finner ikke reiseregningen i dette selskapet")
         if claim.claim_type == ClaimType.KJOREBOK.value:
             raise InvalidPayrollDataError("ENK kjørebok kan ikke tas med i lønnskjøring")
-        if claim.payroll_run_id is not None:
+        if claim.payroll_run_id is not None and claim.payroll_run_id != allow_run_id:
             raise PayrollRunConflictError(
                 f"reiseregning nr. {claim.claim_number} er allerede koblet til en lønnskjøring "
                 "og kan ikke utbetales to ganger"
@@ -2335,6 +2482,7 @@ async def _compute_payroll_preview(
     overrides: Sequence[LineOverrideInput] = (),
     variable_lines: Sequence[VariableLineInput] = (),
     travel_claim_ids: Sequence[int] = (),
+    allow_run_id: int | None = None,
 ) -> tuple[PayrollPreview, list[tuple[TravelClaim, Employee]]]:
     """Compute a complete payroll run and resolve linked travel claims without writing."""
     if not 2020 <= year <= 2100:
@@ -2388,7 +2536,11 @@ async def _compute_payroll_preview(
         variable_lines, emp_by_id, pay_codes_by_id=pay_codes_by_id
     )
     resolved_claims = await _load_travel_claims_for_payroll(
-        db, company=company, travel_claim_ids=travel_claim_ids, employees=employees
+        db,
+        company=company,
+        travel_claim_ids=travel_claim_ids,
+        employees=employees,
+        allow_run_id=allow_run_id,
     )
     claims_by_emp: dict[int, list[TravelClaim]] = {}
     for claim, emp in resolved_claims:
@@ -2450,6 +2602,8 @@ async def _compute_payroll_preview(
 
     computed_lines: list[ComputedRunLine] = []
     running_zone_1a_basis = ytd_company_aga_basis
+    today_year = oslo_today().year
+    used_provisional_benefit_rates = False
 
     for emp in employees:
         employment = _active_employment_for_period(emp.employments, period_start, period_end)
@@ -2480,6 +2634,30 @@ async def _compute_payroll_preview(
 
         if base < ZERO or bonus < ZERO or other_taxable < ZERO or vacation_deduction < ZERO:
             raise InvalidPayrollDataError(f"beløp for {emp.full_name} kan ikke være negative")
+
+        ov_extra_amt = (
+            _validate_override_extra_tax_amount(line_ov.extra_tax_amount)
+            if line_ov is not None
+            else None
+        )
+        ov_extra_pct = (
+            _validate_override_extra_tax_min_percent(line_ov.extra_tax_min_percent)
+            if line_ov is not None
+            else None
+        )
+        ov_target_tax = (
+            _validate_override_target_forskuddstrekk(line_ov.target_forskuddstrekk)
+            if line_ov is not None
+            else None
+        )
+        if ov_target_tax is not None and (
+            (ov_extra_amt is not None and ov_extra_amt > ZERO)
+            or (ov_extra_pct is not None and ov_extra_pct > ZERO)
+        ):
+            raise InvalidPayrollDataError(
+                "kan ikke kombinere fastsatt skattetrekk og ekstra skattetrekk i samme "
+                f"kjøring for {emp.full_name}"
+            )
 
         prior_fp, prior_aga_fp = prior_fp_map.get(emp.id, (ZERO, ZERO))
         if line_ov is not None and line_ov.holiday_pay_payout is not None:
@@ -2559,18 +2737,30 @@ async def _compute_payroll_preview(
         travel_tax_free = sum((c.tax_free_amount for c in emp_claims), ZERO)
         travel_taxable = sum((c.taxable_amount for c in emp_claims), ZERO)
 
-        computed_benefits = [
-            ComputedBenefitLine(
-                benefit_id=ben.id,
-                employee_id=emp.id,
+        computed_benefits: list[ComputedBenefitLine] = []
+        for ben in emp_benefits_raw:
+            resolved_ben = benefits.resolve_benefit_for_year(
                 benefit_kind=ben.benefit_kind,
-                description=ben.description,
-                gl_account=benefits.benefit_gl_account(ben.benefit_kind),
-                taxable_value=ben.monthly_taxable_value,
+                stored_monthly_value=ben.monthly_taxable_value,
+                car_list_price=ben.car_list_price,
+                car_first_reg_year=ben.car_first_reg_year,
+                start_year=ben.start_date.year,
+                year=year,
+                reference_year=today_year,
             )
-            for ben in emp_benefits_raw
-            if ben.monthly_taxable_value > ZERO
-        ]
+            if resolved_ben.provisional_rates:
+                used_provisional_benefit_rates = True
+            if resolved_ben.monthly_taxable_value > ZERO:
+                computed_benefits.append(
+                    ComputedBenefitLine(
+                        benefit_id=ben.id,
+                        employee_id=emp.id,
+                        benefit_kind=ben.benefit_kind,
+                        description=ben.description,
+                        gl_account=benefits.benefit_gl_account(ben.benefit_kind),
+                        taxable_value=resolved_ben.monthly_taxable_value,
+                    )
+                )
         taxable_benefits = sum((bl.taxable_value for bl in computed_benefits), ZERO)
 
         if (
@@ -2659,21 +2849,58 @@ async def _compute_payroll_preview(
             year=year,
             halv_skatt=halv_skatt,
         )
-        forskuddstrekk = withholding.amount
+        # Voluntary extra tax withholding (skattebetalingsloven § 5-5 andre ledd):
+        # standing employee settings are skipped automatically when taxable_basis <= 0
+        # (e.g. tax-free June holiday pay only) or on halv_skatt months (Nov/Dec) so
+        # half-tax is not silently defeated. An explicit per-run override always takes
+        # precedence (including 0.00 to disable standing extra tax for this run only).
+        skip_standing_extra = halv_skatt or withholding.taxable_basis <= ZERO
+        eff_extra_amount = (
+            ov_extra_amt
+            if ov_extra_amt is not None
+            else (ZERO if skip_standing_extra else (emp.extra_tax_amount or ZERO))
+        )
+        eff_extra_min_percent = (
+            (ov_extra_pct if ov_extra_pct > ZERO else None)
+            if ov_extra_pct is not None
+            else (None if skip_standing_extra else emp.extra_tax_min_percent)
+        )
         # Non-cash naturalytelser (taxable_benefits) increase tax & AGA basis but NEVER net cash!
-        net_pay = (
+        cash_before_tax = (
             gross_salary
             + holiday_pay_payout
             + travel_tax_free
             + travel_taxable
             - net_deduction
             - garnishment_deduction
-            - forskuddstrekk
         )
+        extra_tax_res = skattetrekk.apply_voluntary_extra_withholding(
+            base_tax=withholding.amount,
+            taxable_base=withholding.taxable_basis,
+            extra_tax_amount=eff_extra_amount,
+            extra_tax_min_percent=eff_extra_min_percent,
+            target_total_tax=ov_target_tax,
+            employee_name=emp.full_name,
+            max_payable_before_tax=cash_before_tax,
+        )
+        forskuddstrekk = extra_tax_res.total_tax
+        extra_forskuddstrekk = extra_tax_res.extra_tax
+        if extra_tax_res.clamped:
+            warnings.append(
+                f"Frivillig ekstra skattetrekk for {emp.full_name} ble begrenset til "
+                f"{extra_forskuddstrekk:.2f} kr (totalt forskuddstrekk {forskuddstrekk:.2f} kr) "
+                "slik at utbetalt nettolønn ikke blir negativ."
+            )
+        net_pay = cash_before_tax - forskuddstrekk
 
         # Feriepenger accrual: earned on feriepenger-eligible wages (never on prior-year
         # holiday pay payout, travel reimbursements, naturalytelser, or ineligible lines).
-        emp_base_fp_rate = emp.feriepenger_rate or settings_row.default_feriepenger_rate
+        # ``is None``, not ``or``: a 0 % override is falsy and would fall back to the default.
+        emp_base_fp_rate = (
+            emp.feriepenger_rate
+            if emp.feriepenger_rate is not None
+            else settings_row.default_feriepenger_rate
+        )
         fp_rate = feriepenger.effective_feriepenger_rate(
             emp_base_fp_rate, birth_date=emp.birth_date, year=year
         )
@@ -2770,6 +2997,10 @@ async def _compute_payroll_preview(
                 holiday_pay_payout=holiday_pay_payout,
                 gross_salary=gross_salary,
                 forskuddstrekk=forskuddstrekk,
+                extra_forskuddstrekk=extra_forskuddstrekk,
+                extra_tax_override_amount=ov_extra_amt,
+                extra_tax_override_min_percent=ov_extra_pct,
+                target_forskuddstrekk_override=ov_target_tax,
                 net_pay=net_pay,
                 feriepenger_basis=fp_calc.basis,
                 feriepenger_rate=fp_calc.rate,
@@ -2791,7 +3022,31 @@ async def _compute_payroll_preview(
             )
         )
 
+    if used_provisional_benefit_rates:
+        warnings.append(
+            f"Satser for naturalytelser (firmabil/EKOM) for {year} er ikke bekreftet ennå; "
+            f"foreløpige {benefits.LATEST_CONFIRMED_BENEFIT_YEAR}-satser er brukt."
+        )
+
     if not computed_lines:
+        has_future_employment = any(
+            e.start_date > period_end for emp in employees for e in emp.employments
+        )
+        has_zero_salary_employment = any(
+            _active_employment_for_period(emp.employments, period_start, period_end) is not None
+            for emp in employees
+        )
+        if has_zero_salary_employment:
+            raise InvalidPayrollDataError(
+                "ingen ansatte har aktivt arbeidsforhold med lønn for den valgte perioden. "
+                "Oppgi grunnlønn for måneden eller legg til en variabel lønnslinje."
+            )
+        if has_future_employment:
+            raise InvalidPayrollDataError(
+                "ingen ansatte har aktivt arbeidsforhold med lønn for den valgte perioden. "
+                "Kontroller startdatoen under Ansatte og skattekort -> Arbeidsforhold hvis du "
+                "registrerer en tidligere måned."
+            )
         raise InvalidPayrollDataError(
             "ingen ansatte har aktivt arbeidsforhold med lønn for den valgte perioden"
         )
@@ -2891,6 +3146,7 @@ async def create_payroll_run_draft(
     travel_claim_ids: Sequence[int] = (),
 ) -> PayrollRun:
     """Create a mutable ``utkast`` payroll run from :func:`preview_payroll_run`."""
+    require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     if travel_claim_ids:
         # Lock targeted travel claims up front so two concurrent draft runs
         # cannot attach the same claim to different payroll runs.
@@ -2961,6 +3217,10 @@ async def create_payroll_run_draft(
             holiday_pay_payout=ln.holiday_pay_payout,
             gross_salary=ln.gross_salary,
             forskuddstrekk=ln.forskuddstrekk,
+            extra_forskuddstrekk=ln.extra_forskuddstrekk,
+            extra_tax_override_amount=ln.extra_tax_override_amount,
+            extra_tax_override_min_percent=ln.extra_tax_override_min_percent,
+            target_forskuddstrekk_override=ln.target_forskuddstrekk_override,
             net_pay=ln.net_pay,
             feriepenger_basis=ln.feriepenger_basis,
             feriepenger_rate=ln.feriepenger_rate,
@@ -2982,25 +3242,25 @@ async def create_payroll_run_draft(
     await db.flush()
 
     for line_row, computed in zip(run.lines, preview.lines, strict=True):
-        for vl in computed.variable_lines:
+        for cvl in computed.variable_lines:
             db.add(
                 PayrollVariableLine(
                     company_id=company.id,
                     payroll_run_id=run.id,
                     payroll_run_line_id=line_row.id,
-                    employee_id=vl.employee_id,
-                    pay_code_id=vl.pay_code_id,
-                    kind=vl.kind,
-                    description=vl.description,
-                    hours=vl.hours,
-                    rate=vl.rate,
-                    amount=vl.amount,
-                    gl_account=vl.gl_account,
-                    aga_liable=vl.aga_liable,
-                    taxable=vl.taxable,
-                    amelding_beskrivelse=vl.amelding_beskrivelse,
-                    feriepenger_eligible=vl.feriepenger_eligible,
-                    is_net_deduction=vl.is_net_deduction,
+                    employee_id=cvl.employee_id,
+                    pay_code_id=cvl.pay_code_id,
+                    kind=cvl.kind,
+                    description=cvl.description,
+                    hours=cvl.hours,
+                    rate=cvl.rate,
+                    amount=cvl.amount,
+                    gl_account=cvl.gl_account,
+                    aga_liable=cvl.aga_liable,
+                    taxable=cvl.taxable,
+                    amelding_beskrivelse=cvl.amelding_beskrivelse,
+                    feriepenger_eligible=cvl.feriepenger_eligible,
+                    is_net_deduction=cvl.is_net_deduction,
                 )
             )
         for bl in computed.benefit_lines:
@@ -3071,10 +3331,344 @@ async def get_payroll_run(db: AsyncSession, company: Company, payroll_run_id: in
             selectinload(PayrollRun.lines).selectinload(PayrollRunLine.deduction_lines),
         )
         .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
+        .execution_options(populate_existing=True)
     )
     if row is None:
         raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
     return row
+
+
+async def update_payroll_run_draft(
+    db: AsyncSession,
+    *,
+    company: Company,
+    payroll_run_id: int,
+    payday: date | None = None,
+    is_june_settlement: bool | None = None,
+    halv_skatt: bool | None = None,
+    overrides: Sequence[DraftLineOverridePatch] | None = None,
+    variable_lines: Sequence[VariableLineInput] | None = None,
+    travel_claim_ids: Sequence[int] | None = None,
+) -> PayrollRun:
+    """Update an unposted ``utkast`` payroll run and recompute all tax, AGA, and OTP figures.
+
+    Posted and reversed runs are immutable (bokføringsloven) and refuse updates
+    with :class:`PayrollRunStateError` (HTTP 409). Omitting any field preserves
+    the draft's current value while recomputing withholding tax, holiday pay,
+    AGA, and OTP against the company's current settings and tax cards.
+    """
+    locked = await db.scalar(
+        select(PayrollRun)
+        .where(PayrollRun.id == payroll_run_id, PayrollRun.company_id == company.id)
+        .with_for_update()
+    )
+    if locked is None:
+        raise PayrollRunNotFoundError("finner ikke lønnskjøringen")
+    run = await get_payroll_run(db, company, payroll_run_id)
+    if run.status != PayrollRunStatus.UTKAST.value:
+        raise PayrollRunStateError(
+            "en bokført eller reversert lønnskjøring kan ikke endres. Bruk reversering for "
+            "bokførte lønnskjøringer."
+        )
+
+    effective_payday = payday if payday is not None else run.payday
+    effective_june = (
+        is_june_settlement if is_june_settlement is not None else run.is_june_settlement
+    )
+    effective_halv = halv_skatt if halv_skatt is not None else run.halv_skatt
+
+    # Build baseline per-employee overrides from the existing draft lines so partial
+    # updates (for example editing only one employee's base salary or changing payday)
+    # preserve other previously adjusted lines in the same draft.
+    baseline_overrides: dict[int, LineOverrideInput] = {}
+    for ln in run.lines:
+        # When toggling June settlement off, drop prior holiday_pay_payout unless explicitly passed.
+        # When toggling June settlement on (False -> True), pass None so auto-accrual computes it.
+        if not effective_june:
+            existing_hp: Decimal | None = None
+        elif not run.is_june_settlement:
+            existing_hp = None
+        else:
+            existing_hp = ln.holiday_pay_payout
+        baseline_overrides[ln.employee_id] = LineOverrideInput(
+            employee_id=ln.employee_id,
+            base_salary=ln.base_salary,
+            bonus=ln.bonus,
+            other_taxable=ln.other_taxable,
+            vacation_deduction=ln.vacation_deduction,
+            holiday_pay_payout=existing_hp,
+            extra_tax_amount=ln.extra_tax_override_amount,
+            extra_tax_min_percent=ln.extra_tax_override_min_percent,
+            target_forskuddstrekk=ln.target_forskuddstrekk_override,
+        )
+
+    if overrides is not None:
+        for patch in overrides:
+            prev = baseline_overrides.get(patch.employee_id)
+            setting_target = patch.target_forskuddstrekk is not None
+            setting_extra = (
+                patch.extra_tax_amount is not None and patch.extra_tax_amount > ZERO
+            ) or (patch.extra_tax_min_percent is not None and patch.extra_tax_min_percent > ZERO)
+            next_extra_amt = (
+                None
+                if (
+                    patch.clear_extra_tax_amount_override
+                    or (setting_target and patch.extra_tax_amount is None)
+                )
+                else (
+                    patch.extra_tax_amount
+                    if patch.extra_tax_amount is not None
+                    else (prev.extra_tax_amount if prev is not None else None)
+                )
+            )
+            next_extra_pct = (
+                None
+                if (
+                    patch.clear_extra_tax_min_percent_override
+                    or (setting_target and patch.extra_tax_min_percent is None)
+                )
+                else (
+                    patch.extra_tax_min_percent
+                    if patch.extra_tax_min_percent is not None
+                    else (prev.extra_tax_min_percent if prev is not None else None)
+                )
+            )
+            next_target_tax = (
+                None
+                if (
+                    patch.clear_target_forskuddstrekk_override
+                    or (setting_extra and not setting_target)
+                )
+                else (
+                    patch.target_forskuddstrekk
+                    if patch.target_forskuddstrekk is not None
+                    else (prev.target_forskuddstrekk if prev is not None else None)
+                )
+            )
+            baseline_overrides[patch.employee_id] = LineOverrideInput(
+                employee_id=patch.employee_id,
+                base_salary=(
+                    patch.base_salary
+                    if patch.base_salary is not None
+                    else (prev.base_salary if prev is not None else None)
+                ),
+                bonus=(
+                    patch.bonus
+                    if patch.bonus is not None
+                    else (prev.bonus if prev is not None else ZERO)
+                ),
+                other_taxable=(
+                    patch.other_taxable
+                    if patch.other_taxable is not None
+                    else (prev.other_taxable if prev is not None else ZERO)
+                ),
+                vacation_deduction=(
+                    patch.vacation_deduction
+                    if patch.vacation_deduction is not None
+                    else (prev.vacation_deduction if prev is not None else ZERO)
+                ),
+                holiday_pay_payout=(
+                    patch.holiday_pay_payout
+                    if patch.holiday_pay_payout is not None
+                    else (prev.holiday_pay_payout if prev is not None else None)
+                ),
+                extra_tax_amount=next_extra_amt,
+                extra_tax_min_percent=next_extra_pct,
+                target_forskuddstrekk=next_target_tax,
+            )
+
+    if variable_lines is not None:
+        effective_var_lines = list(variable_lines)
+    else:
+        effective_var_lines = []
+        for ln in run.lines:
+            for vl in ln.variable_lines:
+                uses_hours_rate = vl.hours is not None and vl.rate is not None
+                effective_var_lines.append(
+                    VariableLineInput(
+                        employee_id=vl.employee_id,
+                        kind=vl.kind,
+                        description=vl.description,
+                        hours=vl.hours if uses_hours_rate else None,
+                        rate=vl.rate if uses_hours_rate else None,
+                        amount=None if uses_hours_rate else vl.amount,
+                        feriepenger_eligible=vl.feriepenger_eligible,
+                        is_net_deduction=vl.is_net_deduction,
+                        pay_code_id=vl.pay_code_id,
+                        gl_account=vl.gl_account,
+                        aga_liable=vl.aga_liable,
+                        taxable=vl.taxable,
+                        amelding_beskrivelse=vl.amelding_beskrivelse,
+                    )
+                )
+
+    current_claims = list(
+        await db.scalars(
+            select(TravelClaim)
+            .where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.payroll_run_id == run.id,
+            )
+            .order_by(TravelClaim.id.asc())
+        )
+    )
+    effective_claim_ids = (
+        list(travel_claim_ids) if travel_claim_ids is not None else [c.id for c in current_claims]
+    )
+    if effective_claim_ids:
+        await db.execute(
+            select(TravelClaim.id)
+            .where(
+                TravelClaim.company_id == company.id,
+                TravelClaim.id.in_(sorted(set(effective_claim_ids))),
+            )
+            .order_by(TravelClaim.id.asc())
+            .with_for_update()
+        )
+
+    preview, resolved_claims = await _compute_payroll_preview(
+        db,
+        company=company,
+        year=run.year,
+        month=run.month,
+        payday=effective_payday,
+        is_june_settlement=effective_june,
+        halv_skatt=effective_halv,
+        overrides=list(baseline_overrides.values()),
+        variable_lines=effective_var_lines,
+        travel_claim_ids=effective_claim_ids,
+        allow_run_id=run.id,
+    )
+
+    run.payday = preview.payday
+    run.is_june_settlement = preview.is_june_settlement
+    run.halv_skatt = preview.halv_skatt
+    run.aga_zone = preview.aga_zone
+    run.aga_beregningsregel = preview.aga_beregningsregel
+    run.aga_rate = preview.aga_rate
+    run.otp_rate = preview.otp_rate
+    run.total_gross = preview.total_gross
+    run.total_holiday_pay_payout = preview.total_holiday_pay_payout
+    run.total_vacation_deduction = preview.total_vacation_deduction
+    run.total_forskuddstrekk = preview.total_forskuddstrekk
+    run.total_net = preview.total_net
+    run.total_aga = preview.total_aga
+    run.total_feriepenger_accrued = preview.total_feriepenger_accrued
+    run.total_aga_feriepenger_accrued = preview.total_aga_feriepenger_accrued
+    run.total_otp = preview.total_otp
+    run.total_travel_tax_free = preview.total_travel_tax_free
+    run.total_travel_taxable = preview.total_travel_taxable
+    run.total_net_deduction = preview.total_net_deduction
+    run.total_taxable_benefits = preview.total_taxable_benefits
+    run.total_garnishment_deduction = preview.total_garnishment_deduction
+
+    # Flush orphan deletes before inserting replacement rows so the unique
+    # (payroll_run_id, employee_id) constraint never collides on PostgreSQL.
+    run.lines.clear()
+    await db.flush()
+
+    run.lines = [
+        PayrollRunLine(
+            company_id=company.id,
+            employee_id=ln.employee_id,
+            employment_id=ln.employment_id,
+            employee_name=ln.employee_name,
+            skattekort_type=ln.skattekort_type,
+            skattekort_tabell=ln.skattekort_tabell,
+            skattekort_prosent=ln.skattekort_prosent,
+            base_salary=ln.base_salary,
+            bonus=ln.bonus,
+            other_taxable=ln.other_taxable,
+            vacation_deduction=ln.vacation_deduction,
+            holiday_pay_payout=ln.holiday_pay_payout,
+            gross_salary=ln.gross_salary,
+            forskuddstrekk=ln.forskuddstrekk,
+            extra_forskuddstrekk=ln.extra_forskuddstrekk,
+            extra_tax_override_amount=ln.extra_tax_override_amount,
+            extra_tax_override_min_percent=ln.extra_tax_override_min_percent,
+            target_forskuddstrekk_override=ln.target_forskuddstrekk_override,
+            net_pay=ln.net_pay,
+            feriepenger_basis=ln.feriepenger_basis,
+            feriepenger_rate=ln.feriepenger_rate,
+            feriepenger_accrued=ln.feriepenger_accrued,
+            aga_basis=ln.aga_basis,
+            aga_amount=ln.aga_amount,
+            aga_feriepenger_accrued=ln.aga_feriepenger_accrued,
+            otp_basis=ln.otp_basis,
+            otp_amount=ln.otp_amount,
+            travel_tax_free=ln.travel_tax_free,
+            travel_taxable=ln.travel_taxable,
+            net_deduction=ln.net_deduction,
+            taxable_benefits=ln.taxable_benefits,
+            garnishment_deduction=ln.garnishment_deduction,
+        )
+        for ln in preview.lines
+    ]
+    await db.flush()
+
+    for line_row, computed in zip(run.lines, preview.lines, strict=True):
+        for cvl in computed.variable_lines:
+            db.add(
+                PayrollVariableLine(
+                    company_id=company.id,
+                    payroll_run_id=run.id,
+                    payroll_run_line_id=line_row.id,
+                    employee_id=cvl.employee_id,
+                    pay_code_id=cvl.pay_code_id,
+                    kind=cvl.kind,
+                    description=cvl.description,
+                    hours=cvl.hours,
+                    rate=cvl.rate,
+                    amount=cvl.amount,
+                    gl_account=cvl.gl_account,
+                    aga_liable=cvl.aga_liable,
+                    taxable=cvl.taxable,
+                    amelding_beskrivelse=cvl.amelding_beskrivelse,
+                    feriepenger_eligible=cvl.feriepenger_eligible,
+                    is_net_deduction=cvl.is_net_deduction,
+                )
+            )
+        for bl in computed.benefit_lines:
+            db.add(
+                PayrollRunBenefitLine(
+                    company_id=company.id,
+                    payroll_run_id=run.id,
+                    payroll_run_line_id=line_row.id,
+                    employee_id=bl.employee_id,
+                    benefit_id=bl.benefit_id,
+                    benefit_kind=bl.benefit_kind,
+                    description=bl.description,
+                    gl_account=bl.gl_account,
+                    taxable_value=bl.taxable_value,
+                )
+            )
+        for dl in computed.deduction_lines:
+            db.add(
+                PayrollRunDeductionLine(
+                    company_id=company.id,
+                    payroll_run_id=run.id,
+                    payroll_run_line_id=line_row.id,
+                    employee_id=dl.employee_id,
+                    deduction_id=dl.deduction_id,
+                    deduction_kind=dl.deduction_kind,
+                    creditor_name=dl.creditor_name,
+                    gl_account=dl.gl_account,
+                    amount=dl.amount,
+                )
+            )
+
+    resolved_ids = {claim.id for claim, _ in resolved_claims}
+    for claim in current_claims:
+        if claim.id not in resolved_ids:
+            claim.payroll_run_id = None
+    for claim, emp in resolved_claims:
+        claim.payroll_run_id = run.id
+        if claim.employee_id is None:
+            claim.employee_id = emp.id
+    await db.flush()
+    db.expire(run)
+
+    return await get_payroll_run(db, company, payroll_run_id)
 
 
 async def delete_payroll_run_draft(
@@ -3293,6 +3887,9 @@ async def post_payroll_run(
                 holiday_pay_payout=ln.holiday_pay_payout,
                 gross_salary=ln.gross_salary,
                 forskuddstrekk=ln.forskuddstrekk,
+                extra_forskuddstrekk=ln.extra_forskuddstrekk,
+                extra_tax_override_amount=ln.extra_tax_override_amount,
+                extra_tax_override_min_percent=ln.extra_tax_override_min_percent,
                 net_pay=ln.net_pay,
                 feriepenger_basis=ln.feriepenger_basis,
                 feriepenger_rate=ln.feriepenger_rate,
@@ -3494,6 +4091,7 @@ async def post_payroll_run(
                 holiday_pay_payout=ln.holiday_pay_payout,
                 gross_salary=ln.gross_salary,
                 forskuddstrekk=ln.forskuddstrekk,
+                extra_forskuddstrekk=ln.extra_forskuddstrekk,
                 net_pay=ln.net_pay,
                 feriepenger_basis=ln.feriepenger_basis,
                 feriepenger_rate=ln.feriepenger_rate,
@@ -3709,6 +4307,7 @@ async def get_payslip_pdf(
             holiday_pay_payout=line.holiday_pay_payout,
             gross_salary=line.gross_salary,
             forskuddstrekk=line.forskuddstrekk,
+            extra_forskuddstrekk=line.extra_forskuddstrekk,
             net_pay=line.net_pay,
             feriepenger_basis=line.feriepenger_basis,
             feriepenger_rate=line.feriepenger_rate,

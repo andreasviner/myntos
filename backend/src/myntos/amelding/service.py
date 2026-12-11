@@ -30,8 +30,10 @@ from myntos.amelding.reconcile import ReconciliationResult
 from myntos.auth.maskinporten.client import MaskinportenError, get_token_provider
 from myntos.core.clock import utc_now
 from myntos.core.config import Settings, get_settings
+from myntos.core.formatting import filename_orgnr
 from myntos.domain.altinn import service as systemuser_service
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 from myntos.domain.ledger.posting import ZERO
 from myntos.domain.lonn.errors import EmployeeNotFoundError
 from myntos.domain.lonn.models import Employee, PayrollRun, PayrollRunLine, PayrollRunStatus
@@ -100,15 +102,16 @@ async def build_preview_xml(
     settings: Settings | None = None,
 ) -> tuple[str, str]:
     """Generate canonical A02 XML for human download (never open to agent keys)."""
+    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     payload = await builder.build_amelding(
         db, company=company, year=year, month=month, include_fnr=True, settings=settings
     )
     if not payload.submittable:
         first_msg = next(f.message for f in payload.findings if f.blocking)
         raise AmeldingNotReadyError(first_msg)
-    ref = f"myntos-{company.orgnr}-{payload.period}-utkast"
-    xml = xmlwriter.build_a02_xml(payload, leveranse_referanse=ref, erstatningsmelding=False)
-    filename = f"amelding-{company.orgnr}-{payload.period}.xml"
+    ref = f"myntos-{orgnr}-{payload.period}-utkast"
+    xml = xmlwriter.build_a02_xml(payload, meldings_id=ref)
+    filename = f"amelding-{orgnr}-{payload.period}.xml"
     return xml, filename
 
 
@@ -123,6 +126,7 @@ async def submit(
     settings: Settings | None = None,
 ) -> AmeldingSubmission:
     """Build A02 XML, archive it, and submit to Skatteetaten via Maskinporten systembruker."""
+    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     cfg = settings or get_settings()
     if not is_amelding_available(cfg):
         raise AmeldingNotAvailableError(
@@ -147,25 +151,28 @@ async def submit(
         raise AmeldingNotReadyError(first_msg)
     assert payload.virksomhet_orgnr is not None  # noqa: S101
 
-    prior_accepted = await db.scalar(
-        select(AmeldingSubmission.id).where(
+    prior_meldings_id = await db.scalar(
+        select(AmeldingSubmission.idempotency_key)
+        .where(
             AmeldingSubmission.company_id == company.id,
             AmeldingSubmission.year == year,
             AmeldingSubmission.month == month,
             AmeldingSubmission.status == AmeldingStatus.GODKJENT.value,
         )
+        .order_by(AmeldingSubmission.id.desc())
+        .limit(1)
     )
-    is_replacement = prior_accepted is not None
+    is_replacement = prior_meldings_id is not None
     idempotency_key = str(uuid.uuid4())
     xml_str = xmlwriter.build_a02_xml(
         payload,
-        leveranse_referanse=idempotency_key,
-        erstatningsmelding=is_replacement,
+        meldings_id=idempotency_key,
+        erstatter_meldings_id=prior_meldings_id,
     )
 
     xml_key = await storage.save(
         content=xml_str.encode("utf-8"),
-        filename=f"amelding-{company.orgnr}-{payload.period}.xml",
+        filename=f"amelding-{orgnr}-{payload.period}.xml",
         content_type="application/xml",
     )
 
@@ -178,7 +185,7 @@ async def submit(
         status=AmeldingStatus.UTKAST.value,
         idempotency_key=idempotency_key,
         is_replacement=is_replacement,
-        opplysningspliktig_orgnr=payload.opplysningspliktig_orgnr,
+        opplysningspliktig_orgnr=orgnr,
         virksomhet_orgnr=payload.virksomhet_orgnr,
         total_gross=payload.total_gross,
         total_forskuddstrekk=payload.total_forskuddstrekk,
@@ -198,13 +205,13 @@ async def submit(
     try:
         token = await get_token_provider().get_access_token(
             [ske_amelding.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
         receipt = await ske_amelding.submit_amelding(
             token,
             periode=payload.period,
-            opplysningspliktig=payload.opplysningspliktig_orgnr,
+            opplysningspliktig=orgnr,
             xml_payload=xml_str,
             idempotency_key=idempotency_key,
             settings=cfg,
@@ -247,6 +254,7 @@ async def poll_a03_feedback(
     settings: Settings | None = None,
 ) -> AmeldingSubmission:
     """Fetch A03 processing feedback and payment details (KID, account, due dates)."""
+    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     cfg = settings or get_settings()
     row = await get_submission(db, company, amelding_id)
     if not row.forsendelses_id:
@@ -268,7 +276,7 @@ async def poll_a03_feedback(
     try:
         token = await get_token_provider().get_access_token(
             [ske_amelding.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
         feedback = await ske_amelding.fetch_a03_feedback(
@@ -290,7 +298,7 @@ async def poll_a03_feedback(
 
     a03_key = await storage.save(
         content=feedback.raw_bytes,
-        filename=f"amelding-a03-{company.orgnr}-{row.period}.json",
+        filename=f"amelding-a03-{orgnr}-{row.period}.json",
         content_type="application/json",
     )
 
@@ -335,7 +343,8 @@ async def get_submission_xml(
     except ObjectNotFoundError as err:
         logger.exception("Archived A02 XML missing from storage for amelding %s", row.id)
         raise AmeldingNotFoundError("finner ikke lagret A02 XML i dokumentlageret") from err
-    return xml_bytes, f"amelding-{company.orgnr}-{row.period}-id{row.id}.xml"
+    slug = filename_orgnr(company.orgnr, company_id=company.id)
+    return xml_bytes, f"amelding-{slug}-{row.period}-id{row.id}.xml"
 
 
 # --- A07 Reconciliation -----------------------------------------------------------------
@@ -429,6 +438,7 @@ async def fetch_and_reconcile_a07(
     settings: Settings | None = None,
 ) -> tuple[ReconciliationResult, AmeldingReconciliation]:
     """Fetch official A07 avstemmingsrapport from Skatteetaten and reconcile against LONN ledger."""
+    orgnr = require_company_orgnr(company, feature="Lønn, skattekort og A-melding")
     cfg = settings or get_settings()
     # Validate period range first.
     ledger = await reconcile.ledger_payroll_totals(
@@ -450,12 +460,12 @@ async def fetch_and_reconcile_a07(
     try:
         token = await get_token_provider().get_access_token(
             [ske_amelding.SCOPE],
-            systemuser_org=company.orgnr,
+            systemuser_org=orgnr,
             external_ref=sysuser.external_ref,
         )
         report = await ske_amelding.fetch_a07_reconciliation(
             token,
-            opplysningspliktig=company.orgnr,
+            opplysningspliktig=orgnr,
             year=year,
             month_from=month_from,
             month_to=month_to,

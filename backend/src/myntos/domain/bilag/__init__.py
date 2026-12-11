@@ -1,4 +1,4 @@
-"""Bilagsføring — vouchers and their document attachments.
+"""Bilagsføring: vouchers and their document attachments.
 
 Every journal entry traces back to a bilag; uploaded documents (PDFs) are
 stored via ``myntos.storage`` and referenced here. The archive is

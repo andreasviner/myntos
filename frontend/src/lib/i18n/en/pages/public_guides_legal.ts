@@ -7,7 +7,7 @@ import type { TranslationBundle } from '../../types';
 
 const EXACT: Record<string, string> = {
   // ===========================================================================
-  // /ansvar/ — Disclaimer & terms of use
+  // /ansvar/: Disclaimer & terms of use
   // ===========================================================================
   Ansvar: 'Liability',
   'Ansvarsfraskrivelse og bruksvilkår': 'Disclaimer and terms of use',
@@ -67,7 +67,7 @@ const EXACT: Record<string, string> = {
     ': you may read, run, modify, and self-host it, but not offer Myntos to others as a hosted service. The license has its own disclaimer of warranty and limitation of liability (the "No Liability" section). In the event of conflict regarding the code itself, the license text prevails.',
 
   // ===========================================================================
-  // /bankpriser/ — Business bank pricing
+  // /bankpriser/: Business bank pricing
   // ===========================================================================
   'Bankpriser for bedrift: nettbank og regnskapsintegrasjon | Myntos':
     'Business bank pricing: online banking and accounting integration | Myntos',
@@ -326,7 +326,7 @@ const EXACT: Record<string, string> = {
     'Is your bank missing, or is a price wrong? Pricing data goes stale quickly, so submit a correction with a link to the price list and the row will be updated with a new date.',
 
   // ===========================================================================
-  // /kom-i-gang/ & /kom-i-gang/* — Migration guides
+  // /kom-i-gang/ & /kom-i-gang/*: Migration guides
   // ===========================================================================
   Brødsmuler: 'Breadcrumb',
   'Støttede eksportformater': 'Supported export formats',
@@ -610,7 +610,7 @@ const EXACT: Record<string, string> = {
   'Hent regnskapet fra Tripletex': 'Import your books from Tripletex',
 
   // ===========================================================================
-  // /personvern/ — Privacy policy
+  // /personvern/: Privacy policy
   // ===========================================================================
   'Personvernerklæring | Myntos': 'Privacy policy | Myntos',
   'Myntos er et regnskapsprogram. Tallene dine er ikke en inntektskilde for oss. Her står nøyaktig hva vi lagrer, hvorfor, hvor lenge og hvem som har tilgang.':
@@ -1147,8 +1147,8 @@ const EXACT: Record<string, string> = {
     'All traffic runs over HTTPS, and the session cookie is transmitted exclusively over HTTPS.',
   'En økt kan trekkes tilbake umiddelbart. Både «logg meg ut overalt» og stenging av en kompromittert konto virker med en gang, fordi databasen er den som avgjør om en økt er gyldig.':
     'Any session can be revoked immediately. Both "sign out everywhere" and locking a compromised account take effect right away, because the database is authoritative for whether a session is valid.',
-  'En økt utløper etter 14 dager, og etter 24 timer uten aktivitet.':
-    'A session expires after 14 days, and after 24 hours of inactivity.',
+  'En økt utløper etter 7 dager, og etter 24 timer uten aktivitet.':
+    'A session expires after 7 days, and after 24 hours of inactivity.',
   'Tilgang til produksjonsdata er begrenset til det som er nødvendig for drift.':
     'Access to production data is restricted to what is strictly necessary for operations.',
   'Blir personopplysninger utsatt for et brudd som medfører risiko for deg, varsler vi Datatilsynet innen 72 timer og deg direkte der loven krever det.':
@@ -1186,7 +1186,7 @@ const EXACT: Record<string, string> = {
   '. Programmet leveres uten garanti.': '. The software is provided without warranty.',
 
   // ===========================================================================
-  // /sammenlign/, /sammenlign/fiken/, /sammenlign/tripletex/ — Comparisons
+  // /sammenlign/, /sammenlign/fiken/, /sammenlign/tripletex/: Comparisons
   // ===========================================================================
   Sammenlign: 'Compare',
   'Myntos eller Fiken?': 'Myntos or Fiken?',
@@ -1364,7 +1364,7 @@ const EXACT: Record<string, string> = {
     'Free forever, no payment details required. Upload your SAF-T files from Tripletex to see your own books in Myntos before cancelling anything.',
 
   // ===========================================================================
-  // /vilkar/ — Terms of use
+  // /vilkar/: Terms of use
   // ===========================================================================
   'Dette er avtalen mellom deg og oss om bruk av Myntos slik vi drifter det på myntos.no. Den er skrevet for å kunne leses, ikke for å være lang.':
     'This is the agreement between you and us governing your use of Myntos as hosted by us at myntos.no. It is written to be read, not to be long.',
@@ -1504,7 +1504,7 @@ const EXACT: Record<string, string> = {
   '. Det er også adressen for innsyn, sletting og alt annet som står i':
     '. That is also the address for access requests, erasure, and everything else set out in the',
 
-  // /kom-i-gang/ & /kom-i-gang/kronel/ — Moving from Kronel
+  // /kom-i-gang/ & /kom-i-gang/kronel/: Moving from Kronel
   'Regnskapsdump (Kronel / Myntos ZIP)': 'Accounting dump (Kronel / Myntos ZIP)',
   'SAF-T (XML / ZIP)': 'SAF-T (XML / ZIP)',
   'SIE4 (.se / .si)': 'SIE4 (.se / .si)',
@@ -1547,7 +1547,7 @@ const EXACT: Record<string, string> = {
     'Upload the accounting dump (ZIP) from Kronel under "Move from Kronel". Myntos previews everything before posting and binds PDFs and receipt images straight onto each voucher.',
 
   // ===========================================================================
-  // /selvhosting/ & /ki/selvhosting/ — Self-hosting Myntos tutorial
+  // /selvhosting/ & /ki/selvhosting/: Self-hosting Myntos tutorial
   // ===========================================================================
   'Selvhoste hele Myntos?': 'Self-host all of Myntos?',
   'Selvhosting av Myntos: steg-for-steg-guide': 'Self-hosting Myntos: step-by-step guide',
@@ -1761,7 +1761,7 @@ const EXACT: Record<string, string> = {
   'Gå til oversikten': 'Go to overview',
   'Se alle funksjoner': 'See all features',
 
-  // /ki/about/ & /personvern/ — read-only shared company mailbox for KI
+  // /ki/about/ & /personvern/: read-only shared company mailbox for KI
   'kan en eier eller administrator koble til en delt selskapse-postboks (for eksempel':
     'an owner or administrator can connect a shared company mailbox (for example',
   ') via Microsoft 365 / Outlook (OAuth 2.0 med kun':

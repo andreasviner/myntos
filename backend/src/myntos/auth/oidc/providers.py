@@ -11,13 +11,13 @@ all three have bitten real systems:
 **How the issuer is checked.** Google signs tokens with two spellings of its
 issuer. Microsoft's multi-tenant discovery document returns a *template*
 (``…/{tenantid}/v2.0``) which has to be resolved against the token's own ``tid``
-claim — comparing against the literal template accepts nothing, and skipping
+claim: comparing against the literal template accepts nothing, and skipping
 the check accepts everything.
 
 **How "the provider verified this email" is expressed.** Google sends
 ``email_verified``. Microsoft does **not** send it at all; the equivalent is the
 ``xms_edov`` optional claim, which is Microsoft's own remediation for the
-nOAuth vulnerability — apps that trusted Entra's ``email`` claim could be taken
+nOAuth vulnerability: apps that trusted Entra's ``email`` claim could be taken
 over by anyone who set that address on a tenant they controlled. Absence is
 never read as verified, by any provider.
 
@@ -94,7 +94,7 @@ def microsoft_issuer(metadata_issuer: str, claims: dict[str, Any]) -> bool:
     For a single-tenant registration the discovery document names one concrete
     issuer and this is plain equality. For the shared endpoints (``common``,
     ``organizations``, ``consumers``) it is a template, and the tenant id has
-    to come from the token — checked to be a GUID first, so a crafted ``tid``
+    to come from the token, checked to be a GUID first, so a crafted ``tid``
     cannot rewrite the rest of the issuer URL.
     """
     if _TENANT_PLACEHOLDER not in metadata_issuer:
@@ -111,7 +111,7 @@ def microsoft_profile(claims: dict[str, Any]) -> OidcProfile:
     Entra ID never sends ``email_verified``. What it can send is ``xms_edov``
     ("email domain owner verified"), an optional claim that has to be switched
     on in the app registration. Without it we have no evidence the address
-    belongs to the person signing in, so the address counts as unverified —
+    belongs to the person signing in, so the address counts as unverified,
     which does not block them from getting an account, only from being attached
     to an account that already exists.
     """
@@ -126,7 +126,7 @@ def microsoft_profile(claims: dict[str, Any]) -> OidcProfile:
         email = candidate if isinstance(candidate, str) and "@" in candidate else None
     if email is None:
         raise OidcError(
-            "id_token carries no email address — add the 'email' optional claim "
+            "id_token carries no email address: add the 'email' optional claim "
             "to the app registration"
         )
 
@@ -235,7 +235,7 @@ def bankid_profile(claims: dict[str, Any]) -> OidcProfile:
         name = " ".join(part.strip() for part in parts if isinstance(part, str) and part.strip())
     if not name:
         raise OidcError(
-            "id_token carries no name — Idura always releases it; another broker "
+            "id_token carries no name. Idura always releases it; another broker "
             "may need 'profile' in BANKID_SCOPE"
         )
 
@@ -304,7 +304,7 @@ def _build(provider: IdentityProvider, settings: Settings) -> ProviderConfig | N
             redirect_uri=redirect_uri,
             well_known_url=settings.google_well_known_url,
             # Show the account chooser rather than silently reusing whichever
-            # account the browser is already signed into — people keep a
+            # account the browser is already signed into: people keep a
             # personal and a work account and need to pick.
             authorization_params={"prompt": "select_account"},
             issuer_matches=_google_issuer,

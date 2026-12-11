@@ -27,6 +27,7 @@ from myntos.api.deps import (
 )
 from myntos.api.files import file_response
 from myntos.core.clock import as_utc
+from myntos.domain.faktura.models import MAX_INVOICE_NOTE_LENGTH
 from myntos.domain.identity.access import Permission, require_permission
 from myntos.domain.timer import prosjekt as prosjekt_service
 from myntos.domain.timer import self_service as timer_self_service
@@ -210,7 +211,7 @@ class InvoiceProjectRequest(BaseModel):
     party_id: int | None = None
     delivery_date: date | None = None
     due_date: date | None = None
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
 
 
 class InvoiceProjectResponse(BaseModel):
@@ -466,7 +467,7 @@ class BillMilestoneRequest(BaseModel):
     party_id: int | None = None
     delivery_date: date | None = None
     due_date: date | None = None
-    note: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=MAX_INVOICE_NOTE_LENGTH)
     update_progress: bool = False
     allow_exceed_contract: bool = False
 

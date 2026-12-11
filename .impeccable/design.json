@@ -183,7 +183,7 @@
       "Do pair font-variant-numeric: tabular-nums with every numeric KPI, date, orgnr, hour total, and currency cell.",
       "Do keep every interactive control keyboard-focusable with a visible :focus-visible indicator and >= 44px touch targets on mobile.",
       "Do control dynamic visibility exclusively with the hidden attribute and place styles for JS-built DOM nodes in global layout CSS or :global().",
-      "Do keep Norwegian Bokmål copy free of em dashes (—), stress accents (én/étt), and «åpen kildekode»."
+      "Do keep Norwegian Bokmål copy free of em dashes (U+2014), stress accents (én/étt), and «åpen kildekode»."
     ],
     "donts": [
       "Don't apply gradient text (background-clip: text) to headings or metrics; use solid high-contrast ink or --accent.",

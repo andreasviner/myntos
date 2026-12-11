@@ -43,6 +43,7 @@ from myntos.aksjonaer.compute import ComputedShareClass, ShareholderYearState, e
 from myntos.aksjonaer.errors import InvalidAksjonaerDataError
 from myntos.core import xml_safe
 from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.orgnr import require_company_orgnr
 
 logger = logging.getLogger(__name__)
 
@@ -194,9 +195,10 @@ def build_hovedskjema(
         },
     )
 
+    orgnr = require_company_orgnr(company, feature="Aksjonærregisteroppgaven (RF-1086)")
     gen = _grp(root, "GenerellInformasjon-grp-2587", gruppeid="2587")
     selskap = _grp(gen, "Selskap-grp-2588", gruppeid="2588")
-    _add(selskap, "EnhetOrganisasjonsnummer-datadef-18", orid="18", text=company.orgnr)
+    _add(selskap, "EnhetOrganisasjonsnummer-datadef-18", orid="18", text=orgnr)
     if company.name:
         _add(selskap, "EnhetNavn-datadef-1", orid="1", text=company.name.strip()[:175])
     if company.address_line:
@@ -1070,9 +1072,10 @@ def build_underskjema(
         },
     )
 
+    orgnr = require_company_orgnr(company, feature="Aksjonærregisteroppgaven (RF-1086)")
     top = _grp(root, "SelskapsOgAksjonaropplysninger-grp-3987", gruppeid="3987")
     sid = _grp(top, "Selskapsidentifikasjon-grp-3986", gruppeid="3986")
-    _add(sid, "EnhetOrganisasjonsnummer-datadef-18", orid="18", text=company.orgnr)
+    _add(sid, "EnhetOrganisasjonsnummer-datadef-18", orid="18", text=orgnr)
     _add(sid, "AksjeType-datadef-17659", orid="17659", text=sc.code)
     if sc.isin:
         _add(sid, "EnhetISINNummer-datadef-17513", orid="17513", text=sc.isin[:35])

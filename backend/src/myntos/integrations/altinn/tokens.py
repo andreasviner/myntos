@@ -1,6 +1,6 @@
 """Exchanging a Digdir token for an Altinn token.
 
-For an Altinn 3 app — skattemelding, MVA-melding, brreg årsregnskap — neither a
+For an Altinn 3 app (skattemelding, MVA-melding, brreg årsregnskap), neither a
 Maskinporten nor an ID-porten token is the credential the app accepts. Both have
 to be exchanged first:
 
@@ -9,7 +9,7 @@ to be exchanged first:
 
 and the Altinn JWT that comes back is what the instance APIs take. A raw
 ID-porten token against an app answers 401, which reads like an authorization
-problem and is really this missing step — the single most confusing failure in
+problem and is really this missing step: the single most confusing failure in
 the whole chain, and the reason this is its own module with its own name.
 
 Which of the two paths is used is not a preference. A Maskinporten-derived
@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 # The scopes an end-user system needs to work with instances. The
 # ``altinn:serviceowner/*`` family is for service owners and fails delegation
-# checks for a system like this one — requesting it is a common wrong turn.
+# checks for a system like this one; requesting it is a common wrong turn.
 INSTANCE_SCOPES = ("altinn:instances.read", "altinn:instances.write")
 
 _HTTP_TIMEOUT = httpx.Timeout(30.0)
@@ -164,8 +164,8 @@ def _is_production(base_url: str) -> bool:
 def _token_from(response: httpx.Response) -> str:
     """The token out of the response body.
 
-    Altinn answers with the JWT as a bare JSON string — that is, the token
-    wrapped in quotes — and has at times answered with it unquoted. Both are
+    Altinn answers with the JWT as a bare JSON string (that is, the token
+    wrapped in quotes) and has at times answered with it unquoted. Both are
     accepted: stripping quotes is cheaper than a token that is silently wrong at
     both ends.
     """
@@ -181,7 +181,7 @@ def _token_from(response: httpx.Response) -> str:
 def _expiry_of(token: str) -> datetime:
     """When the Altinn token expires, from its own ``exp`` claim.
 
-    The token is not verified here — it is a credential to present, not a claim
+    The token is not verified here: it is a credential to present, not a claim
     to trust, and Altinn verifies it on the way back in. Reading ``exp`` is only
     about not caching it past its usefulness, so an unreadable one means "do not
     cache", never "reject".

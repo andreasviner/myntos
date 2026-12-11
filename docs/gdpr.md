@@ -23,7 +23,7 @@ is its code.
 | --- | --- |
 | Email address, password hash, lockout counters, confirmation, reset and switch-to-e-mail links, and the record of each "you sign in with BankID" mail (`user_email_token`) | Posted vouchers (`gl_transaction`), with `created_by_user_id` |
 | Encrypted TOTP two-factor secret (`user_totp`), hashed single-use recovery codes (`user_recovery_code`), and pending second-factor login challenges (`totp_login_challenge`) | |
-| Enrolled mobile biometric device public keys (`biometric_device`, storing only the NIST P-256 SPKI public key, device label, platform, and hashed device key id — no biometric templates ever leave the phone) and pending biometric login challenges (`biometric_login_challenge`) | |
+| Enrolled mobile biometric device public keys (`biometric_device`, storing only the NIST P-256 SPKI public key, device label, platform, and hashed device key id; no biometric templates ever leave the phone) and pending biometric login challenges (`biometric_login_challenge`) | |
 | Linked Google / Microsoft / BankID identities (`user_identity`), and unfinished links to one (`oauth_login_attempt.user_id`) | The bilag archive (`bilag_attachment`), with `uploaded_by_user_id` |
 | The ID-porten link and its fødselsnummer (`user_government_identity`) | MVA, skattemelding, RF-1086, and årsregnskap filings (`mva_filing`, `skattemelding_filing`, `aksjonaer_filing`, `aarsregnskap_filing`) and annual accounts drafts (`aarsregnskap_draft`), with who prepared, checked, signed, and submitted them, and who recorded a term as filed from another program or took that back (`mva_filing_elsewhere.withdrawn_by_user_id`). A deleted company's stored answers, receipts, and archived XMLs/PDFs (`skattemelding_filing_document`, `mva_filing_document`, `aksjonaer_filing_document`, `aarsregnskap_filing_document`) go with its books at the purge |
 | | Aksjeeierbok (`share_class`, `shareholder`, `share_opening_holding`, `share_event`, `share_event_line`, legal basis aksjeloven § 4-5 and skatteforvaltningsloven § 7-7 / personopplysningsloven § 12 for personal shareholders' fødselsnummer, masked in JSON, never logged, and raw RF-1086 XML downloads restricted to human users with `ledger:write` and closed to agent keys) and Altinn 3 systembruker records (`company_system_user`, `requested_by_user_id` SET NULL). `share_event.created_by_user_id` and `aksjonaer_filing.submitted_by_user_id` are actor columns that trigger a tombstone when a user deletes their account; all tables cascade from `company` at retention purge |
@@ -151,7 +151,7 @@ What anybody sends through the in-page feedback window, `/tilbakemelding/` or
 ([feedback.md](feedback.md)): `feedback` has no column that points at
 `app_user`, and the route never reads the session that came with the request.
 If the sender voluntarily enters an optional `contact_email` to get a direct
-reply, only that typed address is stored — never linked to `app_user` or any
+reply, only that typed address is stored, never linked to `app_user` or any
 company, never published, and never sent through Cloudflare in the operator
 notification mail. So erasing an account has nothing to delete there, and
 nothing there is tied to an account record. The sender's right to erasure is

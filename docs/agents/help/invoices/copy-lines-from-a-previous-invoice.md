@@ -1,60 +1,77 @@
 ---
-title: Copy the lines from a previous invoice
-description: How a person reuses the lines of the last invoice to the same customer on the Faktura page in Myntos, with the button «Kopier linjene fra faktura …». Use when someone asks how to send the same invoice again, invoice a customer monthly, or copy an old invoice.
+title: Copy an existing invoice as a template
+description: How a person copies any existing invoice, draft, or credit note into a new draft on the Faktura page in Myntos (using «Kopier» in the list or «Kopier som ny faktura» in the detail view), or copies just the lines from the latest invoice to the same customer. Use when someone asks how to duplicate an invoice, reuse an existing invoice as a template, or send a similar invoice again.
 pages: /faktura/
 skill: myntos-faktura
 ---
 
-# Copy the lines from a previous invoice
+# Copy an existing invoice as a template
 
-When a customer has been invoiced before, the form offers to copy the lines
-from their most recent invoice or draft. It is the quickest way to send the
-same thing again, such as a monthly fee. It copies the lines and the buyer's
-reference, nothing else: the new invoice gets its own number, dates and KID.
+When a new invoice shares most details with an earlier one, you can copy any
+existing invoice directly into a fresh draft. Buyer details, line items,
+discounts, currency, PDF language, references, delivery place, invoice note,
+and bank account selection are carried over; the copy gets fresh dates (today's
+delivery date and the same payment-term span in days), no invoice number yet,
+and a fresh KID when issued.
 
 ## They might ask
 
+- «Hvordan kopierer jeg en eksisterende faktura?»
+- «Kan jeg bruke en tidligere faktura som mal?»
 - «Hvordan sender jeg samme faktura igjen?»
-- «Kan jeg kopiere en gammel faktura?»
 - «Jeg fakturerer samme kunde hver måned»
-- "How do I duplicate an invoice in Myntos?"
+- "How do I copy or duplicate an invoice as a template in Myntos?"
 
 ## Before they start
 
 - The role «Medlem», «Administrator» or «Eier».
-- An earlier invoice or draft with lines to the same customer, or to the same
-  organisation number if the buyer was typed in.
+- At least one existing invoice, draft, or credit note on the «Faktura» page.
 
-## Steps
+## Steps: copy any existing invoice into a new draft
 
 1. Open «Faktura» in the top menu (`https://myntos.no/faktura/`).
-2. Under «Kjøper», choose the customer in «Kunde», or type the buyer's
-   «Organisasjonsnummer».
-3. Under «Linjer», press «Kopier linjene fra faktura …» (it says «Kopier
-   linjene fra forrige utkast» when the latest one is a draft). The lines in
-   the form are replaced with the copied ones, and «Deres referanse» is filled
-   in if it was empty.
-4. Check every line, and check «Leveringsdato»: it must be the date of this
-   delivery, not the last one. The page reminds them: «Linjene er kopiert.
-   Kontroller beskrivelse, antall og pris, og at leveringsdatoen gjelder denne
-   leveransen.»
-5. Carry on with «Se over fakturaen»:
+2. Find the invoice you want to reuse in «Utstedte fakturaer og utkast» (you can
+   filter by status such as «Betalt» or «Ubetalt», document type, year, or use
+   the search box, and sort by clicking «Nr.», «Dato», «Kjøper», «Beløp», or
+   «Status»).
+3. Click any invoice row in the list to open its detail card and press
+   **«Kopier som ny faktura»** (paid, credited, and written-off rows also show a
+   direct **«Kopier»** shortcut in the list).
+4. Myntos creates a fresh unnumbered draft, opens it in the editor, and confirms
+   «Kopi opprettet som nytt utkast fra … Kontroller datoer, linjer og beløp før
+   du utsteder.»
+5. Adjust dates, quantities, descriptions, or notes as needed, then press
+   «Se over fakturaen» to check and issue:
    [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md).
+
+## Alternative: copy only the lines inside a new invoice form
+
+If you have already opened «+ Ny faktura» and selected a customer (or typed
+their «Organisasjonsnummer»), a button **«Kopier linjene fra faktura …»** (or
+«Kopier linjene fra forrige utkast») appears under «Linjer». Pressing it
+replaces the form's lines with the lines from the latest invoice to that
+customer and fills in «Deres referanse» if empty.
 
 ## If something stops them
 
 | What they see | Why | What to do |
 | --- | --- | --- |
-| No copy button | No earlier invoice to this buyer with lines, or the buyer was typed without an organisation number | Type the lines, or choose the registered customer |
+| No «Kopier» button | Their role is «Leser» or «Revisor» | Ask an «Administrator» or «Eier» for «Medlem» or higher |
 
 ## Good to know
 
-- Only the most recent invoice or draft to that buyer is offered.
-- Credit notes are never copied.
-- Myntos has no automatic repeating invoices; each one is issued by a person.
+- Copying never alters the original invoice and never consumes an invoice number
+  until the new draft is issued.
+- Old KIDs, attachments, and foreign exchange rates are deliberately not copied
+  so the new invoice starts clean.
+- For invoices sent on a fixed monthly, quarterly, or annual schedule, you can
+  also create a template under the tab **«Faste fakturaer»**:
+  [Set up recurring invoices](https://myntos.no/llms/help/invoices/set-up-recurring-invoices.md).
 
 ## Related
 
 - [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md)
-- An agent with a key can copy lines from an earlier invoice through the API:
+- [Set up recurring invoices](https://myntos.no/llms/help/invoices/set-up-recurring-invoices.md)
+- An agent with a key can copy any invoice into a fresh draft via
+  `POST /api/v1/companies/{company_id}/faktura/{document_id}/kopier`:
   [myntos-faktura](https://myntos.no/llms/skills/myntos-faktura.md)

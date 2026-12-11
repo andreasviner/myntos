@@ -31,7 +31,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from myntos.api.deps import CurrentCompany, CurrentUser, DbSession, OutgoingMail
 from myntos.api.v1.integration_keys import tell_owner_stopped
-from myntos.auth import agent_keys
+from myntos.auth import agent_keys, rate_limit
 from myntos.core.clock import as_utc
 from myntos.core.config import get_settings
 from myntos.core.mail import Delivery
@@ -85,7 +85,7 @@ class InvitationResponse(BaseModel):
     created_at: datetime | None = None
     invited_by: str | None = None
     # The full acceptance link, returned once when the invitation is created and
-    # never again — only the token's hash is stored. Myntos emails it to the
+    # never again: only the token's hash is stored. Myntos emails it to the
     # invitee when mail is configured; the link comes back either way, because
     # a deployment without mail still has to be able to invite somebody, and
     # because a message that was refused is one the inviter may want to pass on
@@ -261,6 +261,11 @@ async def invite_member(
     colleague was emailed before anything has tried: the one fact the inviter
     needs is precisely whether the message went.
     """
+    rate_limit.check_invitation_rate_limit(
+        user_id=user.id,
+        company_id=context.company.id,
+        email_verified=user.email_verified,
+    )
     invitation, token = await service.invite_member(
         db,
         company=context.company,
@@ -302,6 +307,11 @@ async def resend_invitation(
     exactly once, and ``email_sent`` means what it does when inviting: false is
     certain, true is handed over, not arrived.
     """
+    rate_limit.check_invitation_rate_limit(
+        user_id=user.id,
+        company_id=context.company.id,
+        email_verified=user.email_verified,
+    )
     invitation, token = await service.resend_invitation(
         db,
         company_id=context.company.id,

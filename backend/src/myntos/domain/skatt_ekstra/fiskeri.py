@@ -10,7 +10,7 @@ Norwegian primary-industry extensions (#58):
    and ``2700`` with 11.11 % output VAT, debits deductions (``lagavgift``,
    ``produktavgift``, ``lott``, or other catch deductions, with optional input
    VAT on taxed deductions), and debits the bank account (``1920``) for the net
-   payout — optionally attaching catch kilograms as a :class:`LineQuantity`.
+   payout, optionally attaching catch kilograms as a :class:`LineQuantity`.
 
 2. **Farming & production quantities (:class:`LineQuantity`)**:
    Attaches physical volume/quantity records (``liter``, ``kg``, ``stk``,

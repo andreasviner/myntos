@@ -11,6 +11,11 @@ from pydantic import SecretStr
 
 from myntos.core.config import Settings, get_settings
 from myntos.storage.base import DocumentStorage, ObjectNotFoundError, StorageError
+from myntos.storage.crypto import (
+    StorageCipher,
+    is_storage_encryption_configured,
+    resolve_storage_cipher,
+)
 from myntos.storage.local import LocalDocumentStorage
 from myntos.storage.r2 import R2DocumentStorage, endpoint_for
 from myntos.storage.working import LocalWorkingStore, R2WorkingStore, WorkingStore
@@ -22,12 +27,15 @@ __all__ = [
     "ObjectNotFoundError",
     "R2DocumentStorage",
     "R2WorkingStore",
+    "StorageCipher",
     "StorageError",
     "StorageNotConfiguredError",
     "WorkingStore",
     "close_cached_stores",
     "get_storage",
     "get_working_store",
+    "is_storage_encryption_configured",
+    "resolve_storage_cipher",
 ]
 
 
@@ -107,6 +115,7 @@ def _r2_storage(settings: Settings) -> R2DocumentStorage:
         secret_access_key=access.secret_access_key,
         bucket=access.bucket,
         endpoint_url=access.endpoint_url,
+        cipher=resolve_storage_cipher(settings),
     )
 
 
@@ -127,6 +136,7 @@ def _r2_working(settings: Settings) -> R2WorkingStore:
         secret_access_key=access.secret_access_key,
         bucket=access.bucket,
         endpoint_url=access.endpoint_url,
+        cipher=resolve_storage_cipher(settings),
     )
 
 
@@ -139,7 +149,10 @@ def get_storage() -> DocumentStorage:
     """
     settings = get_settings()
     if settings.storage_backend == "local":
-        return LocalDocumentStorage(settings.local_storage_path)
+        return LocalDocumentStorage(
+            settings.local_storage_path,
+            cipher=resolve_storage_cipher(settings),
+        )
     return _r2_storage(settings)
 
 
@@ -152,7 +165,10 @@ def get_working_store() -> WorkingStore:
     """
     settings = get_settings()
     if settings.storage_backend == "local":
-        return LocalWorkingStore(settings.local_working_path)
+        return LocalWorkingStore(
+            settings.local_working_path,
+            cipher=resolve_storage_cipher(settings),
+        )
     return _r2_working(settings)
 
 

@@ -228,7 +228,8 @@ export type ChatActionType =
   | 'utkast_tilbud'
   | 'utkast_manuelt_bilag'
   | 'utkast_kontantstrom'
-  | 'reverser_bilag';
+  | 'reverser_bilag'
+  | 'api_utfor';
 
 export interface ChatActionProposal {
   action_id: number | null;

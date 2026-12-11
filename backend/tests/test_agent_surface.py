@@ -281,6 +281,17 @@ _CLIENT_ERRORS = (
     "operational telemetry, never callable by company API keys."
 )
 
+_ZTL_WEBHOOK = (
+    "ZTL Payment V2 server-to-server lifecycle webhook authenticated by HMAC-SHA256 "
+    "signature (X-ZTL-Webhook-Signature) and optional bearer token; never callable by "
+    "user sessions or company API keys."
+)
+_OPEN_BANKING_HUMAN = (
+    "Live PSD2 company onboarding, consent revocation, and initiating, approving, or "
+    "cancelling real bank payments and payroll move money or bind the company legally: "
+    "strictly human-only under rule 5, never callable by agent or integration keys."
+)
+
 # Routes no key may ever call, so no skill teaches them, each with its reason.
 # Every route is here or declares a key scope (myntos.api.deps.KEY_READ and its
 # siblings): see test_every_route_has_decided_about_keys.
@@ -290,6 +301,30 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "POST /api/v1/companies/{company_id}/betalinger/remittering/{batch_id}/godkjenn": (
         _PAYMENT_APPROVAL
     ),
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/onboarding": _OPEN_BANKING_HUMAN,
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/onboarding/avbryt": (
+        _OPEN_BANKING_HUMAN
+    ),
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/onboarding/utland": (
+        _OPEN_BANKING_HUMAN
+    ),
+    "DELETE /api/v1/companies/{company_id}/betalinger/bankkobling/samtykke/{consent_id}": (
+        _OPEN_BANKING_HUMAN
+    ),
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger": _OPEN_BANKING_HUMAN,
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/lonn": _OPEN_BANKING_HUMAN,
+    "POST /api/v1/companies/{company_id}/betalinger/bankkobling/betalinger/godkjenn": (
+        _OPEN_BANKING_HUMAN
+    ),
+    (
+        "POST /api/v1/companies/{company_id}/betalinger/bankkobling/"
+        "betalinger/{instruction_id}/oppdater-kurs"
+    ): _OPEN_BANKING_HUMAN,
+    (
+        "POST /api/v1/companies/{company_id}/betalinger/bankkobling/"
+        "betalinger/{instruction_id}/avbryt"
+    ): _OPEN_BANKING_HUMAN,
+    "POST /api/v1/webhooks/ztl": _ZTL_WEBHOOK,
     "POST /api/v1/companies/{company_id}/reise/{claim_id}/godkjenn": _PAYMENT_APPROVAL,
     "POST /api/v1/auth/{provider}/link": _SIGN_IN,
     "PUT /api/v1/companies/{company_id}/lonn/ansatte/{employee_id}/bruker": _ACCESS,
@@ -448,6 +483,10 @@ _NOT_FOR_AGENTS: dict[str, str] = {
     "GET /api/v1/drift/statistikk": _OPERATOR,
     "GET /api/v1/drift/tilbakemeldinger": _OPERATOR,
     "PUT /api/v1/drift/tilbakemeldinger/{number}/status": _OPERATOR,
+    "GET /api/v1/drift/status/hendelser": _OPERATOR,
+    "POST /api/v1/drift/status/hendelser": _OPERATOR,
+    "PATCH /api/v1/drift/status/hendelser/{incident_id}": _OPERATOR,
+    "DELETE /api/v1/drift/status/hendelser/{incident_id}": _OPERATOR,
 }
 
 

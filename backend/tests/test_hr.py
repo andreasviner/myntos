@@ -103,6 +103,94 @@ def test_contract_pdf_contains_all_post_july_2024_aml_14_6_clauses() -> None:
     # GDPR: fnr must never appear.
     assert TENOR_FNR_1 not in full_text
 
+    # When OTP is 0 % (e.g. solo-owner AS exempt from OTP), clause 10 reflects exemption cleanly.
+    exempt_pdf = contract_pdf.render_contract_pdf(
+        contract_pdf.ContractPdfData(
+            contract_id=43,
+            company_name="Enperson AS",
+            company_orgnr="910000411",
+            company_address=None,
+            employee_name="Eier Leder",
+            employee_address=None,
+            employee_email=None,
+            contract_type="fast",
+            title="Daglig leder",
+            department_name=None,
+            manager_name=None,
+            workplace="Hjemmekontor",
+            start_date=date(2026, 1, 1),
+            end_date=None,
+            weekly_hours=Decimal("37.50"),
+            monthly_salary=Decimal("0.00"),
+            hourly_rate=None,
+            probation_months=0,
+            notice_months=1,
+            tariff_agreement=None,
+            feriepenger_rate=Decimal("0.1020"),
+            otp_rate=Decimal("0.0000"),
+            otp_provider_name=None,
+            otp_provider_orgnr=None,
+            default_payday_day=25,
+            status="utkast",
+            signed_at=None,
+            generated_on=date(2026, 1, 1),
+        )
+    )
+    exempt_text = "\n".join(
+        page.extract_text() or "" for page in PdfReader(io.BytesIO(exempt_pdf)).pages
+    )
+    assert "ikke omfattet av lov om obligatorisk tjenestepensjon" in exempt_text
+
+
+def test_contract_pdf_with_no_feriepenger_states_the_premise_not_a_zero_rate() -> None:
+    """At 0 % the holiday clause must not promise feriepenger "i henhold til ferieloven".
+
+    The old clause printed that promise with "feriepengesats 0,0 %" beside it.
+    """
+    pdf_bytes = contract_pdf.render_contract_pdf(
+        contract_pdf.ContractPdfData(
+            contract_id=44,
+            company_name="Eneeier AS",
+            company_orgnr="910000055",
+            company_address=None,
+            employee_name="Eier Eneansatt",
+            employee_address=None,
+            employee_email=None,
+            contract_type="fast",
+            title="Daglig leder",
+            department_name=None,
+            manager_name=None,
+            workplace="Hjemmekontor",
+            start_date=date(2026, 1, 1),
+            end_date=None,
+            weekly_hours=Decimal("37.50"),
+            monthly_salary=Decimal("40000.00"),
+            hourly_rate=None,
+            probation_months=0,
+            notice_months=1,
+            tariff_agreement=None,
+            feriepenger_rate=Decimal("0.0000"),
+            otp_rate=Decimal("0.0000"),
+            otp_provider_name=None,
+            otp_provider_orgnr=None,
+            default_payday_day=25,
+            status="utkast",
+            signed_at=None,
+            generated_on=date(2026, 1, 1),
+        )
+    )
+    text = " ".join(
+        "\n".join(
+            page.extract_text() or "" for page in PdfReader(io.BytesIO(pdf_bytes)).pages
+        ).split()
+    )
+    assert "FERIE, FERIEPENGER" in text
+    assert "Det beregnes ikke feriepenger" in text
+    assert "ferieloven § 2 første ledd" in text
+    assert "rett til ferie og feriepenger i henhold til ferieloven" not in text
+    # Scoped to the holiday sentence: the OTP clause prints its own "0,0 % sparesats".
+    assert "feriepengesats 0,0 %" not in text
+
 
 # --- Full HTTP API integration tests ----------------------------------------------------
 

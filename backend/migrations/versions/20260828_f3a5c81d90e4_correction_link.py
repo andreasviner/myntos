@@ -111,7 +111,7 @@ def downgrade() -> None:
     op.drop_index("ix_gl_transaction_corrects", table_name="gl_transaction")
     # No ``drop_constraint`` for the foreign key. Batch mode rebuilds the table
     # from ``copy_from`` and never reflects it, so the constraint alembic is
-    # asked to drop has to be present in the shape passed in — and this one is
+    # asked to drop has to be present in the shape passed in, and this one is
     # not, deliberately: dropping the column already leaves the table without
     # it. Asking for the drop anyway fails with "No such constraint", which is
     # a downgrade that only breaks when someone needs it.

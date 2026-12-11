@@ -127,7 +127,7 @@ class OpenBankingProvider(Protocol):
     async def initiate_consent(
         self,
         *,
-        company_orgnr: str,
+        company_orgnr: str | None,
         redirect_uri: str,
         bank_account: str | None = None,
         valid_days: int = 180,
@@ -197,17 +197,18 @@ class _BaseHttpOpenBankingProvider:
     async def initiate_consent(
         self,
         *,
-        company_orgnr: str,
+        company_orgnr: str | None,
         redirect_uri: str,
         bank_account: str | None = None,
         valid_days: int = 180,
     ) -> ConsentInitiationResult:
         client_id, client_secret = self._require_configured()
         payload: dict[str, Any] = {
-            "organizationNumber": company_orgnr,
             "redirectUri": redirect_uri,
             "validDays": valid_days,
         }
+        if company_orgnr:
+            payload["organizationNumber"] = company_orgnr
         if bank_account is not None:
             payload["accountNumber"] = bank_account
 
@@ -401,7 +402,12 @@ class _BaseHttpOpenBankingProvider:
 
 
 class ZtlOpenBankingProvider(_BaseHttpOpenBankingProvider):
-    """ZTL Payment — Norwegian ERP Open Banking (PSD2 AIS/PIS) aggregator."""
+    """ZTL Payment: Norwegian ERP Open Banking (PSD2 AIS/PIS) aggregator.
+
+    Uses ZTL API V2 (OAuth 2.0 client credentials + ``/onboarding``,
+    ``/api/v2/consents``, ``/api/v2/accounts``, ``/api/v2/payments``,
+    ``/api/v2/payroll``) via :mod:`myntos.integrations.ztl`.
+    """
 
     code = OpenBankingProviderCode.ZTL.value
     display_name = "ZTL Payment"
@@ -409,11 +415,44 @@ class ZtlOpenBankingProvider(_BaseHttpOpenBankingProvider):
     client_id_env = "ZTL_CLIENT_ID"
     client_secret_env = "ZTL_CLIENT_SECRET"  # noqa: S105 - env var name, not a secret
     base_url_env = "ZTL_API_BASE_URL"
-    default_base_url = "https://api.ztlpayment.com"
+    default_base_url = "https://api.ztlpay.io"
+
+    @property
+    def required_env_vars(self) -> tuple[str, ...]:
+        from myntos.integrations import ztl
+
+        if ztl.resolve_environment() == "sandbox":
+            return ("ZTL_TEST_CLIENT_ID", "ZTL_TEST_SECRET")
+        return ("ZTL_CLIENT_ID", "ZTL_CLIENT_SECRET")
+
+    def is_configured(self) -> bool:
+        from myntos.integrations import ztl
+
+        return ztl.resolve_credentials() is not None
+
+    def configuration_hint(self) -> str:
+        from myntos.integrations import ztl
+
+        env = ztl.resolve_environment()
+        if self.is_configured():
+            env_label = "sandbox" if env == "sandbox" else "produksjon"
+            return f"{self.display_name} ({env_label}) er konfigurert og klar for PSD2-bankkobling."
+        if env == "sandbox":
+            return (
+                f"{self.display_name} er ikke aktivert ennå. Legg inn ZTL_TEST_CLIENT_ID og "
+                "ZTL_TEST_SECRET (eller ZTL_CLIENT_ID og ZTL_CLIENT_SECRET) i serverens .env-fil "
+                "for å slå på automatisk bankkobling (PSD2). I mellomtiden kan du importere "
+                "camt.053-kontoutskrifter og OCR/camt.054-filer manuelt."
+            )
+        return (
+            f"{self.display_name} er ikke aktivert ennå. Legg inn ZTL_CLIENT_ID og "
+            "ZTL_CLIENT_SECRET i serverens .env-fil for å slå på automatisk bankkobling (PSD2). "
+            "I mellomtiden kan du importere camt.053-kontoutskrifter og OCR/camt.054-filer manuelt."
+        )
 
 
 class AritmaOpenBankingProvider(_BaseHttpOpenBankingProvider):
-    """Aritma — Norwegian bank integration & ISO 20022/PSD2 aggregator."""
+    """Aritma: Norwegian bank integration & ISO 20022/PSD2 aggregator."""
 
     code = OpenBankingProviderCode.ARITMA.value
     display_name = "Aritma"
@@ -425,7 +464,7 @@ class AritmaOpenBankingProvider(_BaseHttpOpenBankingProvider):
 
 
 class NeonomicsOpenBankingProvider(_BaseHttpOpenBankingProvider):
-    """Neonomics — Nordic PSD2 Open Banking aggregator."""
+    """Neonomics: Nordic PSD2 Open Banking aggregator."""
 
     code = OpenBankingProviderCode.NEONOMICS.value
     display_name = "Neonomics"

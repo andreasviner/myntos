@@ -78,6 +78,10 @@ All paths below are on `https://api.myntos.no`.
 
 6. **Inspect service health, errors, webhook events, and OAuth/MCP discovery** (all need no token):
    - `GET /api/v1/health`: says whether the API is up.
+   - `GET /api/v1/status`: live readiness check across API, database, storage,
+     and connected services, plus 90-day uptime history, active/recent public
+     incidents, and verified boolean encryption posture flags (same feed that
+     powers `https://myntos.no/status/` and `https://myntos.no/sikkerhet/`).
    - `GET /api/v1/meta/errors`: machine-readable catalogue of every Myntos error
      `code`, HTTP `status`, and error class name.
    - `GET /api/v1/webhooks/events`: catalogue of all outbound webhook event

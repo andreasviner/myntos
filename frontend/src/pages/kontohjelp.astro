@@ -161,7 +161,7 @@ const accountClasses = [
         </div>
       </div>
 
-      {/* Hovedknapper som i dagens Kontohjelp — åpner valgt oppslag uten tekstvegg på start. */}
+      {/* Hovedknapper som i dagens Kontohjelp: åpner valgt oppslag uten tekstvegg på start. */}
       <div class="kh-mode-bar">
         <div class="kh-mode-tabs" role="tablist" aria-label="Oppslagsverk">
           <button
@@ -239,7 +239,7 @@ const accountClasses = [
       <div class="kh-instant-hits" id="kh-instant-hits"></div>
     </section>
 
-    {/* Utvidbare oppslagspaneler — lukket som standard slik at siden puster. */}
+    {/* Utvidbare oppslagspaneler, lukket som standard slik at siden puster. */}
     <section class="kh-explorer" id="kh-explorer" hidden>
       <div class="kh-explorer-bar">
         <div class="kh-explorer-search">
@@ -365,7 +365,7 @@ const accountClasses = [
       </div>
     </section>
 
-    {/* Artikkelleser — åpnes luftig midt på siden når du klikker en hjelpeartikkel. */}
+    {/* Artikkelleser: åpnes luftig midt på siden når du klikker en hjelpeartikkel. */}
     <article class="card kh-article-reader" id="kh-artikkel-leser" hidden>
       <div class="kh-reader-top">
         <button type="button" class="btn btn-ghost btn-small" id="kh-artikkel-lukk">
@@ -472,7 +472,7 @@ const accountClasses = [
       <p class="kh-empty" id="kh-artikler-tom" hidden>Ingen hjelpeartikler matchet søket.</p>
     </section>
 
-    {/* Rolig, foldbar NS 4102-oversikt og kort merknad nederst — ingen tekstvegg. */}
+    {/* Rolig, foldbar NS 4102-oversikt og kort merknad nederst, ingen tekstvegg. */}
     <section class="kh-foot-section">
       <details class="page-guide kh-ns-guide">
         <summary>Slik er norsk kontoplan (NS 4102) bygget opp</summary>
@@ -1041,9 +1041,10 @@ const accountClasses = [
     const requestId = ++activeRequestId;
 
     let response: KontohjelpResponse | null = null;
+    const companyId = useCompanyContext && activeCompany !== null ? activeCompany.id : null;
     try {
-      if (useCompanyContext && activeCompany !== null) {
-        response = await getCompanyKontohjelp(activeCompany.id, { q });
+      if (companyId !== null) {
+        response = await getCompanyKontohjelp(companyId, { q });
       } else {
         response = await getPublicKontohjelp({
           q,
@@ -1051,12 +1052,16 @@ const accountClasses = [
         });
       }
     } catch {
-      try {
-        response = await getPublicKontohjelp({
-          q,
-          selskapsform: selectedForm === '' ? undefined : selectedForm,
-        });
-      } catch {
+      if (companyId !== null) {
+        try {
+          response = await getPublicKontohjelp({
+            q,
+            selskapsform: selectedForm === '' ? undefined : selectedForm,
+          });
+        } catch {
+          response = null;
+        }
+      } else {
         response = null;
       }
     }

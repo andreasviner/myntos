@@ -29,6 +29,8 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
     path === '/datadeling/' ||
     path === '/personvern/' ||
     path === '/databehandleravtale/' ||
+    path === '/sikkerhet/' ||
+    path === '/status/' ||
     path === '/vilkar/' ||
     path === '/ansvar/' ||
     path === '/tilbakemelding/' ||

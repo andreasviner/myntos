@@ -430,7 +430,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   } from '../lib/api_spesial';
   import { currentCompany, loadCompanies } from '../lib/company';
   import { el, setStatus, show } from '../lib/dom';
-  import { isoDate, kroner, orgnummer, todayIso } from '../lib/format';
+  import { companyFileSlug, companyOrgnrLabel, isoDate, kroner, todayIso } from '../lib/format';
+  import { t } from '../lib/i18n';
   import { canInCompany, loadSession, redirectToLogin } from '../lib/session';
   import { triggerBlobDownload } from '../lib/spesial';
 
@@ -500,7 +501,8 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         del.className = 'btn btn-ghost btn-small';
         del.textContent = 'Slett';
         del.addEventListener('click', () => {
-          if (!window.confirm(`Slette medlem ${m.full_name}?`)) return;
+          if (!window.confirm(t(`Slette medlem ${m.full_name}?`, `Delete member ${m.full_name}?`)))
+            return;
           void deleteAssociationMember(company.id, m.id).then(() => refreshMembers());
         });
         tdAct.append(toggle, ' ', del);
@@ -705,7 +707,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#gift-csv-btn').addEventListener('click', () => {
     void downloadGaveinnberetningCsv(company.id, selectedYear())
       .then((blob) =>
-        triggerBlobDownload(blob, `gaveinnberetning_${company.orgnr}_${selectedYear()}.csv`),
+        triggerBlobDownload(blob, `gaveinnberetning_${companyFileSlug(company)}_${selectedYear()}.csv`),
       )
       .catch((err: unknown) =>
         setStatus(
@@ -718,7 +720,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   el('#gift-xml-btn').addEventListener('click', () => {
     void downloadGaveinnberetningXml(company.id, selectedYear())
       .then((blob) =>
-        triggerBlobDownload(blob, `gaveinnberetning_${company.orgnr}_${selectedYear()}.xml`),
+        triggerBlobDownload(blob, `gaveinnberetning_${companyFileSlug(company)}_${selectedYear()}.xml`),
       )
       .catch((err: unknown) =>
         setStatus(
@@ -762,7 +764,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       const chosen = currentCompany(companies);
       if (chosen === undefined) return;
       company = chosen;
-      el('#orgnr').textContent = `Org.nr. ${orgnummer(company.orgnr)}`;
+      el('#orgnr').textContent = companyOrgnrLabel(company.orgnr);
       renderWriteGates();
       await Promise.all([refreshMembers(), refreshGifts(), refreshMomskomp()]);
       show(el('#forening-shell'), true);

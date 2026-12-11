@@ -8,8 +8,12 @@ skill: myntos-ki
 # What Myntos's own KI does
 
 Myntos has its own KI, separate from any AI assistant a person connects with
-a key. It is run by **Løynd**, a Norwegian KI service that Myntos uses, inside
-the EEA. Nothing is stored there, and nothing trains a model.
+a key. Built-in open models («Lite», «Medium», «Smart») and all image/PDF OCR
+run via **Løynd** (own servers in Norway plus OVHcloud AI Endpoints in France,
+EEA), and optional **«Ultra»** on KI Pro and KI Ekspert runs text-only on
+**Google Cloud Vertex AI in the EU** (ephemeral RAM cache only, no disk
+retention). Nothing trains a model, and companies may also configure an opt-in
+custom AI backend under `/utvikler/`.
 
 It is used when the person asks for it:
 
@@ -35,8 +39,8 @@ Under every KI box, «KI-nivå» offers four levels:
   it, at no cost and with no limit.
 - «Medium» and «Smart»: larger models, for a company with a KI plan
   ([Buy a KI plan](https://myntos.no/llms/help/ai/buy-a-ki-plan.md)). They run
-  on Løynd's own machines in Norway when they are free, and otherwise on extra
-  KI capacity in the EU that Løynd uses.
+  on Løynd's own machines in Norway when they are free, and otherwise on
+  OVHcloud (AI Endpoints) in France (Løynd's EEA sub-processor).
 - «Ultra»: frontier closed-weights Google Gemini model on Google Cloud Vertex AI
   in the EU (`eu` multi-region, no model training, ephemeral RAM-only cache,
   never stored on disk). Exclusively for companies on **KI Pro** or
@@ -79,8 +83,8 @@ description the person typed in the form. Names, dates and currency are only
 accepted when they appear in the document itself.
 
 Pictures, the bilag's included, are always read on Løynd's own machines in
-Norway, whatever the level. Only the text read from them goes on to «Medium»
-or «Smart».
+Norway, whatever the level. Only the text read from them goes on to «Medium»,
+«Smart», or «Ultra» (or a company's opt-in custom backend).
 
 ## What is sent for «Analyse»
 
@@ -93,7 +97,7 @@ voucher in its own database, so it does not ask about the same voucher again.
 When someone with write access presses «Dyp KI-analyse» on «Analyse», Myntos
 sends a compiled summary of the period's figures, splits, top counterparties,
 recurring costs and summaries of the largest vouchers (never PDF or image
-files) at the KI level chosen («Lite», «Medium» or «Smart»). Only the
+files) at the KI level chosen («Lite», «Medium», «Smart», or «Ultra»). Only the
 analysis step itself counts against a KI plan. The finished report is stored in
 Myntos's database in the EEA so asking again for the same unchanged period and
 level uses no quota. Both summaries and reports are deleted with the company.
