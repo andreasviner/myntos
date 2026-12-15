@@ -2,7 +2,7 @@
 # Build context is the repository root (`.`) so `backend/` and `docs/agents/`
 # keep the exact relative layout expected by `REPO_ROOT`.
 
-FROM ghcr.io/astral-sh/uv:0.7-python3.12-bookworm-slim@sha256:0213115f0f4e8e3a3416441723526f0b3197ef3f6df69916397a9195d1fc7774 AS builder
+FROM ghcr.io/astral-sh/uv:0.9-python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58 AS builder
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
