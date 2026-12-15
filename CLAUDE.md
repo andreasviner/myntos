@@ -152,19 +152,25 @@ bokkeeping law is a hard constraint, not a feature area.
     Astro scoped CSS, Norwegian Bokmål copy without em dashes or stress accents
     on «en»/«ett», and `docs/agents/help/` label sync).
 
-11. **Keep files modular; do not grow monoliths.** Target **200–500 lines** per
-    source file and split before crossing hard ceilings: **~800–1,000** lines
-    for Python domain services and integrations (convert to a package with
-    public symbols re-exported in `__init__.py`), **~600–800** for FastAPI
-    routers (keep Pydantic schemas in `schemas.py` and business logic in
-    `domain/`), **~600–800** for `.astro` pages and `src/lib/*.ts` modules
-    (extract page `<script>` logic into `src/lib/<feature>/`, shared CSS into
-    `src/styles/`, and domain API functions into sub-modules re-exported by a
-    thin barrel), **~1,200** for CSS, and **~1,500** for test files. Never edit
-    or split applied Alembic migrations, and leave pure data/i18n lookup tables
-    alone unless they hurt maintainability. When adding major features to an
-    already-oversized file, peel the new slice into its own module rather than
-    appending to the monolith.
+11. **Keep files modular; follow soft ("almost hard") limits + split-on-edit.**
+    Target **200–500 lines** per source file and treat per-file-type caps as
+    **soft ("almost hard") limits** with a **~15% cohesion grace band**:
+    **1,000** (almost-hard `1,150`) for Python domain services and integrations
+    (convert to a package with public symbols re-exported in `__init__.py`),
+    **800** (`920`) for FastAPI routers (keep Pydantic schemas in `schemas.py`
+    and business logic in `domain/`), **800** (`920`) for `.astro` pages and
+    `src/lib/*.ts` modules (extract page `<script>` logic into
+    `src/lib/<feature>/`, shared CSS into `src/styles/`, and domain API
+    functions into sub-modules re-exported by a thin barrel), **1,200**
+    (`1,380`) for CSS, and **1,500** (`1,725`) for test files. Always read the
+    file first to judge real domain seams rather than splitting blindly; if
+    splitting would genuinely hurt cohesion, document why with an inline
+    `file-size-ok: <reason>` comment in the first 30 lines. Never edit or split
+    applied Alembic migrations, and leave pure data/i18n lookup tables alone
+    unless they hurt maintainability. **Split-on-edit (boy-scout) rule:** when
+    working on an existing large file already past its soft limit, split out
+    the new work and at least one cohesive neighboring slice into focused
+    modules as part of your edit so oversized files shrink naturally over time.
 
 ## Checks before you call something done
 

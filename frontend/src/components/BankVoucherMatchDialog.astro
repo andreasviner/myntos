@@ -1,0 +1,195 @@
+---
+import Loader from './Loader.astro';
+---
+
+{/* Dialog for å koble en banklinje mot ett eller flere eksisterende bokførte bilag. */}
+<dialog class="bank-dialog" id="multi-voucher-dialog" aria-labelledby="multi-voucher-title">
+  <div class="dialog-head">
+    <div>
+      <h3 id="multi-voucher-title">Koble til eksisterende bilag</h3>
+      <p class="muted dialog-sub" id="multi-voucher-line-info"></p>
+    </div>
+    <button class="dialog-close" type="button" id="multi-voucher-close" aria-label="Lukk">×</button>
+  </div>
+
+  <p class="field-hint dialog-hint">
+    Velg ett eller flere uavstemte bilag som forklarer denne bankbevegelsen, også når datoen
+    avviker fra bankens dato. Summen av bankbevegelsene på bilagene må stemme med banklinjen på
+    øret.
+  </p>
+
+  <label class="field dialog-search-field" id="multi-voucher-search-wrap" hidden>
+    <span class="visually-hidden">Søk i uavstemte bilag</span>
+    <input
+      type="search"
+      id="multi-voucher-search"
+      placeholder="Søk på bilagsnr, tekst, dato eller beløp …"
+    />
+  </label>
+
+  <div class="loading-box" id="multi-voucher-loading" hidden>
+    <Loader variant="inline" size={34} shadow={false} label="Henter uavstemte bankbilag …" />
+  </div>
+  <p class="empty" id="multi-voucher-empty" hidden>
+    Ingen uavstemte bankbilag i samme retning er tilgjengelige.
+  </p>
+
+  <div class="alloc-list alloc-list-scroll" id="multi-voucher-list"></div>
+
+  <div class="tally-bar" id="multi-voucher-tally" hidden>
+    <div><span class="muted">Banklinje:</span> <strong id="mv-target"></strong></div>
+    <div><span class="muted">Valgte bilag:</span> <strong id="mv-selected"></strong></div>
+    <div><span class="muted">Differanse:</span> <strong id="mv-diff"></strong></div>
+  </div>
+
+  <p class="status" id="multi-voucher-status" hidden></p>
+
+  <div class="dialog-actions">
+    <button class="btn btn-ghost" type="button" id="multi-voucher-cancel">Avbryt</button>
+    <button class="btn btn-primary" type="button" id="multi-voucher-submit" disabled>
+      Koble bilag
+    </button>
+  </div>
+</dialog>
+
+<style>
+  .bank-dialog {
+    width: min(44rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 1.35rem 1.45rem 1.45rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: inherit;
+    overflow-y: auto;
+    box-shadow: var(--shadow-lifted);
+  }
+  .bank-dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+  .dialog-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.6rem;
+  }
+  .dialog-head h3 {
+    margin: 0;
+  }
+  .dialog-sub {
+    margin: 0.2rem 0 0;
+    font-size: 0.9rem;
+  }
+  .dialog-hint {
+    margin: 0 0 0.85rem;
+  }
+  .dialog-close {
+    flex: none;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .dialog-search-field {
+    margin-bottom: 0.5rem;
+  }
+  .alloc-list {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0.75rem 0;
+  }
+  .alloc-list-scroll {
+    max-height: 22rem;
+    overflow-y: auto;
+    padding-right: 0.15rem;
+  }
+  #multi-voucher-list :global(.alloc-row) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 9.5rem;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    cursor: pointer;
+  }
+  #multi-voucher-list :global(.alloc-row:hover) {
+    background: var(--surface-2);
+  }
+  #multi-voucher-list :global(.alloc-row:focus-within) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  #multi-voucher-list :global(.alloc-row-selected) {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+  }
+  #multi-voucher-list :global(.alloc-row-selected:hover) {
+    background: var(--accent-soft);
+  }
+  #multi-voucher-list :global(.alloc-title-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.5rem;
+  }
+  #multi-voucher-list :global(.alloc-match-pill) {
+    display: inline-block;
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 0.08rem 0.48rem;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent);
+    white-space: nowrap;
+  }
+  #multi-voucher-list :global(.alloc-info) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #multi-voucher-list :global(.alloc-meta) {
+    font-size: 0.85rem;
+  }
+  #multi-voucher-list :global(.alloc-amount) {
+    width: 100%;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .tally-bar:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem 1.25rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--bg-tint);
+    margin: 0.75rem 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .tally-ok {
+    color: var(--positive);
+  }
+  .tally-err {
+    color: var(--negative);
+  }
+  .dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
+  }
+  @media (max-width: 640px) {
+    #multi-voucher-list :global(.alloc-row) {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    #multi-voucher-list :global(.alloc-amount) {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

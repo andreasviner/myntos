@@ -1,0 +1,373 @@
+"""User push notification preferences, company mutes, and mobile device registration."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.core.clock import utc_now
+from myntos.core.config import Settings, get_settings
+from myntos.domain.bank.payment_models import BankConsent
+from myntos.domain.identity.access import Permission, has_permission
+from myntos.domain.identity.models import CompanyMembership, User
+from myntos.domain.ledger.models import Company
+from myntos.domain.notifications.errors import InvalidPushDeviceError, PushCompanyNotFoundError
+from myntos.domain.notifications.models import (
+    DEFAULT_DEADLINE_STAGES_CSV,
+    DEFAULT_SUPPLIER_DUE_HOURS_CSV,
+    DEFAULT_UNPAID_INVOICE_STAGES_CSV,
+    ApnsEnvironment,
+    NotificationCompanyMute,
+    NotificationPreference,
+    PushDevice,
+    PushPlatform,
+)
+
+from ._common import (
+    _ACTIVE_CONSENT_STATUSES,
+    _EXPO_TOKEN_RE,
+    _INSTALLATION_ID_RE,
+    _NATIVE_TOKEN_RE,
+    _UTC,
+    PreferencesSnapshot,
+    parse_deadline_stages,
+    parse_supplier_due_hours,
+    parse_unpaid_invoice_stages,
+    serialize_deadline_stages,
+    serialize_supplier_due_hours,
+    serialize_unpaid_invoice_stages,
+)
+
+
+def _sanitize_device_name(raw: str | None, platform: PushPlatform) -> str:
+    cleaned = " ".join((raw or "").split()).strip()
+    if not cleaned:
+        return "iPhone" if platform is PushPlatform.IOS else "Android"
+    return cleaned[:120]
+
+
+def _validate_tokens(
+    *,
+    expo_push_token: str | None,
+    native_push_token: str | None,
+) -> tuple[str | None, str | None]:
+    expo = (expo_push_token or "").strip() or None
+    native = (native_push_token or "").strip() or None
+    if expo is None and native is None:
+        raise InvalidPushDeviceError(
+            "Minst ett gyldig push-token (expo_push_token eller native_push_token) må oppgis."
+        )
+    if expo is not None and not _EXPO_TOKEN_RE.match(expo):
+        raise InvalidPushDeviceError("Ugyldig format på Expo push-token.")
+    if native is not None and not _NATIVE_TOKEN_RE.match(native):
+        raise InvalidPushDeviceError("Ugyldig format på enhetstoken.")
+    return expo, native
+
+
+async def _active_member_company_ids(
+    db: AsyncSession, user_id: int, *, require_ledger_read: bool = False
+) -> set[int]:
+    rows = (
+        await db.execute(
+            select(CompanyMembership.company_id, CompanyMembership.role)
+            .join(Company, Company.id == CompanyMembership.company_id)
+            .where(
+                CompanyMembership.user_id == user_id,
+                Company.closed_at.is_(None),
+            )
+        )
+    ).all()
+    if not require_ledger_read:
+        return {int(cid) for cid, _ in rows}
+    return {int(cid) for cid, role in rows if has_permission(role, Permission.LEDGER_READ)}
+
+
+async def _active_psd2_company_ids(
+    db: AsyncSession, company_ids: set[int], *, now: datetime | None = None
+) -> list[int]:
+    if not company_ids:
+        return []
+    ref = now or utc_now()
+    ref_utc = ref.replace(tzinfo=_UTC) if ref.tzinfo is None else ref.astimezone(_UTC)
+    consents = list(
+        await db.scalars(
+            select(BankConsent).where(
+                BankConsent.company_id.in_(sorted(company_ids)),
+                BankConsent.status.in_(_ACTIVE_CONSENT_STATUSES),
+                BankConsent.revoked_at.is_(None),
+            )
+        )
+    )
+    active: set[int] = set()
+    for consent in consents:
+        if consent.expires_at is not None:
+            exp = (
+                consent.expires_at.replace(tzinfo=_UTC)
+                if consent.expires_at.tzinfo is None
+                else consent.expires_at.astimezone(_UTC)
+            )
+            if exp <= ref_utc:
+                continue
+        active.add(int(consent.company_id))
+    return sorted(active)
+
+
+async def get_preferences(
+    db: AsyncSession,
+    user: User,
+    *,
+    settings: Settings | None = None,
+) -> PreferencesSnapshot:
+    """Return this user's push notification settings, falling back to defaults."""
+    cfg = settings or get_settings()
+    prefs = await db.scalar(
+        select(NotificationPreference).where(NotificationPreference.user_id == user.id)
+    )
+    member_company_ids = await _active_member_company_ids(db, user.id)
+    books_company_ids = await _active_member_company_ids(db, user.id, require_ledger_read=True)
+    psd2_company_ids = await _active_psd2_company_ids(db, books_company_ids)
+    muted_rows = list(
+        await db.scalars(
+            select(NotificationCompanyMute.company_id).where(
+                NotificationCompanyMute.user_id == user.id
+            )
+        )
+    )
+    muted_ids = sorted(int(cid) for cid in muted_rows if int(cid) in member_company_ids)
+    device_count = int(
+        await db.scalar(
+            select(func.count(PushDevice.id)).where(
+                PushDevice.user_id == user.id,
+                PushDevice.is_active.is_(True),
+            )
+        )
+        or 0
+    )
+    return PreferencesSnapshot(
+        enabled=True if prefs is None else bool(prefs.enabled),
+        incoming_invoices=True if prefs is None else bool(prefs.incoming_invoices),
+        deadlines=True if prefs is None else bool(prefs.deadlines),
+        unpaid_invoices=True if prefs is None else bool(prefs.unpaid_invoices),
+        supplier_due_reminders=True if prefs is None else bool(prefs.supplier_due_reminders),
+        approvals=True if prefs is None else bool(prefs.approvals),
+        mva_threshold=True if prefs is None else bool(prefs.mva_threshold),
+        time_sensitive_enabled=True if prefs is None else bool(prefs.time_sensitive_enabled),
+        supplier_due_hours=parse_supplier_due_hours(
+            DEFAULT_SUPPLIER_DUE_HOURS_CSV if prefs is None else prefs.supplier_due_hours
+        ),
+        deadline_stages=parse_deadline_stages(
+            DEFAULT_DEADLINE_STAGES_CSV if prefs is None else prefs.deadline_stages
+        ),
+        unpaid_invoice_stages=parse_unpaid_invoice_stages(
+            DEFAULT_UNPAID_INVOICE_STAGES_CSV if prefs is None else prefs.unpaid_invoice_stages
+        ),
+        muted_company_ids=muted_ids,
+        psd2_company_ids=psd2_company_ids,
+        has_active_psd2=bool(psd2_company_ids),
+        active_device_count=device_count,
+        push_configured=cfg.push_transport_configured,
+    )
+
+
+async def update_preferences(
+    db: AsyncSession,
+    user: User,
+    *,
+    enabled: bool | None = None,
+    incoming_invoices: bool | None = None,
+    deadlines: bool | None = None,
+    unpaid_invoices: bool | None = None,
+    supplier_due_reminders: bool | None = None,
+    approvals: bool | None = None,
+    mva_threshold: bool | None = None,
+    time_sensitive_enabled: bool | None = None,
+    supplier_due_hours: list[int] | None = None,
+    deadline_stages: list[str] | None = None,
+    unpaid_invoice_stages: list[str] | None = None,
+    muted_company_ids: list[int] | None = None,
+    settings: Settings | None = None,
+) -> PreferencesSnapshot:
+    """Partially update this user's push notification preferences and company mutes."""
+    # Validate custom cadence lists up front before creating/mutating any DB row.
+    serialized_due_hours = (
+        serialize_supplier_due_hours(supplier_due_hours) if supplier_due_hours is not None else None
+    )
+    serialized_deadline_stages = (
+        serialize_deadline_stages(deadline_stages) if deadline_stages is not None else None
+    )
+    serialized_unpaid_stages = (
+        serialize_unpaid_invoice_stages(unpaid_invoice_stages)
+        if unpaid_invoice_stages is not None
+        else None
+    )
+
+    prefs = await db.scalar(
+        select(NotificationPreference).where(NotificationPreference.user_id == user.id)
+    )
+    now = utc_now()
+    if prefs is None:
+        prefs = NotificationPreference(user_id=user.id, updated_at=now)
+        db.add(prefs)
+
+    if enabled is not None:
+        prefs.enabled = enabled
+    if incoming_invoices is not None:
+        prefs.incoming_invoices = incoming_invoices
+    if deadlines is not None:
+        prefs.deadlines = deadlines
+    if unpaid_invoices is not None:
+        prefs.unpaid_invoices = unpaid_invoices
+    if supplier_due_reminders is not None:
+        prefs.supplier_due_reminders = supplier_due_reminders
+    if approvals is not None:
+        prefs.approvals = approvals
+    if mva_threshold is not None:
+        prefs.mva_threshold = mva_threshold
+    if time_sensitive_enabled is not None:
+        prefs.time_sensitive_enabled = time_sensitive_enabled
+    if serialized_due_hours is not None:
+        prefs.supplier_due_hours = serialized_due_hours
+    if serialized_deadline_stages is not None:
+        prefs.deadline_stages = serialized_deadline_stages
+    if serialized_unpaid_stages is not None:
+        prefs.unpaid_invoice_stages = serialized_unpaid_stages
+    prefs.updated_at = now
+
+    if muted_company_ids is not None:
+        requested = {int(cid) for cid in muted_company_ids}
+        member_ids = await _active_member_company_ids(db, user.id)
+        if not requested.issubset(member_ids):
+            # Same 404 semantics as company-scoped routes so foreign IDs cannot be probed.
+            raise PushCompanyNotFoundError("Fant ikke selskapet.")
+
+        existing = {
+            int(cid)
+            for cid in await db.scalars(
+                select(NotificationCompanyMute.company_id).where(
+                    NotificationCompanyMute.user_id == user.id
+                )
+            )
+        }
+        to_remove = existing - requested
+        to_add = requested - existing
+        if to_remove:
+            await db.execute(
+                delete(NotificationCompanyMute).where(
+                    NotificationCompanyMute.user_id == user.id,
+                    NotificationCompanyMute.company_id.in_(to_remove),
+                )
+            )
+        for cid in sorted(to_add):
+            db.add(NotificationCompanyMute(user_id=user.id, company_id=cid, created_at=now))
+
+    await db.flush()
+    return await get_preferences(db, user, settings=settings)
+
+
+async def register_device(
+    db: AsyncSession,
+    user: User,
+    *,
+    installation_id: str,
+    platform: PushPlatform,
+    device_name: str | None = None,
+    expo_push_token: str | None = None,
+    native_push_token: str | None = None,
+    apns_environment: ApnsEnvironment = ApnsEnvironment.PRODUCTION,
+    app_version: str | None = None,
+) -> PushDevice:
+    """Create or update a mobile push device registration for ``user``.
+
+    Reassigning a phone to a new Myntos account (e.g. after an offline logout)
+    removes the previous account's binding for the exact same push token so
+    notifications never leak across accounts on a shared device.
+    """
+    install = installation_id.strip()
+    if not _INSTALLATION_ID_RE.match(install):
+        raise InvalidPushDeviceError("Ugyldig enhets-ID (installation_id).")
+
+    expo, native = _validate_tokens(
+        expo_push_token=expo_push_token,
+        native_push_token=native_push_token,
+    )
+    clean_name = _sanitize_device_name(device_name, platform)
+    clean_version = (app_version or "").strip()[:32] or None
+    now = utc_now()
+
+    # Clear stale bindings on *other* accounts holding the same physical device token.
+    token_filters = []
+    if expo is not None:
+        token_filters.append(PushDevice.expo_push_token == expo)
+    if native is not None:
+        token_filters.append(PushDevice.native_push_token == native)
+    if token_filters:
+        await db.execute(
+            delete(PushDevice).where(
+                PushDevice.user_id != user.id,
+                or_(*token_filters),
+            )
+        )
+
+    device = await db.scalar(
+        select(PushDevice).where(
+            PushDevice.user_id == user.id,
+            PushDevice.installation_id == install,
+        )
+    )
+    if device is None:
+        device = PushDevice(
+            user_id=user.id,
+            installation_id=install,
+            platform=platform.value,
+            device_name=clean_name,
+            expo_push_token=expo,
+            native_push_token=native,
+            apns_environment=apns_environment.value,
+            app_version=clean_version,
+            is_active=True,
+            last_seen_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(device)
+    else:
+        device.platform = platform.value
+        device.device_name = clean_name
+        if expo is not None:
+            device.expo_push_token = expo
+        if native is not None:
+            device.native_push_token = native
+        device.apns_environment = apns_environment.value
+        device.app_version = clean_version
+        device.is_active = True
+        device.last_seen_at = now
+        device.updated_at = now
+
+    await db.flush()
+    return device
+
+
+async def list_devices(db: AsyncSession, user: User) -> list[PushDevice]:
+    """List this user's registered push devices (newest first)."""
+    rows = await db.scalars(
+        select(PushDevice)
+        .where(PushDevice.user_id == user.id)
+        .order_by(PushDevice.last_seen_at.desc(), PushDevice.id.desc())
+    )
+    return list(rows)
+
+
+async def unregister_device(db: AsyncSession, user: User, *, installation_id: str) -> bool:
+    """Remove a push device binding for ``user`` (idempotent on sign-out)."""
+    install = installation_id.strip()
+    if not install:
+        return False
+    result = await db.execute(
+        delete(PushDevice).where(
+            PushDevice.user_id == user.id,
+            PushDevice.installation_id == install,
+        )
+    )
+    return int(getattr(result, "rowcount", 0) or 0) > 0

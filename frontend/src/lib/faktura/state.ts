@@ -23,6 +23,7 @@ import type {
   SalesTaxOption,
   Violation,
 } from '../api';
+import type { PartyContact } from '../api_erp';
 import {
   DEFAULT_FAKTURA_FILTER,
   DEFAULT_FAKTURA_SORT,
@@ -91,6 +92,9 @@ export interface FakturaState {
   buyerActiveIndex: number;
   buyerSearchTimer: ReturnType<typeof setTimeout> | undefined;
   buyerSearchTicket: number;
+  partyContactsCompanyId: number | null;
+  partyContactsCache: Map<number, PartyContact[]>;
+  partyContactsTicket: number;
   externalReceiving: ExternalReceivingState;
   setupReceivingTouched: boolean;
   listFilter: FakturaFilterState;
@@ -264,6 +268,9 @@ export function createFakturaState(): FakturaState {
     buyerActiveIndex: -1,
     buyerSearchTimer: undefined,
     buyerSearchTicket: 0,
+    partyContactsCompanyId: null,
+    partyContactsCache: new Map<number, PartyContact[]>(),
+    partyContactsTicket: 0,
     externalReceiving: 'unknown',
     setupReceivingTouched: false,
     listFilter: { ...DEFAULT_FAKTURA_FILTER },

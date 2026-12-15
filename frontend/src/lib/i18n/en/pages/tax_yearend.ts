@@ -6,6 +6,7 @@
  */
 
 import type { PatternRule, TranslationBundle } from '../../types';
+import { MVA_REG_EXACT } from './tax_yearend_mva_reg';
 
 const NB_MONTHS_SHORT: Record<string, string> = {
   'jan.': 'Jan',
@@ -3513,7 +3514,7 @@ const EXACT: Record<string, string> = {
 };
 
 const bundle: TranslationBundle = {
-  exact: EXACT,
+  exact: { ...EXACT, ...MVA_REG_EXACT },
   patterns: PATTERNS,
 };
 

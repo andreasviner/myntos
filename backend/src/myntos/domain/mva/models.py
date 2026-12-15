@@ -293,3 +293,40 @@ class MvaSecondNaeringAccount(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
     account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"))
+
+
+class MvaRetroactiveClaim(Base):
+    """One item claimed under tilbakegående avgiftsoppgjør (merverdiavgiftsloven § 8-6).
+
+    When a business registers in Merverdiavgiftsregisteret, § 8-6 allows it to
+    reclaim input VAT on goods, services, and operating assets purchased up to
+    three years prior to registration that remain in use for the taxable
+    business (not already resold before registration).
+
+    Each row links the posted ``MVAJ`` voucher (``transaction_pk``,
+    ``voucher_type='mva_tilbakegaaende'``) back to the original pre-registration
+    purchase voucher (``source_transaction_pk``, nullable for manual entries
+    from before Myntos or opening balances) so the same pre-registration
+    receipt cannot be claimed twice while remaining free again if the claim
+    voucher is reversed.
+    """
+
+    __tablename__ = "mva_retroactive_claim"
+    __table_args__ = (
+        Index("ix_mva_retroactive_claim_company_tx", "company_id", "transaction_pk"),
+        Index("ix_mva_retroactive_claim_company_source", "company_id", "source_transaction_pk"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
+    transaction_pk: Mapped[int] = mapped_column(ForeignKey("gl_transaction.id", ondelete="CASCADE"))
+    source_transaction_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("gl_transaction.id", ondelete="SET NULL")
+    )
+    occurred_on: Mapped[date] = mapped_column(Date)
+    account_number: Mapped[str] = mapped_column(String(32))
+    tax_code: Mapped[str] = mapped_column(String(16))
+    vat_amount: Mapped[Decimal] = mapped_column(MONEY)
+    original_gross_amount: Mapped[Decimal | None] = mapped_column(MONEY)
+    description: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

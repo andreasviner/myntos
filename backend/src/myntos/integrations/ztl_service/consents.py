@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -15,6 +16,12 @@ from myntos.domain.bank.errors import (
     InvalidOpenBankingRequestError,
     OpenBankingConsentRequiredError,
     OpenBankingNotFoundError,
+)
+from myntos.domain.bank.models import (
+    LEGACY_BANK_REFERENCE_LENGTH,
+    MAX_BANK_REFERENCE_LENGTH,
+    BankStatement,
+    BankStatementLine,
 )
 from myntos.domain.bank.payment_models import (
     BankConnectedAccount,
@@ -57,6 +64,7 @@ from myntos.integrations.ztl import (
     default_consent_expiry,
     map_ztl_consent_status,
 )
+from myntos.storage.base import DocumentStorage
 
 from ._common import (
     ACTIVE_CONSENT_STATUSES,
@@ -632,6 +640,87 @@ async def register_connected_account_as_company_bank_account(
     return acct, created, True
 
 
+async def _resolve_truncated_entry_reference(
+    db: AsyncSession,
+    storage: DocumentStorage | None,
+    *,
+    company: Company,
+    acct: BankConnectedAccount,
+    tx_id: str,
+) -> str:
+    """Recover an untruncated ZTL ``transactionId`` from the archived sync snapshot.
+
+    Rows synced before ``bank_statement_line.bank_reference`` was widened from
+    ``VARCHAR(128)`` to ``TEXT`` truncated opaque encrypted ``enc!!`` ZTL IDs
+    at 128 characters. Because ``canonical_entries_snapshot_bytes`` archived
+    every full ``transactionId`` in ``BankStatementFile`` (``camt_version ==
+    'ztl-v2'``), we can recover the exact ID on demand and heal the stored row
+    so live ``/entries/{transactionId}/details`` works immediately even before
+    the next AIS sync runs.
+    """
+    if (
+        storage is None
+        or acct.company_bank_account_id is None
+        or len(tx_id) != LEGACY_BANK_REFERENCE_LENGTH
+    ):
+        return tx_id
+
+    lines = list(
+        (
+            await db.scalars(
+                select(BankStatementLine)
+                .where(
+                    BankStatementLine.company_id == company.id,
+                    BankStatementLine.bank_account_id == acct.company_bank_account_id,
+                    BankStatementLine.bank_reference == tx_id,
+                )
+                .options(selectinload(BankStatementLine.statement).selectinload(BankStatement.file))
+            )
+        ).all()
+    )
+    if len(lines) != 1:
+        return tx_id
+
+    line = lines[0]
+    stmt_file = line.statement.file if line.statement is not None else None
+    if stmt_file is None or stmt_file.camt_version != "ztl-v2":
+        return tx_id
+
+    try:
+        raw_bytes = await storage.load(stmt_file.storage_key)
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except Exception:
+        logger.warning(
+            "Could not load archived ZTL snapshot %s while resolving truncated transaction ID",
+            stmt_file.id,
+        )
+        return tx_id
+
+    entries = payload.get("entries") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return tx_id
+
+    candidates = sorted(
+        {
+            raw_id.strip()
+            for entry in entries
+            if isinstance(entry, dict)
+            and isinstance(raw_id := entry.get("transactionId"), str)
+            and len(raw_id.strip()) > len(tx_id)
+            and raw_id.strip().startswith(tx_id)
+        }
+    )
+    if len(candidates) > 1:
+        candidates = [c for c in candidates if f"ref:{c}"[:160] == line.dedup_key]
+    if len(candidates) != 1:
+        return tx_id
+
+    resolved = candidates[0]
+    line.bank_reference = _cut(resolved, MAX_BANK_REFERENCE_LENGTH)
+    await db.flush()
+    return resolved
+
+
 async def fetch_connected_account_entry_details(
     db: AsyncSession,
     *,
@@ -639,6 +728,7 @@ async def fetch_connected_account_entry_details(
     connected_account_id: int,
     transaction_id: str,
     psu: PsuContext | None = None,
+    storage: DocumentStorage | None = None,
     client: ZtlClient = ZTL_CLIENT,
 ) -> dict[str, Any]:
     """Fetch extended ASPSP details for one bank transaction on a connected PSD2 account."""
@@ -659,10 +749,17 @@ async def fetch_connected_account_entry_details(
             "Banksamtykket for denne kontoen er ikke aktivt. "
             "Opprett eller forny samtykket med BankID."
         )
+    resolved_tx_id = await _resolve_truncated_entry_reference(
+        db,
+        storage,
+        company=company,
+        acct=acct,
+        tx_id=tx_id,
+    )
     raw = await client.get_account_entry_details(
         consent_id=consent.external_consent_id,
         account_id=acct.external_account_id,
-        transaction_id=tx_id,
+        transaction_id=resolved_tx_id,
         psu=psu,
     )
     posted_raw = raw.get("postedAmount")
@@ -680,7 +777,7 @@ async def fetch_connected_account_entry_details(
 
     return {
         "connected_account_id": acct.id,
-        "transaction_id": str(raw.get("transactionId") or tx_id),
+        "transaction_id": str(raw.get("transactionId") or resolved_tx_id),
         "status": str(raw.get("status") or "").strip() or None,
         "type": str(raw.get("type") or "").strip() or None,
         "amount": str(amount_val) if amount_val is not None else None,

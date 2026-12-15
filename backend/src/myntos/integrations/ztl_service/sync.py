@@ -30,6 +30,7 @@ from myntos.domain.bank.errors import (
     UnsupportedStatementCurrencyError,
 )
 from myntos.domain.bank.models import (
+    MAX_BANK_REFERENCE_LENGTH,
     BankStatement,
     BankStatementFile,
     BankStatementLine,
@@ -340,6 +341,16 @@ async def sync_connected_account_transactions(
         earlier = claimed.get(key)
         if prev is not None:
             _assert_same(key, parsed_entry, prev.booking_date, prev.amount, prev.direction)
+            # Repair legacy rows whose ZTL ``enc!!`` transactionId was truncated
+            # to 128 chars before bank_statement_line.bank_reference became Text.
+            full_ref = _cut(parsed_entry.bank_reference, MAX_BANK_REFERENCE_LENGTH)
+            if (
+                full_ref
+                and prev.bank_reference
+                and len(full_ref) > len(prev.bank_reference)
+                and full_ref.startswith(prev.bank_reference)
+            ):
+                prev.bank_reference = full_ref
         elif earlier is not None:
             _assert_same(key, parsed_entry, earlier.booking_date, earlier.amount, earlier.direction)
         known = prev is not None or earlier is not None
@@ -463,7 +474,7 @@ async def sync_connected_account_transactions(
                     remittance=_cut(parsed_row.remittance, 1000),
                     kid=_cut(parsed_row.kid, 64),
                     end_to_end_id=_cut(parsed_row.end_to_end_id, 64),
-                    bank_reference=_cut(parsed_row.bank_reference, 128),
+                    bank_reference=_cut(parsed_row.bank_reference, MAX_BANK_REFERENCE_LENGTH),
                     additional_info=_cut(parsed_row.additional_info, 500),
                 )
             )

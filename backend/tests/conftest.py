@@ -23,7 +23,7 @@ import functools
 import shutil
 import sqlite3
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -818,8 +818,8 @@ def connection_key(
     client: TestClient,
     company_id: int,
     *,
-    scopes: tuple[str, ...] = ALL_SCOPES,
-    approval_scopes: tuple[str, ...] = (),
+    scopes: Sequence[str] = ALL_SCOPES,
+    approval_scopes: Sequence[str] = (),
     name: str = "Testagent",
     psd2_read_allowed: bool = False,
 ) -> str:
@@ -869,8 +869,8 @@ def agent_header(
     client: TestClient,
     company_id: int,
     *,
-    scopes: tuple[str, ...] = ALL_SCOPES,
-    approval_scopes: tuple[str, ...] = (),
+    scopes: Sequence[str] = ALL_SCOPES,
+    approval_scopes: Sequence[str] = (),
     psd2_read_allowed: bool = False,
 ) -> dict[str, str]:
     """An ``Authorization`` header for a fresh key on ``company_id``.

@@ -51,7 +51,7 @@ On the «Ny faktura» tab, once you select a customer (or type their
 «Organisasjonsnummer»), a button **«Kopier linjene fra faktura …»** (or
 «Kopier linjene fra forrige utkast») appears under «Linjer». Pressing it
 replaces the form's lines with the lines from the latest invoice to that
-customer and fills in «Deres referanse» if empty.
+customer and fills in «Deres referanse / kontaktperson» if empty.
 
 ## If something stops them
 

@@ -1,0 +1,154 @@
+"""Transactional posting of planned SAF-T vouchers into the IMPORT journal."""
+
+from __future__ import annotations
+
+import sys
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.domain.arsoppgjor.findings import blocking
+from myntos.domain.ledger import dimensions, period_locks, posting
+from myntos.domain.ledger import service as ledger_service
+from myntos.domain.ledger.models import (
+    Account,
+    Company,
+    DimensionValue,
+    Party,
+    TaxCode,
+    Transaction,
+    TransactionLine,
+)
+from myntos.saft.errors import InvalidVoucherImportError
+from myntos.saft.reader import SaftEntries
+from myntos.saft.voucher_import.dimensions import _company_dimensions, _journal
+from myntos.saft.voucher_import.planner import plan
+from myntos.saft.voucher_import.types import ImportedVouchers, PlannedLine, VoucherImport
+
+
+async def post(
+    db: AsyncSession,
+    *,
+    company: Company,
+    found: SaftEntries,
+    til: date | None,
+    created_by_user_id: int | None,
+    year: int | None = None,
+    planned: VoucherImport | None = None,
+) -> ImportedVouchers:
+    """Post what :func:`plan` proposes, all of it or nothing. Cannot be undone, only reversed.
+
+    ``planned`` is a plan the caller has just made in the same transaction, so a
+    move of several years does not read each one twice.
+    """
+    if planned is None:
+        pkg = sys.modules.get("myntos.saft.voucher_import")
+        plan_fn = getattr(pkg, "plan", plan) if pkg is not None else plan
+        planned = await plan_fn(db, company=company, found=found, til=til, year=year)
+    if not planned.postable:
+        problems = blocking(planned.findings)
+        raise InvalidVoucherImportError(
+            problems[0].message if problems else "filen har ingen nye bilag å føre",
+            problems,
+        )
+    journal = await _journal(db, company, create=True)
+    assert journal is not None  # noqa: S101
+    accounts = {
+        account.account_number: account
+        for account in await db.scalars(select(Account).where(Account.company_id == company.id))
+    }
+    parties = {
+        party.id: party
+        for party in await db.scalars(select(Party).where(Party.company_id == company.id))
+    }
+    tax_codes = {
+        code.code: code
+        for code in await db.scalars(select(TaxCode).where(TaxCode.company_id == company.id))
+    }
+    values: dict[tuple[str, str], DimensionValue] = {}
+    existing = await _company_dimensions(db, company)
+    for kind in {
+        kind
+        for voucher in planned.vouchers
+        for line in voucher.lines
+        for kind, _ in line.dimensions
+    }:
+        dimension = dimensions.find_kind(existing, kind)
+        # plan() refused anything missing (dimensjoner_mangler).
+        assert dimension is not None  # noqa: S101
+        for value in dimension.values:
+            values[(kind, value.value)] = value
+    latest_by_year: dict[int, date] = {}
+    for voucher in planned.vouchers:
+        prev = latest_by_year.get(voucher.on.year)
+        if prev is None or voucher.on > prev:
+            latest_by_year[voucher.on.year] = voucher.on
+    years = {
+        year: await ledger_service.ensure_financial_year(db, company, year, on=latest_on)
+        for year, latest_on in latest_by_year.items()
+    }
+    seen_months: set[tuple[int, int]] = set()
+    for voucher in planned.vouchers:
+        ym = (voucher.on.year, voucher.on.month)
+        if ym not in seen_months:
+            seen_months.add(ym)
+            await period_locks.require_period_open(db, company=company, on=voucher.on)
+    for voucher in planned.vouchers:
+        transaction = Transaction(
+            journal_id=journal.id,
+            transaction_id=voucher.voucher_no,
+            financial_year=years[voucher.on.year].year,
+            period=voucher.on.month,
+            transaction_date=voucher.on,
+            gl_posting_date=voucher.on,
+            description=voucher.description,
+            voucher_type=voucher.voucher_type,
+            source_document_id=voucher.document,
+            created_by_user_id=created_by_user_id,
+        )
+        transaction.lines = [
+            _line(line, accounts, parties, tax_codes, values) for line in voucher.lines
+        ]
+        posting.post(transaction)
+        db.add(transaction)
+    await db.flush()
+    return ImportedVouchers(
+        posted=len(planned.vouchers),
+        first_voucher_no=planned.vouchers[0].voucher_no,
+        last_voucher_no=planned.vouchers[-1].voucher_no,
+        first_date=planned.vouchers[0].on,
+        last_date=planned.vouchers[-1].on,
+    )
+
+
+def _line(
+    line: PlannedLine,
+    accounts: dict[str, Account],
+    parties: dict[int, Party],
+    tax_codes: dict[str, TaxCode],
+    values: dict[tuple[str, str], DimensionValue],
+) -> TransactionLine:
+    made = TransactionLine(
+        record_id=line.record_id,
+        account=accounts[line.account_number],
+        party=parties[line.party_pk] if line.party_pk is not None else None,
+        description=line.description,
+        debit=line.debit,
+        credit=line.credit,
+    )
+    if line.currency_code is not None:
+        made.currency_code = line.currency_code
+        made.currency_amount = line.currency_amount
+        made.exchange_rate = line.exchange_rate
+    if line.tax_code is not None:
+        made.tax_code = tax_codes[line.tax_code]
+        made.tax_rate = line.tax_rate
+        made.tax_base = line.tax_base
+        made.debit_tax_amount = line.debit_tax
+        made.credit_tax_amount = line.credit_tax
+        made.vat_specification = line.spesifikasjon
+    # Copied as the old program had them, switched off or not: this is history
+    # being brought over, not a new entry choosing a value.
+    dimensions.allocate(made, [values[key] for key in line.dimensions])
+    return made

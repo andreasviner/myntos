@@ -731,3 +731,75 @@ def test_a_dimension_that_cannot_be_used_is_a_finding(client: TestClient) -> Non
         refused = _post(client, mine["id"], body)
         assert refused.status_code == 422
         assert refused.json()["code"] == "invalid_manual_voucher"
+
+
+def test_list_skips_missing_rate_without_crashing_and_logs_error_for_open_post_2022_year(
+    client: TestClient, database_url: str
+) -> None:
+    """Stuck future tax_rate.valid_from must not break GET /manuelt-bilag and must hit /drift/."""
+    from sqlalchemy import create_engine, text
+
+    company = signed_in_company(client)
+    cid = company["id"]
+    # Simulate code 11 left at next year (for example after importing an earlier year).
+    engine = create_engine(database_url.replace("+aiosqlite", ""))
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE tax_rate SET valid_from = :future "
+                "WHERE tax_code_id = ("
+                "  SELECT id FROM tax_code WHERE company_id = :cid AND code = '11'"
+                ")"
+            ),
+            {"future": f"{THIS_YEAR + 1}-01-01", "cid": cid},
+        )
+    engine.dispose()
+
+    RECORDER.take()
+    listed = client.get(_path(cid))
+    assert listed.status_code == 200, listed.text
+    codes = {tc["code"] for tc in listed.json()["tax_codes"]}
+    assert "0" in codes
+    assert "1" in codes
+    assert "11" not in codes
+
+    # Zero-PII ERROR reaches /drift/ so broken rate tables never go unnoticed.
+    recorded = RECORDER.take()
+    assert len(recorded) == 1
+    assert recorded[0].template == "standard tax code missing active rate on open financial year"
+    assert recorded[0].route == "GET /companies/{company_id}/manuelt-bilag"
+
+    # Posting a VAT-free manual voucher still succeeds.
+    posted = _post(client, cid, _voucher(_ACCRUAL))
+    assert posted.status_code == 201, posted.text
+
+
+def test_list_pre_2022_year_omits_clamped_positive_codes_without_logging_error(
+    client: TestClient,
+) -> None:
+    """Pre-2022 years omit clamped positive standard codes cleanly without logging an error."""
+    session = register(client)
+    organization_id = session["memberships"][0]["organization_id"]
+    created = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": organization_id,
+            "orgnr": OTHER_ORGNR,
+            "name": "Historisk 2021 AS",
+            "first_financial_year": 2021,
+            "vat_registered": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    cid = created.json()["id"]
+
+    RECORDER.take()
+    listed = client.get(_path(cid), params={"aar": 2021})
+    assert listed.status_code == 200, listed.text
+    codes = {tc["code"] for tc in listed.json()["tax_codes"]}
+    assert "0" in codes
+    assert "1" not in codes
+    assert "11" not in codes
+    assert RECORDER.take() == []

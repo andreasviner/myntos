@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
@@ -49,14 +50,37 @@ from ._common import (
 # --- Reconciling -------------------------------------------------------------------
 
 
+def _net_on_accounts(voucher: Transaction, account_numbers: set[str]) -> Decimal | None:
+    """Signed net movement of ``voucher`` across ``account_numbers``, or ``None`` if none/zero."""
+    has_line = False
+    net = ZERO
+    for tx_line in voucher.lines:
+        if tx_line.account.account_number in account_numbers:
+            has_line = True
+            net += tx_line.debit - tx_line.credit
+    if not has_line or net == ZERO:
+        return None
+    return net.quantize(_ORE)
+
+
 async def _assert_explains(db: AsyncSession, line: BankStatementLine, voucher: Transaction) -> None:
     """Refuse a voucher that cannot be the booking of ``line``.
 
-    The same requirements :func:`matching.score` puts on a suggestion, checked
-    again on confirm because the voucher id arrives from the browser and a
-    suggestion is not a promise.
+    Checks posted status, non-reversed standing, bank-account movement on
+    ``1920`` / the statement's mapped ledger account / any ``is_bank_account``
+    account (matching :func:`list_unmatched_bank_vouchers` so manual and
+    SAF-T-imported bank vouchers can also be confirmed 1:1), and exact amount
+    and direction equality. No date window is enforced here so users can match
+    a bank line to an existing voucher even when booking dates differ.
     """
-    allowed_accounts = {BANK_ACCOUNT}
+    if voucher.posted_at is None:
+        raise BankMatchMismatchError("bilaget er ikke bokført og kan ikke avstemmes mot banken")
+    if voucher.reverses_transaction_pk is not None or await reversed_vouchers(db, [voucher.id]):
+        raise BankMatchMismatchError(
+            "bilaget er reversert, eller er selv en reversering, og forklarer ikke lenger "
+            "noen bevegelse på kontoen"
+        )
+    dedicated_account: str | None = None
     if line.bank_account_id is not None:
         bank_acct = await db.scalar(
             select(CompanyBankAccount).where(
@@ -64,21 +88,24 @@ async def _assert_explains(db: AsyncSession, line: BankStatementLine, voucher: T
                 CompanyBankAccount.company_id == line.company_id,
             )
         )
-        if bank_acct is not None:
-            allowed_accounts.add(bank_acct.effective_ledger_account)
-    view = ledger_service.describe(voucher)
-    if view is None or view.payment_account not in allowed_accounts:
+        if bank_acct is not None and bank_acct.effective_ledger_account != BANK_ACCOUNT:
+            dedicated_account = bank_acct.effective_ledger_account
+    movement: Decimal | None = None
+    if dedicated_account is not None:
+        movement = _net_on_accounts(voucher, {dedicated_account})
+    if movement is None:
+        movement = _net_on_accounts(voucher, {BANK_ACCOUNT})
+    if movement is None:
+        movement = bank_movement(voucher)
+    if movement is None:
         raise BankMatchMismatchError(
             "bilaget er ikke ført mot bankkontoen (1920), så det kan ikke være banklinjens føring"
         )
-    if view.is_reversal or await reversed_vouchers(db, [voucher.id]):
+    voucher_dir = CashFlowDirection.INN if movement > ZERO else CashFlowDirection.UT
+    voucher_amount = abs(movement).quantize(_ORE)
+    if voucher_dir is not line.direction or voucher_amount != line.amount:
         raise BankMatchMismatchError(
-            "bilaget er reversert, eller er selv en reversering, og forklarer ikke lenger "
-            "noen bevegelse på kontoen"
-        )
-    if view.direction is not line.direction or view.gross_amount != line.amount:
-        raise BankMatchMismatchError(
-            f"bilaget gjelder {view.direction.value} {view.gross_amount} kroner, mens "
+            f"bilaget gjelder {voucher_dir.value} {voucher_amount} kroner, mens "
             f"banklinjen er {line.direction.value} {line.amount} kroner. Beløpet må være "
             "det samme"
         )
@@ -161,6 +188,7 @@ async def list_unmatched_bank_vouchers(
     direction: CashFlowDirection | None = None,
     from_date: date | None = None,
     to_date: date | None = None,
+    search: str | None = None,
     limit: int = 200,
 ) -> list[UnmatchedBankVoucher]:
     """Standing posted bank vouchers in ``company`` not yet linked to any bank line.
@@ -213,6 +241,8 @@ async def list_unmatched_bank_vouchers(
         query = query.where(Transaction.transaction_date <= to_date)
 
     rows = await db.scalars(query)
+    needle = search.strip().lower() if search and search.strip() else None
+    needle_compact = needle.replace(" ", "") if needle is not None else None
     found: list[UnmatchedBankVoucher] = []
     for voucher in rows:
         movement = bank_movement(voucher)
@@ -233,13 +263,33 @@ async def list_unmatched_bank_vouchers(
             (tx_line.party.name for tx_line in voucher.lines if tx_line.party is not None),
             None,
         )
+        amount = abs(movement).quantize(_ORE)
+        if needle is not None and needle_compact is not None:
+            amount_dot = f"{amount:.2f}"
+            amount_comma = amount_dot.replace(".", ",")
+            haystack = " ".join(
+                part
+                for part in (
+                    voucher.transaction_id,
+                    voucher.description,
+                    party_name or "",
+                    voucher.transaction_date.isoformat(),
+                    voucher.transaction_date.strftime("%d.%m.%Y"),
+                    bank_acc,
+                    amount_dot,
+                    amount_comma,
+                )
+                if part
+            ).lower()
+            if needle not in haystack and needle_compact not in haystack.replace(" ", ""):
+                continue
         found.append(
             UnmatchedBankVoucher(
                 voucher_id=voucher.id,
                 voucher_no=voucher.transaction_id,
                 occurred_on=voucher.transaction_date,
                 description=voucher.description,
-                amount=abs(movement).quantize(_ORE),
+                amount=amount,
                 direction=voucher_dir,
                 bank_account=bank_acc,
                 party_name=party_name,

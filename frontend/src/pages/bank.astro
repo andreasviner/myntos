@@ -1,4 +1,5 @@
 ---
+import BankVoucherMatchDialog from '../components/BankVoucherMatchDialog.astro';
 import Loader from '../components/Loader.astro';
 import Mascot from '../components/Mascot.astro';
 import BaseLayout from '../layouts/BaseLayout.astro';
@@ -543,45 +544,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     </form>
   </dialog>
 
-  {/* Dialog for å koble en banklinje mot to eller flere eksisterende bokførte bilag. */}
-  <dialog class="bank-dialog" id="multi-voucher-dialog" aria-labelledby="multi-voucher-title">
-    <div class="dialog-head">
-      <div>
-        <h3 id="multi-voucher-title">Koble til flere bilag</h3>
-        <p class="muted dialog-sub" id="multi-voucher-line-info"></p>
-      </div>
-      <button class="dialog-close" type="button" id="multi-voucher-close" aria-label="Lukk">×</button>
-    </div>
-
-    <p class="field-hint dialog-hint">
-      Velg to eller flere uavstemte bilag som til sammen forklarer denne bankbevegelsen. Summen av
-      bankbevegelsene på bilagene må stemme med banklinjen på øret.
-    </p>
-
-    <div class="loading-box" id="multi-voucher-loading" hidden>
-      <Loader variant="inline" size={34} shadow={false} label="Henter uavstemte bankbilag …" />
-    </div>
-    <p class="empty" id="multi-voucher-empty" hidden>
-      Ingen uavstemte bankbilag i samme retning er tilgjengelige.
-    </p>
-
-    <div class="alloc-list" id="multi-voucher-list"></div>
-
-    <div class="tally-bar" id="multi-voucher-tally" hidden>
-      <div><span class="muted">Banklinje:</span> <strong id="mv-target"></strong></div>
-      <div><span class="muted">Valgte bilag:</span> <strong id="mv-selected"></strong></div>
-      <div><span class="muted">Differanse:</span> <strong id="mv-diff"></strong></div>
-    </div>
-
-    <p class="status" id="multi-voucher-status" hidden></p>
-
-    <div class="dialog-actions">
-      <button class="btn btn-ghost" type="button" id="multi-voucher-cancel">Avbryt</button>
-      <button class="btn btn-primary" type="button" id="multi-voucher-submit" disabled>
-        Koble bilagene
-      </button>
-    </div>
-  </dialog>
+  <BankVoucherMatchDialog />
 
   {/* Dialog for å vise utvidede bankdetaljer fra PSD2 (ZTL) for en synkronisert banklinje. */}
   <dialog class="bank-dialog" id="bank-entry-details-dialog" aria-labelledby="entry-details-title">
@@ -1519,8 +1482,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     gap: 0.5rem;
     margin: 0.75rem 0;
   }
-  #multi-match-list :global(.alloc-row),
-  #multi-voucher-list :global(.alloc-row) {
+  #multi-match-list :global(.alloc-row) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) 9.5rem;
     align-items: center;
@@ -1528,23 +1490,20 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     padding: 0.6rem 0.75rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-small);
+    cursor: pointer;
   }
-  #multi-match-list :global(.alloc-row-selected),
-  #multi-voucher-list :global(.alloc-row-selected) {
+  #multi-match-list :global(.alloc-row-selected) {
     border-color: var(--accent-line);
     background: var(--accent-soft);
   }
-  #multi-match-list :global(.alloc-info),
-  #multi-voucher-list :global(.alloc-info) {
+  #multi-match-list :global(.alloc-info) {
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  #multi-match-list :global(.alloc-meta),
-  #multi-voucher-list :global(.alloc-meta) {
+  #multi-match-list :global(.alloc-meta) {
     font-size: 0.85rem;
   }
-  #multi-match-list :global(.alloc-amount),
-  #multi-voucher-list :global(.alloc-amount) {
+  #multi-match-list :global(.alloc-amount) {
     width: 100%;
     text-align: right;
     font-variant-numeric: tabular-nums;
@@ -1645,12 +1604,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   }
   @media (max-width: 640px) {
-    #multi-match-list :global(.alloc-row),
-    #multi-voucher-list :global(.alloc-row) {
+    #multi-match-list :global(.alloc-row) {
       grid-template-columns: auto minmax(0, 1fr);
     }
-    #multi-match-list :global(.alloc-amount),
-    #multi-voucher-list :global(.alloc-amount) {
+    #multi-match-list :global(.alloc-amount) {
       grid-column: 1 / -1;
     }
   }

@@ -320,6 +320,15 @@ export const APP_MODULE_GROUPS: readonly NavModuleGroup[] = [
         enKeywords: 'vat return tax filing mva altinn skatteetaten',
       },
       {
+        href: '/mva-registrering/',
+        label: 'Mva-registrering',
+        enLabel: 'VAT registration',
+        group: 'Mva, skatt og år',
+        enGroup: 'VAT, tax and year-end',
+        keywords: 'mva registrering 50000 50 000 grense etterfakturering tilbakegående avgiftsoppgjør mål',
+        enKeywords: 'vat registration 50000 threshold goal supplemental invoicing retroactive deduction',
+      },
+      {
         href: '/toll-og-mva/',
         label: 'Toll, spesial-mva og fiskeri',
         enLabel: 'Customs, special VAT and fisheries',

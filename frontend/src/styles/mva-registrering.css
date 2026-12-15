@@ -1,0 +1,415 @@
+.mva-reg-page .page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+.mva-reg-page .page-head-main {
+  min-width: 0;
+}
+.mva-reg-page .breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}
+.mva-reg-page .breadcrumb a {
+  color: var(--muted);
+  text-decoration: none;
+}
+.mva-reg-page .breadcrumb a:hover {
+  color: var(--fg-strong);
+  text-decoration: underline;
+}
+.mva-reg-page .page-head h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.2rem);
+}
+.mva-reg-page .company-meta {
+  margin: 0.25rem 0 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+.mva-reg-page .meta-sep {
+  margin: 0 0.35rem;
+  opacity: 0.55;
+}
+.mva-reg-page .head-actions,
+.mva-reg-page .btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.mva-reg-page .card-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.85rem;
+}
+.mva-reg-page .card-head-row .card-title {
+  margin: 0;
+}
+.mva-reg-page .card-head-row .card-hint {
+  margin: 0.25rem 0 0;
+}
+.mva-reg-page .progress-card[data-tone='warn'] {
+  border-color: var(--gold-line);
+}
+.mva-reg-page .status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 640;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  white-space: nowrap;
+}
+.mva-reg-page .status-badge[data-tone='warn'] {
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  border-color: var(--gold-line);
+}
+.mva-reg-page .progress-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+}
+.mva-reg-page .progress-figure-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+.mva-reg-page .progress-amount {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.55rem;
+  font-weight: 700;
+  color: var(--fg-strong);
+  letter-spacing: -0.02em;
+}
+.mva-reg-page .progress-threshold,
+.mva-reg-page .progress-figure-meta {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+.mva-reg-page .progress-percent {
+  font-weight: 700;
+  color: var(--fg-strong);
+}
+.mva-reg-page .progress-track {
+  margin-top: 0.6rem;
+  height: 0.65rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.mva-reg-page .progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 260ms ease;
+}
+.mva-reg-page .progress-card[data-tone='warn'] .progress-fill {
+  background: var(--gold);
+}
+.mva-reg-page .window-note,
+.mva-reg-page .excl-note {
+  margin: 0.6rem 0 0;
+  font-size: 0.86rem;
+}
+.mva-reg-page .callout {
+  margin: 0.75rem 0 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.9rem;
+  line-height: 1.48;
+}
+.mva-reg-page .callout[data-tone='warn'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+}
+.mva-reg-page .callout[data-tone='ok'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--fg-strong);
+}
+.mva-reg-page .callout p {
+  margin: 0;
+}
+.mva-reg-page .inline-link {
+  display: inline-block;
+  margin-top: 0.35rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.mva-reg-page .inline-link:hover {
+  text-decoration: underline;
+}
+.mva-reg-page .checklist {
+  list-style: none;
+  padding: 0;
+  margin: 1.15rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+@media (max-width: 58rem) {
+  .mva-reg-page .checklist {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 34rem) {
+  .mva-reg-page .checklist {
+    grid-template-columns: 1fr;
+  }
+}
+.mva-reg-page .check-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.mva-reg-page .check-step[data-state='done'] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.mva-reg-page .check-step[data-state='action'] {
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+}
+.mva-reg-page .check-step-num {
+  flex-shrink: 0;
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.mva-reg-page .check-step[data-state='done'] .check-step-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+.mva-reg-page .check-step[data-state='action'] .check-step-num {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--surface);
+}
+.mva-reg-page .check-step-title {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 650;
+  color: var(--fg-strong);
+}
+.mva-reg-page .check-step-detail {
+  margin: 0.2rem 0 0;
+  font-size: 0.81rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.mva-reg-page .settings-bar {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+}
+.mva-reg-page .inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.mva-reg-page .activate-form {
+  margin-top: 0.85rem;
+}
+.mva-reg-page .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+}
+.mva-reg-page .empty-note {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.mva-reg-page .sub-section {
+  margin-top: 1.35rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--border);
+}
+.mva-reg-page .sub-heading {
+  margin: 0 0 0.65rem;
+  font-size: 0.98rem;
+  font-weight: 650;
+}
+.mva-reg-page .preview-panel {
+  margin-top: 1.15rem;
+  padding: 1.1rem 1.2rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--accent-line);
+  background: var(--surface-2);
+}
+.mva-reg-page .preview-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.02rem;
+  font-weight: 680;
+}
+.mva-reg-page .preview-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  gap: 0.65rem 1rem;
+  margin: 0.9rem 0 1rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.mva-reg-page .preview-summary dt {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.mva-reg-page .preview-summary dd {
+  margin: 0.15rem 0 0;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 1rem;
+  font-weight: 680;
+  color: var(--fg-strong);
+}
+.mva-reg-page .preview-summary-highlight dd {
+  color: var(--accent);
+}
+.mva-reg-page .preview-findings {
+  margin: 0.75rem 0 0;
+  padding-left: 1.25rem;
+  font-size: 0.88rem;
+}
+.mva-reg-page .preview-findings li[data-severity='blokkerende'] {
+  color: var(--error);
+  font-weight: 600;
+}
+.mva-reg-page .data .inline-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 620;
+  background: var(--gold-soft);
+  color: var(--gold-ink);
+  border: 1px solid var(--gold-line);
+  white-space: nowrap;
+}
+.mva-reg-page .data .retro-desc {
+  font-weight: 560;
+  color: var(--fg-strong);
+}
+.mva-reg-page .data .retro-acct-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.mva-reg-page .data .retro-vat-input {
+  width: 6.8rem;
+  text-align: right;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+.mva-reg-page .data .retro-manual-acct {
+  width: 5.5rem;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+.mva-reg-page .data .row-muted {
+  opacity: 0.62;
+}
+.mva-reg-page .retro-controls {
+  margin-top: 1.15rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.mva-reg-page .retro-submit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-top: 0.85rem;
+}
+.mva-reg-page .retro-sum {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+}
+.mva-reg-page .retro-sum-val {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--fg-strong);
+}
+.mva-reg-page .merknad-box {
+  margin-top: 1.25rem;
+  padding: 0.95rem 1.05rem;
+  border-radius: var(--radius-small);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+}
+.mva-reg-page .merknad-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.45rem;
+}
+.mva-reg-page .merknad-head .sub-heading {
+  margin: 0;
+}
+.mva-reg-page .merknad-text {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--fg-strong);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mva-reg-page .progress-fill {
+    transition: none;
+  }
+}

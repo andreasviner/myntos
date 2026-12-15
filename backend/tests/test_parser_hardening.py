@@ -57,8 +57,8 @@ from myntos.domain.skatt_ekstra import _common as skatt_common
 from myntos.domain.skatt_ekstra.errors import InvalidMigrationDataError
 from myntos.integrations.altinn.dialogporten import DialogSummary
 from myntos.integrations.skatteetaten import amelding as ske_amelding
-from myntos.saft import detect as saft_detect
 from myntos.saft import reader as saft_reader
+from myntos.saft.detect import archives as saft_detect_archives
 from myntos.saft.errors import InvalidSaftFileError
 from myntos.saft.formats import gbat10, regnskap_dump, tripletex_csv
 from myntos.skattemelding import prior_import as skatt_prior
@@ -812,7 +812,7 @@ def test_saft_detect_pdf_handles_owner_locked_and_user_password_pdfs() -> None:
     )
     # Owner-locked (empty user password): must decrypt cleanly and detect Tripletex printout!
     owner_locked = _encrypt_pdf(base_pdf, user_password="", owner_password="owner-only-lock")
-    detected_ok = saft_detect._detect_pdf(
+    detected_ok = saft_detect_archives._detect_pdf(
         "tripletex.pdf", io.BytesIO(owner_locked), len(owner_locked), ORGNR
     )
     assert detected_ok.export_type == "tripletex_printout_pdf"
@@ -820,7 +820,7 @@ def test_saft_detect_pdf_handles_owner_locked_and_user_password_pdfs() -> None:
 
     # User-password-protected: must return unsupported cleanly (never crash).
     user_locked = _encrypt_pdf(base_pdf, user_password="secret-password", owner_password="owner")
-    detected_locked = saft_detect._detect_pdf(
+    detected_locked = saft_detect_archives._detect_pdf(
         "locked.pdf", io.BytesIO(user_locked), len(user_locked), ORGNR
     )
     assert detected_locked.export_type == "unsupported"

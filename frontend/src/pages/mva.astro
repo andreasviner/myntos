@@ -30,8 +30,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
   </header>
 
   <p class="lead">
-    Kontroller og send mva-meldingen linje for linje til Skatteetaten. Uttak, tap på krav og
-    justeringer føres under <a href="/mva-justeringer/">MVA-justeringer</a>.
+    Kontroller og send mva-meldingen linje for linje til Skatteetaten. Se <a href="/mva-registrering/">Mva-registrering</a> for 50 000 kr-grensen og <a href="/mva-justeringer/">MVA-justeringer</a> for justeringer.
   </p>
 
   <p class="status" id="page-status" hidden></p>
@@ -40,10 +39,9 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       rettes. Står ikke registreringen riktig, er alt under feil, ikke bare
       knappen. */}
   <p class="status" id="not-registered" data-tone="error" hidden>
-    Selskapet er ikke merket som registrert i Merverdiavgiftsregisteret, og da sendes det ingen
-    alminnelig mva-melding. Kjøper selskapet fjernleverbare tjenester fra utlandet, kan du velge
-    «Omvendt avgiftsplikt» under. Er registreringen feil, rett den under
-    <a href="/organisasjon/#selskap">Selskapet</a>.
+    Selskapet er ikke registrert i Merverdiavgiftsregisteret. Følg 50 000 kr-grensen og aktiver
+    registrering på <a href="/mva-registrering/">Mva-registrering</a>, eller velg «Omvendt
+    avgiftsplikt» under ved kjøp av fjernleverbare tjenester fra utlandet.
   </p>
 
   <div class="loading-box" id="loading">

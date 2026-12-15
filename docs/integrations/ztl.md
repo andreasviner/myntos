@@ -283,6 +283,13 @@ subscriptions (highest-priority loaded plugin wins, matching `ext.brand()`):
   and `BankStatementLine` through `camt.dedup_keys` (so PSD2 and manual
   `camt.053` imports never duplicate each other) with Norges Bank FX conversion
   for non-NOK accounts, plus on-demand extended entry details («Bankdetaljer»).
+  `BankStatementLine.bank_reference` is stored as `TEXT` (migration
+  `o5e6f7a8b935`) because SpareBank 1 / ZTL encrypted `enc!!` transaction IDs
+  exceed 128 characters and fail live `/entries/{transactionId}/details` calls
+  with HTTP 400 if truncated; `dedup_key` keeps its 160-character slice for
+  backward-compatible idempotency, while legacy 128-character truncated rows
+  self-heal both on re-sync and on demand from their archived `ztl-v2` JSON
+  snapshot.
   During AIS sync, `bank_service.auto_settle_exact_kid_matches()` automatically
   settles unambiguous NOK bank lines matching a single open NOK customer invoice
   (`1500`) or supplier invoice (`2400`) on both KID (structured `kid`, or exact

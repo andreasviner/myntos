@@ -147,7 +147,11 @@ same reason: it was our claim, not the ledger's.
   and the KID appearing in the description. Each comes with the sentence that
   earned it, and the page shows those rather than a number.
 
-**Confirming** re-checks every requirement, because the voucher id arrives from
+**Confirming** re-checks every requirement (posted, standing, net bank movement
+on `1920` / the bank account's mapped ledger account / any `is_bank_account`
+account, and exact amount + direction — including manual and SAF-T-imported
+bank vouchers, with no date window so users can confirm a single existing
+voucher even when dates differ), because the voucher id arrives from
 the browser and a suggestion is not a promise. The voucher is looked up through
 the company (`get_voucher`), so one from the company next door is a 404. One
 voucher explains at most one line (unique on `transaction_pk`): two lines on one
@@ -229,7 +233,11 @@ direction, and exact `Decimal` sum equality to the øre. Sets
 `match_kind = "flere_bilag"` and exposes all linked vouchers in
 `LineResponse.matched_vouchers`. `DELETE .../linjer/{line_id}/avstemming`
 removes all multi-voucher links and frees the vouchers again. `GET .../bank/uavstemte-bilag`
-lists available standing unmatched bank vouchers.
+lists available standing unmatched bank vouchers (with optional `retning`,
+`fra_dato`, `til_dato`, `sok`, and `limit`), powering «Koble til eksisterende
+bilag» on `/bank/` for both single-voucher matching (`POST .../avstemming`, even
+when dates differ outside the suggestion window) and multi-voucher matching
+(`POST .../flere-bilag`).
 
 **Bank-first Mottatt matching & atomic booking (`domain/bank/matching.py`,
 `domain/bank/service.py`, since 2026-12-14).** Unmatched bank lines also score

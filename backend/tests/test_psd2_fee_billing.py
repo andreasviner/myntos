@@ -21,11 +21,12 @@ import hmac
 import json
 import time
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from myntos import ext
 from myntos.api.v1.saft_innlesing import get_import_sessions
@@ -106,7 +107,7 @@ def _accept_fee_agreement(
         headers={"User-Agent": BROWSER_UA},
     )
     assert resp.status_code == 200, resp.text
-    return resp.json()
+    return cast(dict[str, Any], resp.json())
 
 
 def test_strict_paid_tier_gating_on_all_live_ztl_endpoints(
@@ -550,12 +551,19 @@ def test_fee_agreement_human_only_role_isolation_version_and_erasure(
     erase = write(client, "POST", "/api/v1/account/erasure", json={"password": PASSWORD})
     assert erase.status_code == 204, erase.text
 
-    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    sessions: async_sessionmaker[AsyncSession] = client.app.dependency_overrides[  # type: ignore[attr-defined]
+        get_import_sessions
+    ]()
 
     async def _load_agreement() -> BankPaymentFeeAgreement | None:
         async with sessions() as db:
-            return await db.scalar(
-                select(BankPaymentFeeAgreement).where(BankPaymentFeeAgreement.company_id == cid_a)
+            return cast(
+                BankPaymentFeeAgreement | None,
+                await db.scalar(
+                    select(BankPaymentFeeAgreement).where(
+                        BankPaymentFeeAgreement.company_id == cid_a
+                    )
+                ),
             )
 
     assert client.portal is not None
@@ -836,7 +844,9 @@ def test_idempotent_fee_recording_for_domestic_payroll_international_and_non_com
     assert ov["fee_billing_threshold_nok"] == "100.00"
 
     # Verify DB row count directly.
-    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+    sessions: async_sessionmaker[AsyncSession] = client.app.dependency_overrides[  # type: ignore[attr-defined]
+        get_import_sessions
+    ]()
 
     async def _count_entries() -> int:
         async with sessions() as db:

@@ -41,7 +41,8 @@ is numbered and posted.
    - «Betalingsfrist (dager)»: number of days from issue date to due date
      (default 14).
    - «Språk på faktura-PDF»: «Norsk (bokmål)» or «Engelsk (English)».
-   - Optional «Leveringssted», «Deres referanse» and «Fritekst».
+   - Optional «Leveringssted», «Deres referanse / kontaktperson»,
+     «Bestillingsnummer (PO)» and «Fritekst».
 4. Under «Linjer i malen», add one or more lines (or pick items from the
    product dropdown next to «Legg til linje»).
 5. Press «Lagre fast faktura».

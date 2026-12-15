@@ -1,0 +1,462 @@
+---
+import Loader from '../components/Loader.astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import '../styles/mva-registrering.css';
+---
+
+<BaseLayout
+  title="Mva-registrering | Myntos"
+  description="Følg 50 000 kr-grensen for merverdiavgift, aktiver mva-registrering, etterfakturer mva og før tilbakegående avgiftsoppgjør (§ 8-6)."
+  width="wide"
+>
+  <div class="mva-reg-page">
+  <header class="page-head">
+    <div class="page-head-main">
+      <nav class="breadcrumb" aria-label="Brødsmulesti">
+        <a href="/mva/">Mva-melding</a>
+        <span aria-hidden="true">/</span>
+        <span>Mva-registrering</span>
+      </nav>
+      <h1>Mva-registrering</h1>
+      <p class="company-meta">
+        <span data-session-company></span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span class="muted orgnr" id="orgnr"></span>
+      </p>
+    </div>
+    <div class="head-actions">
+      <a class="btn btn-ghost btn-small" href="/mva/">Mva-melding</a>
+      <a class="btn btn-ghost btn-small" href="/mva-justeringer/">Mva-justeringer</a>
+    </div>
+  </header>
+
+  <p class="lead">
+    Følg avgiftspliktig omsetning mot mva-grensen, aktiver registreringen når den er godkjent,
+    etterfakturer mva på kryssingsfakturaer og krev tilbake mva på oppstartskjøp.
+  </p>
+
+  <p class="status" id="page-status" hidden></p>
+
+  <div class="card" id="private-notice" hidden>
+    <h2 class="card-title">Ikke aktuelt for privatperson</h2>
+    <p class="card-hint">
+      Merverdiavgiftsregisteret gjelder virksomheter med organisasjonsnummer. Dette regnskapet er
+      opprettet uten organisasjonsnummer.
+    </p>
+  </div>
+
+  <div class="loading-box" id="loading">
+    <Loader variant="screen" label="Henter mva-registreringsstatus …" />
+  </div>
+
+  <div id="content" hidden>
+    {/* Steg 1: Fremdrift mot mva-grensen og sjekkliste */}
+    <section class="card progress-card" id="progress-card" aria-labelledby="progress-heading">
+      <div class="card-head-row">
+        <h2 class="card-title" id="progress-heading">Mål: Bli mva-registrert</h2>
+        <span class="status-badge" id="reg-status-badge"></span>
+      </div>
+
+      <div class="progress-figures">
+        <div class="progress-figure-main">
+          <span class="progress-amount" id="reg-turnover"></span>
+          <span class="progress-threshold" id="reg-threshold"></span>
+        </div>
+        <div class="progress-figure-meta">
+          <span class="progress-percent" id="reg-percent"></span>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span id="reg-right-meta"></span>
+        </div>
+      </div>
+
+      <div
+        class="progress-track"
+        id="reg-progress-bar"
+        role="progressbar"
+        aria-labelledby="progress-heading"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+      >
+        <div class="progress-fill" id="reg-progress-fill"></div>
+      </div>
+
+      <p class="muted window-note" id="reg-window"></p>
+      <p class="callout" id="reg-crossing-note" hidden></p>
+      <p class="callout" id="reg-draft-note" hidden></p>
+      <p class="muted excl-note" id="reg-excluded-note" hidden></p>
+
+      <ol class="checklist" id="reg-checklist"></ol>
+
+      <div class="settings-bar" id="goal-settings-bar" hidden>
+        <label class="inline-check">
+          <input type="checkbox" id="charitable-toggle" />
+          <span>Veldedig eller allmennyttig organisasjon (140 000 kr-grense)</span>
+        </label>
+        <button type="button" class="btn btn-ghost btn-small" id="goal-hide-toggle">
+          Skjul mål
+        </button>
+      </div>
+      <p class="status" id="goal-settings-status" hidden></p>
+
+      <details class="page-guide">
+        <summary>Slik beregnes 50 000 kr-grensen og overgangen</summary>
+        <div class="page-guide-body">
+          <p>
+            <strong>Rullerende 12 måneder (mval § 2-1):</strong> Plikten til å registrere seg i
+            Merverdiavgiftsregisteret oppstår når avgiftspliktig omsetning overstiger 50 000 kr
+            (140 000 kr for veldedige og allmennyttige organisasjoner) i løpet av en hvilken som
+            helst sammenhengende 12-månedersperiode, ikke bare kalenderåret.
+          </p>
+          <p>
+            <strong>Hva som teller med:</strong> Bokført salgsinntekt på konto 3000–3199 (unntatt
+            mva-kode 6). Inntekter på konto 3200–3999 regnes ikke med og vises separat dersom de
+            finnes.
+          </p>
+          <p>
+            <strong>Mens søknaden behandles:</strong> Fakturaer utstedes uten mva til
+            Skatteetaten har godkjent registreringen. Legg gjerne inn merknad på fakturaen om at
+            mva blir etterfakturert så snart registreringen er godkjent.
+          </p>
+          <p>
+            <strong>Omsetning før grensen og terminflytting:</strong> Trenger du å rapportere
+            omsetning fra før registrering på mva-kode 6 i første termin, eller flytte
+            etterfakturert mva til en annen termin, bruker du
+            <a href="/mva-justeringer/">Mva-justeringer</a>.
+          </p>
+        </div>
+      </details>
+    </section>
+
+    {/* Steg 2: Søk og aktiver mva-registrering */}
+    <section class="card" aria-labelledby="register-heading">
+      <div class="card-head-row">
+        <div>
+          <h2 class="card-title" id="register-heading">Registrer i Merverdiavgiftsregisteret</h2>
+          <p class="card-hint">
+            Send søknaden hos Skatteetaten når grensen er passert, og aktiver registreringen i
+            Myntos så snart vedtaket er klart.
+          </p>
+        </div>
+        <div class="btn-group">
+          <a
+            class="btn btn-primary btn-small"
+            id="skatteetaten-link"
+            href="https://www.skatteetaten.no/bedrift-og-organisasjon/avgifter/mva/registrere-endre-slette/registrere/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Registrer hos Skatteetaten
+          </a>
+          <button type="button" class="btn btn-ghost btn-small" id="brreg-refresh-btn" hidden>
+            Hent fra Enhetsregisteret
+          </button>
+        </div>
+      </div>
+
+      <div class="callout" data-tone="ok" id="already-registered-box" hidden>
+        <p id="already-registered-text"></p>
+        <a class="inline-link" href="/mva/">Se innstillinger og terminer på Mva-melding →</a>
+      </div>
+
+      <p class="card-hint" id="activate-readonly-note" hidden>
+        Bare eier eller administrator kan aktivere mva-registrering for selskapet.
+      </p>
+
+      <form id="activate-form" class="activate-form" hidden novalidate>
+        <div class="field-row">
+          <label class="field">
+            <span>Registrert fra</span>
+            <input type="date" id="activate-from" required />
+            <span class="field-hint">Datoen fra vedtaket eller kryssingsfakturaen.</span>
+          </label>
+          <label class="field">
+            <span>Terminlengde</span>
+            <select id="activate-period">
+              <option value="toMaaneder">Annenhver måned (standard)</option>
+              <option value="maaned">Månedlig (etter søknad)</option>
+              <option value="aar">Årlig (omsetning under 1 mill. kr)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Meldingstype</span>
+            <select id="activate-category">
+              <option value="alminnelig">Alminnelig næring</option>
+              <option value="primaernaering">Primærnæring (jordbruk, skogbruk, fiske)</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="activate-submit">
+            Aktiver mva-registrering
+          </button>
+        </div>
+      </form>
+      <p class="status" id="activate-status" hidden></p>
+    </section>
+
+    {/* Steg 3: Etterfakturering av mva */}
+    <section class="card" aria-labelledby="etter-heading">
+      <h2 class="card-title" id="etter-heading">Etterfakturering av mva</h2>
+      <p class="card-hint">
+        For fakturaer utstedt uten mva på eller etter datoen grensen ble passert, oppretter Myntos
+        full kreditnota, ny mva-faktura (med MVA-tillegg og EHF) og flytter eventuell innbetaling
+        automatisk slik at kunden bare har mva-beløpet utestående.
+      </p>
+
+      <p class="callout" data-tone="warn" id="etter-not-registered-note" hidden>
+        Aktiver mva-registrering i steget over først, så blir etterfaktureringen klar til å
+        forhåndsvises og utstedes.
+      </p>
+
+      <p class="status" id="etter-status" hidden></p>
+
+      <div class="table-scroll" id="etter-candidates-wrap" hidden>
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Faktura</th>
+              <th class="num">Dato</th>
+              <th>Kunde</th>
+              <th class="num">Netto</th>
+              <th class="num">Innbetalt</th>
+              <th>Mva-sats</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="etter-candidates-body"></tbody>
+        </table>
+      </div>
+      <p class="empty-note" id="etter-candidates-empty" hidden>
+        Ingen utstedte 0 %-fakturaer venter på etterfakturering av mva.
+      </p>
+
+      {/* Forhåndsvisningspanel før ugjenkallelig utstedelse */}
+      <div class="preview-panel" id="etter-preview-panel" hidden>
+        <h3 class="preview-title" id="etter-preview-title"></h3>
+        <p class="card-hint" id="etter-preview-docs"></p>
+
+        <dl class="preview-summary">
+          <div>
+            <dt>Nettobeløp</dt>
+            <dd class="num" id="etter-preview-net"></dd>
+          </div>
+          <div>
+            <dt>Ny mva</dt>
+            <dd class="num" id="etter-preview-vat"></dd>
+          </div>
+          <div>
+            <dt>Ny sum inkl. mva</dt>
+            <dd class="num" id="etter-preview-gross"></dd>
+          </div>
+          <div>
+            <dt>Allerede innbetalt (overføres)</dt>
+            <dd class="num" id="etter-preview-paid"></dd>
+          </div>
+          <div class="preview-summary-highlight">
+            <dt>Gjenstår for kunden å betale</dt>
+            <dd class="num" id="etter-preview-remaining"></dd>
+          </div>
+        </dl>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Ny fakturadato</span>
+            <input type="date" id="etter-issue-date" />
+          </label>
+          <label class="field">
+            <span>Forfallsdato</span>
+            <input type="date" id="etter-due-date" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Merknad på den nye fakturaen</span>
+          <textarea id="etter-note-input" rows="2" maxlength="2000"></textarea>
+        </label>
+
+        <ul class="preview-findings" id="etter-preview-findings" hidden></ul>
+
+        <div class="form-actions">
+          <button type="button" class="btn btn-primary" id="etter-execute-btn">
+            Utsted kreditnota og ny faktura med mva
+          </button>
+          <button type="button" class="btn btn-ghost" id="etter-cancel-btn">Avbryt</button>
+        </div>
+        <p class="status" id="etter-preview-status" hidden></p>
+      </div>
+
+      <div class="sub-section" id="etter-completed-section" hidden>
+        <h3 class="sub-heading">Fullførte etterfaktureringer</h3>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th class="num">Opprinnelig</th>
+                <th class="num">Ny mva-faktura</th>
+                <th class="num">Dato</th>
+                <th>Kunde</th>
+                <th class="num">Mva</th>
+                <th class="num">Sum inkl. mva</th>
+              </tr>
+            </thead>
+            <tbody id="etter-completed-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    {/* Steg 4: Tilbakegående avgiftsoppgjør (§ 8-6) */}
+    <section class="card" aria-labelledby="retro-heading">
+      <div class="card-head-row">
+        <div>
+          <h2 class="card-title" id="retro-heading">Tilbakegående avgiftsoppgjør (§ 8-6)</h2>
+          <p class="card-hint" id="retro-window-note"></p>
+        </div>
+        <div class="btn-group">
+          <button type="button" class="btn btn-ghost btn-small" id="retro-select-all">
+            Velg alle
+          </button>
+          <button type="button" class="btn btn-ghost btn-small" id="retro-add-manual">
+            Legg til manuelt kjøp
+          </button>
+        </div>
+      </div>
+
+      <p class="callout" data-tone="warn" id="retro-not-registered-note" hidden>
+        Aktiver mva-registrering først. Du kan se aktuelle kjøp under, og bokføre oppgjøret så
+        snart registreringsdatoen er satt.
+      </p>
+
+      <details class="page-guide">
+        <summary>Vilkår for tilbakegående avgiftsoppgjør (mval § 8-6)</summary>
+        <div class="page-guide-body">
+          <p>
+            Du kan kreve fradrag for inngående mva på varer og tjenester kjøpt inntil tre år før
+            registrering i Merverdiavgiftsregisteret, forutsatt at anskaffelsene er til bruk i den
+            avgiftspliktige virksomheten og ikke er videresolgt uten mva før registrering.
+          </p>
+          <p>
+            <strong>Kontroller alltid kvitteringene:</strong> Foreslått mva-beløp beregnes som
+            20 % av brutto (tilsvarende 25 % mva), men må bekreftes mot originalbilaget før du
+            bokfører. Forsikring (7500) og bankgebyr (7770) er filtrert bort automatisk.
+          </p>
+          <p>
+            <strong>Slik bokføres det:</strong> Myntos fører et samlebilag i journalen
+            <code>MVAJ</code> som debiterer <code>2710 Inngående merverdiavgift</code> og
+            krediterer de opprinnelige kostnads- eller eiendelskontoene med mva-beløpet, slik at
+            fradraget kommer med i mva-meldingen og konto 2710 stemmer til 0,00 kr.
+          </p>
+        </div>
+      </details>
+
+      <form id="retro-form" novalidate>
+        <div class="table-scroll" id="retro-candidates-wrap" hidden>
+          <table class="data">
+            <thead>
+              <tr>
+                <th></th>
+                <th class="num">Bilag</th>
+                <th class="num">Dato</th>
+                <th>Kjøp og konto</th>
+                <th class="num">Opprinnelig brutto</th>
+                <th>Mva-kode</th>
+                <th class="num">Inngående mva</th>
+              </tr>
+            </thead>
+            <tbody id="retro-candidates-body"></tbody>
+          </table>
+        </div>
+        <p class="empty-note" id="retro-candidates-empty" hidden>
+          Ingen ubehandlede kjøp funnet i 3-årsperioden før registrering. Bruk «Legg til manuelt
+          kjøp» dersom du har eldre kvitteringer fra før Myntos.
+        </p>
+
+        <div class="sub-section" id="retro-manual-wrap" hidden>
+          <h3 class="sub-heading">Manuelle kjøp (før Myntos)</h3>
+          <div class="table-scroll">
+            <table class="data">
+              <thead>
+                <tr>
+                  <th>Konto</th>
+                  <th>Beskrivelse</th>
+                  <th>Mva-kode</th>
+                  <th class="num">Inngående mva</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="retro-manual-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="retro-controls" id="retro-controls">
+          <div class="field-row">
+            <label class="field">
+              <span>Bokføringsdato</span>
+              <input type="date" id="retro-date" required />
+              <span class="field-hint">Må være på eller etter mva-registreringsdatoen.</span>
+            </label>
+            <label class="field">
+              <span>Tekst på bilaget (valgfritt)</span>
+              <input
+                type="text"
+                id="retro-description"
+                maxlength="255"
+                placeholder="Tilbakegående avgiftsoppgjør (§ 8-6)"
+              />
+            </label>
+          </div>
+          <div class="retro-submit-bar">
+            <div class="retro-sum">
+              <span class="muted" id="retro-selected-count">0 kjøp valgt</span>
+              <span class="retro-sum-val" id="retro-selected-total">0,00 kr</span>
+            </div>
+            <button type="submit" class="btn btn-primary" id="retro-submit">
+              Før tilbakegående avgiftsoppgjør
+            </button>
+          </div>
+        </div>
+        <p class="status" id="retro-status" hidden></p>
+      </form>
+
+      <div class="merknad-box" id="retro-merknad-box" hidden>
+        <div class="merknad-head">
+          <h3 class="sub-heading">Forslag til merknad på første mva-melding</h3>
+          <div class="btn-group">
+            <button type="button" class="btn btn-ghost btn-small" id="retro-copy-merknad">
+              Kopier merknad
+            </button>
+            <a class="btn btn-ghost btn-small" href="/mva/">Åpne mva-meldingen →</a>
+          </div>
+        </div>
+        <p class="merknad-text" id="retro-merknad-text"></p>
+      </div>
+
+      <div class="sub-section" id="retro-claims-section" hidden>
+        <h3 class="sub-heading">Bokførte tilbakegående oppgjør</h3>
+        <p class="status" id="retro-claims-status" hidden></p>
+        <div class="table-scroll">
+          <table class="data">
+            <thead>
+              <tr>
+                <th class="num">Bilag</th>
+                <th class="num">Dato</th>
+                <th>Tekst</th>
+                <th class="num">Linjer</th>
+                <th class="num">Sum mva</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="retro-claims-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+  </div>
+</BaseLayout>
+
+<script>
+  import { mountMvaRegistreringPage } from '../lib/mva_registrering';
+  mountMvaRegistreringPage();
+</script>

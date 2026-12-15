@@ -6,7 +6,7 @@
 # so the same built image works on localhost, LAN IPs, and any HTTPS domain
 # without rebuilding the frontend.
 
-FROM node:22-bookworm-slim AS builder
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS builder
 
 RUN corepack enable
 
@@ -30,7 +30,7 @@ ENV PUBLIC_API_BASE_URL="${PUBLIC_API_BASE_URL}" \
 
 RUN pnpm build
 
-FROM caddy:2-alpine AS runtime
+FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS runtime
 
 COPY --from=builder /app/frontend/dist/client /srv
 COPY infra/docker/Caddyfile /etc/caddy/Caddyfile

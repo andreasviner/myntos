@@ -56,6 +56,18 @@ from myntos.domain.server_errors.recorder import RECORDER
 from myntos.integrations import ademico, ztl
 from myntos.integrations.altinn import dialogporten
 from myntos.main import create_app
+from tests._sibling_boundary_mva_helpers import (
+    a_code6_reclassification as _a_code6_reclassification,
+)
+from tests._sibling_boundary_mva_helpers import (
+    a_dimension as _a_dimension,
+)
+from tests._sibling_boundary_mva_helpers import (
+    a_retroactive_claim as _a_retroactive_claim,
+)
+from tests._sibling_boundary_mva_helpers import (
+    a_term_transfer as _a_term_transfer,
+)
 from tests.conftest import (
     RecordingMailer,
     agent_header,
@@ -761,85 +773,6 @@ def _an_adjustment(client: TestClient, company_id: int) -> tuple[int, Callable[[
         assert adjustment_id in {item["id"] for item in owner.json()["entries"]}
 
     return adjustment_id, readable
-
-
-def _a_code6_reclassification(
-    client: TestClient, company_id: int
-) -> tuple[int, Callable[[], None]]:
-    """A code-6 pre-registration turnover reclassification in the sibling's books."""
-    response = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/mva/omsetning-kode6",
-        json={
-            "occurred_on": f"{THIS_YEAR}-03-14",
-            "amount": "10000.00",
-            "description": "Omsetning før mva-registrering",
-        },
-    )
-    assert response.status_code == 201, response.text
-    reclassification_id = int(response.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(
-            f"/api/v1/companies/{company_id}/mva/omposteringer", params={"aar": THIS_YEAR}
-        )
-        assert owner.status_code == 200, owner.text
-        assert reclassification_id in {
-            item["id"] for item in owner.json()["code6_reclassifications"]
-        }
-
-    return reclassification_id, readable
-
-
-def _a_term_transfer(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A VAT termin transfer in the sibling's books, which a reversal would undo."""
-    response = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/mva/terminflytting",
-        json={
-            "from_date": f"{THIS_YEAR}-05-15",
-            "to_date": f"{THIS_YEAR}-04-30",
-            "tax_code": "3",
-            "basis": "5000.00",
-            "description": "Flytter mva til riktig termin",
-        },
-    )
-    assert response.status_code == 201, response.text
-    transfer_id = int(response.json()["id"])
-
-    def readable() -> None:
-        owner = client.get(
-            f"/api/v1/companies/{company_id}/mva/omposteringer", params={"aar": THIS_YEAR}
-        )
-        assert owner.status_code == 200, owner.text
-        assert transfer_id in {item["id"] for item in owner.json()["term_transfers"]}
-
-    return transfer_id, readable
-
-
-def _a_dimension(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
-    """A dimension the other company sorts its books by, with nothing posted to it.
-
-    Unused, so a DELETE aimed at it would succeed for its owner, and the only
-    thing left to refuse it here is the company filter.
-    """
-    response = write(
-        client,
-        "POST",
-        f"/api/v1/companies/{company_id}/dimensjoner",
-        json={"code": "HEMMELIG", "description": "Hemmelig dimensjon"},
-    )
-    assert response.status_code == 201, response.text
-    dimension_id = int(next(item for item in response.json() if item["code"] == "HEMMELIG")["id"])
-
-    def readable() -> None:
-        owner = client.get(f"/api/v1/companies/{company_id}/dimensjoner")
-        assert owner.status_code == 200, owner.text
-        assert dimension_id in {item["id"] for item in owner.json()}
-
-    return dimension_id, readable
 
 
 def _a_dimension_value(client: TestClient, company_id: int) -> tuple[int, Callable[[], None]]:
@@ -3427,6 +3360,7 @@ FACTORIES: dict[str, Callable[[TestClient, int], tuple[int | str, Callable[[], N
     # VAT termin transfers and code-6 pre-registration turnover reclassifications.
     "reclassification_id": _a_code6_reclassification,
     "transfer_id": _a_term_transfer,
+    "retroactive_id": _a_retroactive_claim,
     # A key an agent works through. Stopping it is access management.
     "key_id": _an_agent_key,
     # What a key asked to do and waits for its person: approving the sibling's
@@ -3887,6 +3821,10 @@ REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", f"{_COMPANIES}/mva/spesifikasjoner/{{adjustment_id}}/reversering"): {},
     ("POST", f"{_COMPANIES}/mva/omsetning-kode6/{{reclassification_id}}/reversering"): {},
     ("POST", f"{_COMPANIES}/mva/terminflytting/{{transfer_id}}/reversering"): {},
+    (
+        "POST",
+        f"{_COMPANIES}/mva/registrering/tilbakegaaende/{{retroactive_id}}/reversering",
+    ): {},
     ("PATCH", f"{_COMPANIES}/dimensjoner/{{dimension_id}}"): {"json": {"description": "Rettet"}},
     ("DELETE", f"{_COMPANIES}/dimensjoner/{{dimension_id}}"): {},
     # A code neither company has, so the duplicate check cannot be what answers.

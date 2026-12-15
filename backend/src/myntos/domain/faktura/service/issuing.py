@@ -318,7 +318,15 @@ async def issue(
     issue_date = _validate_issue_date(today or document.issue_date or utc_now().date())
     # Re-snapshot: the company may have been corrected since the draft started,
     # and the document has to say what is true on the supply / issue date.
-    _snapshot_seller(document, company, on=document.delivery_date or issue_date)
+    # For a supplemental VAT invoice (etterfakturering), registration status is
+    # evaluated on issue_date (mval § 15-11) even when delivery_date was a few
+    # days earlier.
+    snapshot_on = (
+        issue_date
+        if document.supplements_document_pk is not None
+        else (document.delivery_date or issue_date)
+    )
+    _snapshot_seller(document, company, on=snapshot_on)
 
     # Lock an exchange rate before compliance runs so foreign-currency invoices
     # automatically use Norges Bank's midkurs on/before issue_date when the user

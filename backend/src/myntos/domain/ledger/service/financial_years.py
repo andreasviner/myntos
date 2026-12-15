@@ -8,8 +8,10 @@ from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from myntos.domain.ledger import kontoplan, period_locks
+from myntos.domain.ledger.chart import TAX_CODES_BY_CODE
 from myntos.domain.ledger.errors import ClosedFinancialYearError, PeriodOutsideBooksError
 from myntos.domain.ledger.models import (
     Account,
@@ -17,9 +19,10 @@ from myntos.domain.ledger.models import (
     Company,
     FinancialYear,
     TaxCode,
-    TaxRate,
 )
 from myntos.saft import codes as saft_codes
+
+from ._common import _seeded_tax_rate_valid_from
 
 # --- Financial years ------------------------------------------------------------
 
@@ -159,17 +162,21 @@ async def open_earlier_years(
     the first (:func:`ensure_financial_year`). Two things that rule protects are
     taken care of here instead:
 
-    - **The VAT rates.** The seeded rates claim only the first year, because
-      claiming them for 2019 would be a fabrication: the low rate was 8 % and
-      then 6 % for most of 2020 and 2021. So a code's seeded rate is carried
-      back to ``first`` only when the files prove it, every line they carry
-      with that code having had that rate (``observed_rates``, by code, as
-      fractions). A code the files did not use, or used at another rate, gets
-      no rate for those years, and a new entry with it there is refused as
-      before rather than given an invented one. The imported lines carry the
-      rate the file reported whatever happens here. Only a code's seeded row
-      moves (the one starting on the old first year's 1 January); a rate
-      somebody added stays as it is.
+    - **The VAT rates.** Norway's current standard VAT rates (25 / 15 / 12 /
+      11.11 %) have been continuously in force since 2022-01-01 (and 0 % codes
+      have always been 0 %), so seeded standard rates always move back to
+      :func:`_seeded_tax_rate_valid_from` (``date(first, 1, 1)`` for 0 % codes
+      and ``max(date(first, 1, 1), date(2022, 1, 1))`` for positive codes).
+      Claiming today's positive rates before 2022 would still be a fabrication
+      (the low rate was 8 % and then 6 % for most of 2020 and 2021), so pre-2022
+      positive coverage is carried back to ``first`` only when the imported
+      files prove that exact rate on every line carrying the code
+      (``observed_rates``, by code, as fractions). A pre-2022 positive code the
+      files did not use, or used at another rate, keeps its 2022-01-01 floor,
+      and a new entry with it before 2022 is refused rather than given an
+      invented rate. The imported lines carry the rate the file reported
+      whatever happens here. Only a code's open-ended seeded row moves (never
+      overlapping or colliding with custom historical intervals).
     - **The seeded accounts**, dated the first year's 1 January as the seed is,
       move back with it, so the chart says they were there for the years they
       are used in.
@@ -185,18 +192,47 @@ async def open_earlier_years(
     )
     if earliest is None or first >= int(earliest):
         return []
-    old_start = date(int(earliest), 1, 1)
+    old_first_year = int(earliest)
+    old_start = date(old_first_year, 1, 1)
     new_start = date(first, 1, 1)
     seen = observed_rates or {}
-    for code, rate in (
-        await db.execute(
-            select(TaxCode.code, TaxRate)
-            .join(TaxCode, TaxCode.id == TaxRate.tax_code_id)
-            .where(TaxCode.company_id == company.id, TaxRate.valid_from == old_start)
+    tax_codes = list(
+        await db.scalars(
+            select(TaxCode)
+            .where(TaxCode.company_id == company.id)
+            .options(selectinload(TaxCode.rates))
         )
-    ).tuples():
-        if seen.get(code) == {rate.rate}:
-            rate.valid_from = new_start
+    )
+    for tax_code in tax_codes:
+        seed = TAX_CODES_BY_CODE.get(tax_code.code)
+        old_starts = {old_start}
+        if seed is not None:
+            old_starts.add(_seeded_tax_rate_valid_from(old_first_year, seed.rate))
+        candidates = [
+            rate
+            for rate in tax_code.rates
+            if rate.valid_to is None and rate.valid_from in old_starts
+        ]
+        if len(candidates) != 1:
+            continue
+        rate = candidates[0]
+        if seen.get(tax_code.code) == {rate.rate}:
+            target_start = new_start
+        elif seed is not None and rate.rate == seed.rate:
+            target_start = _seeded_tax_rate_valid_from(first, seed.rate)
+        else:
+            continue
+        if target_start >= rate.valid_from:
+            continue
+        # Leave custom intervals alone rather than overlapping or colliding with
+        # the unique (tax_code_id, valid_from) constraint.
+        conflicts = any(
+            other.id != rate.id and (other.valid_to is None or other.valid_to >= target_start)
+            for other in tax_code.rates
+        )
+        if conflicts:
+            continue
+        rate.valid_from = target_start
     for account in await db.scalars(
         select(Account).where(Account.company_id == company.id, Account.created_date == old_start)
     ):

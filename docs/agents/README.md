@@ -102,6 +102,7 @@ search this folder for the old label.
 | `myntos-betalinger` | ISO 20022 `pain.001`/`pain.002` payment batches (`remittering`), Nets OCR Giro and `camt.054` KID matching, bank-to-GL reconciliation, voucher splitting across bank lines, and Open Banking PSD2 consent status |
 | `myntos-firmakort` | Corporate credit cards (`firmakort`): Eurocard/DNB/Nordea/Pleo/Mynt CSV import, receipt matching, booking on 2490/1920, and monthly card settlement |
 | `myntos-mva` | The VAT period, its review, the settings |
+| `myntos-mva-registrering` | MVA registration goal (50 000 kr / 140 000 kr rolling 12-month threshold), etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) |
 | `myntos-mva-justering` | VAT adjustments (spesifikasjoner) |
 | `myntos-utvidet` | Extended tax, customs and migration (`utvidet`): customs declarations (codes 81–85), proportional VAT, MVA-kompensasjon, OSS/VOEC, per-næring/kommune fixed assets, AS liquidation wizard, standalone SAF-T year-end, fishing 11.11%, line quantities, and bulk CSV/ZIP migration |
 | `myntos-inngaende-balanse` | The opening balance |
@@ -266,7 +267,7 @@ features in the order a person does.
 | `invoices` | `/faktura/`, `/massefakturering/`, `/vis-dokument/`, `/produkter/`, `/lager/`, `/tilbud/`, `/timer/`, `/innkommende/`, `/autopost/`, `/leverandorfaktura/`, `/attestering/` | `myntos-faktura`, `myntos-utsendelse`, `myntos-produkter`, `myntos-lager`, `myntos-tilbud`, `myntos-timer`, `myntos-innkommende-efaktura`, `myntos-autopost`, `myntos-leverandorfaktura`, `myntos-attestering` |
 | `customers-and-suppliers` | `/parter/`, `/crm/` | `myntos-parter`, `myntos-crm` |
 | `bank` | `/bank/`, `/betalinger/`, `/kid-og-ocr/` | `myntos-bank`, `myntos-betalinger` |
-| `vat` | `/mva/`, `/mva-justeringer/`, `/toll-og-mva/` | `myntos-mva`, `myntos-mva-justering`, `myntos-utvidet` |
+| `vat` | `/mva/`, `/mva-registrering/`, `/mva-justeringer/`, `/toll-og-mva/` | `myntos-mva`, `myntos-mva-registrering`, `myntos-mva-justering`, `myntos-utvidet` |
 | `opening-balance-and-year-end` | `/inngaende-balanse/`, `/tidligere-program/`, `/manuelt-bilag/`, `/periodisering/`, `/laan/`, `/anlegg/`, `/arsavslutning/`, `/avvikling/`, `/avstemming/`, `/perioder/` | `myntos-inngaende-balanse`, `myntos-tidligere-program`, `myntos-manuelt-bilag`, `myntos-periodisering`, `myntos-laan`, `myntos-anlegg`, `myntos-arsavslutning`, `myntos-utvidet`, `myntos-avstemming`, `myntos-perioder` |
 | `tax-return` | `/skattemelding/` | `myntos-skattemelding` |
 | `shareholders` | `/aksjonaer/`, and the «Altinn-tilkobling (systembruker)» card on `/organisasjon/` | `myntos-aksjonaer` |

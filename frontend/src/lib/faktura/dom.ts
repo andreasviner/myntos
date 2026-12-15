@@ -42,6 +42,11 @@ export interface FakturaDom {
   buyerDoneBtn: HTMLButtonElement;
   buyerSaveWrap: HTMLDivElement;
   buyerManualNote: HTMLSpanElement;
+  buyerRefOptional: HTMLSpanElement;
+  buyerRefInput: HTMLInputElement;
+  buyerRefHint: HTMLSpanElement;
+  buyerContactPicks: HTMLDivElement;
+  buyerContactChips: HTMLDivElement;
   listBody: HTMLTableSectionElement;
   partySelect: HTMLSelectElement;
   issueButton: HTMLButtonElement;
@@ -233,6 +238,11 @@ export function queryFakturaDom(): FakturaDom {
     buyerDoneBtn: el<HTMLButtonElement>('#buyer-done-btn'),
     buyerSaveWrap: el<HTMLDivElement>('#buyer-save-wrap'),
     buyerManualNote: el<HTMLSpanElement>('#buyer-manual-note'),
+    buyerRefOptional: el<HTMLSpanElement>('#buyer-ref-optional'),
+    buyerRefInput: el<HTMLInputElement>('#buyer-reference-input'),
+    buyerRefHint: el<HTMLSpanElement>('#buyer-reference-hint'),
+    buyerContactPicks: el<HTMLDivElement>('#buyer-contact-picks'),
+    buyerContactChips: el<HTMLDivElement>('#buyer-contact-chips'),
     listBody: el<HTMLTableSectionElement>('#faktura-list'),
     partySelect: el<HTMLSelectElement>('#party-select'),
     issueButton: el<HTMLButtonElement>('#issue'),

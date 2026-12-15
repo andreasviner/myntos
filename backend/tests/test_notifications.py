@@ -9,7 +9,12 @@ from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from myntos.core.config import Settings
 from myntos.domain.frister.rules import Kind, Recipient
@@ -36,7 +41,7 @@ from tests.test_cashflow_api import create_company
 OSLO = ZoneInfo("Europe/Oslo")
 
 
-def _session_factory(database_url: str) -> tuple[object, async_sessionmaker[AsyncSession]]:
+def _session_factory(database_url: str) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
     engine = create_async_engine(database_url)
     return engine, async_sessionmaker(engine, expire_on_commit=False)
 

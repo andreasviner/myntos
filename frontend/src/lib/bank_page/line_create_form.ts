@@ -64,7 +64,7 @@ export function createActionControls(ctx: BankPageContext, line: BankLine): HTML
 
   const multiVoucher = node(
     'button',
-    t('Koble til flere bilag', 'Link to multiple vouchers'),
+    t('Koble til eksisterende bilag', 'Link to existing voucher'),
     'btn btn-ghost btn-small',
   );
   multiVoucher.type = 'button';

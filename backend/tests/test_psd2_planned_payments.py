@@ -7,8 +7,14 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from myntos import ext
 from myntos.core.config import Settings
@@ -52,7 +58,7 @@ def _org_id(reg: dict[str, object]) -> int:
     return int(first["organization_id"])
 
 
-def _session_factory(database_url: str) -> tuple[object, async_sessionmaker[AsyncSession]]:
+def _session_factory(database_url: str) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
     engine = create_async_engine(database_url)
     return engine, async_sessionmaker(engine, expire_on_commit=False)
 
@@ -624,10 +630,9 @@ def test_rejected_payment_does_not_suppress_and_batch_or_bank_line_does(
     asyncio.run(_run())
 
 
-def test_brand_display_name_is_used_in_push_payloads(monkeypatch: object) -> None:
+def test_brand_display_name_is_used_in_push_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
     custom_brand = ext.BrandConfig(name="nordbok", mobile_scheme="nordbok")
-    assert hasattr(monkeypatch, "setattr")
-    monkeypatch.setattr(ext, "brand", lambda: custom_brand)  # type: ignore[attr-defined]
+    monkeypatch.setattr(ext, "brand", lambda: custom_brand)
     payload = notifications_service._unplanned_bill_payload(
         company_id=1,
         source="ehf",

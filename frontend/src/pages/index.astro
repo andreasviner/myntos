@@ -1,5 +1,6 @@
 ---
 import ClaimedDialog from '../components/ClaimedDialog.astro';
+import DashboardGoalsCard from '../components/DashboardGoalsCard.astro';
 import KiInput from '../components/KiInput.astro';
 import KronelLogo from '../components/KronelLogo.astro';
 import Loader from '../components/Loader.astro';
@@ -770,6 +771,8 @@ const questions = [
           </p>
         </div>
       </div>
+
+      <DashboardGoalsCard />
 
       {/* Bank i sanntid (PSD2): skjult til selskapet har tilkoblede bankkontoer
           eller PSD2-varsler å følge opp. */}
@@ -2802,14 +2805,12 @@ const questions = [
     type Session,
     type Summary,
   } from '../lib/api';
-  import {
-    getOpenBankingOverview,
-    syncAllOpenBankingAccounts,
-    type OpenBankingOverviewResponse,
-  } from '../lib/api_bank_payments';
+  import { getOpenBankingOverview } from '../lib/api_bank_payments';
   import { openCompanyMenu } from '../lib/chrome';
   import { currentCompany, loadCompanies, syncPortalReturnLinks } from '../lib/company';
   import { foldCorrections, foldNote } from '../lib/corrections';
+  import { loadDashboardMvaGoal, wireMvaGoalCard } from '../lib/dashboard_goals';
+  import { renderPsd2LiveCard, wirePsd2LiveSync } from '../lib/dashboard_psd2';
   import { el, maybe, setStatus, show } from '../lib/dom';
   import {
     activateCompanyEhf,
@@ -2817,10 +2818,9 @@ const questions = [
     completeConfirmAndActivateEhf,
     startConfirmAndActivateEhf,
   } from '../lib/ehf-setup';
-  import { isoDate, kontonummer, kroner, orgnummer } from '../lib/format';
+  import { isoDate, kroner, orgnummer } from '../lib/format';
   import { distance, nextUp, placeFor, shiftText } from '../lib/frister';
   import { isKiAvailable } from '../lib/features';
-  import { formatSyncAllSummary } from '../lib/bank_payments';
   import { isPublicHomeRequest, shouldExitPublicHomeOnHashChange } from '../lib/homeview';
   import { currentLanguage, t } from '../lib/i18n';
   import { defaultAttachmentQuestion, renderMessageAttachments } from '../lib/kiattachments';
@@ -3512,7 +3512,8 @@ const questions = [
     overview = el('#overview');
     controls = el('#company-controls');
     wireEhfNudge();
-    wirePsd2LiveSync();
+    wireMvaGoalCard(() => activeCompanyRecord);
+    wirePsd2LiveSync(() => activeCompanyRecord);
 
     kiHomeAnswerClose.addEventListener('click', () => {
       clearInlineAnswer();
@@ -3868,222 +3869,6 @@ const questions = [
     show(tile, true);
   }
 
-  function formatPsd2AccountAmount(amount: string | null, currency: string): string {
-    if (amount === null) return '–';
-    const ccy = currency.trim().toUpperCase();
-    if (ccy === 'NOK' || ccy === '') return kroner(amount);
-    const num = Number(amount);
-    if (!Number.isFinite(num)) return `${amount} ${ccy}`;
-    return new Intl.NumberFormat(currentLanguage() === 'en' ? 'en-GB' : 'nb-NO', {
-      style: 'currency',
-      currency: ccy,
-      minimumFractionDigits: 2,
-    }).format(num);
-  }
-
-  function renderPsd2LiveCard(company: Company, data: OpenBankingOverviewResponse): void {
-    const card = el<HTMLElement>('#psd2-live-card');
-    const hasAlerts =
-      data.partly_signed_count > 0 ||
-      data.pending_approvals_count > 0 ||
-      data.completed_unbooked_count > 0 ||
-      data.expiring_consents.length > 0 ||
-      data.unmatched_bank_lines_count > 0;
-    const shouldShow = data.connected_accounts.length > 0 || hasAlerts;
-    show(card, shouldShow);
-    if (!shouldShow) return;
-
-    const summaryEl = el<HTMLParagraphElement>('#psd2-live-summary');
-    if (data.total_booked_nok !== null || data.total_available_nok !== null) {
-      const parts: string[] = [];
-      if (data.total_booked_nok !== null) {
-        parts.push(`Bokført: ${kroner(data.total_booked_nok)}`);
-      }
-      if (data.total_available_nok !== null) {
-        parts.push(`Disponibelt: ${kroner(data.total_available_nok)}`);
-      }
-      summaryEl.textContent = parts.join(' · ');
-      show(summaryEl, true);
-    } else {
-      show(summaryEl, false);
-    }
-
-    const syncBtn = el<HTMLButtonElement>('#psd2-sync-btn');
-    show(
-      syncBtn,
-      data.connected_accounts.length > 0 && canInCompany(company, 'ledger:write'),
-    );
-
-    const accountsList = el<HTMLUListElement>('#psd2-accounts-list');
-    if (data.connected_accounts.length > 0) {
-      accountsList.replaceChildren(
-        ...data.connected_accounts.map((acct) => {
-          const li = document.createElement('li');
-
-          const idWrap = document.createElement('div');
-          idWrap.className = 'psd2-acct-id';
-          const nameEl = document.createElement('span');
-          nameEl.className = 'psd2-acct-name';
-          nameEl.textContent = acct.name ?? 'Bankkonto';
-
-          const metaParts: string[] = [];
-          const rawAcctNo = acct.company_bank_account ?? acct.bban ?? acct.iban;
-          if (rawAcctNo !== null && rawAcctNo !== '') {
-            metaParts.push(kontonummer(rawAcctNo));
-          }
-          metaParts.push(
-            acct.last_synced_at !== null
-              ? `Sist synkronisert ${isoDate(acct.last_synced_at)}`
-              : 'Ikke synkronisert ennå',
-          );
-          const metaEl = document.createElement('span');
-          metaEl.className = 'psd2-acct-meta';
-          metaEl.textContent = metaParts.join(' · ');
-          idWrap.append(nameEl, metaEl);
-
-          const ccy = acct.balance_currency ?? acct.currency ?? 'NOK';
-          const balancesWrap = document.createElement('div');
-          balancesWrap.className = 'psd2-acct-balances';
-
-          const bookedBox = document.createElement('span');
-          bookedBox.className = 'psd2-acct-balance';
-          const bookedLbl = document.createElement('span');
-          bookedLbl.className = 'psd2-acct-bal-label';
-          bookedLbl.textContent = 'Bokført';
-          const bookedVal = document.createElement('span');
-          bookedVal.className = 'psd2-acct-bal-val';
-          bookedVal.textContent = formatPsd2AccountAmount(acct.booked_balance, ccy);
-          bookedBox.append(bookedLbl, bookedVal);
-
-          const availBox = document.createElement('span');
-          availBox.className = 'psd2-acct-balance';
-          const availLbl = document.createElement('span');
-          availLbl.className = 'psd2-acct-bal-label';
-          availLbl.textContent = 'Disponibelt';
-          const availVal = document.createElement('span');
-          availVal.className = 'psd2-acct-bal-val';
-          availVal.textContent = formatPsd2AccountAmount(acct.available_balance, ccy);
-          availBox.append(availLbl, availVal);
-
-          balancesWrap.append(bookedBox, availBox);
-          li.append(idWrap, balancesWrap);
-          return li;
-        }),
-      );
-      show(accountsList, true);
-    } else {
-      accountsList.replaceChildren();
-      show(accountsList, false);
-    }
-
-    const alerts: Array<{ text: string; href: string; tone?: 'warn' }> = [];
-    if (data.partly_signed_count > 0) {
-      const n = data.partly_signed_count;
-      alerts.push({
-        text: `${n} ${n === 1 ? 'betaling' : 'betalinger'} venter på 2. BankID-signatur (fire øyne)`,
-        href: '/organisasjon/#bankintegrasjon',
-        tone: 'warn',
-      });
-    }
-    if (data.pending_approvals_count > 0) {
-      const n = data.pending_approvals_count;
-      alerts.push({
-        text: `${n} ${n === 1 ? 'betaling' : 'betalinger'} venter på BankID-godkjenning`,
-        href: '/organisasjon/#bankintegrasjon',
-        tone: 'warn',
-      });
-    }
-    if (data.completed_unbooked_count > 0) {
-      const n = data.completed_unbooked_count;
-      alerts.push({
-        text: `${n} ${n === 1 ? 'fullført bankbetaling' : 'fullførte bankbetalinger'} klar til bokføring`,
-        href: '/organisasjon/#bankintegrasjon',
-      });
-    }
-    if (data.expiring_consents.length > 0) {
-      alerts.push({
-        text: 'Banksamtykke utløper snart. Forny med BankID',
-        href: '/organisasjon/#bankintegrasjon',
-        tone: 'warn',
-      });
-    }
-    if (data.unmatched_bank_lines_count > 0) {
-      const n = data.unmatched_bank_lines_count;
-      alerts.push({
-        text: `${n} ${n === 1 ? 'uavstemt banklinje' : 'uavstemte banklinjer'}`,
-        href: '/bank/',
-      });
-    }
-
-    const alertsList = el<HTMLUListElement>('#psd2-alerts-list');
-    if (alerts.length > 0) {
-      alertsList.replaceChildren(
-        ...alerts.map((item) => {
-          const li = document.createElement('li');
-          const link = document.createElement('a');
-          link.className = 'psd2-alert-link';
-          link.href = item.href;
-          if (item.tone !== undefined) link.dataset.tone = item.tone;
-          const span = document.createElement('span');
-          span.textContent = item.text;
-          const arrow = document.createElement('span');
-          arrow.setAttribute('aria-hidden', 'true');
-          arrow.textContent = '→';
-          link.append(span, arrow);
-          li.append(link);
-          return li;
-        }),
-      );
-      show(alertsList, true);
-    } else {
-      alertsList.replaceChildren();
-      show(alertsList, false);
-    }
-  }
-
-  function wirePsd2LiveSync(): void {
-    const syncBtn = el<HTMLButtonElement>('#psd2-sync-btn');
-    const syncStatus = el<HTMLParagraphElement>('#psd2-live-status');
-    syncBtn.addEventListener('click', () => {
-      const company = activeCompanyRecord;
-      if (company === null || !canInCompany(company, 'ledger:write')) return;
-      const targetCompanyId = company.id;
-      syncBtn.disabled = true;
-      syncBtn.textContent = t('Synkroniserer …', 'Syncing …');
-      setStatus(syncStatus, '');
-      void syncAllOpenBankingAccounts(targetCompanyId)
-        .then(async (res) => {
-          if (activeCompanyRecord?.id !== targetCompanyId) return;
-          setStatus(
-            syncStatus,
-            formatSyncAllSummary(res),
-            res.accounts_failed > 0 && res.accounts_synced === 0 ? 'error' : 'ok',
-          );
-          try {
-            const refreshed = await getOpenBankingOverview(targetCompanyId);
-            if (activeCompanyRecord?.id === targetCompanyId) {
-              renderPsd2LiveCard(activeCompanyRecord, refreshed);
-            }
-          } catch {
-            // Synkroniseringen lyktes; behold meldingen selv om oversikten ikke ble hentet på nytt.
-          }
-        })
-        .catch((error: unknown) => {
-          if (activeCompanyRecord?.id !== targetCompanyId) return;
-          setStatus(
-            syncStatus,
-            error instanceof ApiError
-              ? error.message
-              : 'Vi fikk ikke synkronisert bankkontoene akkurat nå.',
-          );
-        })
-        .finally(() => {
-          syncBtn.disabled = false;
-          syncBtn.textContent = t('Synkroniser bank', 'Sync bank');
-        });
-    });
-  }
-
   async function showCompany(company: Company): Promise<void> {
     // The heading, the header at the top of every page, and the id the two
     // requests below are built from: one call, one record. This is what makes
@@ -4220,6 +4005,8 @@ const questions = [
         reportUnexpectedError(error);
         show(el('#forecast-tile'), false);
       });
+    // Mål: Bli mva-registrert er ikke-blokkerende og skjult når registreringen er ferdig.
+    loadDashboardMvaGoal(company, () => activeCompanyRecord);
     // Bank i sanntid (PSD2) er ikke-blokkerende og skjult når ingen bankkobling finnes.
     const psd2CompanyId = company.id;
     show(el('#psd2-live-card'), false);

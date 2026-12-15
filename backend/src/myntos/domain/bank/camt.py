@@ -699,6 +699,9 @@ def dedup_keys(entries: Iterable[ParsedEntry]) -> list[str]:
     keys: list[str] = []
     for entry in entries:
         if entry.bank_reference:
+            # Keep the 160-char slice stable so already-imported rows match
+            # their existing unique dedup_key on overlapping re-imports even
+            # though bank_statement_line.bank_reference stores the full ID.
             keys.append(f"ref:{entry.bank_reference}"[:160])
             continue
         raw_amount = entry.original_amount if entry.original_amount is not None else entry.amount

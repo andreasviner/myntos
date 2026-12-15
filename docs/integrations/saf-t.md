@@ -515,11 +515,15 @@ is what each became:
   from the earliest file's opening balances and every year's vouchers, and
   opens the years before Myntos's first one to take them
   (`ledger.service.open_earlier_years`). There is no floor on how far back.
-  The seeded VAT rates, which claim only the first year, move back only for a
-  code whose every line in the files had today's rate: the low rate was 6 % for
-  much of 2020-2021, and a rate nobody proved is not claimed. Another code in
-  such a year has no rate, and a new entry with it there is refused
-  (`tax_rate_not_found`, now a 422 and not a crash).
+  The seeded VAT rates move back to the earliest opened year for all 0 % codes
+  and to `max(first, 2022)` for positive standard codes (Norway's current 25 /
+  15 / 12 / 11.11 % rates have applied continuously since 2022-01-01). For
+  pre-2022 years, positive rates move back only for codes whose every line in
+  the files had today's rate: the low rate was 6 % for much of 2020-2021, and a
+  rate nobody proved is not claimed. A pre-2022 positive code without proof has
+  no rate, and a new entry with it there is refused (`tax_rate_not_found`, 422),
+  while `GET .../manuelt-bilag` filters usable codes by active rate so reading
+  or posting VAT-free vouchers never fails.
 - **It was slow, and the page had to stay open.** The page uploaded the file to
   read it, added 120 accounts and parties one request at a time, uploaded it
   again to read it again, and a third time to post; the avdelinger a farm file

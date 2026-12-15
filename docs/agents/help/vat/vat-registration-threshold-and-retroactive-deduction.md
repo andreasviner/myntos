@@ -1,0 +1,84 @@
+---
+title: Become VAT-registered (50 000 kr threshold, etterfakturering, and § 8-6)
+description: How a person tracks the 50 000 kr (or 140 000 kr) MVA registration threshold on the overview and uses the MVA-registrering wizard in Myntos for registration, supplemental VAT invoicing (etterfakturering), and retroactive input VAT deduction (tilbakegående avgiftsoppgjør, mval § 8-6). Use when someone asks about crossing 50 000 kr, becoming VAT-registered, etterfakturering av mva, or tilbakegående avgiftsoppgjør.
+pages: / /mva-registrering/ /mva/
+skill: myntos-mva-registrering
+---
+
+# Become VAT-registered (50 000 kr threshold, etterfakturering, and § 8-6)
+
+When a Norwegian business passes 50 000 kr in taxable turnover over any
+rolling 12-month period (140 000 kr for charitable organisations), it must
+register in Merverdiavgiftsregisteret. Myntos tracks this automatically on the
+overview («Mål: Bli mva-registrert») and walks the person through registration,
+etterfakturering av mva, and tilbakegående avgiftsoppgjør (mval § 8-6) on
+«Mva-registrering».
+
+## They might ask
+
+- «Hvordan ser jeg hvor langt unna 50 000 kr-grensen for mva jeg er?»
+- «Hva gjør jeg når jeg passerer 50 000 kr i omsetning i Myntos?»
+- «Hvordan etterfakturerer jeg mva i Myntos?»
+- «Hvordan fører jeg tilbakegående avgiftsoppgjør i Myntos?»
+- "How do I become VAT-registered and claim pre-registration VAT in Myntos?"
+
+## Before they start
+
+- Anyone with read access can view the progress bar and candidates.
+- Changing goal settings or activating VAT registration requires
+  «Administrator» or «Eier».
+- Issuing etterfakturering or booking tilbakegående avgiftsoppgjør requires
+  «Medlem», «Administrator», or «Eier».
+- While the application is pending at Skatteetaten, invoices must still be
+  issued without VAT (with a note that VAT will be invoiced once approved).
+
+## Steps
+
+1. On the overview (`https://myntos.no/`), check the «Mål: Bli mva-registrert»
+   progress bar, or open «Mva-registrering» directly
+   (`https://myntos.no/mva-registrering/`).
+2. Review rolling 12-month taxable turnover, open draft projections, and (once
+   crossed) the crossing date and invoice. Permanently VAT-exempt companies can
+   press «Skjul mål» to hide the card from the overview; charitable
+   organisations can enable the 140 000 kr threshold.
+3. Submit the registration application via «Registrer hos Skatteetaten». Once
+   approved, press «Hent fra Enhetsregisteret» or fill in «Registrert fra» and
+   press «Aktiver mva-registrering».
+4. Under «Etterfakturering av mva», pick each 0 % invoice issued on or after
+   crossing the threshold, choose the VAT rate, press «Forhåndsvis
+   etterfakturering» to verify the credit note, new VAT invoice, and any
+   automatic payment transfer, and press «Utsted kreditnota og ny faktura med
+   mva». This is irreversible.
+5. Under «Tilbakegående avgiftsoppgjør (§ 8-6)», tick eligible pre-registration
+   purchases from the last three years (verifying VAT amounts from the original
+   receipts), optionally add manual lines, check the booking date, and press
+   «Før tilbakegående avgiftsoppgjør». Copy the suggested note («Kopier
+   merknad») when submitting the first VAT return on «Mva-melding».
+
+## If something stops them
+
+| What they see | Why | What to do |
+| --- | --- | --- |
+| «Selskapet er ikke registrert i Merverdiavgiftsregisteret på …» | They tried to run etterfakturering or tilbakegående avgiftsoppgjør before activating VAT registration | Complete step 3 first («Aktiver mva-registrering») with the date from Skatteetaten |
+| «Dette bilaget er allerede med i et tilbakegående avgiftsoppgjør» | The same pre-registration voucher was already claimed | Reverse the existing claim under «Bokførte tilbakegående oppgjør» if it needs to be corrected |
+| «Fakturaen er allerede etterfakturert» | A replacement VAT invoice was already created for that 0 % invoice | Find the replacement invoice under «Faktura» |
+
+## Good to know
+
+- Issuing etterfakturering atomically creates a full credit note for the 0 %
+  invoice, issues a compliant replacement invoice with VAT and EHF XML, and
+  transfers any existing customer payment so only the VAT difference stays
+  unpaid.
+- A booked tilbakegående avgiftsoppgjør cannot be edited, only reversed with
+  «Reverser», which frees the linked purchase vouchers again.
+- If pre-registration turnover in the first VAT termin must be reported on VAT
+  code 6, or if etterfakturert VAT must be shifted between termins, use
+  «MVA-justeringer» (`https://myntos.no/mva-justeringer/`).
+
+## Related
+
+- [Move VAT between termins and report pre-registration turnover on code 6](https://myntos.no/llms/help/vat/move-vat-between-termins-and-report-code-6.md)
+- [Set VAT registration start and end dates](https://myntos.no/llms/help/vat/set-vat-registration-start-and-end-dates.md)
+- [Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md)
+- An agent with a key can do this through the API:
+  [myntos-mva-registrering](https://myntos.no/llms/skills/myntos-mva-registrering.md)

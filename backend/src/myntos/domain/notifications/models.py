@@ -56,6 +56,7 @@ class NotificationCategory(enum.StrEnum):
     UNPAID_INVOICES = "unpaid_invoices"
     SUPPLIER_DUE = "supplier_due_reminders"
     APPROVALS = "approvals"
+    MVA_THRESHOLD = "mva_threshold"
 
 
 ALLOWED_SUPPLIER_DUE_HOURS: tuple[int, ...] = (48, 24, 6, 0)
@@ -126,6 +127,7 @@ class NotificationPreference(Base):
     unpaid_invoices: Mapped[bool] = mapped_column(Boolean, default=True)
     supplier_due_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
     approvals: Mapped[bool] = mapped_column(Boolean, default=True)
+    mva_threshold: Mapped[bool] = mapped_column(Boolean, default=True)
     time_sensitive_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     supplier_due_hours: Mapped[str] = mapped_column(
         String(32), default=DEFAULT_SUPPLIER_DUE_HOURS_CSV

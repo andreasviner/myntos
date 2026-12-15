@@ -137,6 +137,7 @@ export function needsLogin(
 // Where in the app the thing a request touches is shown, by the path it went
 // to. Longest first, so /mva/spesifikasjoner wins over /mva.
 const PAGES: [string, string, string][] = [
+  ['/mva/registrering', '/mva-registrering/', 'Mva-registrering'],
   ['/mva/spesifikasjoner', '/mva-justeringer/', 'Mva-justeringer'],
   ['/skattemelding', '/skattemelding/', 'Skattemelding'],
   ['/aksjonaer', '/aksjonaer/', 'Aksjonærregisteroppgave'],

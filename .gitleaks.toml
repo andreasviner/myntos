@@ -1,0 +1,19 @@
+title = "Myntos Gitleaks configuration"
+
+[extend]
+# Keep all built-in Gitleaks detection rules and default allowlists active;
+# only suppress known non-secret identifiers and synthetic test fixtures.
+useDefault = true
+
+[allowlist]
+description = "Non-secret OpenAPI/storage identifiers and synthetic unit-test fixtures"
+regexTarget = "secret"
+regexes = [
+  # OpenAPI extension keys (backend/src/myntos/api/deps.py)
+  '''^x-myntos-[a-z0-9-]+$''',
+  # Browser localStorage/sessionStorage key names (frontend/src/lib/)
+  '''^myntos_[a-z0-9_]+$''',
+  # Synthetic dummy tokens / mock webhook secrets in unit tests
+  '''^a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4$''',
+  '''^whsec_(?:rotated|test)_[a-zA-Z0-9_-]+$''',
+]

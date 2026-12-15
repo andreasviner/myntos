@@ -132,7 +132,11 @@ def _snapshot_seller(document: SalesDocument, company: Company, *, on: date | No
     ``vat_registered_from`` or ``vat_registered_until`` invoices with VAT only
     for supplies inside its registration window.
     """
-    effective_date = on or document.delivery_date or document.issue_date or utc_now().date()
+    effective_date = (
+        (document.issue_date or utc_now().date())
+        if document.supplements_document_pk is not None
+        else (on or document.delivery_date or document.issue_date or utc_now().date())
+    )
     document.seller_name = company.name
     document.seller_orgnr = company.orgnr
     document.seller_address_line = company.address_line

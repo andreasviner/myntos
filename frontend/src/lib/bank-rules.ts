@@ -9,7 +9,7 @@
  */
 
 import { normaliseAmount } from './amount';
-import type { BankRule, BankRuleDirection, Direction } from './api';
+import type { BankRule, BankRuleDirection, Direction, UnmatchedBankVoucher } from './api';
 
 /**
  * Parse a decimal string (Norwegian or English format) into exact integer øre.
@@ -198,12 +198,12 @@ export interface MultiVoucherMatchSummary {
   selectedDecimal: string;
   remainingDecimal: string;
   selectedCount: number;
-  /** True when at least 2 valid vouchers are selected and their exact sum equals the bank line. */
+  /** True when at least 1 valid voucher is selected and their exact sum equals the bank line. */
   isExact: boolean;
 }
 
 /**
- * Summarise a multi-voucher match selection against one bank statement line.
+ * Summarise a single- or multi-voucher match selection against one bank statement line.
  * Works in exact integer øre to mirror the backend's Decimal equality check.
  */
 export function summariseVoucherMatch(
@@ -227,8 +227,60 @@ export function summariseVoucherMatch(
     selectedDecimal: fromOre(selectedOre),
     remainingDecimal: fromOre(remainingOre),
     selectedCount: validCount,
-    isExact: validCount >= 2 && remainingOre === 0,
+    isExact: validCount >= 1 && remainingOre === 0,
   };
+}
+
+/**
+ * Filter unmatched bank vouchers by a free-text query (matching voucher no,
+ * description, counterparty, ISO/Norwegian date, account, or amount) and place
+ * exact-amount matches first while preserving server ordering within each group.
+ */
+export function filterAndSortVoucherCandidates(
+  candidates: readonly UnmatchedBankVoucher[],
+  targetAmount: string,
+  query: string,
+): UnmatchedBankVoucher[] {
+  const targetOre = toOre(targetAmount);
+  const needle = query.trim().toLowerCase();
+  const compactNeedle = needle.replace(/\s+/g, '');
+
+  const filtered =
+    needle === ''
+      ? [...candidates]
+      : candidates.filter((candidate) => {
+          const [yyyy, mm, dd] = candidate.occurred_on.split('-');
+          const norwegianDate = dd && mm && yyyy ? `${dd}.${mm}.${yyyy}` : '';
+          const commaAmount = candidate.amount.replace('.', ',');
+          const haystack = [
+            candidate.voucher_no,
+            candidate.description,
+            candidate.party_name ?? '',
+            candidate.occurred_on,
+            norwegianDate,
+            candidate.bank_account,
+            candidate.amount,
+            commaAmount,
+          ]
+            .join(' ')
+            .toLowerCase();
+          return (
+            haystack.includes(needle) ||
+            haystack.replace(/\s+/g, '').includes(compactNeedle)
+          );
+        });
+
+  if (targetOre === null) return filtered;
+  const exact: UnmatchedBankVoucher[] = [];
+  const rest: UnmatchedBankVoucher[] = [];
+  for (const candidate of filtered) {
+    if (toOre(candidate.amount) === targetOre) {
+      exact.push(candidate);
+    } else {
+      rest.push(candidate);
+    }
+  }
+  return [...exact, ...rest];
 }
 
 /** Human-readable Norwegian label for a bank rule's direction filter. */

@@ -51,6 +51,10 @@ an address or an organisation number; a name alone is not enough.
    - Press **«Bytt»** to search for a different buyer.
    - For a private person, expand **«Avansert»** below the date row and untick
      **«Kjøperen er bokføringspliktig (næringsdrivende)»**.
+   - Directly below the buyer pill, enter the customer's contact person,
+     department, or project in **«Deres referanse / kontaktperson
+     (valgfritt)»** (or click one of the customer's saved **«Kontaktpersoner»**
+     chips when shown).
 4. Carry on with the rest of the invoice:
    [Issue an invoice](https://myntos.no/llms/help/invoices/issue-an-invoice.md).
 

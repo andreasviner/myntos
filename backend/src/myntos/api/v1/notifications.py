@@ -39,6 +39,7 @@ class NotificationPreferencesResponse(BaseModel):
     unpaid_invoices: bool
     supplier_due_reminders: bool
     approvals: bool
+    mva_threshold: bool
     time_sensitive_enabled: bool
     supplier_due_hours: list[int]
     deadline_stages: list[str]
@@ -57,6 +58,7 @@ class NotificationPreferencesUpdate(BaseModel):
     unpaid_invoices: bool | None = None
     supplier_due_reminders: bool | None = None
     approvals: bool | None = None
+    mva_threshold: bool | None = None
     time_sensitive_enabled: bool | None = None
     supplier_due_hours: list[int] | None = Field(default=None, max_length=8)
     deadline_stages: list[str] | None = Field(default=None, max_length=8)
@@ -111,6 +113,7 @@ def _prefs_response(
         unpaid_invoices=snap.unpaid_invoices,
         supplier_due_reminders=snap.supplier_due_reminders,
         approvals=snap.approvals,
+        mva_threshold=snap.mva_threshold,
         time_sensitive_enabled=snap.time_sensitive_enabled,
         supplier_due_hours=snap.supplier_due_hours,
         deadline_stages=snap.deadline_stages,
@@ -177,6 +180,7 @@ async def update_notification_preferences(
         unpaid_invoices=payload.unpaid_invoices,
         supplier_due_reminders=payload.supplier_due_reminders,
         approvals=payload.approvals,
+        mva_threshold=payload.mva_threshold,
         time_sensitive_enabled=payload.time_sensitive_enabled,
         supplier_due_hours=payload.supplier_due_hours,
         deadline_stages=payload.deadline_stages,

@@ -474,3 +474,149 @@ def test_multi_voucher_refusals_and_tenant_isolation(client: TestClient) -> None
         json={"voucher_ids": [v1["id"], v2["id"]]},
     )
     assert forbidden.status_code == 403
+
+
+def test_match_single_voucher_with_different_date_and_manual_voucher_and_search(
+    client: TestClient,
+) -> None:
+    """1:1 matching works outside the suggestion date window, on manual vouchers, and via sok."""
+    company, _ = _company_with_bank(client, orgnr="910000012", name="Datoavvik AS")
+    cid = company["id"]
+
+    # 1. Ordinary bank voucher dated 45 days before the bank line (outside -14..+7 window).
+    old_voucher = _post_cashflow(
+        client,
+        cid,
+        type_code="kontorrekvisita",
+        gross_amount="875.50",
+        occurred_on=f"{YEAR}-01-20",
+        description="Kontorstoler fra gammelt bilag",
+    )
+
+    # 2. Manual voucher against 2400 leverandørgjeld and 1920 bank (also dated far away).
+    supplier = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/parties",
+        json={"party_type": "leverandor", "name": "Leverandør Test AS"},
+    )
+    assert supplier.status_code == 201, supplier.text
+    supplier_id = supplier.json()["id"]
+    manual_resp = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/manuelt-bilag",
+        json={
+            "occurred_on": f"{YEAR}-01-15",
+            "description": "Utligning leverandørgjeld",
+            "explanation": "Avregning av åpen leverandørgjeld mot bankbevegelse i mars.",
+            "lines": [
+                {
+                    "account_number": "2400",
+                    "debit": "420.00",
+                    "credit": "0.00",
+                    "party_id": supplier_id,
+                },
+                {"account_number": "1920", "debit": "0.00", "credit": "420.00"},
+            ],
+        },
+    )
+    assert manual_resp.status_code == 201, manual_resp.text
+    manual_voucher = manual_resp.json()
+
+    # 3. Voucher on a secondary bank-marked account (2390 driftskreditt).
+    add_2390 = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/kontoplan",
+        json={"number": "2390", "description": "Driftskreditt"},
+    )
+    assert add_2390.status_code == 201, add_2390.text
+    account_2390_id = next(
+        acc["id"] for acc in add_2390.json()["accounts"] if acc["number"] == "2390"
+    )
+    mark_2390 = write(
+        client,
+        "PATCH",
+        f"/api/v1/companies/{cid}/kontoplan/{account_2390_id}",
+        json={"is_bank_account": True},
+    )
+    assert mark_2390.status_code == 200, mark_2390.text
+    credit_line_voucher = write(
+        client,
+        "POST",
+        f"/api/v1/companies/{cid}/manuelt-bilag",
+        json={
+            "occurred_on": f"{YEAR}-02-01",
+            "description": "Betalt over driftskreditt",
+            "explanation": "Utbetaling ført direkte mot driftskredittkonto 2390.",
+            "lines": [
+                {"account_number": "6800", "debit": "310.00", "credit": "0.00"},
+                {"account_number": "2390", "debit": "0.00", "credit": "310.00"},
+            ],
+        },
+    )
+    assert credit_line_voucher.status_code == 201, credit_line_voucher.text
+    bank_marked_voucher = credit_line_voucher.json()
+
+    lines = _import_lines(
+        client,
+        cid,
+        [
+            {
+                "amount": "875.50",
+                "direction": "DBIT",
+                "booking_date": f"{YEAR}-03-10",
+                "ref": "OLD-DATE",
+            },
+            {
+                "amount": "420.00",
+                "direction": "DBIT",
+                "booking_date": f"{YEAR}-03-12",
+                "ref": "MANUAL-2400",
+            },
+            {
+                "amount": "310.00",
+                "direction": "DBIT",
+                "booking_date": f"{YEAR}-03-14",
+                "ref": "BANK-MARKED",
+            },
+        ],
+    )
+    by_ref = {line["bank_reference"]: line for line in lines}
+
+    # Automatic suggestions are empty because all three vouchers are outside [-14, +7] days.
+    assert by_ref["OLD-DATE"]["suggestions"] == []
+    assert by_ref["MANUAL-2400"]["suggestions"] == []
+
+    # GET /bank/uavstemte-bilag lists all three and filters cleanly with sok.
+    found_by_text = client.get(
+        f"/api/v1/companies/{cid}/bank/uavstemte-bilag",
+        params={"retning": "ut", "sok": "Kontorstoler"},
+    )
+    assert found_by_text.status_code == 200, found_by_text.text
+    assert [v["voucher_id"] for v in found_by_text.json()] == [old_voucher["id"]]
+
+    found_by_amount = client.get(
+        f"/api/v1/companies/{cid}/bank/uavstemte-bilag",
+        params={"retning": "ut", "sok": "420,00"},
+    )
+    assert found_by_amount.status_code == 200, found_by_amount.text
+    assert [v["voucher_id"] for v in found_by_amount.json()] == [manual_voucher["id"]]
+
+    # All three confirm 1:1 via POST .../avstemming with match_kind == "bekreftet".
+    for ref, voucher_id in (
+        ("OLD-DATE", old_voucher["id"]),
+        ("MANUAL-2400", manual_voucher["id"]),
+        ("BANK-MARKED", bank_marked_voucher["id"]),
+    ):
+        confirmed = write(
+            client,
+            "POST",
+            f"/api/v1/companies/{cid}/bank/linjer/{by_ref[ref]['id']}/avstemming",
+            json={"voucher_id": voucher_id},
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        body = confirmed.json()
+        assert body["match_kind"] == "bekreftet"
+        assert body["voucher_id"] == voucher_id

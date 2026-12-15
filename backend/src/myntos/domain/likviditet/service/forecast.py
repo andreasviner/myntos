@@ -1,0 +1,204 @@
+"""Top-level orchestration for building a company's deterministic cash flow forecast."""
+
+from __future__ import annotations
+
+import sys
+from datetime import date, timedelta
+from typing import Literal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.domain.ledger.models import Company
+from myntos.domain.ledger.posting import ORE, ZERO, quantize_money
+from myntos.domain.likviditet.service.balances import _live_psd2_context, _opening_cash_accounts
+from myntos.domain.likviditet.service.invoicing import (
+    _customer_invoice_events,
+    _recurring_invoice_events,
+    _supplier_invoice_events,
+)
+from myntos.domain.likviditet.service.tax_payroll import _mva_events, _payroll_events
+from myntos.domain.likviditet.service.timeline import (
+    _build_monthly_points,
+    _build_warnings,
+    _build_weekly_points,
+    _lowest_daily_balance,
+)
+from myntos.domain.likviditet.service.types import (
+    DEFAULT_HORIZON_DAYS,
+    MAX_HORIZON_DAYS,
+    MIN_HORIZON_DAYS,
+    CashForecast,
+    CashForecastEvent,
+    today_in_norway,
+)
+
+
+def _today_in_norway() -> date:
+    pkg = sys.modules.get("myntos.domain.likviditet.service")
+    fn = getattr(pkg, "today_in_norway", today_in_norway)
+    return fn()
+
+
+async def build_cash_forecast(
+    db: AsyncSession,
+    company: Company,
+    *,
+    today: date | None = None,
+    horizon_days: int = DEFAULT_HORIZON_DAYS,
+    include_recurring: bool = True,
+    include_payroll: bool = True,
+    include_mva: bool = True,
+    use_live_bank_balance: bool = False,
+    include_psd2: bool = True,
+) -> CashForecast:
+    """Build a complete, deterministic, øre-exact Cash Flow Forecast for ``company``."""
+    as_of = today or _today_in_norway()
+    clamped_days = max(MIN_HORIZON_DAYS, min(MAX_HORIZON_DAYS, horizon_days))
+    horizon_end = as_of + timedelta(days=clamped_days)
+
+    gl_opening_balance, cash_accounts = await _opening_cash_accounts(db, company, as_of)
+    if include_psd2:
+        (
+            live_bank_accounts,
+            live_booked_total,
+            live_available_total,
+            pending_psd2_count,
+            pending_psd2_total,
+        ) = await _live_psd2_context(db, company)
+    else:
+        live_bank_accounts = ()
+        live_booked_total = None
+        live_available_total = None
+        pending_psd2_count = 0
+        pending_psd2_total = ZERO
+    gl_vs_live_bank_diff = (
+        (live_booked_total - gl_opening_balance).quantize(ORE)
+        if live_booked_total is not None
+        else None
+    )
+
+    opening_balance_source: Literal["gl", "live_bank"] = "gl"
+    opening_balance = gl_opening_balance
+    missing_live_balance_warning = False
+    if use_live_bank_balance and include_psd2:
+        live_start = live_available_total if live_available_total is not None else live_booked_total
+        if live_start is not None:
+            opening_balance = live_start
+            opening_balance_source = "live_bank"
+        else:
+            missing_live_balance_warning = True
+
+    upcoming: list[CashForecastEvent] = []
+    overdue: list[CashForecastEvent] = []
+
+    cust_up, cust_over = await _customer_invoice_events(
+        db, company, as_of=as_of, horizon_end=horizon_end
+    )
+    upcoming.extend(cust_up)
+    overdue.extend(cust_over)
+
+    sup_up, sup_over = await _supplier_invoice_events(
+        db, company, as_of=as_of, horizon_end=horizon_end
+    )
+    upcoming.extend(sup_up)
+    overdue.extend(sup_over)
+
+    if include_recurring:
+        upcoming.extend(
+            await _recurring_invoice_events(db, company, as_of=as_of, horizon_end=horizon_end)
+        )
+
+    if include_mva:
+        mva_up, mva_over = await _mva_events(db, company, as_of=as_of, horizon_end=horizon_end)
+        upcoming.extend(mva_up)
+        overdue.extend(mva_over)
+
+    if include_payroll:
+        pay_up, pay_over = await _payroll_events(db, company, as_of=as_of, horizon_end=horizon_end)
+        upcoming.extend(pay_up)
+        overdue.extend(pay_over)
+
+    upcoming.sort(
+        key=lambda ev: (
+            ev.event_date,
+            0 if ev.amount >= ZERO else 1,
+            ev.category.value,
+            ev.reference or "",
+            ev.description,
+        )
+    )
+    overdue.sort(
+        key=lambda ev: (
+            ev.event_date,
+            0 if ev.amount < ZERO else 1,
+            ev.category.value,
+            ev.reference or "",
+            ev.description,
+        )
+    )
+
+    total_inflows = quantize_money(sum((ev.amount for ev in upcoming if ev.amount > ZERO), ZERO))
+    total_outflows = quantize_money(sum((-ev.amount for ev in upcoming if ev.amount < ZERO), ZERO))
+    net_change = quantize_money(total_inflows - total_outflows)
+    ending_balance = quantize_money(opening_balance + net_change)
+
+    lowest_balance, lowest_balance_date = _lowest_daily_balance(opening_balance, as_of, upcoming)
+    goes_negative = lowest_balance < ZERO
+
+    overdue_receivables_total = quantize_money(
+        sum((ev.amount for ev in overdue if ev.amount > ZERO), ZERO)
+    )
+    overdue_payables_total = quantize_money(
+        sum((-ev.amount for ev in overdue if ev.amount < ZERO), ZERO)
+    )
+
+    weekly_points = _build_weekly_points(opening_balance, as_of, horizon_end, upcoming)
+    monthly_points = _build_monthly_points(opening_balance, as_of, horizon_end, upcoming)
+    warnings = _build_warnings(
+        opening_balance=opening_balance,
+        gl_opening_balance=gl_opening_balance,
+        lowest_balance=lowest_balance,
+        lowest_balance_date=lowest_balance_date,
+        goes_negative=goes_negative,
+        overdue_receivables_total=overdue_receivables_total,
+        overdue_payables_total=overdue_payables_total,
+        live_booked_total=live_booked_total,
+        gl_vs_live_bank_diff=gl_vs_live_bank_diff,
+        pending_psd2_payments_count=pending_psd2_count,
+        pending_psd2_payments_total=pending_psd2_total,
+        missing_live_balance_warning=missing_live_balance_warning,
+    )
+
+    return CashForecast(
+        company_id=company.id,
+        as_of=as_of,
+        horizon_days=clamped_days,
+        horizon_end=horizon_end,
+        include_recurring=include_recurring,
+        include_payroll=include_payroll,
+        include_mva=include_mva,
+        opening_balance=opening_balance,
+        ending_balance=ending_balance,
+        lowest_balance=lowest_balance,
+        lowest_balance_date=lowest_balance_date,
+        goes_negative=goes_negative,
+        total_inflows=total_inflows,
+        total_outflows=total_outflows,
+        net_change=net_change,
+        overdue_receivables_total=overdue_receivables_total,
+        overdue_payables_total=overdue_payables_total,
+        cash_accounts=cash_accounts,
+        weekly_points=weekly_points,
+        monthly_points=monthly_points,
+        events=tuple(upcoming),
+        overdue_items=tuple(overdue),
+        warnings=warnings,
+        opening_balance_source=opening_balance_source,
+        gl_opening_balance=gl_opening_balance,
+        live_bank_accounts=live_bank_accounts,
+        live_booked_total=live_booked_total,
+        live_available_total=live_available_total,
+        gl_vs_live_bank_diff=gl_vs_live_bank_diff,
+        pending_psd2_payments_count=pending_psd2_count,
+        pending_psd2_payments_total=pending_psd2_total,
+    )

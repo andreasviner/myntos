@@ -97,6 +97,7 @@ export function renderReview(ctx: FakturaContext, saved: Faktura, violations: Vi
     ...violations.filter((v) => v.severity === 'blokkerende'),
     ...violations.filter((v) => v.severity !== 'blokkerende'),
   ];
+  let hasVatThresholdWarning = false;
   for (const violation of ordered) {
     const item = document.createElement('li');
     item.dataset.severity = violation.severity;
@@ -106,6 +107,45 @@ export function renderReview(ctx: FakturaContext, saved: Faktura, violations: Vi
     rule.className = 'rule';
     rule.textContent = violation.rule;
     item.append(message, rule);
+    if (violation.field === 'vat_threshold') {
+      hasVatThresholdWarning = true;
+      const actions = document.createElement('div');
+      actions.className = 'vat-threshold-actions';
+      actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:0.5rem;margin-top:0.45rem;align-items:center;';
+      const alreadyHasNote = (saved.note ?? '').toLowerCase().includes('etterfaktur') ||
+        (saved.note ?? '').toLowerCase().includes('invoiced once');
+      if (!alreadyHasNote) {
+        const addNoteBtn = document.createElement('button');
+        addNoteBtn.type = 'button';
+        addNoteBtn.className = 'btn btn-ghost btn-small';
+        addNoteBtn.textContent = t(
+          'Legg til etterfaktureringsmerknad',
+          'Add supplemental VAT note',
+        );
+        addNoteBtn.addEventListener('click', () => {
+          const noteField = ctx.dom.form.elements.namedItem('note');
+          if (noteField instanceof HTMLTextAreaElement) {
+            const standardNote =
+              saved.language === 'en'
+                ? 'The business is registering for Norwegian VAT (Merverdiavgiftsregisteret). VAT will be invoiced once registration is approved.'
+                : 'Virksomheten er under registrering i Merverdiavgiftsregisteret. Merverdiavgift vil bli etterfakturert så snart registreringen er godkjent.';
+            noteField.value = noteField.value.trim()
+              ? `${noteField.value.trim()}\n${standardNote}`
+              : standardNote;
+          }
+          ctx.dom.noteDetails.open = true;
+          showStep(ctx, 'form');
+          ctx.dom.noteDetails.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        actions.append(addNoteBtn);
+      }
+      const wizardLink = document.createElement('a');
+      wizardLink.className = 'btn btn-ghost btn-small';
+      wizardLink.href = '/mva-registrering/';
+      wizardLink.textContent = t('Åpne mva-registrering →', 'Open VAT registration →');
+      actions.append(wizardLink);
+      item.append(actions);
+    }
     list.append(item);
   }
 
@@ -140,8 +180,9 @@ export function renderReview(ctx: FakturaContext, saved: Faktura, violations: Vi
   }
 
   // Hold sidefeltet skjult når utkastet er klart til utstedelse slik at
-  // PDF-en fyller hele bredden av kortet; åpne det automatisk bare ved blokkerende funn.
-  setReviewDetailsOpen(ctx, blocking.length > 0);
+  // PDF-en fyller hele bredden av kortet; åpne det automatisk ved blokkerende funn
+  // eller mva-grensevarsel slik at etterfaktureringssteget ikke blir oversett.
+  setReviewDetailsOpen(ctx, blocking.length > 0 || hasVatThresholdWarning);
 
   el('#review-lead').textContent =
     blocking.length > 0

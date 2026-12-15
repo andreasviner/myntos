@@ -1,0 +1,599 @@
+"""Pre-posting planning, validation, and findings generation for SAF-T voucher import."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.domain.arsoppgjor import opening
+from myntos.domain.arsoppgjor.findings import Finding, feil, merknad
+from myntos.domain.ledger.chart import (
+    IMPORT_JOURNAL_ID,
+    IMPORT_VOUCHER_TYPE,
+    INPUT_VAT_ACCOUNT,
+    OPENING_JOURNAL_ID,
+    OUTPUT_VAT_ACCOUNT,
+    SETTLEMENT_VOUCHER_TYPE,
+)
+from myntos.domain.ledger.models import (
+    Company,
+    FinancialYear,
+    Journal,
+    Party,
+    PartyType,
+    TaxCode,
+    Transaction,
+)
+from myntos.saft.errors import SaftWrongYearError
+from myntos.saft.opening_import import (
+    PartyToAdd,
+    chart_of,
+    check_company,
+    folds_into_vat_settlement,
+    match_party,
+    party_to_add,
+    propose_accounts,
+    target_account,
+)
+from myntos.saft.reader import PartyKind, PartyRecord, SaftEntries, SourceAccount
+from myntos.saft.voucher_import.dimensions import (
+    _company_dimensions,
+    _Dimensions,
+    _journal,
+    account_map,
+)
+from myntos.saft.voucher_import.types import (
+    _NAMED,
+    _RATE,
+    _SILENT_CODES,
+    VAT_SETTLEMENT_ACCOUNT,
+    ZERO,
+    ImportSource,
+    MonthCount,
+    PlannedLine,
+    PlannedVoucher,
+    VoucherImport,
+    _day,
+    _document,
+    _record_id,
+    _settles_vat,
+    _shared,
+    parts_by_date,
+    voucher_number,
+)
+from myntos.saft.voucher_import.vat import (
+    normalize_standard_tax_code,
+    split_code,
+    vat_as_kept,
+    vat_home,
+    vat_parts,
+)
+
+
+async def plan(
+    db: AsyncSession,
+    *,
+    company: Company,
+    found: SaftEntries,
+    til: date | None = None,
+    year: int | None = None,
+    require_opening: bool = True,
+) -> VoucherImport:
+    """What posting ``found``'s vouchers through ``til`` would do. Stores nothing.
+
+    ``year`` is the year the file is for. Left out, it is the company's first
+    year in Myntos, which is the only year one file on its own can bring: a
+    later year needs the years before it in Myntos already, and an earlier one
+    needs a year opened, which is :mod:`myntos.saft.move`'s to do.
+
+    ``require_opening`` False is for :mod:`myntos.saft.move`, which posts the
+    opening balance itself in the same transaction, or knows there is none to
+    post: a company whose books start in the file's own year opens at zero.
+    """
+    balances = found.balances
+    check_company(company, balances.orgnr, balances.company_name)
+    first_row = await opening.first_year(db, company)
+    first = first_row.year if first_row is not None else balances.start.year
+    wanted = first if year is None else year
+    if balances.start != date(wanted, 1, 1) or wanted < first:
+        raise SaftWrongYearError(
+            f"filen gjelder {balances.start.isoformat()} til {balances.end.isoformat()}. Bilagene "
+            f"hentes for {wanted}, det første året i Myntos: last opp SAF-T-filen for {wanted}, "
+            "fra 1. januar"
+            if year is None
+            else f"filen gjelder {balances.start.isoformat()} til {balances.end.isoformat()}, "
+            f"ikke {wanted} fra 1. januar"
+        )
+    year_row = (
+        first_row
+        if wanted == first
+        else await db.scalar(
+            select(FinancialYear).where(
+                FinancialYear.company_id == company.id, FinancialYear.year == wanted
+            )
+        )
+    )
+    first = wanted
+    start = date(first, 1, 1)
+    through = min(til or balances.end, balances.end, date(first, 12, 31))
+    if company.wound_up_on is not None and company.wound_up_on.year == first:
+        through = min(through, company.wound_up_on)
+    source = ImportSource(
+        software=balances.software,
+        audit_file_version=balances.audit_file_version,
+        orgnr=balances.orgnr,
+        company_name=balances.company_name,
+        start=balances.start,
+        end=balances.end,
+    )
+    findings: list[Finding] = []
+
+    # --- What has to be in place -----------------------------------------------
+    standing = await opening.state(db, company=company)
+    if standing.standing is None and require_opening:
+        findings.append(
+            feil(
+                "inngaende_balanse_mangler",
+                f"Inngående balanse for {first} er ikke ført. Før den fra den samme SAF-T-filen "
+                "på siden Inngående balanse først: bilagene bygger videre på den.",
+            )
+        )
+    if year_row is not None and year_row.closed_at is not None:
+        findings.append(
+            feil(
+                "aaret_er_avsluttet",
+                f"Regnskapsåret {first} er avsluttet i Myntos, og bilag kan bare føres i et åpent "
+                "år.",
+            )
+        )
+    if through < start:
+        findings.append(
+            feil("ingen_periode", f"«Til og med» må være 1. januar {first} eller senere.")
+        )
+    count, earliest = (
+        await db.execute(
+            select(func.count(), func.min(Transaction.gl_posting_date))
+            .join(Journal, Journal.id == Transaction.journal_id)
+            .where(
+                Journal.company_id == company.id,
+                Journal.journal_id.not_in((OPENING_JOURNAL_ID, IMPORT_JOURNAL_ID)),
+                Transaction.posted_at.is_not(None),
+                Transaction.gl_posting_date >= start,
+                Transaction.gl_posting_date <= through,
+            )
+        )
+    ).one()
+    if count:
+        findings.append(
+            feil(
+                "bilag_i_perioden",
+                f"Myntos har allerede {count} bilag fra {_day(earliest)} til {_day(through)} som "
+                "ikke kom fra filen. Bilagene i filen ville kommet i tillegg, og de samme kjøpene "
+                f"og salgene ville stått to ganger. Hent bilagene til og med dagen før "
+                f"{_day(earliest)}, eller reverser bilagene i Myntos først.",
+            )
+        )
+
+    journal = await _journal(db, company, create=False)
+    existing: set[str] = (
+        set(
+            await db.scalars(
+                select(Transaction.transaction_id).where(Transaction.journal_id == journal.id)
+            )
+        )
+        if journal is not None
+        else set()
+    )
+    accounts, groupings = await chart_of(db, company, first)
+    moved = account_map(standing.standing, balances.accounts)
+    source_accounts = {account.account_id: account for account in balances.accounts}
+    sorting = _Dimensions(
+        company, balances.analysis, source_accounts, await _company_dimensions(db, company)
+    )
+    parties = list(await db.scalars(select(Party).where(Party.company_id == company.id)))
+    register = {(record.kind, record.party_id): record for record in balances.register}
+    tax_codes = {
+        code.code: code
+        for code in await db.scalars(select(TaxCode).where(TaxCode.company_id == company.id))
+    }
+    file_codes = balances.tax_codes or {}
+    vat_accounts = {OUTPUT_VAT_ACCOUNT, INPUT_VAT_ACCOUNT, VAT_SETTLEMENT_ACCOUNT} | {
+        number
+        for account in balances.accounts
+        if folds_into_vat_settlement(number := target_account(account.account_id), account)
+        and number is not None
+    }
+
+    # --- The vouchers --------------------------------------------------------------
+    vouchers: list[PlannedVoucher] = []
+    already = later = before = split = dropped_codes = codes_shared = 0
+    reverse_charges: set[str] = set()
+    reverse_charge_lines = turned = based = 0
+    unbalanced: list[str] = []
+    unknown_accounts: set[str] = set()
+    unknown_codes: set[str] = set()
+    vat_folded: set[str] = set()
+    several_codes: list[str] = []
+    missing: dict[str, dict[str, SourceAccount]] = defaultdict(dict)
+    parties_to_add: list[PartyToAdd] = []
+    party_pks: dict[tuple[PartyKind, str], int | None] = {}
+    taken = {(party.party_type, party.party_id) for party in parties}
+
+    def party_for(kind: PartyKind, party_id: str) -> int | None:
+        key = (kind, party_id)
+        if key not in party_pks:
+            record = register.get(key) or PartyRecord(
+                kind=kind,
+                party_id=party_id,
+                name=party_id,
+                orgnr=None,
+                address_line=None,
+                postal_code=None,
+                city=None,
+            )
+            party_type = PartyType(kind)
+            matched = match_party(parties, party_type, record.orgnr, record.name)
+            if matched is None:
+                parties_to_add.append(party_to_add(record, party_type, taken))
+            party_pks[key] = matched.id if matched is not None else None
+        return party_pks[key]
+
+    # Visma eAccounting, PowerOffice, 24SevenOffice, Xledger and Unimicro can
+    # reuse TransactionID "1" across separate <Journal> blocks (e.g. K-1 and L-1).
+    # Disambiguate only colliding IDs so single-series files (Tripletex, Fiken)
+    # keep their exact "2026-240" numbering and printout matching untouched.
+    tx_key_counts: dict[tuple[int, str], int] = defaultdict(int)
+    for tx in found.transactions:
+        tx_key_counts[(tx.period_year or tx.on.year, tx.transaction_id)] += 1
+    colliding_keys = {key for key, cnt in tx_key_counts.items() if cnt > 1}
+    seen_in_file: dict[str, int] = defaultdict(int)
+
+    for transaction in found.transactions:
+        parts = parts_by_date(transaction)
+        if len(parts) > 1:
+            split += 1
+        tx_key = (transaction.period_year or transaction.on.year, transaction.transaction_id)
+        for on, source_lines in sorted(parts.items()):
+            if on < start:
+                before += 1
+                continue
+            if on > through:
+                later += 1
+                continue
+            number = voucher_number(transaction, on, include_journal=tx_key in colliding_keys)
+            if number in seen_in_file:
+                seen_in_file[number] += 1
+                suffix = f"-{seen_in_file[number]}"
+                number = f"{number[: 64 - len(suffix)]}{suffix}"
+            else:
+                seen_in_file[number] = 1
+            if number in existing:
+                already += 1
+                continue
+            if sum((line.amount for line in source_lines), ZERO) != ZERO:
+                unbalanced.append(number)
+                continue
+            lines: list[PlannedLine] = []
+            records: set[str] = set()
+            for index, source_line in enumerate(source_lines, start=1):
+                if source_line.amount == ZERO and all(
+                    tax.debit_tax == tax.credit_tax == ZERO for tax in source_line.taxes
+                ):
+                    continue
+                line = vat_as_kept(source_line, file_codes)
+                if len(line.taxes) < len(source_line.taxes):
+                    reverse_charge_lines += 1
+                    reverse_charges.add(line.taxes[0].code)
+                elif line is not source_line:
+                    pairs = list(zip(source_line.taxes, line.taxes, strict=True))
+                    turned += any(
+                        (written.debit_tax, written.credit_tax) != (kept.debit_tax, kept.credit_tax)
+                        for written, kept in pairs
+                    )
+                    based += any(written.base != kept.base for written, kept in pairs)
+                account_number = moved.get(line.account_id) or target_account(line.account_id)
+                if account_number is None:
+                    unknown_accounts.add(line.account_id)
+                    continue
+                if vat_home(account_number) != account_number:
+                    vat_folded.add(line.account_id)
+                    account_number = vat_home(account_number)
+                if account_number not in accounts:
+                    named = source_accounts.get(line.account_id) or SourceAccount(
+                        account_id=line.account_id,
+                        description="",
+                        grouping_category=None,
+                        grouping_code=None,
+                        opening=ZERO,
+                        closing=ZERO,
+                    )
+                    missing[account_number][line.account_id] = named
+                party_pk = (
+                    party_for(line.party_kind, line.party_id)
+                    if line.party_kind is not None and line.party_id
+                    else None
+                )
+                text = line.description or transaction.description
+                if line.account_id != account_number:
+                    text = f"{text} ({line.account_id})"
+                shares = vat_parts(line)
+                if shares is None:
+                    several_codes.append(number)
+                    # Read on with the first code alone, so the rest of the
+                    # review is still there to read; the finding stops the post.
+                    shares = [(line.amount, line.taxes[0])]
+                elif len(shares) > 1:
+                    codes_shared += 1
+                currency_amounts = (
+                    _shared(line.currency_amount, [amount for amount, _ in shares])
+                    if line.currency_amount is not None and len(shares) > 1
+                    else [line.currency_amount] * len(shares)
+                )
+                sorted_by = sorting.of(line)
+                for part, ((amount, taxed), currency_amount) in enumerate(
+                    zip(shares, currency_amounts, strict=True)
+                ):
+                    tax_code: str | None = None
+                    spesifikasjon: str | None = None
+                    if taxed is not None:
+                        stripped, spesifikasjon = split_code(taxed.code)
+                        standard = normalize_standard_tax_code(
+                            file_codes.get(taxed.code) or stripped
+                        )
+                        code = tax_codes.get(standard)
+                        no_vat = taxed.debit_tax == taxed.credit_tax == ZERO
+                        if taxed.code.upper().endswith("-K") or (
+                            code is None and not (no_vat and standard in _SILENT_CODES)
+                        ):
+                            unknown_codes.add(taxed.code)
+                        elif code is None:
+                            dropped_codes += 1
+                        else:
+                            tax_code = code.code
+                    lines.append(
+                        PlannedLine(
+                            record_id=_record_id(line, index, part, records),
+                            account_number=account_number,
+                            description=(text.strip() or "Bilag fra SAF-T-filen")[:255],
+                            debit=max(ZERO, amount),
+                            credit=-amount if amount < ZERO else ZERO,
+                            party_pk=party_pk,
+                            tax_code=tax_code,
+                            tax_rate=(
+                                (taxed.percentage / 100).quantize(_RATE)
+                                if tax_code is not None and taxed is not None
+                                else None
+                            ),
+                            tax_base=abs(taxed.base) if tax_code and taxed else None,
+                            debit_tax=taxed.debit_tax if tax_code and taxed else None,
+                            credit_tax=taxed.credit_tax if tax_code and taxed else None,
+                            spesifikasjon=spesifikasjon if tax_code else None,
+                            currency_code=line.currency_code,
+                            currency_amount=currency_amount,
+                            exchange_rate=line.exchange_rate,
+                            dimensions=sorted_by,
+                        )
+                    )
+            if len(lines) < 2:
+                # Nothing but lines of nothing: there is no entry to make.
+                continue
+            vouchers.append(
+                PlannedVoucher(
+                    voucher_no=number,
+                    source_id=transaction.transaction_id,
+                    on=on,
+                    description=(transaction.description or f"Bilag {transaction.transaction_id}")[
+                        :255
+                    ],
+                    document=_document(balances.software, transaction),
+                    lines=tuple(lines),
+                    voucher_type=(
+                        SETTLEMENT_VOUCHER_TYPE
+                        if _settles_vat(lines, vat_accounts)
+                        else IMPORT_VOUCHER_TYPE
+                    ),
+                )
+            )
+    vouchers.sort(key=lambda v: (v.on, v.voucher_no))
+
+    # --- What it found -------------------------------------------------------------
+    if unbalanced:
+        findings.append(
+            feil(
+                "bilag_i_ubalanse",
+                f"{len(unbalanced)} bilag i filen går ikke i null og kan ikke føres: "
+                + ", ".join(unbalanced[:_NAMED])
+                + (" …" if len(unbalanced) > _NAMED else "")
+                + ". Ta ut filen på nytt; rett dem i det gamle programmet hvis det gjentar seg.",
+            )
+        )
+    if unknown_accounts:
+        findings.append(
+            feil(
+                "ukjent_konto",
+                "Disse kontoene i filen begynner ikke med et firesifret kontonummer i klasse 1 "
+                "til 8, og Myntos vet ikke hvor de skal: "
+                + ", ".join(sorted(unknown_accounts)[:_NAMED])
+                + ".",
+            )
+        )
+    if unknown_codes:
+        findings.append(
+            feil(
+                "mva_kode_ukjent",
+                "Bilagene bruker mva-koder Myntos ikke fører: "
+                + ", ".join(sorted(unknown_codes))
+                + ". Koder for kompensasjon (-K) gjelder kommuner og ideelle organisasjoner.",
+            )
+        )
+    if several_codes:
+        findings.append(
+            feil(
+                "flere_mva_koder",
+                f"{len(several_codes)} av linjene har flere mva-koder med grunnlag som til sammen "
+                "er mer enn linjens beløp, så Myntos kan ikke se hvor mye av linjen hver kode "
+                "gjelder. Bilag "
+                + ", ".join(list(dict.fromkeys(several_codes))[:_NAMED])
+                + (" …" if len(set(several_codes)) > _NAMED else "")
+                + ". Si fra under «Meld feil eller ønsker», så ser vi på hvordan det gamle "
+                "programmet har ført dem.",
+            )
+        )
+    by_number = {number: list(sources.values()) for number, sources in missing.items()}
+    accounts_to_add, notes = propose_accounts(
+        first, by_number, accounts, groupings, compare_existing=False
+    )
+    findings.extend(notes)
+    if accounts_to_add:
+        findings.append(
+            feil(
+                "kontoer_mangler",
+                f"Bilagene fører på {len(accounts_to_add)} kontoer som ikke finnes i kontoplanen "
+                "ennå. Legg dem til med navnet og grupperingen fra filen.",
+            )
+        )
+    findings.extend(sorting.findings())
+    if parties_to_add:
+        findings.append(
+            feil(
+                "parter_mangler",
+                f"Bilagene nevner {len(parties_to_add)} kunder og leverandører som ikke finnes i "
+                "Myntos ennå. Legg dem til, så får linjene dem.",
+            )
+        )
+    if moved:
+        findings.append(
+            merknad(
+                "konto_som_inngaende_balanse",
+                "Inngående balanse fører "
+                + ", ".join(f"{source} på {target}" for source, target in sorted(moved.items()))
+                + ", og bilagene følger den.",
+            )
+        )
+    if vat_folded:
+        findings.append(
+            merknad(
+                "mva_underkonto",
+                "Filen fører mva på " + ", ".join(sorted(vat_folded)) + ". Myntos har en "
+                "konto for utgående mva (2700) og en for inngående (2710), og linjene står der, "
+                "med kontoen fra filen i teksten.",
+            )
+        )
+    if reverse_charge_lines:
+        findings.append(
+            merknad(
+                "omvendt_avgift_samlet",
+                f"{reverse_charge_lines} av linjene i filen fører omvendt avgiftsplikt (kode "
+                + ", ".join(sorted(reverse_charges))
+                + ") som to mva-oppføringer på samme linje, en for mva-en som skal betales og "
+                "en for fradraget, slik Fiken gjør. Myntos fører dem som en oppføring, med "
+                "linjens beløp som grunnlag når filen har 0, og mva-meldingen får både den "
+                "utgående mva-en og fradraget.",
+            )
+        )
+    if turned:
+        findings.append(
+            merknad(
+                "mva_paa_linjens_side",
+                f"{turned} av linjene i filen har mva-beløpet på motsatt side av linjen. Fiken "
+                "fører all mva som debet, også på salg; Myntos fører mva-en samme vei som "
+                "linjen, så et salg gir utgående mva og en kreditnota trekker den fra.",
+            )
+        )
+    if based:
+        findings.append(
+            merknad(
+                "mva_grunnlag_fra_linjen",
+                f"{based} av linjene i filen har grunnlag 0, men mva som er satsen av linjens "
+                "beløp. Myntos bruker linjens beløp som grunnlag, så mva-meldingen får "
+                "grunnlaget med.",
+            )
+        )
+    if codes_shared:
+        findings.append(
+            merknad(
+                "mva_koder_delt",
+                f"{codes_shared} av linjene i filen har flere mva-koder, som et salg med både 25 "
+                "og 15 % mva på samme inntektskonto. Myntos fører en kode per linje, så hver av "
+                "dem blir en linje per kode på samme konto, med grunnlaget og mva-beløpet fra "
+                "filen.",
+            )
+        )
+    if split:
+        findings.append(
+            merknad(
+                "bilag_delt_paa_dato",
+                f"{split} bilag i filen har linjer på flere datoer, som en faktura og betalingen "
+                "av den. Myntos fører hver dato for seg, med datoen bak bilagsnummeret.",
+            )
+        )
+    if already:
+        findings.append(
+            merknad(
+                "allerede_hentet",
+                f"{already} bilag er hentet før og hoppes over.",
+            )
+        )
+    if later:
+        findings.append(
+            merknad(
+                "bilag_etter_perioden",
+                f"{later} bilag er datert etter {_day(through)} og blir ikke med nå.",
+            )
+        )
+    if before:
+        findings.append(
+            merknad(
+                "bilag_for_aaret",
+                f"{before} bilag er datert før {_day(start)}. De hører til året før, og er med "
+                "i inngående balanse eller i filen for det året.",
+            )
+        )
+    if dropped_codes:
+        findings.append(
+            merknad(
+                "mva_kode_utelatt",
+                f"{dropped_codes} linjer har en mva-kode uten mva som ikke kommer med i "
+                "mva-meldingen (0, 7 eller 20-22). Linjene føres uten kode.",
+            )
+        )
+    if any(line.tax_code for voucher in vouchers for line in voucher.lines):
+        findings.append(
+            merknad(
+                "mva_meldinger_sendt",
+                "Bilagene har mva, og Mva-siden i Myntos regner dem med i terminene sine. Har det "
+                "gamle programmet sendt mva-meldingen for en termin, skal den ikke sendes på nytt "
+                "fra Myntos: Myntos vet ikke at den er sendt.",
+            )
+        )
+    if not vouchers and not unbalanced:
+        findings.append(
+            merknad("ingen_bilag", f"Filen har ingen nye bilag til og med {_day(through)}.")
+        )
+
+    months: dict[int, list[PlannedVoucher]] = defaultdict(list)
+    for voucher in vouchers:
+        months[voucher.on.month].append(voucher)
+    return VoucherImport(
+        source=source,
+        year=first,
+        through=through,
+        vouchers=vouchers,
+        already_imported=already,
+        later=later,
+        months=[
+            MonthCount(
+                month=month,
+                vouchers=len(items),
+                total=sum((v.total for v in items), ZERO),
+            )
+            for month, items in sorted(months.items())
+        ],
+        accounts_to_add=accounts_to_add,
+        parties_to_add=parties_to_add,
+        findings=findings,
+        dimensions_to_add=sorting.to_add(),
+    )

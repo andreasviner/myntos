@@ -1,0 +1,266 @@
+"""Organization lifecycle, account memberships, and per-company book access."""
+
+from __future__ import annotations
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from myntos.domain.identity import access
+from myntos.domain.identity.errors import NotAMemberError
+from myntos.domain.identity.models import (
+    CompanyMembership,
+    Organization,
+    OrganizationMembership,
+    OrganizationRole,
+    User,
+)
+from myntos.domain.identity.service.common import _unique_slug
+
+
+async def create_organization(
+    db: AsyncSession,
+    *,
+    name: str,
+    owner: User,
+    name_is_placeholder: bool = False,
+) -> Organization:
+    """Create an organization with ``owner`` as its first owner.
+
+    The membership is created in the same flush as the organization: an
+    organization nobody belongs to is invisible to every endpoint and can only
+    be cleaned up by hand.
+
+    ``name_is_placeholder`` marks a name Myntos invented rather than one the
+    owner chose. Nothing takes a placeholder over any more; see the note further
+    down where ``adopt_name_if_placeholder`` used to be.
+    """
+    organization = Organization(
+        name=name.strip(),
+        slug=await _unique_slug(db, name),
+        name_is_placeholder=name_is_placeholder,
+    )
+    db.add(organization)
+    await db.flush()
+    db.add(
+        OrganizationMembership(
+            organization_id=organization.id,
+            user_id=owner.id,
+            role=OrganizationRole.OWNER,
+        )
+    )
+    await db.flush()
+    return organization
+
+
+def default_organization_name(full_name: str, email: str) -> str:
+    """A placeholder name for the organization created at signup.
+
+    Users who are not accountants do not think of themselves as having an
+    "organization", so signup does not insist on a name. The result is always
+    stored with ``name_is_placeholder`` set, so the first real name Myntos
+    learns can replace it without anyone having to type it twice.
+    """
+    stem = full_name.strip() or email.split("@", maxsplit=1)[0]
+    return f"{stem} (privat)"
+
+
+def rename_organization(organization: Organization, name: str) -> None:
+    """Give the organization a name a person chose.
+
+    The slug is deliberately left alone: it may already be in circulation in
+    links, and a rename is not a good enough reason to break them.
+    """
+    organization.name = name.strip()
+    organization.name_is_placeholder = False
+
+
+# Here lived adopt_name_if_placeholder, which renamed an organization after the
+# first company set up under it whenever the organization was still carrying the
+# name signup invented ("Ola Nordmann (privat)").
+#
+# It is gone, and an account is now never named after one of its companies.
+#
+# The reason it existed was the header: an orgnr looked up correctly from
+# Enhetsregisteret with "Ola Nordmann (privat)" printed beside it read as though
+# the lookup had failed. The header has not shown the organization's name for a
+# long time (it shows the company being worked on, with the signed-in person
+# under it), so the nicety was buying nothing.
+#
+# What it cost was worse. An account called after one of its companies is
+# indistinguishable, on screen, from a company's name having crossed over into
+# another company's page, which is the one thing this application must never
+# look like. Two pages had already grown workarounds for it (the eyebrow on
+# /index.astro and showTittel on /organisasjon/, both of which explain
+# themselves by pointing here), and it was still reported as a data leak the
+# first time an account held two companies: the account was called "Lindeman
+# Technologies" after the first of them, so the Organisasjonen card said one
+# company's name while the header said the other's.
+#
+# A placeholder name is a question the owner can answer in one click on
+# /organisasjon/, which is a better answer than a name that is true of something
+# else. See migration 20260903_c4d7e81f2a90.
+
+
+async def list_memberships(db: AsyncSession, user_id: int) -> list[OrganizationMembership]:
+    """Every organization the user belongs to, with the organization loaded."""
+    result = await db.scalars(
+        select(OrganizationMembership)
+        .where(OrganizationMembership.user_id == user_id)
+        .options(selectinload(OrganizationMembership.organization))
+        .order_by(OrganizationMembership.id)
+    )
+    return list(result)
+
+
+async def get_membership(
+    db: AsyncSession, *, organization_id: int, user_id: int
+) -> OrganizationMembership:
+    """The user's membership, or :class:`NotAMemberError`.
+
+    Non-membership is reported the same way whether the organization exists or
+    not, so the API cannot be used to probe for organization ids.
+    """
+    membership = await db.scalar(
+        select(OrganizationMembership)
+        .where(
+            OrganizationMembership.organization_id == organization_id,
+            OrganizationMembership.user_id == user_id,
+        )
+        .options(selectinload(OrganizationMembership.organization))
+    )
+    if membership is None:
+        raise NotAMemberError(f"no membership in organization {organization_id}")
+    return membership
+
+
+# --- Who may open one company's books ---------------------------------------------
+#
+# The account (:class:`OrganizationMembership`, above) says whose companies
+# these are and who may add another. Everything below is about a single set of
+# books: who can read it, who can write it, and who may invite the next person
+# in. See :class:`CompanyMembership`.
+
+
+async def get_company_membership(
+    db: AsyncSession, *, company_id: int, user_id: int
+) -> CompanyMembership:
+    """The user's access to one company, or :class:`NotAMemberError`.
+
+    Reported the same way whether the company exists or not, so the API cannot
+    be used to probe for company ids.
+    """
+    membership = await db.scalar(
+        select(CompanyMembership).where(
+            CompanyMembership.company_id == company_id,
+            CompanyMembership.user_id == user_id,
+        )
+    )
+    if membership is None:
+        raise NotAMemberError(f"no membership in company {company_id}")
+    return membership
+
+
+async def grant_company_access(
+    db: AsyncSession, *, company_id: int, user_id: int, role: OrganizationRole
+) -> CompanyMembership:
+    """Give ``user_id`` access to one company, or leave the role they have.
+
+    Idempotent on purpose: it is called when a company is created, when an
+    invitation is accepted, and from the backfill in migration ``d1a7f2c6b483``.
+    An existing role is *not* overwritten, because the row on the table is the
+    decision somebody made about this person on these books, and re-running a
+    grant is not a decision.
+    """
+    existing = await db.scalar(
+        select(CompanyMembership).where(
+            CompanyMembership.company_id == company_id,
+            CompanyMembership.user_id == user_id,
+        )
+    )
+    if existing is not None:
+        return existing
+    membership = CompanyMembership(company_id=company_id, user_id=user_id, role=role)
+    db.add(membership)
+    await db.flush()
+    return membership
+
+
+async def list_company_members(db: AsyncSession, company_id: int) -> list[CompanyMembership]:
+    """Everyone with access to one company, with their ID-porten link loaded.
+
+    The link rides along rather than being fetched per row: the member list is
+    the page that shows who has confirmed who they are, and one query for the
+    whole answer beats one per member.
+    """
+    result = await db.scalars(
+        select(CompanyMembership)
+        .where(CompanyMembership.company_id == company_id)
+        .options(selectinload(CompanyMembership.user).selectinload(User.government_identity))
+        .order_by(CompanyMembership.id)
+    )
+    return list(result)
+
+
+async def count_company_owners(db: AsyncSession, company_id: int) -> int:
+    total = await db.scalar(
+        select(func.count())
+        .select_from(CompanyMembership)
+        .where(
+            CompanyMembership.company_id == company_id,
+            CompanyMembership.role == OrganizationRole.OWNER,
+        )
+    )
+    return int(total or 0)
+
+
+async def change_member_role(
+    db: AsyncSession,
+    *,
+    actor: CompanyMembership,
+    target: CompanyMembership,
+    role: OrganizationRole,
+) -> CompanyMembership:
+    """Change what somebody may do with one company's books.
+
+    Refuses the two changes that would break it: handing out a role the actor
+    does not hold themselves, and removing its last owner.
+    """
+    access.require_can_change_member(actor.role, target.role)
+    access.require_can_grant_role(actor.role, role)
+    access.require_owner_remains(
+        owner_count=await count_company_owners(db, target.company_id),
+        current_role=target.role,
+        new_role=role,
+    )
+    target.role = role
+    from myntos.auth import idempotency
+
+    await idempotency.purge_for_user(db, user_id=target.user_id, company_scope=target.company_id)
+    return target
+
+
+async def remove_member(
+    db: AsyncSession,
+    *,
+    actor: CompanyMembership,
+    target: CompanyMembership,
+) -> None:
+    """Take away access to one company, or give up your own.
+
+    Giving up your own needs no member-management permission (a viewer must be
+    able to walk away) but it is still subject to the last-owner rule: books
+    nobody owns can be neither billed nor shared, and no endpoint may create
+    that state.
+    """
+    if actor.id != target.id:
+        access.require_can_change_member(actor.role, target.role)
+    access.require_owner_remains(
+        owner_count=await count_company_owners(db, target.company_id),
+        current_role=target.role,
+        new_role=None,
+    )
+    from myntos.auth import idempotency
+
+    await idempotency.purge_for_user(db, user_id=target.user_id, company_scope=target.company_id)
+    await db.delete(target)

@@ -1,0 +1,282 @@
+"""Shared constants, dataclasses, and basic validators for travel claims and kjørebok."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
+from myntos.domain.ledger.chart import (
+    ENK_PRIVATE_CAR_ACCOUNT,
+    INPUT_VAT_ACCOUNT,
+    NO_VAT_CODE,
+    OUTPUT_VAT_ACCOUNT,
+)
+from myntos.domain.ledger.errors import InvalidAmountError
+from myntos.domain.ledger.lookups import MAX_EXPLANATION as MAX_EXPLANATION
+from myntos.domain.ledger.models import Account, Company
+from myntos.domain.ledger.posting import ORE, ZERO
+from myntos.domain.reise.errors import InvalidTravelClaimError
+from myntos.domain.reise.models import ClaimStatus, ClaimType, ItemKind
+from myntos.domain.reise.rates import DiettType, RateScheme
+
+MAX_CLAIMANT_NAME = 200
+MAX_TITLE = 255
+MAX_PURPOSE = 500
+MAX_DESTINATION = 255
+MAX_PLACE = 255
+MAX_DESCRIPTION = 255
+MAX_VEHICLE_REG = 32
+MIN_EXPLANATION = 10
+
+# Deductible domestic purchase VAT codes allowed on receipt outlays (utlegg),
+# alongside "0" (no VAT / non-deductible food, tolls, foreign receipts).
+ALLOWED_OUTLAY_TAX_CODES: frozenset[str] = frozenset({NO_VAT_CODE, "1", "11", "12", "13"})
+
+_FORBIDDEN_OUTLAY_ACCOUNTS: frozenset[str] = (
+    frozenset({INPUT_VAT_ACCOUNT, OUTPUT_VAT_ACCOUNT, ENK_PRIVATE_CAR_ACCOUNT}) | CLOSING_ACCOUNTS
+)
+
+_RATE_QUANT = Decimal("0.000001")
+
+
+def is_enk(company: Company) -> bool:
+    """Whether ``company`` is an enkeltpersonforetak (sole proprietorship)."""
+    return (company.organisation_form or "").strip().upper() == "ENK"
+
+
+def normalise_vehicle_reg(raw: str | None) -> str | None:
+    """Normalise a Norwegian vehicle registration identifier (e.g. 'ev 12345' -> 'EV12345')."""
+    if raw is None:
+        return None
+    cleaned = "".join(raw.upper().split())
+    if not cleaned:
+        return None
+    if len(cleaned) > MAX_VEHICLE_REG:
+        raise InvalidTravelClaimError(f"registreringsnummer kan være høyst {MAX_VEHICLE_REG} tegn")
+    return cleaned
+
+
+# --- Input & output dataclasses --------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ClaimItemInput:
+    """Validated request shape for one line item on a travel claim."""
+
+    item_kind: ItemKind
+    occurred_on: date
+    description: str = ""
+    from_place: str | None = None
+    to_place: str | None = None
+    vehicle_reg: str | None = None
+    km: Decimal | None = None
+    passengers: int = 0
+    trailer: bool = False
+    off_road: bool = False
+    diett_type: DiettType | None = None
+    country_code: str | None = None
+    quantity: int = 1
+    breakfast_covered: bool = False
+    lunch_covered: bool = False
+    dinner_covered: bool = False
+    gross_amount: Decimal | None = None
+    currency: str = "NOK"
+    foreign_amount: Decimal | None = None
+    exchange_rate: Decimal | None = None
+    tax_code: str | None = None
+    account_number: str | None = None
+
+
+@dataclass(frozen=True)
+class ClaimInput:
+    """Validated request shape for creating a travel claim or kjørebok."""
+
+    claim_type: ClaimType
+    claimant_name: str
+    title: str
+    items: tuple[ClaimItemInput, ...]
+    employee_id: int | None = None
+    purpose: str | None = None
+    departure_at: datetime | None = None
+    return_at: datetime | None = None
+    destination: str | None = None
+    rate_scheme: RateScheme = RateScheme.SKATTEETATEN_TREKKFRI
+
+
+@dataclass(frozen=True)
+class ClaimUpdateInput:
+    """Partial update payload for a draft travel claim."""
+
+    claimant_name: str | None = None
+    employee_id: int | None = None
+    clear_employee_id: bool = False
+    title: str | None = None
+    purpose: str | None = None
+    clear_purpose: bool = False
+    departure_at: datetime | None = None
+    clear_departure_at: bool = False
+    return_at: datetime | None = None
+    clear_return_at: bool = False
+    destination: str | None = None
+    clear_destination: bool = False
+    rate_scheme: RateScheme | None = None
+    items: tuple[ClaimItemInput, ...] | None = None
+
+
+@dataclass(frozen=True)
+class ClaimAttachmentView:
+    """One receipt attached to a booked travel claim's voucher."""
+
+    id: int
+    filename: str
+    content_type: str
+    byte_size: int
+
+
+@dataclass(frozen=True)
+class ClaimItemView:
+    """One persisted line item read back for API responses and PDF rendering."""
+
+    id: int
+    line_no: int
+    item_kind: ItemKind
+    occurred_on: date
+    description: str
+    from_place: str | None
+    to_place: str | None
+    vehicle_reg: str | None
+    km: Decimal | None
+    passengers: int
+    trailer: bool
+    off_road: bool
+    diett_type: DiettType | None
+    country_code: str | None
+    quantity: int
+    breakfast_covered: bool
+    lunch_covered: bool
+    dinner_covered: bool
+    gross_amount: Decimal
+    currency: str
+    foreign_amount: Decimal | None
+    exchange_rate: Decimal | None
+    tax_code: str | None
+    account_number: str
+    tax_free_amount: Decimal
+    taxable_amount: Decimal
+
+
+@dataclass(frozen=True)
+class AutopassImportResult:
+    """Outcome of appending AutoPASS / bompenger CSV rows to a draft travel claim."""
+
+    claim_id: int
+    imported_count: int
+    skipped_count: int
+    added_amount: Decimal
+    warnings: tuple[str, ...]
+    claim: ClaimView
+
+
+@dataclass(frozen=True)
+class ClaimView:
+    """Full travel claim read back with linked voucher numbers, actors, and receipts."""
+
+    id: int
+    company_id: int
+    claim_number: int
+    claim_type: ClaimType
+    status: ClaimStatus
+    journal: str
+    employee_id: int | None
+    payroll_run_id: int | None
+    claimant_name: str
+    title: str
+    purpose: str | None
+    departure_at: datetime | None
+    return_at: datetime | None
+    destination: str | None
+    rate_scheme: RateScheme
+    total_amount: Decimal
+    tax_free_amount: Decimal
+    taxable_amount: Decimal
+    transaction_id: int | None
+    voucher_no: str | None
+    payout_transaction_id: int | None
+    payout_voucher_no: str | None
+    reversal_transaction_id: int | None
+    reversal_voucher_no: str | None
+    payout_reversal_transaction_id: int | None
+    payout_reversal_voucher_no: str | None
+    approved_by_id: int | None
+    approved_by_name: str | None
+    approved_at: datetime | None
+    created_by_id: int | None
+    created_by_name: str | None
+    created_at: datetime
+    items: list[ClaimItemView]
+    attachments: list[ClaimAttachmentView]
+
+
+@dataclass(frozen=True)
+class VehicleKmStatus:
+    """Annual ENK kjørebok mileage status for one vehicle."""
+
+    vehicle_reg: str | None
+    booked_km: Decimal
+    draft_km: Decimal
+    booked_amount: Decimal
+    cap_km: Decimal
+    remaining_km: Decimal
+    percent_used: Decimal
+    approaching_cap: bool
+    cap_reached: bool
+
+
+@dataclass(frozen=True)
+class KjorebokStatusView:
+    """Company-level ENK kjørebok status for one calendar year."""
+
+    company_id: int
+    year: int
+    is_enk: bool
+    km_rate: Decimal
+    cap_km: Decimal
+    total_booked_km: Decimal
+    total_draft_km: Decimal
+    total_booked_amount: Decimal
+    vehicles: list[VehicleKmStatus]
+
+
+# --- Basic helpers ---------------------------------------------------------------
+
+
+def _clean_text(value: str | None, *, field: str, max_len: int, required: bool) -> str | None:
+    text = (value or "").strip()
+    if not text:
+        if required:
+            raise InvalidTravelClaimError(f"{field} må fylles ut")
+        return None
+    if len(text) > max_len:
+        raise InvalidTravelClaimError(f"{field} kan være høyst {max_len} tegn")
+    return text
+
+
+def _check_positive_money(value: Decimal | None, *, field: str) -> Decimal:
+    if value is None or not isinstance(value, Decimal):
+        raise InvalidAmountError(f"{field} må være et desimaltall")
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent < -2:
+        raise InvalidAmountError(f"{field} kan ikke ha brøkdeler av et øre")
+    if value <= ZERO:
+        raise InvalidAmountError(f"{field} må være større enn null")
+    return value.quantize(ORE)
+
+
+async def _company_accounts(db: AsyncSession, company: Company) -> dict[str, Account]:
+    rows = await db.scalars(select(Account).where(Account.company_id == company.id))
+    return {account.account_number: account for account in rows}

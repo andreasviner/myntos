@@ -261,10 +261,12 @@ def test_the_earlier_year_closes_with_what_the_old_program_booked(client: TestCl
 
 
 def test_rates_reach_back_only_where_the_files_prove_them(client: TestClient) -> None:
+    """Standard 2022+ rates move back automatically; pre-2022 positive rates require file proof."""
     company = _books(client)
     read = _both_years(client, company["id"])
     assert _post(client, company["id"], read["id"]).status_code == 202
-    # The files sold at 25 % under code 3, so a sale in the earlier year books.
+
+    # EARLIER is >= 2022: both proved code 3 and unused standard codes (1, 11) move back cleanly.
     sale = record(
         client,
         company["id"],
@@ -273,8 +275,6 @@ def test_rates_reach_back_only_where_the_files_prove_them(client: TestClient) ->
         occurred_on=date(EARLIER, 9, 1).isoformat(),
     )
     assert sale.status_code == 201, sale.text
-    # Nothing in them was bought with deduction under code 1, so Myntos does not
-    # claim today's rate for that year.
     purchase = record(
         client,
         company["id"],
@@ -283,7 +283,105 @@ def test_rates_reach_back_only_where_the_files_prove_them(client: TestClient) ->
         occurred_on=date(EARLIER, 9, 2).isoformat(),
         tax_code="1",
     )
-    assert purchase.status_code == 422, purchase.text
+    assert purchase.status_code == 201, purchase.text
+    medium = record(
+        client,
+        company["id"],
+        type_code="datakostnad",
+        gross_amount="115.00",
+        occurred_on=date(EARLIER, 9, 3).isoformat(),
+        tax_code="11",
+    )
+    assert medium.status_code == 201, medium.text
+    manual_list = client.get(
+        f"/api/v1/companies/{company['id']}/manuelt-bilag", params={"aar": EARLIER}
+    )
+    assert manual_list.status_code == 200, manual_list.text
+    assert {"0", "1", "11", "3"} <= {tc["code"] for tc in manual_list.json()["tax_codes"]}
+
+
+def test_pre_2022_rates_require_file_proof_while_2022_plus_get_standard_rates(
+    client: TestClient,
+) -> None:
+    """Bringing 2021 into a 2023 company proves code 3 in 2021 and clamps unproved code 11."""
+    from myntos.domain.ledger.models import Company
+    from myntos.domain.ledger.service import open_earlier_years
+    from tests.conftest import register
+
+    session = register(client)
+    org_id = session["memberships"][0]["organization_id"]
+    created = write(
+        client,
+        "POST",
+        "/api/v1/companies",
+        json={
+            "organization_id": org_id,
+            "orgnr": ORGNR,
+            "name": "Historisk 2023 AS",
+            "first_financial_year": 2023,
+            "vat_registered": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    cid = created.json()["id"]
+
+    sessions = client.app.dependency_overrides[get_import_sessions]()  # type: ignore[attr-defined]
+
+    async def _open() -> list[int]:
+        async with sessions() as db:
+            row = await db.get(Company, cid)
+            assert row is not None
+            opened = await open_earlier_years(
+                db,
+                row,
+                2021,
+                observed_rates={"3": {Decimal("0.250000")}},
+            )
+            await db.commit()
+            return opened
+
+    assert _on_loop(client, _open) == [2021, 2022]
+
+    # In 2021: proved code 3 and 0 % code 0 work; unproved positive code 11 is refused (422).
+    sale_2021 = record(
+        client,
+        cid,
+        type_code="salg_hoy_sats",
+        gross_amount="125.00",
+        occurred_on="2021-09-01",
+    )
+    assert sale_2021.status_code == 201, sale_2021.text
+    purchase_2021 = record(
+        client,
+        cid,
+        type_code="datakostnad",
+        gross_amount="115.00",
+        occurred_on="2021-09-02",
+        tax_code="11",
+    )
+    assert purchase_2021.status_code == 422, purchase_2021.text
+    assert purchase_2021.json()["code"] == "tax_rate_not_found"
+
+    # GET /manuelt-bilag?aar=2021 still loads cleanly with code 0 and proved code 3 (omitting 11).
+    manual_2021 = client.get(f"/api/v1/companies/{cid}/manuelt-bilag", params={"aar": 2021})
+    assert manual_2021.status_code == 200, manual_2021.text
+    codes_2021 = {tc["code"] for tc in manual_2021.json()["tax_codes"]}
+    assert {"0", "3"} <= codes_2021
+    assert "11" not in codes_2021
+
+    # In 2022: standard code 11 moved back to 2022-01-01 and works cleanly.
+    purchase_2022 = record(
+        client,
+        cid,
+        type_code="datakostnad",
+        gross_amount="115.00",
+        occurred_on="2022-09-02",
+        tax_code="11",
+    )
+    assert purchase_2022.status_code == 201, purchase_2022.text
+    manual_2022 = client.get(f"/api/v1/companies/{cid}/manuelt-bilag", params={"aar": 2022})
+    assert manual_2022.status_code == 200, manual_2022.text
+    assert "11" in {tc["code"] for tc in manual_2022.json()["tax_codes"]}
 
 
 def test_an_opening_balance_for_the_later_year_is_replaced_and_its_moves_kept(

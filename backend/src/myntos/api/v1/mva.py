@@ -55,7 +55,7 @@ from myntos.integrations.altinn.tokens import (
     exchange_id_porten_token as exchange_id_porten_token,
 )
 
-from . import mva_elsewhere, mva_filing, mva_lookups, mva_overview
+from . import mva_elsewhere, mva_filing, mva_lookups, mva_overview, mva_registrering
 from .mva_elsewhere import (
     mark_filed_elsewhere,
     mark_year_filed_elsewhere,
@@ -161,6 +161,7 @@ router.include_router(mva_overview.router)
 router.include_router(mva_filing.router)
 router.include_router(mva_elsewhere.router)
 router.include_router(mva_lookups.router)
+router.include_router(mva_registrering.router)
 
 __all__ = [
     "_NO_LOGIN",

@@ -45,7 +45,6 @@ from myntos.domain.arsoppgjor.findings import Finding
 from myntos.domain.bilag import service as bilag_service
 from myntos.domain.bilag.models import Attachment
 from myntos.domain.identity.access import Permission, require_permission
-from myntos.domain.ledger import posting
 from myntos.domain.ledger.chart import MANUAL_JOURNAL_ID
 from myntos.domain.ledger.models import FinancialYear
 from myntos.domain.manuelt_bilag import service
@@ -334,7 +333,7 @@ async def list_manual_vouchers(
         )
     )
     on = today if today.year == year else date(year, 12, 31)
-    codes = await service.usable_tax_codes(db, company=context.company, on=on)
+    codes_with_rates = await service.usable_tax_codes_with_rates(db, company=context.company, on=on)
     return ManualListResponse(
         company_id=context.company.id,
         year=year,
@@ -343,10 +342,10 @@ async def list_manual_vouchers(
             TaxCodeResponse(
                 code=tax.code,
                 description=tax.description,
-                rate_percent=posting.rate_on(tax, on) * 100,
+                rate_percent=rate * 100,
                 kind=kind_of(tax.code),
             )
-            for tax in codes
+            for tax, rate in codes_with_rates
         ],
         entries=[_voucher(context.company.id, view, attachments.get(view.id)) for view in views],
     )

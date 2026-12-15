@@ -72,13 +72,15 @@ businesses. Anyone else gets the PDF, which the person downloads and sends.
    appears as a compact address pill showing company name, organisation number,
    address, postal code and country, with a green checkmark when complete, a
    **«Lagre som kunde»** checkbox for new buyers, and **«Endre»** / **«Bytt»**
-   buttons.
-4. Check the compact row for **«Fakturadato»** (today is filled in; during the
+   buttons. Directly below the buyer pill sits **«Deres referanse /
+   kontaktperson (valgfritt)»** (required for public sector customers or
+   customers marked as requiring a reference); if the saved customer has
+   registered **«Kontaktpersoner»** under CRM, clickable chips appear right
+   underneath to insert a contact person in one click.
+4. Check the date row for **«Fakturadato»** (today is filled in; during the
    first 15 Norwegian business days of a month, «Bruk … (siste dag i forrige
    måned)» lets you pick the last day of the preceding month),
-   **«Leveringsdato»**, **«Forfallsdato»** (14 days ahead by default), and
-   **«Deres referanse»** (required for public sector customers or customers
-   marked as requiring a reference).
+   **«Leveringsdato»**, and **«Forfallsdato»** (14 days ahead by default).
 5. Optional disclosures below the date row:
    - Expand **«Fritekst på fakturaen»** to add a message, work log, or
      multi-line specification.

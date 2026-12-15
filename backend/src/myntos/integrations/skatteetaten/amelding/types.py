@@ -1,0 +1,302 @@
+"""Constants, data models, errors, URL configuration, and HTTP seams for A-melding."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sys
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+from myntos.core.config import Settings, get_settings
+from myntos.domain.ledger.posting import ZERO
+from myntos.integrations.altinn import systemregister
+from myntos.integrations.skatteetaten._common import parse_error_payload
+
+SCOPE = "skatteetaten:innrapporteringamelding"
+RESOURCE = systemregister.AMELDING_RESOURCE
+AVSTEMMING_RESOURCE = systemregister.AMELDING_AVSTEMMING_RESOURCE
+MAX_A07_FILE_BYTES = 25 * 1024 * 1024
+_BASE_PATH = "/api/amelding/v1"
+_AVSTEMMING_PROD_BASE_URL = "https://ameldingavstemmingsrapport.api.skatteetaten.no/v1"
+_AVSTEMMING_TEST_BASE_URL = "https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1"
+_HTTP_TIMEOUT = httpx.Timeout(45.0, connect=10.0)
+_VALID_EMPLOYMENT_TYPES: frozenset[str] = frozenset(
+    {
+        "ordinaertArbeidsforhold",
+        "maritimtArbeidsforhold",
+        "frilanserOppdragstakerHonorarPersonerMm",
+        "pensjonEllerAndreTyperYtelseUtenAnsettelsesforhold",
+    }
+)
+_VALID_AGA_ZONES: frozenset[str] = frozenset({"1", "1a", "2", "3", "4", "4a", "5"})
+_YEAR_MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
+_ORGNR_DIGITS_RE = re.compile(r"^[0-9]{9}$")
+_XML_LIST_TAGS: frozenset[str] = frozenset(
+    {
+        "virksomhet",
+        "inntektsmottaker",
+        "arbeidsforhold",
+        "inntekt",
+        "forskuddstrekk",
+        "innsendinger",
+        "innsending",
+        "loennOgGodtgjoerelse",
+        "tilskuddOgPremieTilPensjon",
+        "fradragIGrunnlagetForSone",
+        "avgiftPerSone",
+        "refusjonArbeidsgiveravgift",
+        "sumForskuddstrekkPerLoennsutbetalingsdato",
+    }
+)
+_A07_POLL_DELAYS: tuple[float, ...] = (
+    0.4,
+    0.6,
+    1.0,
+    1.5,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+    2.0,
+)
+
+
+def _client() -> httpx.AsyncClient:
+    """Seam for tests to supply an ``httpx.MockTransport``."""
+    return httpx.AsyncClient(timeout=_HTTP_TIMEOUT)
+
+
+async def _sleep(seconds: float) -> None:
+    """Seam for tests to avoid real wall-clock waiting while polling A07 orders."""
+    await asyncio.sleep(seconds)
+
+
+def _pkg_client() -> httpx.AsyncClient:
+    """Resolve ``_client`` via the package namespace for test monkeypatches."""
+    pkg = sys.modules.get("myntos.integrations.skatteetaten.amelding")
+    fn = getattr(pkg, "_client", _client)
+    client: httpx.AsyncClient = fn()
+    return client
+
+
+async def _pkg_sleep(seconds: float) -> None:
+    """Resolve ``_sleep`` via the package namespace for test monkeypatches."""
+    pkg = sys.modules.get("myntos.integrations.skatteetaten.amelding")
+    fn = getattr(pkg, "_sleep", _sleep)
+    await fn(seconds)
+
+
+class SkatteetatenAmeldingError(Exception):
+    """Skatteetaten refused or failed an A-melding API request."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        code: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.code = code
+
+
+class SkatteetatenAmeldingNotConfiguredError(SkatteetatenAmeldingError):
+    """Skatteetaten A-melding base URL is not configured on this deployment."""
+
+
+@dataclass(frozen=True)
+class AmeldingSubmitReceipt:
+    forsendelses_id: str
+    dialog_id: str | None = None
+    status: str = "sendt"
+
+
+@dataclass(frozen=True)
+class A03PaymentInfo:
+    kontonummer: str | None = None
+    forskuddstrekk_kid: str | None = None
+    forskuddstrekk_forfall: date | None = None
+    aga_kid: str | None = None
+    aga_forfall: date | None = None
+
+
+@dataclass(frozen=True)
+class A03Feedback:
+    forsendelses_id: str
+    status: str  # "godkjent" | "avvist" | "sendt"
+    status_code: str | None
+    payment: A03PaymentInfo
+    messages: tuple[dict[str, str], ...]
+    raw_bytes: bytes
+
+
+@dataclass(frozen=True)
+class A07MonthlyRow:
+    period: str
+    gross: Decimal
+    forskuddstrekk: Decimal
+    aga: Decimal
+    aga_basis: Decimal
+
+
+@dataclass(frozen=True)
+class A07Report:
+    reference: str | None
+    sum_gross: Decimal
+    sum_forskuddstrekk: Decimal
+    sum_aga: Decimal
+    sum_aga_basis: Decimal
+    months: tuple[A07MonthlyRow, ...]
+    raw: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class A07ImportedEmployment:
+    """One employment relationship (``arbeidsforhold``) extracted from an A07 report."""
+
+    arbeidsforhold_id: str
+    employment_type: str
+    start_date: date | None
+    end_date: date | None
+    end_reason: str | None
+    occupation_code: str | None
+    fte_percent: Decimal
+    hours_per_week: Decimal
+    remuneration_type: str
+    working_time_scheme: str
+
+
+@dataclass(frozen=True)
+class A07ImportedRecipient:
+    """One income recipient extracted from A07. ``fnr`` must NEVER be logged or exposed."""
+
+    fnr: str
+    full_name: str | None
+    employments: tuple[A07ImportedEmployment, ...]
+    gross_total: Decimal
+    feriepenger_basis: Decimal
+    forskuddstrekk: Decimal
+    otp_amount: Decimal
+
+
+@dataclass(frozen=True)
+class A07DetailedReport:
+    """Detailed A07 report including per-employee records and zero-PII ``safe_raw``."""
+
+    reference: str | None
+    opplysningspliktig_orgnr: str | None
+    virksomhet_orgnr: str | None
+    aga_zone: str | None
+    year: int | None
+    month_from: int | None
+    month_to: int | None
+    sum_gross: Decimal
+    sum_forskuddstrekk: Decimal
+    sum_aga: Decimal
+    sum_aga_basis: Decimal
+    recipients: tuple[A07ImportedRecipient, ...]
+    months: tuple[A07MonthlyRow, ...]
+    safe_raw: dict[str, Any]
+
+
+def is_configured(settings: Settings | None = None) -> bool:
+    cfg = settings or get_settings()
+    return bool(
+        (cfg.skatteetaten_amelding_api_base_url or "").strip()
+        or (cfg.skatteetaten_amelding_avstemming_api_base_url or "").strip()
+        or (cfg.skatteetaten_api_base_url or "").strip()
+    )
+
+
+def base_url(settings: Settings | None = None) -> str:
+    cfg = settings or get_settings()
+    override = (cfg.skatteetaten_amelding_api_base_url or "").strip().rstrip("/")
+    if override:
+        return override
+    raw = (cfg.skatteetaten_api_base_url or "").strip().rstrip("/")
+    if not raw:
+        raise SkatteetatenAmeldingNotConfiguredError(
+            "Skatteetaten A-melding API er ikke konfigurert på denne installasjonen."
+        )
+    return f"{raw}{_BASE_PATH}"
+
+
+def avstemming_base_url(settings: Settings | None = None) -> str:
+    """Resolve Skatteetaten's Avstemmingsrapport A-melding (A07) API base URL.
+
+    Skatteetaten serves Avstemmingsrapport A-melding on dedicated hosts separate
+    from ``api.skatteetaten.no`` (which returns HTTP 404 for ``/api/amelding/v1``):
+    - Prod: ``https://ameldingavstemmingsrapport.api.skatteetaten.no/v1``
+    - Test: ``https://ameldingavstemmingsrapport.api.skatteetaten-test.no/v1``
+    """
+    cfg = settings or get_settings()
+    override = (cfg.skatteetaten_amelding_avstemming_api_base_url or "").strip().rstrip("/")
+    if override:
+        return override
+    amelding_override = (cfg.skatteetaten_amelding_api_base_url or "").strip().rstrip("/")
+    if amelding_override:
+        host = (urlparse(amelding_override).hostname or "").lower()
+        if "ameldingavstemmingsrapport" in host:
+            return amelding_override
+        if host.endswith(("skatteetaten-test.no", "sits.no")):
+            return _AVSTEMMING_TEST_BASE_URL
+        if host.endswith("skatteetaten.no"):
+            return _AVSTEMMING_PROD_BASE_URL
+        # Custom non-Skatteetaten override (e.g. test harness URL https://amelding.test).
+        return amelding_override
+    raw = (cfg.skatteetaten_api_base_url or "").strip().rstrip("/")
+    if not raw:
+        raise SkatteetatenAmeldingNotConfiguredError(
+            "Skatteetaten A-melding API er ikke konfigurert på denne installasjonen."
+        )
+    host = (urlparse(raw).hostname or "").lower()
+    if "test" in host or host.endswith("sits.no"):
+        return _AVSTEMMING_TEST_BASE_URL
+    return _AVSTEMMING_PROD_BASE_URL
+
+
+def _dec(value: Any) -> Decimal:
+    if value is None or isinstance(value, bool):
+        return ZERO
+    try:
+        dec = Decimal(str(value).strip().replace(",", "."))
+        if not dec.is_finite() or abs(dec.adjusted()) > 15:
+            return ZERO
+        return dec.quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        return ZERO
+
+
+def _parse_json_decimal(response: httpx.Response) -> Any:
+    return json.loads(response.text, parse_float=Decimal)
+
+
+def _parse_error(response: httpx.Response) -> SkatteetatenAmeldingError:
+    parsed = parse_error_payload(
+        response,
+        default_message=f"Skatteetaten A-melding API svarte HTTP {response.status_code}.",
+    )
+    return SkatteetatenAmeldingError(
+        parsed.message, status_code=response.status_code, code=parsed.code
+    )
+
+
+def _clean_orgnr(value: Any) -> str | None:
+    if value is None:
+        return None
+    digits = re.sub(r"\s+", "", str(value))
+    if _ORGNR_DIGITS_RE.match(digits):
+        return digits
+    return None

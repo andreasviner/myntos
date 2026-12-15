@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  filterAndSortVoucherCandidates,
   fromOre,
   ruleCriteriaParts,
   ruleDirectionLabel,
@@ -144,8 +145,8 @@ describe('summariseComposite (bank-line-to-composite split)', () => {
   });
 });
 
-describe('summariseVoucherMatch (multi-voucher bank matching)', () => {
-  it('requires at least two vouchers summing to the bank line to the exact øre', () => {
+describe('summariseVoucherMatch (single and multi-voucher bank matching)', () => {
+  it('accepts one or more vouchers summing to the bank line to the exact øre', () => {
     const exact = summariseVoucherMatch('2500.30', ['1000.10', '1500.20']);
     expect(exact.isExact).toBe(true);
     expect(exact.selectedCount).toBe(2);
@@ -154,8 +155,13 @@ describe('summariseVoucherMatch (multi-voucher bank matching)', () => {
     expect(exact.remainingDecimal).toBe('0.00');
 
     const single = summariseVoucherMatch('2500.30', ['2500.30']);
-    expect(single.isExact).toBe(false);
+    expect(single.isExact).toBe(true);
+    expect(single.selectedCount).toBe(1);
     expect(single.remainingOre).toBe(0);
+
+    const empty = summariseVoucherMatch('2500.30', []);
+    expect(empty.isExact).toBe(false);
+    expect(empty.selectedCount).toBe(0);
 
     const short = summariseVoucherMatch('2500.30', ['1000.10', '1500.10']);
     expect(short.isExact).toBe(false);
@@ -166,6 +172,57 @@ describe('summariseVoucherMatch (multi-voucher bank matching)', () => {
     expect(over.isExact).toBe(false);
     expect(over.remainingOre).toBe(-10000);
     expect(over.remainingDecimal).toBe('-100.00');
+  });
+});
+
+describe('filterAndSortVoucherCandidates', () => {
+  const candidates = [
+    {
+      voucher_id: 1,
+      voucher_no: '2026-0010',
+      occurred_on: '2026-03-01',
+      description: 'Annet bilag',
+      amount: '400.00',
+      direction: 'ut' as const,
+      bank_account: '1920',
+      party_name: 'Alfa AS',
+    },
+    {
+      voucher_id: 2,
+      voucher_no: '2026-0002',
+      occurred_on: '2026-01-15',
+      description: 'Leverandørgjeld avvikende dato',
+      amount: '1250.00',
+      direction: 'ut' as const,
+      bank_account: '1920',
+      party_name: 'Beta Leverandør AS',
+    },
+    {
+      voucher_id: 3,
+      voucher_no: '2026-0001',
+      occurred_on: '2026-01-10',
+      description: 'Delbeløp',
+      amount: '850.00',
+      direction: 'ut' as const,
+      bank_account: '2390',
+      party_name: null,
+    },
+  ];
+
+  it('places exact-amount matches first and filters by voucher no, text, date, or amount', () => {
+    const sorted = filterAndSortVoucherCandidates(candidates, '1250.00', '');
+    expect(sorted.map((c) => c.voucher_id)).toEqual([2, 1, 3]);
+
+    expect(
+      filterAndSortVoucherCandidates(candidates, '1250.00', '15.01.2026').map((c) => c.voucher_id),
+    ).toEqual([2]);
+    expect(
+      filterAndSortVoucherCandidates(candidates, '1250.00', '1250,00').map((c) => c.voucher_id),
+    ).toEqual([2]);
+    expect(
+      filterAndSortVoucherCandidates(candidates, '1250.00', '2026-0010').map((c) => c.voucher_id),
+    ).toEqual([1]);
+    expect(filterAndSortVoucherCandidates(candidates, '1250.00', 'ikke-funnet')).toEqual([]);
   });
 });
 

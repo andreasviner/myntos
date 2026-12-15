@@ -22,10 +22,11 @@ import asyncio
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from myntos.api.v1.saft_innlesing import get_import_sessions
 from myntos.core.clock import utc_now
@@ -59,9 +60,9 @@ SKATTEETATEN_MVA_ACCOUNT = "76940524802"
 FIXED_UTC_NOW = datetime(2026, 5, 13, 7, 30, tzinfo=UTC)
 
 
-def _sessions(client: TestClient):
+def _sessions(client: TestClient) -> async_sessionmaker[AsyncSession]:
     app: Any = client.app
-    return app.dependency_overrides[get_import_sessions]()
+    return cast(async_sessionmaker[AsyncSession], app.dependency_overrides[get_import_sessions]())
 
 
 def _create_supplier(
@@ -125,7 +126,7 @@ def _create_supplier_invoice(
         payload["exchange_rate"] = exchange_rate
     resp = write(client, "POST", f"/api/v1/companies/{cid}/leverandorfakturaer", json=payload)
     assert resp.status_code == 201, resp.text
-    return resp.json()
+    return cast(dict[str, Any], resp.json())
 
 
 def _seed_payroll_run(

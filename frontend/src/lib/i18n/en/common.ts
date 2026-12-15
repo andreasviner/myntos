@@ -1028,6 +1028,7 @@ const EXACT: Record<string, string> = {
   Kredit: 'Credit',
   Kunde: 'Customer',
   Kunder: 'Customers',
+  Kontaktpersoner: 'Contacts',
   Leverandør: 'Supplier',
   Leverandører: 'Suppliers',
   Motpart: 'Counterparty',
@@ -1698,6 +1699,10 @@ const EXACT: Record<string, string> = {
   Forrige: 'Previous',
   'Egen opplasting': 'Direct upload',
   Opplastet: 'Uploaded',
+  'Mål: Bli mva-registrert': 'Goal: Become VAT-registered',
+  'Se mva-veiviser →': 'Open VAT wizard →',
+  'Skjul mål': 'Hide goal',
+  'Mva-registrering': 'VAT registration',
 };
 
 export const EN_COMMON: TranslationBundle = {

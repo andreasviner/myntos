@@ -44,6 +44,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -55,6 +56,13 @@ from myntos.domain.ledger.cashflow import CashFlowDirection
 from myntos.domain.ledger.models import MONEY, CompanyBankAccount, Party, Transaction
 
 _JSON_LIST = JSON().with_variant(JSONB(), "postgresql")
+
+# Generous upper bound for bank_statement_line.bank_reference (stored as Text):
+# PSD2 aggregators (such as ZTL for SpareBank 1) issue opaque encrypted
+# ``enc!!`` transaction IDs well over 128 characters, while untrusted camt.053
+# or CSV uploads still need a bounded ceiling.
+MAX_BANK_REFERENCE_LENGTH = 2048
+LEGACY_BANK_REFERENCE_LENGTH = 128
 
 
 class BankStatementFile(Base):
@@ -200,7 +208,10 @@ class BankStatementLine(Base):
     remittance: Mapped[str | None] = mapped_column(String(1000))
     kid: Mapped[str | None] = mapped_column(String(64))
     end_to_end_id: Mapped[str | None] = mapped_column(String(64))
-    bank_reference: Mapped[str | None] = mapped_column(String(128))
+    # Stored as Text because PSD2 aggregators (e.g. ZTL for SpareBank 1) return
+    # opaque encrypted ``enc!!`` transaction identifiers longer than 128 chars
+    # that fail live ``/entries/{transactionId}/details`` lookups if truncated.
+    bank_reference: Mapped[str | None] = mapped_column(Text)
     additional_info: Mapped[str | None] = mapped_column(String(500))
 
     # --- Reconciliation ------------------------------------------------------

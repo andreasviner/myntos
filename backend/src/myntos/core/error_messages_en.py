@@ -20,6 +20,40 @@ from myntos.core.i18n import Language, current_language
 
 # Exact-string translations for the most common domain & HTTP messages.
 _EXACT_EN: dict[str, str] = {
+    "privatperson uten organisasjonsnummer kan ikke registreres i Merverdiavgiftsregisteret": (
+        "Private individuals without an organisation number cannot register in "
+        "Merverdiavgiftsregisteret."
+    ),
+    "ugyldig registreringsdato for mva": "Invalid VAT registration date.",
+    "velg gyldig terminlengde: toMaaneder, maaned eller aar": (
+        "Choose a valid VAT period length: toMaaneder, maaned, or aar."
+    ),
+    "kvartalsvis termin gjelder bare omvendt avgiftsplikt for uregistrerte virksomheter": (
+        "Quarterly periods apply only to reverse-charge VAT returns for unregistered businesses."
+    ),
+    "velg meldingstype alminnelig eller primaernaering ved mva-registrering": (
+        "Choose alminnelig or primaernaering as the VAT return category when registering."
+    ),
+    "tilbakegående avgiftsoppgjør gjelder alminnelig eller primærnærings-mva-melding, "
+    "ikke omvendt avgiftsplikt": (
+        "Retroactive input VAT deduction (§ 8-6) applies to ordinary or primary-sector "
+        "VAT returns, not reverse-charge returns."
+    ),
+    "velg minst ett kjøp å føre tilbakegående avgiftsoppgjør for": (
+        "Select at least one purchase for the retroactive input VAT deduction."
+    ),
+    "samme kjøpsbilag kan ikke tas med to ganger": (
+        "The same purchase voucher cannot be included twice."
+    ),
+    "dette bilaget er allerede med i et tilbakegående avgiftsoppgjør": (
+        "This voucher has already been included in a retroactive input VAT deduction."
+    ),
+    "et reversert bilag kan ikke inngå i oppgjøret": (
+        "A reversed voucher cannot be included in the retroactive deduction."
+    ),
+    "finner ikke det tilbakegående avgiftsoppgjøret": (
+        "Retroactive input VAT deduction voucher not found."
+    ),
     "ikke innlogget": "Not signed in.",
     "innlogging med ID-porten er ikke satt opp for dette formålet": (
         "ID-porten sign-in is not configured for this purpose."
@@ -2233,6 +2267,66 @@ _EXACT_EN: dict[str, str] = {
 
 # Pattern-based translations that preserve dynamic values (numbers, emails, scopes, dates).
 _PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"^etterfakturering av mva krever utgående mva-kode (.+), ikke (.+)$"),
+        r"Supplemental VAT invoicing requires output VAT code \1, not \2.",
+    ),
+    (
+        re.compile(
+            r"^faktura (.+?) ble allerede utstedt med mva-registrering eller beregnet mva, "
+            r"og skal ikke etterfaktureres$"
+        ),
+        r"Invoice \1 was already issued with VAT registration or VAT calculated and should not be "
+        r"supplementally VAT-invoiced.",
+    ),
+    (
+        re.compile(r"^faktura (.+?) er allerede etterfakturert \(faktura (.+?)\)$"),
+        r"Invoice \1 has already been supplementally VAT-invoiced (invoice \2).",
+    ),
+    (
+        re.compile(
+            r"^selskapet er ikke registrert i Merverdiavgiftsregisteret på (\S+)\. "
+            r"Aktiver mva-registrering først$"
+        ),
+        r"The company is not registered in Merverdiavgiftsregisteret on \1. "
+        r"Activate VAT registration first.",
+    ),
+    (
+        re.compile(
+            r"^selskapet var ikke mva-registrert (\S+)\. Tilbakegående avgiftsoppgjør må bokføres "
+            r"på en dato fra og med registreringsdatoen$"
+        ),
+        r"The company was not VAT-registered on \1. Retroactive input VAT deductions must be "
+        r"posted on or after the VAT registration date.",
+    ),
+    (
+        re.compile(r"^du kan føre maksimalt (\d+) linjer i ett tilbakegående oppgjør$"),
+        r"You can post at most \1 lines in a single retroactive input VAT deduction.",
+    ),
+    (
+        re.compile(r"^tilbakegående avgiftsoppgjør bruker inngående mva-kode (.+), ikke (.+)$"),
+        r"Retroactive input VAT deduction uses input VAT code \1, not \2.",
+    ),
+    (
+        re.compile(r"^konto (\S+) kan ikke brukes som motkonto i tilbakegående avgiftsoppgjør$"),
+        r"Account \1 cannot be used as a contra account in a retroactive input VAT deduction.",
+    ),
+    (
+        re.compile(r"^konto (\S+) er ikke en kostnads- eller eiendelskonto$"),
+        r"Account \1 is not an expense or asset account.",
+    ),
+    (
+        re.compile(r"^bilag (\S+) er datert (\S+), som ikke er før mva-registreringsdatoen$"),
+        r"Voucher \1 is dated \2, which is not before the VAT registration date.",
+    ),
+    (
+        re.compile(r"^bilag (\S+) er eldre enn tre år før mva-registrering \(mval § 8-6\)$"),
+        r"Voucher \1 is older than three years before VAT registration (mval § 8-6).",
+    ),
+    (
+        re.compile(r"^mva-beløpet på bilag (\S+) må være lavere enn opprinnelig kjøpsbeløp$"),
+        r"The VAT amount on voucher \1 must be lower than the original purchase amount.",
+    ),
     (
         re.compile(r"^Debet (\S+) og kredit (\S+) går ikke i null \(differanse (\S+)\)\.?$"),
         r"Debit \1 and credit \2 do not balance (difference \3).",

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -1518,7 +1518,7 @@ def test_ais_sync_auto_settles_exact_kid_and_respects_safety_guards(
     assert supplier.status_code == 201, supplier.text
     supp_id = supplier.json()["id"]
 
-    def _issue_invoice(unit_price: str, issue_dt: str, due_dt: str, kid: str | None = None) -> dict:
+    def _issue_invoice(price: str, issued: str, due: str, kid: str | None = None) -> dict[str, Any]:
         extra: dict[str, Any] = {}
         if kid is not None:
             extra["payment_reference"] = kid
@@ -1528,13 +1528,13 @@ def test_ais_sync_auto_settles_exact_kid_and_respects_safety_guards(
             client,
             cid,
             party_id=cust_id,
-            issue_date=issue_dt,
-            due_date=due_dt,
+            issue_date=issued,
+            due_date=due,
             lines=[
                 {
                     "description": "Tjeneste",
                     "quantity": "1",
-                    "unit_price": unit_price,
+                    "unit_price": price,
                     "tax_code": "3",
                 }
             ],
@@ -1542,7 +1542,7 @@ def test_ais_sync_auto_settles_exact_kid_and_respects_safety_guards(
         )
         res = issue(client, cid, draft["id"])
         assert res.status_code in (200, 201), res.text
-        return res.json()
+        return cast(dict[str, Any], res.json())
 
     # 1) Structured KID + exact amount -> auto-settles
     inv_exact = _issue_invoice("1000.00", f"{YEAR}-03-01", f"{YEAR}-03-15")

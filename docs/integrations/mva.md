@@ -309,8 +309,37 @@ UI requirement: the user must see the full aggregated melding (all lines +
        `dry_run=false`) marks the term as `annet_program` with the exact
        `fastsattMerverdiavgift`.
 
-Not built: the `kompensasjon` and `eHandel` categories, a line-level `merknad`,
-and tilbakegående avgiftsoppgjør (§ 8-6) for purchases made before registration.
+Not built: the `kompensasjon` and `eHandel` categories, and a line-level `merknad`.
+
+### MVA registration goal, etterfakturering, and tilbakegående avgiftsoppgjør (§ 8-6) (built 2026-12-15)
+
+`domain/mva/registration.py`, `domain/mva/etterfakturering.py`, `domain/mva/tilbakegaaende.py`,
+`domain/notifications/mva_threshold.py`, `/mva-registrering/`, homescreen card `Mål: Bli mva-registrert`
+on `/` and Myntos Mobil (`/frister/mva-registrering`), and routes under
+`/api/v1/companies/{id}/mva/registrering/*`:
+
+- **Rolling 12-month threshold tracking (mval § 2-1):** sums posted sales on accounts `3000–3199`
+  (excluding VAT code `6` and opening/closing journals) over the rolling 12-month window against
+  `50 000 kr` (or `140 000 kr` for charitable/non-profit organisations via `PATCH …/registrering/maal`).
+  Triggers strictly when turnover exceeds (`>`) the threshold, pinpointing `crossed_on` and
+  `crossing_invoice_id`, projecting open draft invoices, appending a non-blocking `vat_threshold`
+  compliance warning on `GET …/faktura/{id}/kontroll`, and firing deduplicated zero-PII mobile push
+  notifications (`mva_threshold`) at 80 % and >100 %.
+- **Guided activation (`POST …/registrering/aktiver`):** sets `vat_registered = True` and
+  `vat_registered_from`, clears `vat_registered_until`, and switches away from quarterly
+  `omvendtAvgiftsplikt` to ordinary `alminnelig` (or `primaernaering`) VAT reporting.
+- **Automated etterfakturering av mva (`POST …/etterfakturer/forhandsvis` & `…/etterfakturer`):**
+  atomically issues a full credit note for an issued 0 % invoice, creates a compliant replacement
+  VAT invoice (`supplements_document_pk` evaluated on `issue_date` per mval § 15-11, frozen EHF XML
+  passing UBL 2.1 XSD + EN 16931 + Peppol BIS Billing 3.0 Schematron, archived PDF), and reallocates
+  any standing customer payment on account `1500` so already-paid customers only owe the VAT difference.
+- **Tilbakegående avgiftsoppgjør (`POST …/tilbakegaaende` & `…/{id}/reversering`, mval § 8-6):**
+  scans pre-registration purchases up to 3 years prior (excluding non-VAT accounts `7500`, `7770`,
+  `7740`, `7830`, and already-claimed vouchers), posts a consolidated `MVAJ` voucher debiting `2710`
+  and crediting the original expense/asset accounts under input VAT codes `1`/`11`/`12`/`13` (so
+  the deduction lands in the first VAT return and reconciles `2710` to `0.00 kr`), guards against
+  double-claiming via `mva_retroactive_claim`, supports full reversal unlocking source vouchers, and
+  generates a suggested MVA-melding `merknad`.
 
 ### Spesifikasjon: uttak, tap på krav, justering, tilbakeføring (built 2026-10-09)
 

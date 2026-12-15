@@ -415,6 +415,11 @@ const EXACT: Record<string, string> = {
   Bytt: 'Change',
   'Endringene gjelder bare denne fakturaen.': 'Changes apply only to this invoice.',
   'Lagre som kunde': 'Save as customer',
+  'Deres referanse / kontaktperson': 'Your reference / contact person',
+  'Deres referanse / kontaktperson (valgfritt)': 'Your reference / contact person (optional)',
+  'F.eks. Ola Nordmann, avdeling eller prosjekt': 'E.g. Ola Nordmann, department, or project',
+  'Velg lagret kontaktperson': 'Choose saved contact person',
+  Datoer: 'Dates',
   'Valgfri melding, dagslogg eller spesifikasjon til kunden. Fortsetter automatisk på side 2 ved mye tekst.':
     'Optional message, work log, or specification for the customer. Automatically continues onto page 2 if long.',
   'Kundens innkjøpsordre': "Customer's purchase order",

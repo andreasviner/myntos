@@ -55,6 +55,7 @@ const PRIMARY_AREA_FOR_ROUTE: Readonly<Record<string, string>> = {
   '/manuelt-bilag/': 'vouchers',
   '/bank/': 'bank',
   '/mva/': 'vat',
+  '/mva-registrering/': 'vat',
   '/mva-justeringer/': 'vat',
   '/lonn/': 'payroll',
   '/amelding/': 'payroll',

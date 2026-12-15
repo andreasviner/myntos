@@ -27,7 +27,7 @@ import asyncio
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -56,7 +56,7 @@ from myntos.domain.ledger.models import CompanyBankAccount, Journal, Transaction
 from myntos.domain.mva.models import FilingStatus, MvaFiling
 from tests.conftest import agent_header, register, write
 from tests.test_bank_api import ACCOUNT, YEAR
-from tests.test_ztl_partner_apis import ACCOUNT_SECOND, partner_ztl
+from tests.test_ztl_partner_apis import ACCOUNT_SECOND, PartnerFakeZtlServer, partner_ztl
 from tests.test_ztl_psd2 import ORGNR_A, ORGNR_B, _create_company, _setup_ready_account
 
 # Re-export fixture so pytest collects it cleanly.
@@ -94,7 +94,7 @@ def _create_supplier(client: TestClient, cid: int, name: str = "Leverandør AS")
         json={"party_type": "leverandor", "name": name},
     )
     assert resp.status_code == 201, resp.text
-    return resp.json()["id"]
+    return int(resp.json()["id"])
 
 
 def _create_supplier_invoice(
@@ -109,7 +109,7 @@ def _create_supplier_invoice(
     invoice_date: str = f"{YEAR}-03-10",
     due_date: str = f"{YEAR}-03-25",
     payment_reference: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     payload: dict[str, object] = {
         "party_id": party_id,
         "invoice_number": invoice_number,
@@ -132,7 +132,7 @@ def _create_supplier_invoice(
         json=payload,
     )
     assert resp.status_code == 201, resp.text
-    return resp.json()
+    return cast(dict[str, Any], resp.json())
 
 
 def _seed_bank_line(
@@ -287,7 +287,7 @@ def _voucher_lines(
 
 def test_nok_supplier_invoice_1click_booking_provenance_and_double_book_guard(
     client: TestClient,
-    partner_ztl,
+    partner_ztl: PartnerFakeZtlServer,
 ) -> None:
     sess = register(client, "ws3-nok@example.com")
     cid, bank_acct_id, _ = _make_company(client, "WS3 NOK AS", ORGNR_A, ACCOUNT, session=sess)
@@ -386,7 +386,7 @@ def test_nok_supplier_invoice_1click_booking_provenance_and_double_book_guard(
 
 def test_fx_supplier_invoice_1click_booking_realized_agio_and_disagio(
     client: TestClient,
-    partner_ztl,
+    partner_ztl: PartnerFakeZtlServer,
 ) -> None:
     sess = register(client, "ws3-fx@example.com")
     cid, bank_acct_id, _ = _make_company(client, "WS3 FX AS", ORGNR_A, ACCOUNT, session=sess)
@@ -498,7 +498,7 @@ def test_fx_supplier_invoice_1click_booking_realized_agio_and_disagio(
 
 def test_mva_and_payroll_1click_booking_with_custom_bank_gl(
     client: TestClient,
-    partner_ztl,
+    partner_ztl: PartnerFakeZtlServer,
 ) -> None:
     sess = register(client, "ws3-mva-pay@example.com")
     cid, bank_acct_id, _ = _make_company(
@@ -666,7 +666,7 @@ def test_mva_and_payroll_1click_booking_with_custom_bank_gl(
 
 def test_unlinked_booking_guards_isolation_and_english_errors(
     client: TestClient,
-    partner_ztl,
+    partner_ztl: PartnerFakeZtlServer,
 ) -> None:
     sess = register(client, "ws3-guards@example.com")
     cid_a, bank_a, _ = _make_company(client, "WS3 Guards A AS", ORGNR_A, ACCOUNT, session=sess)
@@ -753,7 +753,7 @@ def test_unlinked_booking_guards_isolation_and_english_errors(
 
 def test_bank_settle_prevents_psd2_double_book_and_voucher_match_boosting(
     client: TestClient,
-    partner_ztl,
+    partner_ztl: PartnerFakeZtlServer,
 ) -> None:
     sess = register(client, "ws3-match@example.com")
     cid, bank_acct_id, _ = _make_company(client, "WS3 Match AS", ORGNR_A, ACCOUNT, session=sess)
@@ -875,7 +875,7 @@ def test_bank_settle_prevents_psd2_double_book_and_voucher_match_boosting(
 
 def test_agent_key_scopes_and_approval_target_for_psd2_booking(
     client: TestClient,
-    partner_ztl,
+    partner_ztl: PartnerFakeZtlServer,
 ) -> None:
     sess = register(client, "ws3-agent@example.com")
     cid, _, _ = _make_company(client, "WS3 Agent AS", ORGNR_A, ACCOUNT, session=sess)
@@ -933,7 +933,7 @@ def test_agent_key_scopes_and_approval_target_for_psd2_booking(
 
 def test_kontoavstemming_enriches_live_psd2_balances_and_preserves_status(
     client: TestClient,
-    partner_ztl,
+    partner_ztl: PartnerFakeZtlServer,
 ) -> None:
     sess = register(client, "ws3-konto@example.com")
     cid, bank_nok_id, _ = _make_company(

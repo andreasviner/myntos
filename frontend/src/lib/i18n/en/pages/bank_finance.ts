@@ -236,13 +236,19 @@ const EXACT: Record<string, string> = {
   'Netto av linjene:': 'Net of lines:',
   'Differanse:': 'Difference:',
   'Bokfør sammensatt bilag': 'Post compound voucher',
-  'Koble til flere bilag': 'Link to multiple vouchers',
-  'Velg to eller flere uavstemte bilag som til sammen forklarer denne bankbevegelsen. Summen av bankbevegelsene på bilagene må stemme med banklinjen på øret.':
-    'Select two or more unreconciled vouchers that together explain this bank transaction. The sum of the bank amounts on the vouchers must match the bank line to the exact øre.',
+  'Koble til eksisterende bilag': 'Link to existing voucher',
+  'Velg ett eller flere uavstemte bilag som forklarer denne bankbevegelsen, også når datoen avviker fra bankens dato. Summen av bankbevegelsene på bilagene må stemme med banklinjen på øret.':
+    'Select one or more unreconciled vouchers that explain this bank transaction, even when the date differs from the bank date. The sum of the bank amounts on the vouchers must match the bank line to the exact øre.',
+  'Søk i uavstemte bilag': 'Search unreconciled vouchers',
+  'Søk på bilagsnr, tekst, dato eller beløp …': 'Search by voucher no, text, date, or amount …',
   'Henter uavstemte bankbilag …': 'Loading unreconciled bank vouchers …',
   'Ingen uavstemte bankbilag i samme retning er tilgjengelige.':
     'No unreconciled bank vouchers in the same direction are available.',
+  'Ingen bilag passer med søket.': 'No vouchers match the search.',
+  'Samme beløp': 'Same amount',
   'Valgte bilag:': 'Selected vouchers:',
+  'Koble bilag': 'Link voucher',
+  'Koble bilaget': 'Link voucher',
   'Koble bilagene': 'Link vouchers',
 
   // --- /bank/ (dynamic script UI & validation strings) ---
@@ -309,8 +315,7 @@ const EXACT: Record<string, string> = {
   'Det sammensatte bilaget ble bokført og avstemt mot banklinjen.':
     'The compound voucher was posted and reconciled against the bank line.',
   'Vi fikk ikke bokført det sammensatte bilaget.': 'Could not post the compound voucher.',
-  'Velg minst to bilag her. Ett enkelt bilag kan bekreftes direkte på banklinjen.':
-    'Select at least two vouchers here. A single voucher can be confirmed directly on the bank line.',
+  'Banklinjen ble avstemt mot bilaget.': 'The bank line was reconciled against the voucher.',
   'Vi fikk ikke hentet uavstemte bilag.': 'Could not load unreconciled vouchers.',
   'Vi fikk ikke koblet bilagene.': 'Could not link the vouchers.',
   'Fil klar for import': 'File ready for import',

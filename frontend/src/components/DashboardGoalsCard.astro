@@ -1,0 +1,212 @@
+---
+/**
+ * Homescreen goal card tracking rolling 12-month taxable turnover against the
+ * Norwegian 50 000 kr (or 140 000 kr charitable) MVA registration threshold.
+ *
+ * Rendered inside `<template id="dashboard-view">` on `/` and stays `hidden`
+ * until `loadDashboardMvaGoal` confirms `show_on_home === true`.
+ */
+---
+
+<section
+  class="card overview-card mva-goal-card"
+  id="mva-goal-card"
+  aria-labelledby="mva-goal-heading"
+  hidden
+>
+  <div class="mva-goal-head">
+    <div class="mva-goal-title-row">
+      <h2 class="card-title" id="mva-goal-heading">Mål: Bli mva-registrert</h2>
+      <span class="mva-goal-badge" id="mva-goal-badge"></span>
+    </div>
+    <div class="mva-goal-actions">
+      <a class="btn btn-primary btn-small" id="mva-goal-cta" href="/mva-registrering/"
+        >Se mva-veiviser →</a
+      >
+      <button type="button" class="btn btn-ghost btn-small" id="mva-goal-hide" hidden
+        >Skjul mål</button
+      >
+    </div>
+  </div>
+
+  <p class="mva-goal-subtitle" id="mva-goal-subtitle"></p>
+
+  <div class="mva-goal-figures">
+    <div class="mva-goal-figure-main">
+      <span class="mva-goal-amount" id="mva-goal-amount"></span>
+      <span class="mva-goal-threshold" id="mva-goal-threshold"></span>
+    </div>
+    <div class="mva-goal-figure-meta">
+      <span class="mva-goal-percent" id="mva-goal-percent"></span>
+      <span class="mva-goal-sep" aria-hidden="true">·</span>
+      <span class="mva-goal-right" id="mva-goal-right"></span>
+    </div>
+  </div>
+
+  <div
+    class="mva-goal-track"
+    id="mva-goal-bar"
+    role="progressbar"
+    aria-labelledby="mva-goal-heading"
+    aria-valuemin="0"
+    aria-valuemax="100"
+    aria-valuenow="0"
+  >
+    <div class="mva-goal-fill" id="mva-goal-bar-fill"></div>
+  </div>
+
+  <p class="mva-goal-draft-note" id="mva-goal-draft-note" hidden></p>
+  <p class="status" id="mva-goal-status" hidden></p>
+</section>
+
+<style>
+  .mva-goal-card {
+    margin-top: 1.5rem;
+    padding: 1.25rem 1.4rem;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .mva-goal-card[data-tone='warn'] {
+    border-color: var(--gold-line);
+  }
+  .mva-goal-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+  }
+  .mva-goal-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+  }
+  .mva-goal-title-row .card-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 680;
+    letter-spacing: -0.015em;
+  }
+  .mva-goal-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.58rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 640;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-line);
+    white-space: nowrap;
+  }
+  .mva-goal-badge[data-tone='warn'] {
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    border-color: var(--gold-line);
+  }
+  .mva-goal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .mva-goal-subtitle {
+    margin: 0.45rem 0 0;
+    font-size: 0.9rem;
+    line-height: 1.48;
+    color: var(--muted);
+    max-width: 68ch;
+  }
+  .mva-goal-figures {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem 1rem;
+    margin-top: 0.95rem;
+  }
+  .mva-goal-figure-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+  .mva-goal-amount {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+    letter-spacing: -0.015em;
+  }
+  .mva-goal-threshold {
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  .mva-goal-figure-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  .mva-goal-percent {
+    font-weight: 700;
+    color: var(--fg-strong);
+  }
+  .mva-goal-sep {
+    opacity: 0.55;
+  }
+  .mva-goal-track {
+    margin-top: 0.55rem;
+    height: 0.55rem;
+    width: 100%;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .mva-goal-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 260ms ease;
+  }
+  .mva-goal-card[data-tone='warn'] .mva-goal-fill {
+    background: var(--gold);
+  }
+  .mva-goal-draft-note {
+    margin: 0.7rem 0 0;
+    padding: 0.55rem 0.78rem;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--gold-line);
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    font-size: 0.86rem;
+    line-height: 1.45;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mva-goal-fill {
+      transition: none;
+    }
+  }
+  @media (max-width: 38rem) {
+    .mva-goal-card {
+      padding: 1.05rem 1.05rem;
+    }
+    .mva-goal-actions {
+      width: 100%;
+    }
+    .mva-goal-actions .btn {
+      min-height: 2.75rem;
+    }
+  }
+</style>
+

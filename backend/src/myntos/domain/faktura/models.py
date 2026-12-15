@@ -200,6 +200,7 @@ class SalesDocument(Base):
         # in the domain service so cumulative credited gross never exceeds the
         # original invoice's payable total. Indexed non-uniquely for fast lookup.
         Index("ix_sales_document_credits", "credits_document_pk"),
+        Index("ix_sales_document_supplements", "supplements_document_pk"),
         CheckConstraint(
             "document_discount_rate >= 0 AND document_discount_rate <= 1",
             name="document_discount_rate_range",
@@ -371,6 +372,12 @@ class SalesDocument(Base):
     # Set on a kreditnota, naming the faktura it reverses (§ 5-2-7).
     credits_document_pk: Mapped[int | None] = mapped_column(
         ForeignKey("sales_document.id", ondelete="RESTRICT")
+    )
+    # Set on a replacement/supplemental VAT invoice issued via etterfakturering
+    # after MVA registration, pointing back to the original 0 % invoice it
+    # replaces so the MVA registration checklist knows the sale is handled.
+    supplements_document_pk: Mapped[int | None] = mapped_column(
+        ForeignKey("sales_document.id", ondelete="SET NULL")
     )
     # The e-invoice exactly as it was generated at issue. Deferred so listing
     # invoices does not pull multi-megabyte base64-embedded attachment payloads

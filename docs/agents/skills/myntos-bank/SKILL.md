@@ -200,14 +200,19 @@ agreements without `camt.053`.
    with `voucher_id`, `voucher_no` and `match_kind: "bekreftet"`.
 
    The voucher may come from somewhere other than the suggestions, for
-   instance the register (`GET /api/v1/companies/{company_id}/cashflow`,
-   taught in myntos-kontantstrom), but Myntos checks again: same amount to
-   the øre, same direction, posted through the bank account (1920), not
-   reversed and not itself a reversal, and not already matched to another
-   line. One existing voucher explains at most one line. To match one bank line
-   against two or more existing posted vouchers, use `POST .../flere-bilag`
-   below; to settle several open invoices with one bank transfer, use
-   `POST .../flere-fakturaer` below.
+   instance `GET /api/v1/companies/{company_id}/bank/uavstemte-bilag` (which
+   lists all standing unmatched bank vouchers across every journal, including
+   manual and imported vouchers, with no date-window restriction) or the
+   register (`GET /api/v1/companies/{company_id}/cashflow`, taught in
+   myntos-kontantstrom). Myntos checks again: same amount to the øre, same
+   direction, posted through the bank account (`1920`, the account's mapped
+   ledger account, or a bank-marked account), not reversed and not itself a
+   reversal, and not already matched to another line. No date-window check is
+   enforced on confirm, so a voucher dated earlier or later than the bank line
+   can still be confirmed 1:1. One existing voucher explains at most one line.
+   To match one bank line against two or more existing posted vouchers, use
+   `POST .../flere-bilag` below; to settle several open invoices with one bank
+   transfer, use `POST .../flere-fakturaer` below.
 
 ### Match one bank line to several already-posted vouchers
 
@@ -217,8 +222,11 @@ bookings that already moved money on `1920` or another bank-marked account):
 
 1. List available unmatched standing bank vouchers in the same direction:
    `GET /api/v1/companies/{company_id}/bank/uavstemte-bilag?retning=ut`
-   (optional `retning` `inn`/`ut`, `fra_dato`, `til_dato`, `limit`). Needs
-   `read`.
+   (optional `retning` `inn`/`ut`, `fra_dato`, `til_dato`, `sok` matching
+   voucher number, description, party name, date, or amount, and `limit`).
+   Needs `read`. (The same list also helps find a single existing voucher whose
+   date falls outside the automatic suggestion window for `POST .../avstemming`
+   above.)
 2. Verify that at least two distinct vouchers are selected, every voucher has
    the same direction as the bank line, and the exact decimal sum of their
    bank-account movements equals the bank line's `amount` to the exact øre.

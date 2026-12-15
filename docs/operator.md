@@ -163,7 +163,13 @@ What the row keeps:
   so *any* `logger.error` / `logger.exception` anywhere in the request call stack
   automatically inherits the route template without having to pass `extra`.
   `OuterErrorLoggingMiddleware` sits outermost as a safety net for crashes in
-  outer middlewares, `domain_error_handler` logs handled 5xx errors,
+  outer middlewares, `domain_error_handler` logs handled 5xx errors **and**
+  unexpected write/posting 4xx domain errors escaping read-only `GET`/`HEAD`
+  routes (`_UNEXPECTED_ON_READ_ERRORS`: `PostingError`/`TaxRateNotFoundError`,
+  `UnknownTaxCodeError`, `UnknownCashFlowTypeError`, `TaxCodeNotAllowedError`,
+  `InactiveAccountError`, plus zero-PII `ERROR` logs when `usable_tax_codes` or
+  cash-flow forecasts encounter a missing standard 2022+ VAT rate on an open
+  financial year so broken read pages reach `/drift/` immediately),
   `http_error_handler` logs explicit 5xx `HTTPException`s, and
   `validation_error_handler` logs first-party and approval-replay FastAPI 422
   `RequestValidationError`s at ERROR without request input values (while

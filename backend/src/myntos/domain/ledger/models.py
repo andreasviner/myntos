@@ -57,6 +57,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from myntos.core.clock import utc_now
 from myntos.db.base import Base
 from myntos.domain.identity.models import EMAIL_LENGTH, Organization
+from myntos.domain.ledger.period_lock_models import (
+    PeriodLock as PeriodLock,
+)
+from myntos.domain.ledger.period_lock_models import (
+    PeriodLockAction as PeriodLockAction,
+)
+from myntos.domain.ledger.period_lock_models import (
+    PeriodLockEvent as PeriodLockEvent,
+)
 
 # SAF-T v1.40 widened the monetary datatype to 38 digits. Scale 2 is øre:
 # the MVA-melding reports øre and explicitly must not be rounded to kroner.
@@ -222,6 +231,20 @@ class Company(Base):
     # later deadline and are told apart from an ordinary yearly filer only by
     # this.
     vat_category: Mapped[str] = mapped_column(String(32), default="alminnelig")
+    # Whether the user explicitly dismissed the «Mål: Bli mva-registrert» progress
+    # bar on the overview (for example a permanently VAT-exempt holding company,
+    # medical clinic, or landlord). Off by default so ordinary startups track the
+    # 50 000 kr rolling 12-month threshold automatically.
+    vat_registration_goal_hidden: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    # Merverdiavgiftsloven § 2-1 (1) second sentence sets a higher 140 000 kr
+    # registration threshold for charitable and non-profit organisations
+    # (veldedige og allmennyttige institusjoner og organisasjoner) instead of
+    # the standard 50 000 kr threshold.
+    vat_threshold_charitable: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     # Decides the "Foretaksregisteret" marking and the head-office address that
     # must accompany it (§ 5-1-2 second paragraph). Aksjeselskap,
     # allmennaksjeselskap and NUF are always registered there.
@@ -1221,86 +1244,3 @@ class TransactionLineAnalysis(Base):
 
     line: Mapped[TransactionLine] = relationship(back_populates="analysis")
     dimension_value: Mapped[DimensionValue] = relationship()
-
-
-class PeriodLockAction(enum.StrEnum):
-    """Whether a period-lock event locked or unlocked a month."""
-
-    LAAST = "laast"
-    LAAST_OPP = "laast_opp"
-
-
-class PeriodLock(Base):
-    """Current lock state for one calendar month of a company's books.
-
-    Complements ``financial_year.closed_at``: accountants and admins routinely
-    lock individual months after MVA termin filing or bank reconciliation so
-    nobody accidentally backdates a voucher or reversal into a reported period.
-
-    ``locked_at IS NOT NULL`` means the month is currently locked. Unlocking
-    clears ``locked_at`` and records ``unlocked_at``, ``unlocked_by_user_id``
-    and the mandatory ``reason``; the complete append-only history of every
-    lock and unlock lives in :class:`PeriodLockEvent`.
-    """
-
-    __tablename__ = "period_lock"
-    __table_args__ = (
-        UniqueConstraint("company_id", "year", "month", name="uq_period_lock_company_ym"),
-        CheckConstraint("month BETWEEN 1 AND 12", name="month_is_valid"),
-        CheckConstraint("year BETWEEN 2000 AND 2100", name="year_is_valid"),
-        Index("ix_period_lock_company_year", "company_id", "year"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
-    year: Mapped[int] = mapped_column(Integer)
-    month: Mapped[int] = mapped_column(Integer)
-    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    locked_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("app_user.id", ondelete="SET NULL")
-    )
-    unlocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    unlocked_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("app_user.id", ondelete="SET NULL")
-    )
-    reason: Mapped[str | None] = mapped_column(String(1000))
-
-    @property
-    def is_locked(self) -> bool:
-        return self.locked_at is not None
-
-    @property
-    def period_key(self) -> str:
-        return f"{self.year:04d}-{self.month:02d}"
-
-
-class PeriodLockEvent(Base):
-    """Append-only audit history of every monthly period lock and unlock.
-
-    Mirrors :class:`myntos.domain.arsoppgjor.models.FinancialYearEvent`:
-    clearing ``period_lock.locked_at`` on unlock must never erase the record
-    that a month was locked, who unlocked it, and why. Every unlock requires a
-    non-empty written reason preserved here permanently.
-    """
-
-    __tablename__ = "period_lock_event"
-    __table_args__ = (
-        CheckConstraint("month BETWEEN 1 AND 12", name="month_is_valid"),
-        CheckConstraint("year BETWEEN 2000 AND 2100", name="year_is_valid"),
-        Index("ix_period_lock_event_company", "company_id", "occurred_at"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    company_id: Mapped[int] = mapped_column(ForeignKey("company.id", ondelete="CASCADE"))
-    year: Mapped[int] = mapped_column(Integer)
-    month: Mapped[int] = mapped_column(Integer)
-    action: Mapped[str] = mapped_column(String(16))
-    occurred_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
-    user_id: Mapped[int | None] = mapped_column(ForeignKey("app_user.id", ondelete="SET NULL"))
-    reason: Mapped[str | None] = mapped_column(String(1000))
-
-    @property
-    def period_key(self) -> str:
-        return f"{self.year:04d}-{self.month:02d}"

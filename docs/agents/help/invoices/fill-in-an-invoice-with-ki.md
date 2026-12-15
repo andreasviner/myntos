@@ -11,16 +11,15 @@ At the top of the invoice form there is a box for whatever text the person
 has: usually the e-mail in which the customer sent their invoice details
 (name, invoice address, organisation number, what to mark the invoice with),
 or a sentence about the sale, or both. Myntos's KI reads it and fills in
-the form: the buyer, «Leveringsdato», «Leveringssted», «Forfallsdato», «Deres
-referanse» and, if the text says what was sold, the lines. It only fills in
+the form: the buyer, «Deres referanse / kontaktperson», «Leveringsdato»,
+«Leveringssted», «Forfallsdato» and, if the text says what was sold, the lines. It only fills in
 the form. Nothing is saved or issued until the person has checked it and
 issued the invoice themselves.
 
 It fills in only what the text says. A name, an address or a reference is
 kept only if the same words are in the text, and a date only if the text
 names that day. A purchase order number the customer calls one
-(«bestillingsnummer», «PO») goes into «Bestillingsnummer (PO)», which opens
-by itself under «Deres referanse». The organisation number is read from the text by its check
+(«bestillingsnummer», «PO») goes into «Bestillingsnummer (PO)» under «Avansert». The organisation number is read from the text by its check
 digit. If the buyer is already a registered customer, Myntos chooses them in
 «Kunde» itself, from the company's own customer list.
 

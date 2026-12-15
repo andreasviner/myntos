@@ -107,6 +107,7 @@ Everything below is one of two kinds, and which you need depends on how you meet
 - [Payments and remittering (betalinger): ISO 20022 pain.001/pain.002 payment batches, Nets OCR Giro and camt.054 KID matching, bank-to-GL reconciliation, voucher splitting across bank lines, and Open Banking PSD2 consent status](https://myntos.no/llms/skills/myntos-betalinger.md)
 - [Corporate credit cards (firmakort): Eurocard/DNB/Nordea/Pleo/Mynt CSV import, receipt matching, booking on 2490/1920, and monthly settlement](https://myntos.no/llms/skills/myntos-firmakort.md)
 - [The VAT period, its figures, preparing the MVA-melding](https://myntos.no/llms/skills/myntos-mva.md)
+- [MVA registration goal (50 000 kr threshold), etterfakturering, and retroactive deduction (§ 8-6)](https://myntos.no/llms/skills/myntos-mva-registrering.md)
 - [VAT adjustments, termin transfers and pre-registration code 6](https://myntos.no/llms/skills/myntos-mva-justering.md)
 - [Extended tax, customs and migration (utvidet): customs declarations (codes 81–85), proportional VAT, MVA-kompensasjon, OSS/VOEC, per-næring/kommune fixed assets, AS liquidation wizard, standalone SAF-T year-end, fishing 11.11% settlements, line quantities, and bulk CSV/ZIP migration](https://myntos.no/llms/skills/myntos-utvidet.md)
 - [The opening balance](https://myntos.no/llms/skills/myntos-inngaende-balanse.md)
@@ -358,6 +359,7 @@ You have no access to the books here and must not ask for a password or a key. I
 - [See what is owed for a VAT period](https://myntos.no/llms/help/vat/see-what-is-owed-for-a-termin.md)
 - [Send the MVA-melding](https://myntos.no/llms/help/vat/send-the-vat-return.md)
 - [Set VAT registration start and end dates (mva-registrert fra / til og med)](https://myntos.no/llms/help/vat/set-vat-registration-start-and-end-dates.md)
+- [Become VAT-registered (50 000 kr threshold, etterfakturering, and § 8-6)](https://myntos.no/llms/help/vat/vat-registration-threshold-and-retroactive-deduction.md)
 - [Understand the VAT settlement voucher](https://myntos.no/llms/help/vat/understand-the-vat-settlement-voucher.md)
 
 ### Opening balance and year-end

@@ -2,7 +2,7 @@
 # Build context is the repository root (`.`) so `backend/` and `docs/agents/`
 # keep the exact relative layout expected by `REPO_ROOT`.
 
-FROM ghcr.io/astral-sh/uv:0.7-python3.12-bookworm-slim AS builder
+FROM ghcr.io/astral-sh/uv:0.7-python3.12-bookworm-slim@sha256:0213115f0f4e8e3a3416441723526f0b3197ef3f6df69916397a9195d1fc7774 AS builder
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -18,7 +18,7 @@ COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./alembic.ini
 RUN uv sync --frozen
 
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PATH="/app/backend/.venv/bin:$PATH"

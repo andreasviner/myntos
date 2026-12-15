@@ -1,0 +1,199 @@
+"""Batch import and preview application for parsed Tolletaten declarations."""
+
+from __future__ import annotations
+
+import logging
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.domain.ledger.models import Company
+from myntos.domain.skatt_ekstra.errors import InvalidCustomsDeclarationError
+from myntos.domain.skatt_ekstra.models import CustomsDeclaration
+from myntos.domain.skatt_ekstra.toll.crud import create_declaration
+from myntos.domain.skatt_ekstra.toll.csv_zip import (
+    _is_zip_bytes,
+    _parse_single_customs_file,
+    extract_customs_files_from_zip,
+)
+from myntos.domain.skatt_ekstra.toll.types import (
+    CustomsImportResult,
+    CustomsImportRowResult,
+    ParsedCustomsRow,
+    _SkippedCustomsRow,
+    validate_customs_code,
+)
+
+logger = logging.getLogger(__name__)
+
+
+async def _apply_parsed_items(
+    db: AsyncSession,
+    *,
+    company: Company,
+    parsed_items: list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]],
+    existing_numbers: set[str],
+    seen_numbers: set[str],
+    dry_run: bool,
+    created_by_user_id: int | None,
+    row_offset: int = 0,
+) -> tuple[list[CustomsImportRowResult], int, int, int]:
+    """Process parsed rows with dedup, export skipping, preview, or DB insertion."""
+    results: list[CustomsImportRowResult] = []
+    imported_count = 0
+    skipped_count = 0
+    error_count = 0
+
+    for idx, (_local_no, item) in enumerate(parsed_items, start=1):
+        row_no = row_offset + idx
+        if isinstance(item, str):
+            error_count += 1
+            results.append(
+                CustomsImportRowResult(
+                    row_number=row_no,
+                    declaration_number="",
+                    status="error",
+                    message=item,
+                )
+            )
+            continue
+
+        if isinstance(item, _SkippedCustomsRow):
+            skipped_count += 1
+            results.append(
+                CustomsImportRowResult(
+                    row_number=row_no,
+                    declaration_number=item.declaration_number,
+                    status=item.status,
+                    message=item.message,
+                )
+            )
+            continue
+
+        if item.declaration_number in existing_numbers or item.declaration_number in seen_numbers:
+            skipped_count += 1
+            results.append(
+                CustomsImportRowResult(
+                    row_number=row_no,
+                    declaration_number=item.declaration_number,
+                    status="skipped_duplicate",
+                    message="deklarasjonsnummeret finnes allerede",
+                    mva_code=item.mva_code,
+                    customs_value_nok=item.customs_value_nok,
+                    vat_amount_nok=item.vat_amount_nok,
+                )
+            )
+            continue
+
+        seen_numbers.add(item.declaration_number)
+        if dry_run:
+            results.append(
+                CustomsImportRowResult(
+                    row_number=row_no,
+                    declaration_number=item.declaration_number,
+                    status="preview",
+                    message="klar for import",
+                    mva_code=item.mva_code,
+                    customs_value_nok=item.customs_value_nok,
+                    vat_amount_nok=item.vat_amount_nok,
+                )
+            )
+            continue
+
+        created = await create_declaration(
+            db,
+            company=company,
+            declaration_number=item.declaration_number,
+            declaration_date=item.declaration_date,
+            supplier_name=item.supplier_name,
+            currency=item.currency,
+            customs_value_nok=item.customs_value_nok,
+            mva_code=item.mva_code,
+            freight_duty_nok=item.freight_duty_nok,
+            created_by_user_id=created_by_user_id,
+        )
+        existing_numbers.add(created.declaration_number)
+        imported_count += 1
+        results.append(
+            CustomsImportRowResult(
+                row_number=row_no,
+                declaration_number=created.declaration_number,
+                status="imported",
+                message="registrert",
+                declaration_id=created.id,
+                mva_code=created.mva_code,
+                customs_value_nok=created.customs_value_nok,
+                vat_amount_nok=created.vat_amount_nok,
+            )
+        )
+
+    return results, imported_count, skipped_count, error_count
+
+
+async def import_declarations(
+    db: AsyncSession,
+    *,
+    company: Company,
+    raw_bytes: bytes,
+    default_mva_code: str = "81",
+    dry_run: bool = False,
+    created_by_user_id: int | None = None,
+) -> CustomsImportResult:
+    """Import customs declarations from a Tolletaten XML, CSV, or ZIP upload."""
+    if not raw_bytes or not raw_bytes.strip():
+        raise InvalidCustomsDeclarationError("filen er tom")
+    checked_default = validate_customs_code(default_mva_code)
+    expected_orgnr = company.orgnr if company.has_orgnr else None
+
+    all_parsed: list[tuple[int, ParsedCustomsRow | _SkippedCustomsRow | str]] = []
+    if _is_zip_bytes(raw_bytes):
+        source_format = "zip"
+        for member_name, member_bytes in extract_customs_files_from_zip(raw_bytes):
+            _, items = _parse_single_customs_file(
+                member_bytes,
+                filename=member_name,
+                default_mva_code=checked_default,
+                expected_orgnr=expected_orgnr,
+            )
+            all_parsed.extend(items)
+    else:
+        source_format, all_parsed = _parse_single_customs_file(
+            raw_bytes,
+            default_mva_code=checked_default,
+            expected_orgnr=expected_orgnr,
+        )
+
+    existing_numbers = set(
+        await db.scalars(
+            select(CustomsDeclaration.declaration_number).where(
+                CustomsDeclaration.company_id == company.id
+            )
+        )
+    )
+    seen_in_file: set[str] = set()
+    results, imported_count, skipped_count, error_count = await _apply_parsed_items(
+        db,
+        company=company,
+        parsed_items=all_parsed,
+        existing_numbers=existing_numbers,
+        seen_numbers=seen_in_file,
+        dry_run=dry_run,
+        created_by_user_id=created_by_user_id,
+    )
+
+    logger.info(
+        "Customs import (%s, dry_run=%s) processed %d rows for company %d",
+        source_format,
+        dry_run,
+        len(all_parsed),
+        company.id,
+    )
+    return CustomsImportResult(
+        source_format=source_format,
+        dry_run=dry_run,
+        total_rows=len(all_parsed),
+        imported_count=imported_count,
+        skipped_count=skipped_count,
+        error_count=error_count,
+        rows=tuple(results),
+    )

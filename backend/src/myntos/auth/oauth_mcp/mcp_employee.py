@@ -1,0 +1,509 @@
+"""Self-scoped employee & timelister Remote MCP tool executors (zero books/colleagues)."""
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from myntos.auth.agent_keys import KeyAccess
+from myntos.core.clock import as_utc, utc_now
+from myntos.domain.fravaer import service as fravaer_service
+from myntos.domain.fravaer.models import AbsenceRecord
+from myntos.domain.identity.access import Permission, has_permission
+from myntos.domain.identity.models import AgentKeyScope, CompanyMembership
+from myntos.domain.ledger.models import Company
+from myntos.domain.lonn.models import PayrollRun, PayrollRunLine, PayrollRunStatus
+from myntos.domain.timer import self_service as timer_self_service
+from myntos.domain.timer import timelister as timelister_service
+from myntos.domain.timer.errors import TimerError
+from myntos.domain.timer.models import TimeEntryKind
+from myntos.domain.vaktplan.models import WorkShift, WorkShiftStatus
+
+from .mcp_accounting import _mcp_tool_err, _mcp_tool_ok, _parse_decimal_arg
+
+_OSLO_TZ = ZoneInfo("Europe/Oslo")
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _parse_mcp_clock_or_iso(raw: Any, *, worked_on: date) -> datetime | None:
+    if raw is None or raw == "":
+        return None
+    text = str(raw).strip()
+    match = _HHMM_RE.match(text)
+    if match:
+        return datetime.combine(
+            worked_on, time(int(match.group(1)), int(match.group(2))), tzinfo=_OSLO_TZ
+        )
+    dt = datetime.fromisoformat(text)
+    return dt.replace(tzinfo=_OSLO_TZ) if dt.tzinfo is None else dt
+
+
+async def _call_employee_mcp_tool(
+    db: AsyncSession,
+    *,
+    access: KeyAccess,
+    company: Company,
+    membership: CompanyMembership,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Execute one self-scoped employee/timelister MCP tool, or return ``None`` if unknown."""
+    key = access.key
+
+    if tool_name == "list_my_projects":
+        if not has_permission(membership.role, Permission.TIME_SELF_READ):
+            return _mcp_tool_err("manglende tilgang til egne prosjekter", "permission_denied")
+        projects = await timer_self_service.list_allowed_projects(
+            db, company=company, user=access.user, role=membership.role
+        )
+        return _mcp_tool_ok(
+            {
+                "company_id": company.id,
+                "count": len(projects),
+                "projects": [
+                    {
+                        "id": p.id,
+                        "code": p.code,
+                        "name": p.name,
+                        "active": p.active,
+                        "activities": [
+                            {"id": a.id, "name": a.name, "default_billable": a.default_billable}
+                            for a in p.activities
+                        ],
+                    }
+                    for p in projects
+                ],
+            }
+        )
+
+    if tool_name == "get_my_week":
+        if not has_permission(membership.role, Permission.TIME_SELF_READ):
+            return _mcp_tool_err("manglende tilgang til egen timeliste", "permission_denied")
+        target_day = utc_now().astimezone(_OSLO_TZ).date()
+        if arguments.get("week_date"):
+            try:
+                target_day = date.fromisoformat(str(arguments["week_date"]))
+            except ValueError:
+                return _mcp_tool_err("ugyldig week_date (bruk YYYY-MM-DD)", "invalid_date")
+        week = await timer_self_service.get_self_weekly_timesheet(
+            db, company=company, user=access.user, week_date=target_day
+        )
+        return _mcp_tool_ok(
+            {
+                "company_id": company.id,
+                "iso_year": week.iso_year,
+                "iso_week": week.iso_week,
+                "week_start": week.week_start.isoformat(),
+                "week_end": week.week_end.isoformat(),
+                "normal_hours_per_week": str(week.normal_hours_per_week),
+                "total_worked_hours": str(week.total_worked_hours),
+                "normal_hours": str(week.normal_hours),
+                "overtime_50_hours": str(week.overtime_50_hours),
+                "overtime_100_hours": str(week.overtime_100_hours),
+                "evening_weekend_hours": str(week.evening_weekend_hours),
+                "avspasering_hours": str(week.avspasering_hours),
+                "flexitime_balance_hours": str(week.flexitime_balance_hours),
+                "period_status": week.period.period.status if week.period else None,
+                "warnings": list(week.warnings),
+                "days": [
+                    {
+                        "worked_on": d.worked_on.isoformat(),
+                        "is_public_holiday": d.is_public_holiday,
+                        "holiday_name": d.holiday_name,
+                        "expected_hours": str(d.expected_hours),
+                        "total_worked_hours": str(d.total_worked_hours),
+                        "entries": [
+                            {
+                                "id": e.id,
+                                "project_id": e.project_id,
+                                "project_code": e.project.code if e.project else "",
+                                "project_name": e.project.name if e.project else "",
+                                "hours": str(e.hours),
+                                "activity": e.activity,
+                                "description": e.description,
+                                "entry_kind": e.entry_kind,
+                                "billable": e.billable,
+                                "locked": e.invoiced_document_id is not None,
+                            }
+                            for e in d.entries
+                        ],
+                    }
+                    for d in week.days
+                ],
+            }
+        )
+
+    if tool_name == "log_my_hours":
+        if not has_permission(membership.role, Permission.TIME_SELF_WRITE):
+            return _mcp_tool_err("rollen din mangler time:self:write-tilgang", "permission_denied")
+        if AgentKeyScope.WRITE not in key.scope_set:
+            if AgentKeyScope.WRITE in key.approval_scope_set:
+                return _mcp_tool_err(
+                    "denne nøkkelen krever menneskelig godkjenning for «write». "
+                    f"Kall POST /api/v1/companies/{company.id}/timelister/meg/registreringer "
+                    "direkte slik at forespørselen havner i godkjenningskøen.",
+                    "approval_required",
+                )
+            return _mcp_tool_err(
+                "nøkkelen mangler tilgangen «write» for å registrere timer", "missing_scope"
+            )
+        try:
+            project_id = int(arguments["project_id"])
+            worked_on = date.fromisoformat(str(arguments["worked_on"]))
+            hours_arg = (
+                _parse_decimal_arg(arguments["hours"], "hours")
+                if arguments.get("hours") is not None and arguments.get("hours") != ""
+                else None
+            )
+            started_dt = _parse_mcp_clock_or_iso(arguments.get("started_at"), worked_on=worked_on)
+            ended_dt = _parse_mcp_clock_or_iso(arguments.get("ended_at"), worked_on=worked_on)
+            break_minutes = int(arguments.get("break_minutes") or 0)
+            entry_kind = str(arguments.get("entry_kind") or TimeEntryKind.NORMAL.value)
+            activity = str(arguments.get("activity") or "").strip()
+            description = str(arguments.get("description") or "").strip()
+            billable = bool(arguments.get("billable", True))
+        except (KeyError, ValueError, TypeError) as exc:
+            return _mcp_tool_err(f"ugyldige parametre: {exc}", "invalid_params")
+
+        try:
+            entry = await timer_self_service.create_self_time_entry(
+                db,
+                company=company,
+                user=access.user,
+                role=membership.role,
+                project_id=project_id,
+                worked_on=worked_on,
+                hours=hours_arg,
+                activity=activity,
+                description=description,
+                billable=billable,
+                started_at=started_dt,
+                ended_at=ended_dt,
+                break_minutes=break_minutes,
+                entry_kind=entry_kind,
+            )
+        except TimerError as exc:
+            return _mcp_tool_err(str(exc), "timer_error")
+        return _mcp_tool_ok(
+            {
+                "id": entry.id,
+                "company_id": company.id,
+                "project_id": entry.project_id,
+                "project_code": entry.project.code if entry.project else "",
+                "project_name": entry.project.name if entry.project else "",
+                "worked_on": entry.worked_on.isoformat(),
+                "hours": str(entry.hours),
+                "activity": entry.activity,
+                "description": entry.description,
+                "entry_kind": entry.entry_kind,
+                "billable": entry.billable,
+            }
+        )
+
+    if tool_name == "start_my_clock":
+        if not has_permission(membership.role, Permission.TIME_SELF_WRITE):
+            return _mcp_tool_err("rollen din mangler time:self:write-tilgang", "permission_denied")
+        if AgentKeyScope.WRITE not in key.scope_set:
+            return _mcp_tool_err(
+                "nøkkelen mangler tilgangen «write» for å starte stempling", "missing_scope"
+            )
+        try:
+            project_id = int(arguments["project_id"])
+            activity = str(arguments.get("activity") or "").strip()
+            description = str(arguments.get("description") or "").strip()
+            entry_kind = str(arguments.get("entry_kind") or TimeEntryKind.NORMAL.value)
+            billable = bool(arguments.get("billable", True))
+        except (KeyError, ValueError, TypeError) as exc:
+            return _mcp_tool_err(f"ugyldige parametre: {exc}", "invalid_params")
+        try:
+            await timer_self_service.assert_project_allowed(
+                db, company=company, user=access.user, role=membership.role, project_id=project_id
+            )
+            own_emp = await timer_self_service.resolve_own_employee(
+                db, company_id=company.id, user_id=access.user.id
+            )
+            clock = await timelister_service.start_clock(
+                db,
+                company=company,
+                user=access.user,
+                project_id=project_id,
+                employee_id=own_emp.id if own_emp is not None else None,
+                activity=activity,
+                description=description,
+                billable=billable,
+                entry_kind=entry_kind,
+            )
+        except TimerError as exc:
+            return _mcp_tool_err(str(exc), "timer_error")
+        return _mcp_tool_ok(
+            {
+                "id": clock.id,
+                "company_id": company.id,
+                "project_id": clock.project_id,
+                "project_code": clock.project.code if clock.project else "",
+                "project_name": clock.project.name if clock.project else "",
+                "started_at": as_utc(clock.started_at).isoformat(),
+                "activity": clock.activity,
+                "entry_kind": clock.entry_kind,
+            }
+        )
+
+    if tool_name == "stop_my_clock":
+        if not has_permission(membership.role, Permission.TIME_SELF_WRITE):
+            return _mcp_tool_err("rollen din mangler time:self:write-tilgang", "permission_denied")
+        if AgentKeyScope.WRITE not in key.scope_set:
+            return _mcp_tool_err(
+                "nøkkelen mangler tilgangen «write» for å stoppe stempling", "missing_scope"
+            )
+        try:
+            break_minutes = int(arguments.get("break_minutes") or 0)
+            stop_activity = (
+                str(arguments["activity"]).strip()
+                if arguments.get("activity") is not None
+                else None
+            )
+            stop_description = (
+                str(arguments["description"]).strip()
+                if arguments.get("description") is not None
+                else None
+            )
+            own_emp = await timer_self_service.resolve_own_employee(
+                db, company_id=company.id, user_id=access.user.id
+            )
+            entry = await timelister_service.stop_clock(
+                db,
+                company=company,
+                user=access.user,
+                employee_id=own_emp.id if own_emp is not None else None,
+                break_minutes=break_minutes,
+                activity=stop_activity,
+                description=stop_description,
+                own_only=True,
+            )
+        except (ValueError, TypeError, TimerError) as exc:
+            return _mcp_tool_err(str(exc), "timer_error")
+        return _mcp_tool_ok(
+            {
+                "id": entry.id,
+                "company_id": company.id,
+                "project_id": entry.project_id,
+                "project_code": entry.project.code if entry.project else "",
+                "project_name": entry.project.name if entry.project else "",
+                "worked_on": entry.worked_on.isoformat(),
+                "hours": str(entry.hours),
+                "activity": entry.activity,
+                "entry_kind": entry.entry_kind,
+            }
+        )
+
+    if tool_name == "get_my_shifts":
+        if not has_permission(membership.role, Permission.EMPLOYEE_SELF_READ):
+            return _mcp_tool_err("manglende tilgang til egne vakter", "permission_denied")
+        today = utc_now().astimezone(_OSLO_TZ).date()
+        try:
+            d_from = (
+                date.fromisoformat(str(arguments["date_from"]))
+                if arguments.get("date_from")
+                else today
+            )
+            d_to = (
+                date.fromisoformat(str(arguments["date_to"]))
+                if arguments.get("date_to")
+                else d_from + timedelta(days=28)
+            )
+        except ValueError:
+            return _mcp_tool_err("ugyldig datoformat (bruk YYYY-MM-DD)", "invalid_date")
+        if d_to < d_from:
+            return _mcp_tool_err("date_to må være lik eller etter date_from", "invalid_date")
+        if (d_to - d_from).days > 366:
+            d_to = d_from + timedelta(days=366)
+        own_emp = await timer_self_service.resolve_own_employee(
+            db, company_id=company.id, user_id=access.user.id
+        )
+        if own_emp is None:
+            return _mcp_tool_ok(
+                {
+                    "company_id": company.id,
+                    "has_employee_profile": False,
+                    "my_shifts": [],
+                    "open_shifts": [],
+                }
+            )
+        my_shifts = list(
+            await db.scalars(
+                select(WorkShift)
+                .where(
+                    WorkShift.company_id == company.id,
+                    WorkShift.employee_id == own_emp.id,
+                    WorkShift.shift_date >= d_from,
+                    WorkShift.shift_date <= d_to,
+                    WorkShift.status.in_(
+                        (WorkShiftStatus.PUBLISERT.value, WorkShiftStatus.BYTTE_ONSKET.value)
+                    ),
+                )
+                .order_by(WorkShift.shift_date.asc(), WorkShift.start_time.asc())
+                .limit(200)
+            )
+        )
+        open_shifts = list(
+            await db.scalars(
+                select(WorkShift)
+                .where(
+                    WorkShift.company_id == company.id,
+                    WorkShift.employee_id.is_(None),
+                    WorkShift.shift_date >= d_from,
+                    WorkShift.shift_date <= d_to,
+                    WorkShift.status == WorkShiftStatus.PUBLISERT.value,
+                )
+                .order_by(WorkShift.shift_date.asc(), WorkShift.start_time.asc())
+                .limit(200)
+            )
+        )
+        return _mcp_tool_ok(
+            {
+                "company_id": company.id,
+                "has_employee_profile": True,
+                "date_from": d_from.isoformat(),
+                "date_to": d_to.isoformat(),
+                "my_shifts": [
+                    {
+                        "id": s.id,
+                        "shift_date": s.shift_date.isoformat(),
+                        "start_time": s.start_time,
+                        "end_time": s.end_time,
+                        "break_minutes": s.break_minutes,
+                        "planned_hours": str(s.planned_hours),
+                        "role_label": s.role_label,
+                        "status": s.status,
+                    }
+                    for s in my_shifts
+                ],
+                "open_shifts": [
+                    {
+                        "id": s.id,
+                        "shift_date": s.shift_date.isoformat(),
+                        "start_time": s.start_time,
+                        "end_time": s.end_time,
+                        "break_minutes": s.break_minutes,
+                        "planned_hours": str(s.planned_hours),
+                        "role_label": s.role_label,
+                        "status": s.status,
+                    }
+                    for s in open_shifts
+                ],
+            }
+        )
+
+    if tool_name == "get_my_vacation_balance":
+        if not has_permission(membership.role, Permission.EMPLOYEE_SELF_READ):
+            return _mcp_tool_err("manglende tilgang til egen feriesaldo", "permission_denied")
+        year = int(arguments.get("year") or utc_now().astimezone(_OSLO_TZ).year)
+        own_emp = await timer_self_service.resolve_own_employee(
+            db, company_id=company.id, user_id=access.user.id
+        )
+        if own_emp is None:
+            return _mcp_tool_ok(
+                {
+                    "company_id": company.id,
+                    "year": year,
+                    "has_employee_profile": False,
+                    "balance": None,
+                    "absences": [],
+                }
+            )
+        balances = await fravaer_service.get_vacation_balances(db, company, year)
+        own_bal = next((b for b in balances if b.employee_id == own_emp.id), None)
+        absences = list(
+            await db.scalars(
+                select(AbsenceRecord)
+                .where(
+                    AbsenceRecord.company_id == company.id,
+                    AbsenceRecord.employee_id == own_emp.id,
+                )
+                .order_by(AbsenceRecord.start_date.desc(), AbsenceRecord.id.desc())
+                .limit(20)
+            )
+        )
+        return _mcp_tool_ok(
+            {
+                "company_id": company.id,
+                "year": year,
+                "has_employee_profile": True,
+                "balance": (
+                    {
+                        "entitled_days": own_bal.entitled_days,
+                        "transferred_days": own_bal.transferred_days,
+                        "total_available_days": str(own_bal.total_available_days),
+                        "used_days": str(own_bal.used_days),
+                        "planned_days": str(own_bal.planned_days),
+                        "remaining_days": str(own_bal.remaining_days),
+                    }
+                    if own_bal is not None
+                    else None
+                ),
+                "absences": [
+                    {
+                        "id": a.id,
+                        "kind": a.kind,
+                        "status": a.status,
+                        "start_date": a.start_date.isoformat(),
+                        "end_date": a.end_date.isoformat(),
+                        "workdays": str(a.workdays),
+                    }
+                    for a in absences
+                ],
+            }
+        )
+
+    if tool_name == "list_my_payslips":
+        if not has_permission(membership.role, Permission.EMPLOYEE_SELF_READ):
+            return _mcp_tool_err("manglende tilgang til egne lønnsslipper", "permission_denied")
+        own_emp = await timer_self_service.resolve_own_employee(
+            db, company_id=company.id, user_id=access.user.id
+        )
+        if own_emp is None:
+            return _mcp_tool_ok(
+                {
+                    "company_id": company.id,
+                    "has_employee_profile": False,
+                    "payslips": [],
+                }
+            )
+        rows = (
+            await db.execute(
+                select(PayrollRun, PayrollRunLine)
+                .join(PayrollRunLine, PayrollRunLine.payroll_run_id == PayrollRun.id)
+                .where(
+                    PayrollRun.company_id == company.id,
+                    PayrollRun.status == PayrollRunStatus.BOKFORT.value,
+                    PayrollRunLine.company_id == company.id,
+                    PayrollRunLine.employee_id == own_emp.id,
+                )
+                .order_by(PayrollRun.year.desc(), PayrollRun.month.desc(), PayrollRun.id.desc())
+                .limit(24)
+            )
+        ).all()
+        return _mcp_tool_ok(
+            {
+                "company_id": company.id,
+                "has_employee_profile": True,
+                "payslips": [
+                    {
+                        "run_id": run.id,
+                        "period": run.period,
+                        "payday": run.payday.isoformat(),
+                        "gross_salary": str(ln.gross_salary),
+                        "forskuddstrekk": str(ln.forskuddstrekk),
+                        "net_pay": str(ln.net_pay),
+                    }
+                    for run, ln in rows
+                ],
+            }
+        )
+
+    return None

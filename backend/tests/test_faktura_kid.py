@@ -231,7 +231,7 @@ def test_aar_faktura_format_supports_fixed_and_variable_lengths() -> None:
 
 def test_variable_length_mod11_handles_remainder_one_without_collisions() -> None:
     for fmt in ("dato_faktura", "aar_faktura", "faktura"):
-        cfg = kid.KidConfig(kid_format=fmt, kid_length=None, modulus="mod11")  # type: ignore[arg-type]
+        cfg = kid.KidConfig(kid_format=fmt, kid_length=None, modulus="mod11")
         seen: set[str] = set()
         for n in range(1, 250):
             generated = kid.for_document_number(str(n), issue_date=ISSUE_DATE, config=cfg)

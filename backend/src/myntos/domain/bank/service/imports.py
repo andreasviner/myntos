@@ -22,7 +22,12 @@ from myntos.domain.bank.errors import (
     UnknownStatementAccountError,
     UnsupportedStatementCurrencyError,
 )
-from myntos.domain.bank.models import BankStatement, BankStatementFile, BankStatementLine
+from myntos.domain.bank.models import (
+    MAX_BANK_REFERENCE_LENGTH,
+    BankStatement,
+    BankStatementFile,
+    BankStatementLine,
+)
 from myntos.domain.bilag.errors import DocumentTooLargeError
 from myntos.domain.bilag.models import MAX_ATTACHMENT_BYTES
 from myntos.domain.bilag.service import sanitise_filename
@@ -303,7 +308,7 @@ async def import_statement_file(
                         remittance=_cut(entry.remittance, 1000),
                         kid=_cut(entry.kid, 64),
                         end_to_end_id=_cut(entry.end_to_end_id, 64),
-                        bank_reference=_cut(entry.bank_reference, 128),
+                        bank_reference=_cut(entry.bank_reference, MAX_BANK_REFERENCE_LENGTH),
                         additional_info=_cut(entry.additional_info, 500),
                     )
                 )
@@ -736,7 +741,7 @@ async def import_statement_csv(
                     remittance=_cut(entry.remittance, 1000),
                     kid=_cut(entry.kid, 64),
                     end_to_end_id=_cut(entry.end_to_end_id, 64),
-                    bank_reference=_cut(entry.bank_reference, 128),
+                    bank_reference=_cut(entry.bank_reference, MAX_BANK_REFERENCE_LENGTH),
                     additional_info=_cut(entry.additional_info, 500),
                 )
             )

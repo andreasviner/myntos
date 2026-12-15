@@ -1,0 +1,429 @@
+"""Company invitations: issue, resend, list, revoke, describe, and accept."""
+
+from __future__ import annotations
+
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from myntos.auth.tokens import generate_token, hash_token
+from myntos.core.clock import as_utc, utc_now
+from myntos.core.config import get_settings
+from myntos.domain.identity import access
+from myntos.domain.identity.errors import (
+    InvalidInvitationError,
+    InvitationEmailMismatchError,
+    InvitationNotFoundError,
+)
+from myntos.domain.identity.models import (
+    CompanyMembership,
+    OrganizationInvitation,
+    OrganizationRole,
+    User,
+)
+from myntos.domain.identity.service.common import (
+    _clean_name,
+    is_bankid_account,
+    normalise_email,
+    validate_email_address,
+)
+from myntos.domain.identity.service.organizations import grant_company_access
+
+# The ledger's *models* only, never its service: access to a set of books is an
+# identity question about a company, so this module has to name the table. The
+# dependency runs one way (ledger.service reads identity.models, and
+# ledger.models imports neither) so naming it here closes no loop.
+from myntos.domain.ledger.models import Company
+from myntos.domain.lonn.models import Employee
+
+
+async def invite_member(
+    db: AsyncSession,
+    *,
+    company: Company,
+    actor: CompanyMembership,
+    email: str,
+    role: OrganizationRole,
+    full_name: str | None = None,
+    employee_id: int | None = None,
+    portal: str | None = None,
+) -> tuple[OrganizationInvitation, str]:
+    """Invite an address to one company's books or employee portals.
+
+    The plaintext token is returned exactly once, to be put in a link. Only its
+    hash is stored, so it cannot be recovered afterwards: a lost invitation is
+    re-sent (:func:`resend_invitation`), never looked up.
+
+    ``full_name`` is who the inviter says this is. It is a label, never a check:
+    the invitation is still addressed to the *address*, and acceptance still
+    requires signing in as it. What the name buys is a message that greets a
+    person and a register role list that can show they have been asked.
+
+    ``employee_id``, when supplied, must belong to ``company.id`` and is linked
+    to the accepting user account automatically on acceptance if still unlinked.
+    ``portal`` records the intended landing app (``timelister``, ``ansatt``, or
+    ``regnskap``) so resends preserve the portal URL.
+
+    The invitation is for **one company**, and the account that owns it is
+    recorded alongside only so the row goes away with the account. Inviting a
+    colleague to one client's books used to hand them every client's at once,
+    which is not something anybody would have asked for out loud.
+    """
+    access.require_can_grant_role(actor.role, role)
+    normalised = validate_email_address(email)
+
+    validated_employee_id: int | None = None
+    if employee_id is not None:
+        emp = await db.scalar(
+            select(Employee).where(
+                Employee.id == employee_id,
+                Employee.company_id == company.id,
+            )
+        )
+        if emp is None:
+            raise InvalidInvitationError("finner ikke den valgte ansatte i dette selskapet")
+        if emp.user_id is not None:
+            raise InvalidInvitationError("denne ansattprofilen er allerede koblet til en bruker")
+        validated_employee_id = emp.id
+        if full_name is None or not full_name.strip():
+            full_name = emp.full_name
+
+    clean_portal: str | None = None
+    if portal is not None:
+        if portal not in {"regnskap", "timelister", "ansatt"}:
+            raise InvalidInvitationError("ugyldig portalvalg for invitasjonen")
+        clean_portal = portal
+    elif role is OrganizationRole.EMPLOYEE:
+        clean_portal = "timelister"
+
+    already_member = await db.scalar(
+        select(CompanyMembership.id)
+        .join(User, User.id == CompanyMembership.user_id)
+        .where(
+            CompanyMembership.company_id == company.id,
+            User.email == normalised,
+        )
+    )
+    if already_member is not None:
+        raise InvalidInvitationError("denne e-postadressen har allerede tilgang til selskapet")
+
+    # Re-inviting replaces the pending invitation rather than adding a second
+    # one, so an address always has at most one live token per company. Scoped
+    # to the company, so inviting the same person to a second set of books does
+    # not cancel the first invitation.
+    pending = await db.scalars(
+        select(OrganizationInvitation).where(
+            OrganizationInvitation.company_id == company.id,
+            OrganizationInvitation.email == normalised,
+            OrganizationInvitation.accepted_at.is_(None),
+        )
+    )
+    for superseded in pending:
+        await db.delete(superseded)
+
+    token = generate_token()
+    now = utc_now()
+    invitation = OrganizationInvitation(
+        organization_id=company.organization_id,
+        company_id=company.id,
+        email=normalised,
+        full_name=_clean_name(full_name),
+        role=role,
+        employee_id=validated_employee_id,
+        portal=clean_portal,
+        token_hash=hash_token(token),
+        invited_by_user_id=actor.user_id,
+        created_at=now,
+        expires_at=now + timedelta(days=get_settings().invitation_lifetime_days),
+    )
+    db.add(invitation)
+    await db.flush()
+    return invitation, token
+
+
+async def resend_invitation(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    invitation_id: int,
+    actor: CompanyMembership,
+) -> tuple[OrganizationInvitation, str]:
+    """Issue a new token for a pending invitation, and return it.
+
+    The one thing that could not be done before: only the token's hash is
+    stored, so an invitation whose email bounced, went to spam or was deleted
+    unread could not be sent again: it had to be revoked and the address
+    retyped, which loses the role, the name and who sent it.
+
+    A **new** token, not the old one, because the old one is unrecoverable by
+    design. That has a consequence worth stating: the previous link stops
+    working the moment this is called, and the message says so. The expiry is
+    extended too, because an invitation being re-sent is one somebody still
+    wants honoured, and handing out a link that expires tomorrow would be a
+    formality.
+    """
+    access.require_permission(actor.role, access.Permission.MEMBER_MANAGE)
+    invitation = await db.scalar(
+        select(OrganizationInvitation).where(
+            OrganizationInvitation.id == invitation_id,
+            OrganizationInvitation.company_id == company_id,
+            OrganizationInvitation.accepted_at.is_(None),
+        )
+    )
+    if invitation is None:
+        raise InvitationNotFoundError("invitasjonen finnes ikke")
+    # Match invite_member's privilege boundary: an admin must never be able to
+    # rotate and retrieve a pending owner invitation token (which would allow
+    # privilege escalation to owner).
+    access.require_can_grant_role(actor.role, invitation.role)
+
+    token = generate_token()
+    now = utc_now()
+    invitation.token_hash = hash_token(token)
+    invitation.expires_at = now + timedelta(days=get_settings().invitation_lifetime_days)
+    # Whoever pressed the button owns the message that goes out, and the
+    # address it names to ask. Leaving the original inviter on it would send a
+    # puzzled question to somebody who did nothing today.
+    invitation.invited_by_user_id = actor.user_id
+    await db.flush()
+    return invitation, token
+
+
+async def list_invitations(
+    db: AsyncSession, company_id: int, *, pending_only: bool = True
+) -> list[OrganizationInvitation]:
+    statement = (
+        select(OrganizationInvitation)
+        .where(OrganizationInvitation.company_id == company_id)
+        # Who sent each one. A pending invitation nobody recognises is a
+        # question an administrator cannot answer, and it is one join.
+        .options(selectinload(OrganizationInvitation.invited_by))
+    )
+    if pending_only:
+        statement = statement.where(OrganizationInvitation.accepted_at.is_(None))
+    result = await db.scalars(statement.order_by(OrganizationInvitation.id))
+    return list(result)
+
+
+async def revoke_invitation(
+    db: AsyncSession,
+    *,
+    company_id: int,
+    invitation_id: int,
+    actor: CompanyMembership | None = None,
+) -> None:
+    if actor is not None:
+        access.require_permission(actor.role, access.Permission.MEMBER_MANAGE)
+    invitation = await db.scalar(
+        select(OrganizationInvitation).where(
+            OrganizationInvitation.id == invitation_id,
+            OrganizationInvitation.company_id == company_id,
+            OrganizationInvitation.accepted_at.is_(None),
+        )
+    )
+    if invitation is None:
+        raise InvitationNotFoundError("invitasjonen finnes ikke")
+    if actor is not None:
+        # Admins may not withdraw a pending owner invitation they could not grant.
+        access.require_can_grant_role(actor.role, invitation.role)
+    await db.delete(invitation)
+
+
+@dataclass(frozen=True, slots=True)
+class InvitationDescription:
+    """What an invitation says about itself, before anyone has signed in.
+
+    The welcome page needs this: a person following a link out of their inbox
+    should see who invited them and into what *before* being asked to create an
+    account, or the first thing Myntos ever says to them is a login form.
+
+    Everything here is already in the invitation email, which the reader has in
+    front of them, so the token buys no information it did not already carry.
+    That is what makes it safe to answer without a session.
+    """
+
+    company_name: str
+    email: str
+    role: OrganizationRole
+    expires_at: datetime
+    # None when the inviter has since deleted their account: the invitation
+    # survives them (invited_by_user_id is SET NULL), and it is still valid.
+    inviter_name: str | None
+    # Who the inviter addressed it to, when they said. The welcome page offers
+    # it as the name on the account being created, so somebody invited by name
+    # does not retype it.
+    full_name: str | None = None
+
+
+async def describe_invitation(db: AsyncSession, *, token: str) -> InvitationDescription:
+    """Describe a live invitation, or refuse.
+
+    One refusal for every unusable token (unknown, spent, expired), and
+    deliberately so. Distinguishing them would tell a stranger holding a guessed
+    token that they had guessed a real one.
+    """
+    invitation = await db.scalar(
+        select(OrganizationInvitation).where(OrganizationInvitation.token_hash == hash_token(token))
+    )
+    if (
+        invitation is None
+        or invitation.accepted_at is not None
+        or as_utc(invitation.expires_at) <= utc_now()
+        # An invitation from before access was per company names no books, so
+        # there is nothing truthful to put on the welcome page. Refused with the
+        # same words as every other unusable token.
+        or invitation.company_id is None
+    ):
+        raise InvalidInvitationError("invitasjonen er ugyldig eller utløpt")
+
+    inviter_name: str | None = None
+    if invitation.invited_by_user_id is not None:
+        inviter_name = await db.scalar(
+            select(User.full_name).where(User.id == invitation.invited_by_user_id)
+        )
+
+    company_name = await db.scalar(select(Company.name).where(Company.id == invitation.company_id))
+    if company_name is None:
+        # The books were deleted while the invitation was in flight.
+        raise InvalidInvitationError("invitasjonen er ugyldig eller utløpt")
+
+    return InvitationDescription(
+        company_name=company_name,
+        email=invitation.email,
+        role=invitation.role,
+        expires_at=as_utc(invitation.expires_at),
+        inviter_name=inviter_name or None,
+        full_name=invitation.full_name,
+    )
+
+
+async def invitation_matches_email(
+    db: AsyncSession,
+    *,
+    token: str,
+    email: str,
+) -> bool:
+    """Return True iff ``token`` names a live pending invitation for ``email``.
+
+    Used by ``POST /auth/register`` to recognise invited signups that already
+    hold a single-use cryptographic token issued by a company admin for this
+    exact address, without consuming the token or leaking why a token failed.
+    """
+    cleaned_token = token.strip()
+    cleaned_email = normalise_email(email)
+    if not cleaned_token or not cleaned_email:
+        return False
+    invitation = await db.scalar(
+        select(OrganizationInvitation)
+        .join(Company, Company.id == OrganizationInvitation.company_id)
+        .where(OrganizationInvitation.token_hash == hash_token(cleaned_token))
+    )
+    if (
+        invitation is None
+        or invitation.accepted_at is not None
+        or as_utc(invitation.expires_at) <= utc_now()
+    ):
+        return False
+    return secrets.compare_digest(invitation.email, cleaned_email)
+
+
+async def accept_invitation(
+    db: AsyncSession,
+    *,
+    token: str,
+    user: User,
+    require_verified_email: bool = False,
+) -> CompanyMembership:
+    """Turn an invitation token into access to one company for ``user``.
+
+    The signed-in account's email must equal the invited address. An invitation
+    is addressed to a person at an address; honouring a forwarded one for
+    whoever happens to be logged in would make it a bearer credential for
+    reaching somebody's books, which is not what the sender agreed to.
+
+    What it grants is access to the invited company and **nothing else**: no
+    membership of the account, so the invitee cannot set up further companies
+    under somebody else's name, and no sight of the account's other clients.
+    """
+    invitation = await db.scalar(
+        select(OrganizationInvitation).where(OrganizationInvitation.token_hash == hash_token(token))
+    )
+    now = utc_now()
+    if (
+        invitation is None
+        or invitation.accepted_at is not None
+        or as_utc(invitation.expires_at) <= now
+        # See describe_invitation: an invitation with no company names nothing
+        # to give access to.
+        or invitation.company_id is None
+    ):
+        raise InvalidInvitationError("invitasjonen er ugyldig eller utløpt")
+
+    if invitation.email != normalise_email(user.email):
+        raise InvitationEmailMismatchError(
+            "invitasjonen er sendt til en annen e-postadresse enn den du er logget inn med"
+        )
+
+    if require_verified_email and user.email_verified_at is None:
+        privileged = invitation.role in {
+            OrganizationRole.OWNER,
+            OrganizationRole.ADMIN,
+            OrganizationRole.REVISOR,
+        }
+        if privileged or await is_bankid_account(db, user.id):
+            from myntos.domain.identity.errors import EmailVerificationRequiredError
+
+            raise EmailVerificationRequiredError(
+                "bekreft e-postadressen din først (lenken i e-posten fra Myntos) før du tar "
+                "imot denne invitasjonen"
+            )
+
+    invitation.accepted_at = now
+    invitation.accepted_by_user_id = user.id
+
+    membership = await grant_company_access(
+        db, company_id=invitation.company_id, user_id=user.id, role=invitation.role
+    )
+
+    # Link the accepting user to their payroll Employee row if the invitation
+    # named one (and it is still unlinked and in the same company), or, for
+    # ``ansatt`` invitations, if exactly one active unlinked employee row in
+    # this company carries the invited email address.
+    existing_link = await db.scalar(
+        select(Employee.id).where(
+            Employee.company_id == invitation.company_id,
+            Employee.user_id == user.id,
+        )
+    )
+    if existing_link is None:
+        target_emp: Employee | None = None
+        if invitation.employee_id is not None:
+            target_emp = await db.scalar(
+                select(Employee).where(
+                    Employee.id == invitation.employee_id,
+                    Employee.company_id == invitation.company_id,
+                    Employee.user_id.is_(None),
+                )
+            )
+        elif invitation.role is OrganizationRole.EMPLOYEE:
+            matches = list(
+                await db.scalars(
+                    select(Employee).where(
+                        Employee.company_id == invitation.company_id,
+                        Employee.user_id.is_(None),
+                        Employee.is_active.is_(True),
+                        func.lower(Employee.email) == invitation.email,
+                    )
+                )
+            )
+            if len(matches) == 1:
+                target_emp = matches[0]
+        if target_emp is not None:
+            target_emp.user_id = user.id
+            await db.flush()
+
+    return membership

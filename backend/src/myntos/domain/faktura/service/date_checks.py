@@ -281,6 +281,13 @@ async def check_with_books(
             has_vat_or_registered=has_vat_or_reg,
             has_vat_amount=doc_tax > ZERO,
         )
+        from myntos.domain.mva import registration as mva_registration
+
+        threshold_warn = await mva_registration.draft_threshold_warning(
+            db, company=company, document=document, as_of=effective_date
+        )
+        if threshold_warn is not None:
+            found.append(threshold_warn)
     return found
 
 

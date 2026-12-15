@@ -23,7 +23,7 @@ from sqlalchemy.orm import selectinload
 from myntos.domain.arsoppgjor.closing import CLOSING_ACCOUNTS
 from myntos.domain.arsoppgjor.findings import Finding, blocking, feil, merknad
 from myntos.domain.bilag.models import VoucherExplanation
-from myntos.domain.ledger import dimensions, landbruk, period_locks, posting, vatstatus
+from myntos.domain.ledger import dimensions, landbruk, period_locks, posting
 from myntos.domain.ledger import service as ledger_service
 from myntos.domain.ledger.chart import (
     BANK_ACCOUNT,
@@ -67,6 +67,15 @@ from myntos.domain.ledger.models import (
 from myntos.domain.manuelt_bilag.errors import (
     InvalidManualVoucherError,
     ManualVoucherNotFoundError,
+)
+from myntos.domain.manuelt_bilag.tax_codes import (
+    _code_problem as _code_problem,
+)
+from myntos.domain.manuelt_bilag.tax_codes import (
+    usable_tax_codes as usable_tax_codes,
+)
+from myntos.domain.manuelt_bilag.tax_codes import (
+    usable_tax_codes_with_rates as usable_tax_codes_with_rates,
 )
 from myntos.domain.mva.codes import MVA_CODES, CodeKind
 
@@ -467,31 +476,6 @@ def _split(
             )
         )
     return lines
-
-
-def _code_problem(code: str, tax: TaxCode | None, company: Company, day: date) -> str | None:
-    if tax is None:
-        return f"mva-kode {code} finnes ikke for dette selskapet"
-    seed = TAX_CODES_BY_CODE.get(code)
-    if seed is None:
-        return (
-            f"Myntos vet ikke hvordan mva-kode {code} skal føres, og fører den ikke i et "
-            "manuelt bilag"
-        )
-    if seed.vat_only:
-        return (
-            f"mva-kode {code} er mva betalt ved innførsel, der hele beløpet er avgiften. Den føres "
-            "i registeret som «Mva ved innførsel»"
-        )
-    if seed.reverse_charge and not seed.deductible:
-        return (
-            f"mva-kode {code} er omvendt avgiftsplikt uten fradrag, der avgiften blir en kostnad "
-            "på en linje av sin egen. Den føres i registeret"
-        )
-    allowed = vatstatus.allowed_tax_codes_on(company, day)
-    if allowed is not None and code not in allowed:
-        return vatstatus.code_refusal_reason(company, code, day)
-    return None
 
 
 def auto_creatable_known_account(company: Company, account_number: str) -> SeedAccount | None:
@@ -1154,20 +1138,3 @@ async def list_vouchers(db: AsyncSession, *, company: Company, year: int) -> lis
         )
     )
     return await _views(db, company, transactions)
-
-
-async def usable_tax_codes(db: AsyncSession, *, company: Company, on: date) -> list[TaxCode]:
-    """The company's VAT codes a manual voucher dated ``on`` may carry.
-
-    The same rules the review applies, so the page offers nothing the review
-    would refuse (docs/frontend-conventions.md: don't warn where you can decide).
-    """
-    found = list(
-        await db.scalars(
-            select(TaxCode)
-            .where(TaxCode.company_id == company.id)
-            .options(selectinload(TaxCode.rates))
-            .order_by(TaxCode.id)
-        )
-    )
-    return [tax for tax in found if _code_problem(tax.code, tax, company, on) is None]

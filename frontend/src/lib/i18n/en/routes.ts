@@ -134,6 +134,7 @@ export async function loadRouteBundle(pathname: string): Promise<TranslationBund
 
   if (
     path === '/mva/' ||
+    path === '/mva-registrering/' ||
     path === '/mva-justeringer/' ||
     path === '/toll-og-mva/' ||
     path === '/skattemelding/' ||

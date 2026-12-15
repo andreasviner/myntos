@@ -105,11 +105,11 @@ def test_models_produce_valid_ddl() -> None:
 
 
 def test_all_core_model_modules_are_registered() -> None:
-    """Every ``*models.py`` module under ``src/myntos`` must be in ``CORE_MODEL_MODULES``.
+    """Every ``*models.py`` module or ``*models`` package under ``src/myntos`` must be registered.
 
-    Without this check, adding a new domain model file without importing it in
-    ``myntos.db.models`` silently drops its tables from Alembic autogenerate,
-    ``test_ledger_schema``, and deploy-time schema verification.
+    Without this check, adding a new domain model file or package without
+    importing it in ``myntos.db.models`` silently drops its tables from Alembic
+    autogenerate, ``test_ledger_schema``, and deploy-time schema verification.
     """
     src_root = BACKEND_ROOT / "src"
     pkg_root = src_root / "myntos"
@@ -117,6 +117,9 @@ def test_all_core_model_modules_are_registered() -> None:
         ".".join(path.relative_to(src_root).with_suffix("").parts)
         for path in pkg_root.rglob("*models.py")
         if path.name != "models.py" or path.parent != pkg_root / "db"
+    } | {
+        ".".join(path.parent.relative_to(src_root).parts)
+        for path in pkg_root.rglob("*models/__init__.py")
     }
     registered = set(CORE_MODEL_MODULES)
     assert discovered == registered, (
@@ -1140,4 +1143,67 @@ def test_invoice_number_series_digits_separator_migration_defaults_and_downgrade
             )
         ).one()
         assert tuple(row) == (4, "-", 1)
+    engine.dispose()
+
+
+def test_backfill_seeded_tax_rate_valid_from_repairs_stuck_rates() -> None:
+    """Migration p6f7a8b9c036 widens stuck standard rates without guessing pre-2022/custom rows."""
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        _run_until(
+            connection,
+            "p6f7a8b9c036",
+            before=[
+                "INSERT INTO organization (id, name, slug, created_at, name_is_placeholder) "
+                "VALUES (1, 'Konto', 'konto', '2026-12-15 08:00:00', 0)",
+                # Company 1: started in 2027, imported 2026 -> code 11 stuck at 2027-01-01.
+                "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
+                "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
+                "data_sharing, vat_period_type, vat_category, logo_layout, invoice_pdf_style, "
+                "created_at) VALUES "
+                "(1, 1, '910000004', 'Fiken Import AS', 'NO', 'NOK', 1, 0, 'free', 1, 0, 'none', "
+                "'toMaaneder', 'alminnelig', 'side_by_side', 'standard', '2026-12-15 08:00:00')",
+                "INSERT INTO financial_year (id, company_id, year, start_date, end_date) VALUES "
+                "(1, 1, 2026, '2026-01-01', '2026-12-31'), "
+                "(2, 1, 2027, '2027-01-01', '2027-12-31')",
+                "INSERT INTO tax_code (id, company_id, code, description, standard_tax_code, "
+                "is_reportable) VALUES "
+                "(10, 1, '11', 'Inngående mva, middels sats (15 %)', '11', 1), "
+                "(11, 1, '1', 'Inngående mva, høy sats (25 %)', '1', 1)",
+                "INSERT INTO tax_rate (id, tax_code_id, valid_from, valid_to, rate) VALUES "
+                "(100, 10, '2027-01-01', NULL, 0.150000), "
+                # Code 1 has a historical custom interval ending 2026-07-01 -> must not collide.
+                "(101, 11, '2025-01-01', '2026-07-01', 0.200000), "
+                "(102, 11, '2026-07-01', NULL, 0.250000)",
+                # Company 2: started 2026, imported 2020 -> code 0 to 2020, code 11 clamps to 2022.
+                "INSERT INTO company (id, organization_id, orgnr, name, country, currency_code, "
+                "vat_registered, in_foretaksregisteret, plan, ki_enabled, agent_access_enabled, "
+                "data_sharing, vat_period_type, vat_category, logo_layout, invoice_pdf_style, "
+                "created_at) VALUES "
+                "(2, 1, '910000012', 'Historisk AS', 'NO', 'NOK', 1, 0, 'free', 1, 0, 'none', "
+                "'toMaaneder', 'alminnelig', 'side_by_side', 'standard', '2026-12-15 08:00:00')",
+                "INSERT INTO financial_year (id, company_id, year, start_date, end_date) VALUES "
+                "(3, 2, 2020, '2020-01-01', '2020-12-31'), "
+                "(4, 2, 2026, '2026-01-01', '2026-12-31')",
+                "INSERT INTO tax_code (id, company_id, code, description, standard_tax_code, "
+                "is_reportable) VALUES "
+                "(20, 2, '0', 'Ingen merverdiavgiftsbehandling', '0', 0), "
+                "(21, 2, '11', 'Inngående mva, middels sats (15 %)', '11', 1)",
+                "INSERT INTO tax_rate (id, tax_code_id, valid_from, valid_to, rate) VALUES "
+                "(200, 20, '2026-01-01', NULL, 0.000000), "
+                "(201, 21, '2026-01-01', NULL, 0.150000)",
+            ],
+        )
+
+        rows = {
+            int(rate_id): str(valid_from)
+            for rate_id, valid_from in connection.execute(
+                sa.text("SELECT id, valid_from FROM tax_rate WHERE id IN (100, 101, 102, 200, 201)")
+            ).fetchall()
+        }
+        assert rows[100] == "2026-01-01"
+        assert rows[101] == "2025-01-01"
+        assert rows[102] == "2026-07-01"
+        assert rows[200] == "2020-01-01"
+        assert rows[201] == "2022-01-01"
     engine.dispose()

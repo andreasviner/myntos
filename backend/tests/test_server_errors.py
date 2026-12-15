@@ -1017,3 +1017,38 @@ def test_client_error_route_drops_anonymous_document_line_one_injections(
             "code": None,
         }
     ]
+
+
+def test_unexpected_write_domain_error_on_get_route_is_recorded_at_error(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Write/posting 4xx domain errors escaping GET routes reach /drift/; POST stays WARNING."""
+    app: FastAPI = client.app  # type: ignore[assignment]
+    from myntos.domain.ledger.posting import TaxRateNotFoundError
+
+    @app.get("/api/v1/companies/{company_id}/_test_read_tax_rate_bug")
+    async def read_tax_bug(company_id: int) -> None:
+        raise TaxRateNotFoundError(f"missing rate for {NAME} ({company_id})")
+
+    @app.post("/api/v1/companies/{company_id}/_test_post_tax_rate_refusal")
+    async def post_tax_refusal(company_id: int) -> None:
+        raise TaxRateNotFoundError(f"missing rate for {NAME} ({company_id})")
+
+    RECORDER.take()
+    with caplog.at_level(logging.WARNING, logger="myntos.api.errors"):
+        refused = client.post(
+            "/api/v1/companies/4711/_test_post_tax_rate_refusal",
+            headers={"Origin": TEST_ORIGIN},
+        )
+    assert refused.status_code == 422
+    assert RECORDER.take() == []
+    assert "handled 422 refusal (tax_rate_not_found)" in caplog.text
+
+    broken_read = client.get("/api/v1/companies/4711/_test_read_tax_rate_bug")
+    assert broken_read.status_code == 422
+    [kept] = RECORDER.take()
+    assert kept.route == "GET /api/v1/companies/{company_id}/_test_read_tax_rate_bug"
+    assert kept.exception == "myntos.domain.ledger.posting.TaxRateNotFoundError"
+    assert kept.template == "unexpected %d error (%s) on read route %s"
+    assert "4711" not in _kept(kept)
+    assert NAME not in _kept(kept)

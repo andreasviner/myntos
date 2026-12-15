@@ -26,6 +26,7 @@ export * from './api/cashflow';
 export * from './api/bilag_ai';
 export * from './api/reports';
 export * from './api/mva';
+export * from './api/mva_registrering';
 export * from './api/skatt';
 export * from './api/aksjonaer_aarsregnskap';
 export * from './api/bank';

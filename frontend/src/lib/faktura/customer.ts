@@ -23,6 +23,7 @@ import {
 import { t } from '../i18n';
 import type { FillableField } from '../invoice-proposal';
 import { blank, kidWanted, setChecked, setField, value } from './dom';
+import { syncBuyerContactSuggestions, syncContactChipActiveState } from './buyer_contacts';
 import { ORGNR_HINT, describe, digitsOf } from './labels';
 import type { BuyerOptionItem, FakturaContext } from './state';
 
@@ -235,15 +236,17 @@ export function updateBuyerContext(ctx: FakturaContext): void {
   ctx.dom.buyerEditBtn.setAttribute('aria-expanded', String(ctx.state.buyerEditOpen));
   ctx.dom.buyerEditBtn.textContent = ctx.state.buyerEditOpen ? t('Lukk', 'Close') : t('Endre', 'Edit');
 
-  const refHint = el('#buyer-reference-hint');
   const refRequired = party?.reference_required === true;
-  refHint.textContent = refRequired
+  show(ctx.dom.buyerRefOptional, !refRequired);
+  ctx.dom.buyerRefHint.textContent = refRequired
     ? t(
         'Kunden krever referanse. Fakturaen kan ikke utstedes uten.',
         'This customer requires a reference. The invoice cannot be issued without one.',
       )
     : '';
-  show(refHint, refRequired);
+  show(ctx.dom.buyerRefHint, refRequired);
+  syncBuyerContactSuggestions(ctx, party?.id ?? null);
+  syncContactChipActiveState(ctx);
 
   if (ctx.dom.partyNote.dataset.saveError !== 'true') {
     if (party !== null && !status.complete) {
@@ -679,4 +682,10 @@ export function bindCustomerEvents(ctx: FakturaContext): void {
   wireBuyerLookup(ctx);
 
   wireBuyerCombobox(ctx);
+
+  for (const kind of ['input', 'change']) {
+    ctx.dom.buyerRefInput.addEventListener(kind, () => {
+      syncContactChipActiveState(ctx);
+    });
+  }
 }
