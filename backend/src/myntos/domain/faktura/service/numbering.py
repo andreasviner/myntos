@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -125,12 +124,14 @@ def _highest_issued_in_mode(
             and _unseparated_year_sequence(num, doc_date, year_series_by_year) is None
         ]
         return max(parsed) if parsed else None
-    hyphen_pattern = re.compile(rf"^{year}-(\d+)$")
+    prefix = f"{int(year)}-"
     parsed_year: list[int] = []
     for num, doc_date in issued_docs:
-        if (m := hyphen_pattern.match(num)) is not None:
-            parsed_year.append(int(m.group(1)))
-            continue
+        if num.startswith(prefix):
+            suffix = num[len(prefix) :]
+            if suffix.isascii() and suffix.isdigit():
+                parsed_year.append(int(suffix))
+                continue
         unsep = _unseparated_year_sequence(num, doc_date, year_series_by_year)
         if unsep is not None and unsep[0] == year:
             parsed_year.append(unsep[1])

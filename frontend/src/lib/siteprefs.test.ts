@@ -629,6 +629,41 @@ const astroSources = import.meta.glob<string>('../{layouts,pages,components}/**/
   eager: true,
 });
 
+function extractScriptBodies(source: string): string[] {
+  const bodies: string[] = [];
+  const lower = source.toLowerCase();
+  let cursor = 0;
+  while (cursor < source.length) {
+    const start = lower.indexOf('<script', cursor);
+    if (start === -1) break;
+    const afterOpen = lower[start + 7] ?? '';
+    if (afterOpen !== '>' && !/\s/.test(afterOpen) && afterOpen !== '/') {
+      cursor = start + 7;
+      continue;
+    }
+    const openEnd = source.indexOf('>', start + 7);
+    if (openEnd === -1) break;
+    let closePos = openEnd + 1;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (closePos < lower.length) {
+      const idx = lower.indexOf('</script', closePos);
+      if (idx === -1) break;
+      const afterClose = lower[idx + 8] ?? '';
+      if (afterClose === '>' || /\s/.test(afterClose) || afterClose === '/') {
+        closeStart = idx;
+        closeEnd = source.indexOf('>', idx + 8);
+        break;
+      }
+      closePos = idx + 8;
+    }
+    if (closeStart === -1 || closeEnd === -1) break;
+    bodies.push(source.slice(openEnd + 1, closeStart));
+    cursor = closeEnd + 1;
+  }
+  return bodies;
+}
+
 describe('client script isolation (ad-blocker resilience)', () => {
   it('never statically imports lib/siteprefs from any client <script> block', () => {
     const entries = Object.entries(astroSources);
@@ -640,9 +675,7 @@ describe('client script isolation (ad-blocker resilience)', () => {
     const dynamicCallers: string[] = [];
 
     for (const [file, source] of entries) {
-      const scripts = [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
-      for (const match of scripts) {
-        const body = match[1] ?? '';
+      for (const body of extractScriptBodies(source)) {
         if (staticImport.test(body) || sideEffectImport.test(body)) {
           offenders.push(file);
         }

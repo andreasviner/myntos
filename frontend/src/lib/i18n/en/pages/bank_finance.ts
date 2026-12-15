@@ -2021,7 +2021,8 @@ const PATTERNS: readonly PatternRule[] = [
     },
   },
   {
-    pattern: /^(?:(?:Bokført: |Disponibel: ).+? · )*(?:Koblet til bankkonto .+|Ikke registrert under Selskapet ennå)(?: · Sist synkronisert .+)?$/,
+    pattern:
+      /^(?:(?:Bokført: |Disponibel: )[^·]+ · )*(?:Koblet til bankkonto [^·]+|Ikke registrert under Selskapet ennå)(?: · Sist synkronisert [^·]+)?$/,
     replace: (full) =>
       full
         .split(' · ')

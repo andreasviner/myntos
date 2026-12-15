@@ -88,7 +88,7 @@ async def add_bank_account(
     is_primary: bool = False,
     ocr_enabled: bool = False,
     ocr_kid_format: str = faktura_kid.DEFAULT_KID_FORMAT,
-    ocr_kid_length: int | None | _UnsetType = UNSET,
+    ocr_kid_length: int | _UnsetType | None = UNSET,
     ocr_kid_modulus: str = faktura_kid.DEFAULT_KID_MODULUS,
 ) -> CompanyBankAccount:
     """Add a kontonummer to the company.
@@ -157,7 +157,7 @@ async def update_bank_account(
     is_primary: bool | None = None,
     ocr_enabled: bool | None = None,
     ocr_kid_format: str | None = None,
-    ocr_kid_length: int | None | _UnsetType = UNSET,
+    ocr_kid_length: int | _UnsetType | None = UNSET,
     ocr_kid_modulus: str | None = None,
 ) -> CompanyBankAccount:
     """Correct an account, rename it, update IBAN/BIC, or make it the default.

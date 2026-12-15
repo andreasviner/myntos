@@ -150,6 +150,9 @@ _TWO_MONTH_PATTERN = "|".join(
     )
 )
 _MONTH_TOKEN_RE = re.compile(rf"\b({_ALL_MONTHS_PATTERN})\b", re.IGNORECASE)
+_MONTH_WITH_YEAR_RE = re.compile(
+    rf"(?<!\d\.\s)(?<!\d\s)\b({_ALL_MONTHS_PATTERN})\s+(\d{{4}})\b", re.IGNORECASE
+)
 _DAY_OF_MONTH_PREFIX_RE = re.compile(r"\b\d{1,2}\.?\s*$")
 _SUBMISSION_CLAUSE_RE = re.compile(
     rf"\b(?:levert|innsendt|sendt(?:\s+inn)?|mottatt|fastsatt|opprettet|frist|forfall(?:sdato)?)\b"
@@ -797,13 +800,9 @@ def _extract_dialog_termin_index(
             return best_idx
     elif period_type is PeriodType.MAANED:
         if year is not None:
-            paired = re.search(
-                rf"(?<!\d\.\s)(?<!\d\s)\b({_ALL_MONTHS_PATTERN})\s+{year}\b",
-                period_text,
-                re.IGNORECASE,
-            )
-            if paired is not None:
-                return _MONTH_NAMES[paired.group(1).lower()]
+            for paired in _MONTH_WITH_YEAR_RE.finditer(period_text):
+                if int(paired.group(2)) == year:
+                    return _MONTH_NAMES[paired.group(1).lower()]
         # Match earliest month occurrence in the stripped period phrase (not Jan..Dec dict order),
         # preferring months not preceded by a day-of-month like «10. januar».
         first_any: int | None = None

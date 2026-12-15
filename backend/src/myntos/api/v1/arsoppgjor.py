@@ -94,16 +94,14 @@ def _findings(findings: list[Finding]) -> list[FindingResponse]:
 
 
 def _refused(detail: str, code: str, findings: list[Finding]) -> JSONResponse:
-    # Answered here rather than raised, as the SAF-T download does: what the
-    # person needs is the list, not the first item of it.
-    return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-        content={
-            "detail": localized_error_detail(code, detail),
-            "code": code,
-            "findings": [f.model_dump() for f in _findings(findings)],
-        },
-    )
+    # Answered here rather than raised so the caller gets the whole findings list.
+    msg = detail or "inngående balanse kan ikke føres slik den er. Se funnene"
+    body = {
+        "detail": localized_error_detail(code, msg),
+        "code": code,
+        "findings": [f.model_dump() for f in _findings(findings)],
+    }
+    return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content=body)
 
 
 class OpeningLineRequest(BaseModel):
@@ -470,7 +468,7 @@ async def import_saldobalanse_csv(
             created_by_user_id=user.id,
         )
     except InvalidOpeningBalanceError as error:
-        return _refused(str(error), "invalid_opening_balance", error.findings)
+        return _refused("", "invalid_opening_balance", error.findings)
     att_id, att_name, att_sha = await _archive_opening_pdf(
         db,
         storage,
@@ -700,7 +698,7 @@ async def post_opening(
             created_by_user_id=user.id,
         )
     except InvalidOpeningBalanceError as error:
-        return _refused(str(error), "invalid_opening_balance", error.findings)
+        return _refused("", "invalid_opening_balance", error.findings)
     should_archive = (
         payload.archive_saldobalanse
         or payload.source_filename is not None
@@ -1048,7 +1046,8 @@ async def close_year(
             created_by_user_id=user.id,
         )
     except YearNotClosableError as error:
-        return _refused(str(error), "year_not_closable", error.findings)
+        msg = f"regnskapsåret {payload.aar} kan ikke avsluttes ennå. Se funnene"
+        return _refused(msg, "year_not_closable", error.findings)
     summary = _plan(context.company.id, plan).model_dump()
     summary["closed"] = True
     return CloseYearResponse(**summary, vouchers=[_posted(context.company.id, t) for t in posted])

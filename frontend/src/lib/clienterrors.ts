@@ -262,12 +262,31 @@ function parseRawStackLine(line: string): {
   return null;
 }
 
+function isGoogleTagHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'googletagmanager.com' || host.endsWith('.googletagmanager.com');
+}
+
+function isGoogleTagUrl(rawUrl: string): boolean {
+  const normalized = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
+  try {
+    return isGoogleTagHostname(new URL(normalized).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function lineHasGoogleTagUrl(line: string): boolean {
+  const candidates = line.match(/https?:\/\/[^\s)'"<>]+/gi);
+  return candidates !== null && candidates.some((candidate) => isGoogleTagUrl(candidate));
+}
+
 function isForeignScriptUrl(rawUrl: string, origin: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
   const lower = trimmed.toLowerCase();
   if (IGNORED_URL_SCHEMES.some((scheme) => lower.startsWith(scheme))) return true;
-  if (lower.includes('googletagmanager.com') || lower.includes('siteprefs')) return true;
+  if (isGoogleTagUrl(trimmed) || lower.includes('siteprefs')) return true;
   if (origin && (lower.startsWith('http://') || lower.startsWith('https://'))) {
     try {
       return new URL(trimmed).origin !== origin;
@@ -290,7 +309,7 @@ function hasForeignStackOrigin(stack: string | undefined, origin: string): boole
     const lower = line.toLowerCase();
     if (
       IGNORED_URL_SCHEMES.some((scheme) => scheme !== 'eval' && lower.includes(scheme)) ||
-      lower.includes('googletagmanager.com')
+      lineHasGoogleTagUrl(line)
     ) {
       return true;
     }

@@ -215,7 +215,7 @@ async def update_warehouse(
     warehouse_id: int,
     code: str | _UnsetType = UNSET,
     name: str | _UnsetType = UNSET,
-    address: str | None | _UnsetType = UNSET,
+    address: str | _UnsetType | None = UNSET,
     is_default: bool | _UnsetType = UNSET,
     active: bool | _UnsetType = UNSET,
 ) -> Warehouse:

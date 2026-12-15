@@ -327,7 +327,7 @@ def _sum_decimal_texts(raw_values: list[str]) -> Decimal | None:
 
 def _extract_scope_freight_duty(
     scope: ET.Element, *, skip_tags: frozenset[str]
-) -> Decimal | None | object:
+) -> Decimal | object | None:
     """Extract duty + excise in ``scope`` without double-counting summary vs nested tags.
 
     Returns ``_MISSING`` when no duty/excise tags exist in ``scope``, ``None``

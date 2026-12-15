@@ -68,8 +68,6 @@ def _findings(findings: list[Finding]) -> list[FindingResponse]:
 
 
 def _refused(detail: str, code: str, findings: list[Finding]) -> JSONResponse:
-    # Answered here rather than raised, as the opening balance does: what the
-    # person needs is the whole list, not the first item of it.
     from myntos.api.errors import localized_error_detail
 
     return JSONResponse(
@@ -515,7 +513,8 @@ async def post_count(
             created_by_user_id=user.id,
         )
     except InvalidCountError as error:
-        return _refused(str(error), "invalid_count", error.findings)
+        msg = "tellingen kan ikke føres slik den er. Se funnene"
+        return _refused(msg, "invalid_count", error.findings)
     view = await buskap.year_count(db, company=context.company, year=payload.aar)
     assert view is not None and view.id == stored.id  # noqa: S101 - just stored
     return _count(context.company.id, view)
@@ -797,7 +796,8 @@ async def post_uttak(
             created_by_user_id=user.id,
         )
     except InvalidUttakError as error:
-        return _refused(str(error), "invalid_uttak", error.findings)
+        msg = "uttakene kan ikke føres slik de er. Se funnene"
+        return _refused(msg, "invalid_uttak", error.findings)
     found = await uttak.state(db, company=context.company, year=payload.aar)
     view = next(v for v in found.history if v.id == stored.id)
     return _uttak(context.company.id, view)

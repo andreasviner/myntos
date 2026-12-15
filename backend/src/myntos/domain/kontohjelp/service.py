@@ -39,7 +39,7 @@ MAX_QUERY_TOKENS = 40
 
 _STANDARD_NUMBERS: frozenset[str] = frozenset(a.number for a in STANDARD_ACCOUNTS)
 _NON_WORD_RE = re.compile(r"[^0-9a-zæøå]+")
-_SPACED_THOUSANDS_RE = re.compile(r"(?<=\d)\s+(?=\d{3}\b)")
+_SPACED_THOUSANDS_RE = re.compile(r"(?<=\d) (?=\d{3}\b)")
 
 _UNREGISTERED_VAT_NOTE = (
     "Selskapet er ikke mva-registrert: bruk kode 0 (ingen mva) ved ordinære kjøp og salg. "
@@ -154,7 +154,7 @@ def _fold_norwegian_simple(text: str) -> str:
 
 def _normalize_text(text: str) -> str:
     """Lowercase and collapse spacing inside Norwegian thousand-separated numbers."""
-    lowered = text.lower().strip()
+    lowered = " ".join(text.lower().split())
     return _SPACED_THOUSANDS_RE.sub("", lowered)
 
 

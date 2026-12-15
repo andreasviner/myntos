@@ -196,10 +196,18 @@ def _refused(error: InvalidManualVoucherError) -> JSONResponse:
     # The whole list rather than the first item, as the opening balance answers.
     from myntos.api.errors import localized_error_detail
 
+    is_reversal_reason = (
+        len(error.findings) == 1 and error.findings[0].code == "mangler_begrunnelse"
+    )
+    raw_detail = (
+        "reverseringen må ha en begrunnelse"
+        if is_reversal_reason
+        else "det manuelle bilaget kan ikke føres slik det er. Se funnene"
+    )
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
-            "detail": localized_error_detail("invalid_manual_voucher", str(error)),
+            "detail": localized_error_detail("invalid_manual_voucher", raw_detail),
             "code": "invalid_manual_voucher",
             "findings": [f.model_dump() for f in _findings(error.findings)],
         },
@@ -580,7 +588,10 @@ async def post_manual_vouchers_batch(
                 return JSONResponse(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     content={
-                        "detail": localized_error_detail("invalid_manual_voucher", str(error)),
+                        "detail": localized_error_detail(
+                            "invalid_manual_voucher",
+                            "det manuelle bilaget kan ikke føres slik det er. Se funnene",
+                        ),
                         "code": "invalid_manual_voucher",
                         "failed_index": index,
                         "findings": [f.model_dump(mode="json") for f in _findings(error.findings)],

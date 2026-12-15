@@ -144,26 +144,33 @@ def api_base_url(auth: _OAuth2Credentials | _BasicCredentials | None = None) -> 
     return DEFAULT_BASIC_API_BASE_URL
 
 
+_KNOWN_OAUTH2_ERRORS: dict[str, str] = {
+    "invalid_request": "invalid_request",
+    "invalid_client": "invalid_client",
+    "invalid_grant": "invalid_grant",
+    "unauthorized_client": "unauthorized_client",
+    "unsupported_grant_type": "unsupported_grant_type",
+    "invalid_scope": "invalid_scope",
+    "access_denied": "access_denied",
+    "server_error": "server_error",
+    "temporarily_unavailable": "temporarily_unavailable",
+}
+
+
 def _oauth2_error_summary(response: httpx.Response) -> str:
-    """Standard RFC 6749 error fields from an OAuth2 failure without logging tokens or secrets."""
+    """Return a static RFC 6749 error code from an OAuth2 failure without logging response text."""
     try:
         payload: object = response.json()
     except ValueError:
-        payload = None
+        return "unreadable_body"
     if isinstance(payload, dict):
-        parts: list[str] = []
-        for field in ("error", "error_description", "code", "message"):
-            value = payload.get(field)
-            if isinstance(value, str) and value.strip():
-                parts.append(f"{field}={' '.join(value.split())}")
-        if parts:
-            joined = "; ".join(parts)
-            return joined if len(joined) <= 300 else f"{joined[:299]}…"
-        if payload:
-            keys = ",".join(sorted(str(key) for key in payload)[:20])
-            return f"keys={keys}"
-    content_type = (response.headers.get("content-type") or "unknown").split(";", 1)[0].strip()
-    return f"content_type={content_type} bytes={len(response.content)}"
+        raw_error = payload.get("error")
+        if isinstance(raw_error, str):
+            known = _KNOWN_OAUTH2_ERRORS.get(raw_error.strip().lower())
+            if known is not None:
+                return known
+        return "unknown_error"
+    return "unexpected_body"
 
 
 async def _fetch_oauth2_token(creds: _OAuth2Credentials) -> tuple[str, float]:

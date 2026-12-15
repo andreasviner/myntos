@@ -372,9 +372,9 @@ async def update_document(
     company: Company,
     document_id: int,
     title: str | _Unchanged = UNCHANGED,
-    party_id: int | None | _Unchanged = UNCHANGED,
-    loan_id: int | None | _Unchanged = UNCHANGED,
-    contract_id: int | None | _Unchanged = UNCHANGED,
+    party_id: int | _Unchanged | None = UNCHANGED,
+    loan_id: int | _Unchanged | None = UNCHANGED,
+    contract_id: int | _Unchanged | None = UNCHANGED,
 ) -> CompanyDocument:
     """Rename a document or file it elsewhere. The file itself never changes.
 

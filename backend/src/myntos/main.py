@@ -353,16 +353,7 @@ async def _purge_daily(
             async with sessions()() as db:
                 pruned = await pruning.prune_expired(db)
                 if pruned.total:
-                    logger.info(
-                        "Pruned expired identity rows: oauth=%d government=%d "
-                        "pending_signup=%d totp_challenge=%d biometric_challenge=%d tombstones=%d",
-                        pruned.oauth_attempts,
-                        pruned.government_attempts,
-                        pruned.pending_signups,
-                        pruned.totp_challenges,
-                        pruned.biometric_challenges,
-                        pruned.tombstones,
-                    )
+                    logger.info("Pruned %d expired identity rows", pruned.total)
                 await db.commit()
         except Exception:  # as above: tomorrow again, and the loop goes on
             logger.exception("Could not prune expired identity rows")

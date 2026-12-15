@@ -549,15 +549,12 @@ async def oauth_register_dynamic_client(request: Request, db: DbSession) -> Resp
             token_endpoint_auth_method=payload.token_endpoint_auth_method,
         )
     except InvalidOAuthRequestError as exc:
-        msg = str(exc)
-        oauth_err = (
-            "invalid_redirect_uri" if "redirect_uri" in msg.lower() else "invalid_client_metadata"
-        )
+        is_redir = "redirect_uri" in str(exc).lower()
         return _oauth_error_response(
             status_code=status.HTTP_400_BAD_REQUEST,
-            oauth_error=oauth_err,
+            oauth_error="invalid_redirect_uri" if is_redir else "invalid_client_metadata",
             code=error_code(type(exc)),
-            detail=msg,
+            detail="oppgi minst en gyldig redirect_uri" if is_redir else "ugyldige klientmetadata",
         )
 
     body = DynamicOAuthClientRegistrationResponse(
@@ -876,27 +873,28 @@ async def oauth_token(
                 raise agent_keys.reused_error()
             pair = outcome
     except (InvalidAuthCodeError, InvalidPkceVerifierError, InvalidGrantError) as exc:
+        msg = (
+            "ugyldig PKCE code_verifier"
+            if isinstance(exc, InvalidPkceVerifierError)
+            else "autorisasjonskoden er ugyldig, utløpt eller allerede brukt"
+        )
         return _oauth_error_response(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            oauth_error="invalid_grant",
-            code=error_code(type(exc)),
-            detail=str(exc),
+            status_code=400, oauth_error="invalid_grant", code=error_code(type(exc)), detail=msg
         )
     except OAuthClientNotFoundError as exc:
         return _oauth_error_response(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=400,
             oauth_error="invalid_client",
             code=error_code(type(exc)),
-            detail=str(exc),
+            detail="ukjent eller tilbakekalt OAuth-klient",
         )
     except InvalidOAuthRequestError as exc:
-        msg = str(exc)
-        oauth_err = "invalid_target" if "resource-parameter" in msg else "invalid_request"
+        is_target = "resource-parameter" in str(exc)
         return _oauth_error_response(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            oauth_error=oauth_err,
+            status_code=400,
+            oauth_error="invalid_target" if is_target else "invalid_request",
             code=error_code(type(exc)),
-            detail=msg,
+            detail="ugyldig resource-parameter" if is_target else "ugyldig OAuth-forespørsel",
         )
 
     body = OAuthTokenResponse(
@@ -961,6 +959,20 @@ def _extract_mcp_error_code(reply: dict[str, Any] | None) -> str | None:
     return None
 
 
+def _mcp_token_error(
+    request: Request, exc: InvalidAgentTokenError | NotAnAccessTokenError
+) -> JSONResponse:
+    code = error_code(type(exc))
+    raw = (
+        "dette er ikke en tilgangsnøkkel. Send tilgangsnøkkelen (myntos_at_) i Authorization."
+        if isinstance(exc, NotAnAccessTokenError)
+        else "tilgangsnøkkelen er ukjent eller utløpt."
+    )
+    detail = translate_error_detail(code, raw, language=current_language())
+    headers = {"WWW-Authenticate": _mcp_www_authenticate(request, error="invalid_token")}
+    return JSONResponse(status_code=401, content={"detail": detail, "code": code}, headers=headers)
+
+
 @router.get(
     "/mcp",
     tags=["oauth-mcp"],
@@ -986,13 +998,7 @@ async def mcp_stream_endpoint(request: Request, db: DbSession) -> Response:
     try:
         await agent_keys.resolve_access_token(db, token)
     except (InvalidAgentTokenError, NotAnAccessTokenError) as exc:
-        code = error_code(type(exc))
-        detail = translate_error_detail(code, str(exc), language=current_language())
-        return JSONResponse(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            content={"detail": detail, "code": code},
-            headers={"WWW-Authenticate": _mcp_www_authenticate(request, error="invalid_token")},
-        )
+        return _mcp_token_error(request, exc)
     detail = translate_error_detail(
         "method_not_allowed",
         "MCP-endepunktet bruker POST med JSON-RPC 2.0 og tilbyr ikke GET-SSE-strøm.",
@@ -1039,13 +1045,7 @@ async def mcp_endpoint(request: Request, db: DbSession, post: OutgoingMail) -> R
     try:
         access = await agent_keys.resolve_access_token(db, token)
     except (InvalidAgentTokenError, NotAnAccessTokenError) as exc:
-        code = error_code(type(exc))
-        detail = translate_error_detail(code, str(exc), language=current_language())
-        return JSONResponse(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            content={"detail": detail, "code": code},
-            headers={"WWW-Authenticate": _mcp_www_authenticate(request, error="invalid_token")},
-        )
+        return _mcp_token_error(request, exc)
     db.info[agent_keys.AGENT_KEY_INFO] = access.key.id
     # Enforce per-company mandatory 2FA policy on Remote MCP too (SEC-02).
     company, _ = await ledger_service.get_company_for_user(

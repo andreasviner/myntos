@@ -1812,7 +1812,7 @@ const PATTERNS: readonly PatternRule[] = [
   },
   {
     pattern:
-      /^(?:(?:Forfall |Innsender |Regel: |Direkte forespørsel \(ingen regel\)|Godkjenner: |Krav: ).+? · )+Sendt .+$/,
+      /^(?:(?:(?:Forfall |Innsender |Regel: |Godkjenner: |Krav: )[^·]+|Direkte forespørsel \(ingen regel\)) · )+Sendt [^·]+$/,
     replace: (full) =>
       full
         .split(' · ')

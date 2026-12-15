@@ -126,12 +126,24 @@ def _code(list_name: str, kode: ET.Element) -> Code:
 
 
 @cache
+def _vendored_files() -> dict[tuple[int, str], Path]:
+    """Map every vendored ``{year}_{list_name}.xml.gz`` file without building paths from inputs."""
+    files: dict[tuple[int, str], Path] = {}
+    for candidate in _DIR.glob("*.xml.gz"):
+        stem = candidate.name.removesuffix(".xml.gz")
+        year_str, sep, list_name = stem.partition("_")
+        if sep and year_str.isdigit() and (year := int(year_str)) in YEARS:
+            files[(year, list_name)] = candidate
+    return files
+
+
+@cache
 def codes(year: int, list_name: str) -> tuple[Code, ...]:
     """Every code in one of the year's lists."""
     if year not in YEARS:
         raise CodeListError(f"Myntos har ikke Skatteetatens kodelister for {year}")
-    path = _DIR / f"{year}_{list_name}.xml.gz"
-    if not path.is_file():
+    path = _vendored_files().get((year, list_name))
+    if path is None:
         raise CodeListError(f"kodelisten {list_name} for {year} mangler")
     # The stdlib parser: a vendored file, as in myntos.skattemelding.schema.
     root = ET.fromstring(gzip.decompress(path.read_bytes()))  # noqa: S314

@@ -72,7 +72,6 @@ mark it itself. The server-side import does (:mod:`myntos.saft.move`).
 
 from __future__ import annotations
 
-import os
 import re
 from collections import defaultdict
 from collections.abc import Sequence
@@ -235,7 +234,13 @@ def _shared_name(descriptions: Sequence[str]) -> str:
     """
     if len(set(descriptions)) == 1:
         return descriptions[0]
-    shared = os.path.commonprefix(list(descriptions))
+    first, last = min(descriptions), max(descriptions)
+    prefix_len = 0
+    for ch_a, ch_b in zip(first, last, strict=False):
+        if ch_a != ch_b:
+            break
+        prefix_len += 1
+    shared = first[:prefix_len]
     if not shared.endswith(" ") and " " in shared:
         shared = shared[: shared.rfind(" ")]
     shared = shared.rstrip(" (:-,.;/")

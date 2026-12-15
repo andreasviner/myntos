@@ -166,9 +166,9 @@ async def update_purchase_order(
     supplier_id: int | _UnsetType = UNSET,
     warehouse_id: int | _UnsetType = UNSET,
     order_date: date | _UnsetType = UNSET,
-    expected_date: date | None | _UnsetType = UNSET,
+    expected_date: date | _UnsetType | None = UNSET,
     currency: str | _UnsetType = UNSET,
-    notes: str | None | _UnsetType = UNSET,
+    notes: str | _UnsetType | None = UNSET,
     lines: Sequence[PurchaseOrderLineInput] | _UnsetType = UNSET,
 ) -> PurchaseOrder:
     """Update a purchase order while it is still in status ``utkast``."""

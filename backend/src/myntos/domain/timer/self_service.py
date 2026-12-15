@@ -606,8 +606,8 @@ async def update_self_time_entry(
     billable: bool | timer_service._Unset = timer_service.UNSET,
     activity: str | timer_service._Unset = timer_service.UNSET,
     description: str | timer_service._Unset = timer_service.UNSET,
-    started_at: datetime | None | timer_service._Unset = timer_service.UNSET,
-    ended_at: datetime | None | timer_service._Unset = timer_service.UNSET,
+    started_at: datetime | timer_service._Unset | None = timer_service.UNSET,
+    ended_at: datetime | timer_service._Unset | None = timer_service.UNSET,
     break_minutes: int | timer_service._Unset = timer_service.UNSET,
     entry_kind: str | timer_service._Unset = timer_service.UNSET,
 ) -> TimeEntry:

@@ -71,14 +71,17 @@ function urlPathOf(file) {
   return `/${rel}`;
 }
 
+const HTML_ENTITIES = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&#x27;': "'",
+};
+
 const decode = (text) =>
-  text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'");
+  text.replace(/&(?:amp|lt|gt|quot|#39|#x27);/g, (entity) => HTML_ENTITIES[entity] ?? entity);
 
 function attr(tag, name) {
   const match = tag.match(new RegExp(`\\s${name}="([^"]*)"`));
@@ -89,12 +92,64 @@ function metas(html, key, value) {
   return [...html.matchAll(/<meta\b[^>]*>/g)].map((m) => m[0]).filter((tag) => attr(tag, key) === value);
 }
 
+function stripTagBlock(html, tagName) {
+  const openNeedle = `<${tagName}`;
+  const closeNeedle = `</${tagName}`;
+  let out = html;
+  for (;;) {
+    const lower = out.toLowerCase();
+    let cursor = 0;
+    let rebuilt = '';
+    let removed = false;
+    while (cursor < out.length) {
+      const start = lower.indexOf(openNeedle, cursor);
+      if (start === -1) {
+        rebuilt += out.slice(cursor);
+        break;
+      }
+      const afterOpen = lower[start + openNeedle.length] ?? '';
+      if (afterOpen !== '>' && !/\s/.test(afterOpen) && afterOpen !== '/') {
+        rebuilt += out.slice(cursor, start + openNeedle.length);
+        cursor = start + openNeedle.length;
+        continue;
+      }
+      const openEnd = out.indexOf('>', start + openNeedle.length);
+      if (openEnd === -1) {
+        rebuilt += out.slice(cursor);
+        break;
+      }
+      let closePos = openEnd + 1;
+      let closeEnd = -1;
+      while (closePos < lower.length) {
+        const idx = lower.indexOf(closeNeedle, closePos);
+        if (idx === -1) break;
+        const afterClose = lower[idx + closeNeedle.length] ?? '';
+        if (afterClose === '>' || /\s/.test(afterClose) || afterClose === '/') {
+          closeEnd = out.indexOf('>', idx + closeNeedle.length);
+          break;
+        }
+        closePos = idx + closeNeedle.length;
+      }
+      if (closeEnd === -1) {
+        rebuilt += out.slice(cursor);
+        break;
+      }
+      rebuilt += out.slice(cursor, start);
+      cursor = closeEnd + 1;
+      removed = true;
+    }
+    if (!removed) return rebuilt;
+    out = rebuilt;
+  }
+}
+
 /** The document as a crawler that ignores <template>, <script> and <style> sees it. */
 function visibleMarkup(html) {
-  return html
-    .replace(/<template\b[\s\S]*?<\/template>/g, '')
-    .replace(/<script\b[\s\S]*?<\/script>/g, '')
-    .replace(/<style\b[\s\S]*?<\/style>/g, '');
+  let out = html;
+  for (const tag of ['template', 'script', 'style']) {
+    out = stripTagBlock(out, tag);
+  }
+  return out;
 }
 
 const files = walk(DIST);

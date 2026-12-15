@@ -50,7 +50,7 @@ import json
 import logging
 from datetime import timedelta
 from typing import Any, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -190,13 +190,12 @@ def _unavailable() -> HTTPException:
 
 def _safe_redirect_path(candidate: str | None) -> str | None:
     """Keep only site-relative paths, for the reason auth.py spells out."""
-    if candidate is None:
-        return None
-    if not candidate.startswith("/") or candidate.startswith(("//", "/\\")):
+    if not candidate or not candidate.startswith("/") or candidate.startswith(("//", "/\\")):
         return None
     if "\\" in candidate or any(ord(char) < 0x20 or ord(char) == 0x7F for char in candidate):
         return None
-    return candidate[:512]
+    parsed = urlparse(candidate)
+    return None if (parsed.scheme or parsed.netloc) else candidate[:512]
 
 
 def _frontend_url(path: str) -> str:
@@ -276,8 +275,8 @@ def _failed(marker: str, *, redirect_to: str | None = None) -> RedirectResponse:
     """
     if _is_mobile_redirect(redirect_to):
         return _mobile_failed(marker)
-    path, _, fragment = (redirect_to or DEFAULT_RETURN_PATH).partition("#")
-    # The fragment has to stay last, or the browser keeps it and drops the query.
+    safe_path = _safe_redirect_path(redirect_to) or DEFAULT_RETURN_PATH
+    path, _, fragment = safe_path.partition("#")
     query = "&" if "?" in path else "?"
     target = f"{path}{query}error={marker}" + (f"#{fragment}" if fragment else "")
     return RedirectResponse(_frontend_url(target), status_code=status.HTTP_303_SEE_OTHER)

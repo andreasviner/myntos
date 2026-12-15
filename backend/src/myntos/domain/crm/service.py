@@ -249,11 +249,11 @@ async def update_contact(
     company: Company,
     contact_id: int,
     full_name: str | _UnsetType = UNSET,
-    role_title: str | None | _UnsetType = UNSET,
-    email: str | None | _UnsetType = UNSET,
-    phone: str | None | _UnsetType = UNSET,
+    role_title: str | _UnsetType | None = UNSET,
+    email: str | _UnsetType | None = UNSET,
+    phone: str | _UnsetType | None = UNSET,
     is_primary: bool | _UnsetType = UNSET,
-    notes: str | None | _UnsetType = UNSET,
+    notes: str | _UnsetType | None = UNSET,
 ) -> PartyContact:
     """Update fields on an existing contact person in ``company``."""
     contact = await _get_contact(db, company=company, contact_id=contact_id)
@@ -422,12 +422,12 @@ async def update_deal(
     stage: str | _UnsetType = UNSET,
     value_nok: Decimal | _UnsetType = UNSET,
     probability_percent: int | _UnsetType = UNSET,
-    expected_close_date: date | None | _UnsetType = UNSET,
-    party_id: int | None | _UnsetType = UNSET,
-    contact_id: int | None | _UnsetType = UNSET,
-    quote_id: int | None | _UnsetType = UNSET,
-    lost_reason: str | None | _UnsetType = UNSET,
-    notes: str | None | _UnsetType = UNSET,
+    expected_close_date: date | _UnsetType | None = UNSET,
+    party_id: int | _UnsetType | None = UNSET,
+    contact_id: int | _UnsetType | None = UNSET,
+    quote_id: int | _UnsetType | None = UNSET,
+    lost_reason: str | _UnsetType | None = UNSET,
+    notes: str | _UnsetType | None = UNSET,
 ) -> CrmDeal:
     """Update fields or stage on an existing CRM deal."""
     deal = await _get_deal(db, company=company, deal_id=deal_id)
@@ -679,8 +679,8 @@ async def update_activity(
     activity_id: int,
     activity_kind: str | _UnsetType = UNSET,
     subject: str | _UnsetType = UNSET,
-    body: str | None | _UnsetType = UNSET,
-    due_date: date | None | _UnsetType = UNSET,
+    body: str | _UnsetType | None = UNSET,
+    due_date: date | _UnsetType | None = UNSET,
     completed: bool | _UnsetType = UNSET,
 ) -> CrmActivity:
     """Update an existing CRM activity or toggle its completion status."""

@@ -885,14 +885,14 @@ async def post_depreciation(
             created_by_user_id=user.id,
         )
     except DepreciationNotPostableError as error:
-        # Answered here rather than raised, as the opening balance does: what
-        # the person needs is the list, not the first item of it.
+        # Answered here rather than raised so the caller gets the whole findings list.
         from myntos.api.errors import localized_error_detail
 
+        msg = "avskrivningene kan ikke føres slik registeret står. Se funnene"
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
-                "detail": localized_error_detail("depreciation_not_postable", str(error)),
+                "detail": localized_error_detail("depreciation_not_postable", msg),
                 "code": "depreciation_not_postable",
                 "findings": [f.model_dump() for f in _findings(error.findings)],
             },

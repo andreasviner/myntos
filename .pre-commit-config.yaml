@@ -23,23 +23,25 @@ repos:
     hooks:
       - id: gitleaks
 
-  # Python lint + format (backend only)
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.12.5
-    hooks:
-      - id: ruff
-        args: [--fix]
-        files: ^backend/
-      - id: ruff-format
-        files: ^backend/
-
-  # Supply-chain & CI config guardrails (dependabot.yml grouping/ignores,
-  # Dockerfile/Actions SHA pins, and .gitleaks.toml v8.24 structure)
+  # Python lint + format + supply-chain guardrails using the exact versions
+  # locked in backend/uv.lock so pre-commit and CI never drift.
   - repo: local
     hooks:
+      - id: ruff-check
+        name: ruff check (backend)
+        entry: uv run --project backend ruff check --fix
+        language: system
+        types_or: [python, pyi]
+        files: ^backend/
+      - id: ruff-format
+        name: ruff format (backend)
+        entry: uv run --project backend ruff format
+        language: system
+        types_or: [python, pyi]
+        files: ^backend/
       - id: ci-supply-chain
         name: Validate dependabot.yml, workflow/Dockerfile pins, and .gitleaks.toml
         entry: uv run --directory backend pytest -q -n 0 tests/test_ci_supply_chain.py
         language: system
         pass_filenames: false
-        files: ^(\.github/dependabot\.yml|\.github/workflows/.*\.ya?ml|\.gitleaks\.toml|(backend|frontend)/Dockerfile|backend/tests/test_ci_supply_chain\.py)$
+        files: ^(\.github/dependabot\.yml|\.github/workflows/.*\.ya?ml|\.gitleaks\.toml|\.pre-commit-config\.yaml|(backend|frontend)/Dockerfile|backend/tests/test_ci_supply_chain\.py)$

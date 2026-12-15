@@ -10,6 +10,7 @@ Gitleaks checks.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import tomllib
@@ -21,7 +22,13 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEPENDABOT_PATH = REPO_ROOT / ".github" / "dependabot.yml"
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 CODEQL_WORKFLOW_PATH = WORKFLOWS_DIR / "codeql.yml"
+PRE_COMMIT_PATH = REPO_ROOT / ".pre-commit-config.yaml"
 GITLEAKS_PATH = REPO_ROOT / ".gitleaks.toml"
+PORTAL_PACKAGE_JSONS = (
+    REPO_ROOT / "frontend" / "package.json",
+    REPO_ROOT / "ansatt" / "package.json",
+    REPO_ROOT / "timelister" / "package.json",
+)
 DOCKERFILES = (
     REPO_ROOT / "backend" / "Dockerfile",
     REPO_ROOT / "frontend" / "Dockerfile",
@@ -238,3 +245,37 @@ def test_gitleaks_config_uses_v824_singular_allowlist() -> None:
     assert not any("backend/src" in str(p) or "backend/tests" in str(p) for p in paths), (
         "Never allowlist broad source/test directories in .gitleaks.toml"
     )
+
+
+def test_pre_commit_uses_locked_ruff_and_runs_supply_chain_gate() -> None:
+    """Keep pre-commit's ruff aligned with backend/uv.lock and run supply-chain checks."""
+    assert PRE_COMMIT_PATH.is_file(), f"Missing {PRE_COMMIT_PATH}"
+    parsed = yaml.safe_load(PRE_COMMIT_PATH.read_text(encoding="utf-8"))
+    assert isinstance(parsed, dict)
+    repos = parsed.get("repos")
+    assert isinstance(repos, list)
+
+    external_repos = {str(r.get("repo", "")) for r in repos if isinstance(r, dict)}
+    assert "https://github.com/astral-sh/ruff-pre-commit" not in external_repos, (
+        "Run ruff via the local uv-locked backend venv instead of a drifting ruff-pre-commit rev"
+    )
+
+    hook_ids = {
+        str(h.get("id"))
+        for r in repos
+        if isinstance(r, dict)
+        for h in (r.get("hooks") or [])
+        if isinstance(h, dict)
+    }
+    assert {"gitleaks", "ruff-check", "ruff-format", "ci-supply-chain"} <= hook_ids
+
+
+def test_all_three_portals_pin_the_same_astro_version() -> None:
+    """Keep frontend, ansatt, and timelister on the same Astro release to avoid lockfile drift."""
+    versions: dict[str, str] = {}
+    for pkg_path in PORTAL_PACKAGE_JSONS:
+        data = json.loads(pkg_path.read_text(encoding="utf-8"))
+        astro_ver = data.get("dependencies", {}).get("astro")
+        assert isinstance(astro_ver, str) and astro_ver, f"Missing astro in {pkg_path}"
+        versions[pkg_path.parent.name] = astro_ver
+    assert len(set(versions.values())) == 1, f"Astro version mismatch across portals: {versions}"

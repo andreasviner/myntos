@@ -174,10 +174,66 @@ function applySecurityHeaders(
   }
 }
 
+const GOOGLE_TAG_ATTR_RES = [
+  /\bdata-myntos-google-tag-init\b/,
+  /\bdata-myntos-google-tag\b/,
+] as const;
+
 function stripGoogleTagFallback(html: string): string {
-  return html
-    .replace(/<script\b[^>]*\bdata-myntos-google-tag-init\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<script\b[^>]*\bdata-myntos-google-tag\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  // Linear fixed-point scanner (no HTML tag regexes) used only outside Cloudflare
+  // workerd; production strips tags via Cloudflare HTMLRewriter.
+  let out = html;
+  for (;;) {
+    const lower = out.toLowerCase();
+    let cursor = 0;
+    let rebuilt = '';
+    let removed = false;
+    while (cursor < out.length) {
+      const start = lower.indexOf('<script', cursor);
+      if (start === -1) {
+        rebuilt += out.slice(cursor);
+        break;
+      }
+      const afterOpen = lower[start + 7] ?? '';
+      if (afterOpen !== '>' && !/\s/.test(afterOpen) && afterOpen !== '/') {
+        rebuilt += out.slice(cursor, start + 7);
+        cursor = start + 7;
+        continue;
+      }
+      const openEnd = out.indexOf('>', start + 7);
+      if (openEnd === -1) {
+        rebuilt += out.slice(cursor);
+        break;
+      }
+      const openTagLower = lower.slice(start, openEnd + 1);
+      if (!GOOGLE_TAG_ATTR_RES.some((re) => re.test(openTagLower))) {
+        rebuilt += out.slice(cursor, openEnd + 1);
+        cursor = openEnd + 1;
+        continue;
+      }
+      let closePos = openEnd + 1;
+      let closeEnd = -1;
+      while (closePos < lower.length) {
+        const idx = lower.indexOf('</script', closePos);
+        if (idx === -1) break;
+        const afterClose = lower[idx + 8] ?? '';
+        if (afterClose === '>' || /\s/.test(afterClose) || afterClose === '/') {
+          closeEnd = out.indexOf('>', idx + 8);
+          break;
+        }
+        closePos = idx + 8;
+      }
+      if (closeEnd === -1) {
+        rebuilt += out.slice(cursor);
+        break;
+      }
+      rebuilt += out.slice(cursor, start);
+      cursor = closeEnd + 1;
+      removed = true;
+    }
+    if (!removed) return rebuilt;
+    out = rebuilt;
+  }
 }
 
 async function stripGoogleTagFromResponse(response: Response): Promise<Response> {

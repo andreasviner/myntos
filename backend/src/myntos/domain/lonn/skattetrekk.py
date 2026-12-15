@@ -156,6 +156,9 @@ _PARAMS_BY_YEAR: dict[int, TaxYearParams] = {
 }
 
 SUPPORTED_TAX_YEARS: tuple[int, ...] = tuple(sorted(_PARAMS_BY_YEAR))
+_MONTHLY_TABLE_PATHS: dict[int, Path] = {
+    year: _DATA_DIR / f"trekktabeller_{year}.txt.xz" for year in _PARAMS_BY_YEAR
+}
 
 
 def _supported_years_label() -> str:
@@ -238,8 +241,8 @@ def _load_monthly_tables(year: int) -> dict[str, _MonthlyTaxTable]:
     """Load Skatteetaten's official monthly wage withholding tables for ``year``."""
     # Validate year first so unsupported years always produce a clear domain error.
     tax_params(year)
-    path = _DATA_DIR / f"trekktabeller_{year}.txt.xz"
-    if not path.is_file():
+    path = _MONTHLY_TABLE_PATHS.get(year)
+    if path is None or not path.is_file():
         raise InvalidPayrollDataError(
             f"skattesatser og trekktabeller for inntektsåret {year} er ikke lagt inn "
             f"(støttede år: {_supported_years_label()})."

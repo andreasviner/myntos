@@ -477,8 +477,8 @@ async def update_shift(
     *,
     company: Company,
     shift_id: int,
-    employee_id: int | None | _UnsetType = UNSET,
-    dimension_value_id: int | None | _UnsetType = UNSET,
+    employee_id: int | _UnsetType | None = UNSET,
+    dimension_value_id: int | _UnsetType | None = UNSET,
     shift_date: date | _UnsetType = UNSET,
     start_time: str | _UnsetType = UNSET,
     end_time: str | _UnsetType = UNSET,
@@ -487,7 +487,7 @@ async def update_shift(
     role_label: str | _UnsetType = UNSET,
     hourly_cost_estimate: Decimal | _UnsetType = UNSET,
     status_value: str | _UnsetType = UNSET,
-    notes: str | None | _UnsetType = UNSET,
+    notes: str | _UnsetType | None = UNSET,
 ) -> WorkShift:
     """Update fields on an existing work shift."""
     shift = await _get_shift(db, company=company, shift_id=shift_id)

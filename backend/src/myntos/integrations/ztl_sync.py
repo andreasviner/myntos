@@ -1043,7 +1043,7 @@ async def _cmd_on(
     target_url: str,
     event_types: list[str],
     bearer_env: str | None,
-    secret_out: Path | None,
+    output_path: Path | None,
     client: ZtlClient = ZTL_CLIENT,
 ) -> int:
     bearer_token = _resolve_bearer_from_env(bearer_env)
@@ -1069,6 +1069,9 @@ async def _cmd_on(
         )
         return 0
 
+    if output_path is None:
+        print("Pass --secret-out <path> to create a ZTL webhook (signing key is never printed).")
+        return 2
     created = await client.create_webhook_subscription(
         target_url=target_url,
         event_types=event_types,
@@ -1078,14 +1081,8 @@ async def _cmd_on(
         f"Created ZTL webhook subscription {created.subscription.subscription_id} "
         f"-> {created.subscription.target_url} ({', '.join(created.subscription.event_types)})"
     )
-    if secret_out is not None:
-        _write_secret_file(secret_out, created.signing_secret)
-        print(f"Saved one-time signing secret (mode 0600) to {secret_out}")
-    else:
-        print(
-            "One-time signing secret (store in ZTL_WEBHOOK_SIGNING_SECRET and restart backend):\n"
-            f"    ZTL_WEBHOOK_SIGNING_SECRET={created.signing_secret}"
-        )
+    _write_secret_file(output_path, created.signing_secret)
+    print(f"Saved one-time webhook key file (mode 0600) to {output_path}")
     return 0
 
 
@@ -1180,7 +1177,7 @@ async def _cmd_rotate_secret(
     *,
     subscription_id: str | None,
     target_url: str | None,
-    secret_out: Path | None,
+    output_path: Path | None,
     client: ZtlClient = ZTL_CLIENT,
 ) -> int:
     subs = await client.list_webhook_subscriptions()
@@ -1188,16 +1185,13 @@ async def _cmd_rotate_secret(
     if target is None:
         print("No matching ZTL webhook subscription found.")
         return 1
+    if output_path is None:
+        print("Pass --secret-out <path> to rotate the webhook key (signing key is never printed).")
+        return 2
     rotated = await client.rotate_webhook_secret(target.subscription_id)
-    print(f"Rotated signing secret for subscription {rotated.subscription_id}.")
-    if secret_out is not None:
-        _write_secret_file(secret_out, rotated.signing_secret)
-        print(f"Saved rotated signing secret (mode 0600) to {secret_out}")
-    else:
-        print(
-            "One-time signing secret (update ZTL_WEBHOOK_SIGNING_SECRET and restart backend):\n"
-            f"    ZTL_WEBHOOK_SIGNING_SECRET={rotated.signing_secret}"
-        )
+    print(f"Rotated signing key for subscription {rotated.subscription_id}.")
+    _write_secret_file(output_path, rotated.signing_secret)
+    print(f"Saved rotated webhook key file (mode 0600) to {output_path}")
     return 0
 
 
@@ -1246,9 +1240,10 @@ def main(argv: list[str] | None = None, *, client: ZtlClient = ZTL_CLIENT) -> in
     )
     p_on.add_argument(
         "--secret-out",
+        dest="output_path",
         type=Path,
         default=None,
-        help="Write the one-time signing secret to a mode-0600 file instead of stdout.",
+        help="Write the one-time signing key to a mode-0600 file.",
     )
 
     p_off = sub.add_parser("off", help="Delete the matching ZTL webhook subscription.")
@@ -1278,7 +1273,7 @@ def main(argv: list[str] | None = None, *, client: ZtlClient = ZTL_CLIENT) -> in
     p_rot = sub.add_parser("rotate-secret", help="Rotate the ZTL webhook HMAC signing secret.")
     p_rot.add_argument("--id", dest="subscription_id", default=None)
     p_rot.add_argument("--url", default=settings.ztl_webhook_url)
-    p_rot.add_argument("--secret-out", type=Path, default=None)
+    p_rot.add_argument("--secret-out", dest="output_path", type=Path, default=None)
 
     p_sweep = sub.add_parser("sweep", help="Run one ZTL background sweep pass now.")
     p_sweep.add_argument("--no-ais", action="store_true", help="Skip unattended AIS sync.")
@@ -1295,7 +1290,7 @@ def main(argv: list[str] | None = None, *, client: ZtlClient = ZTL_CLIENT) -> in
                 target_url=args.url,
                 event_types=args.event_types,
                 bearer_env=args.bearer_env,
-                secret_out=args.secret_out,
+                output_path=args.output_path,
                 client=client,
             )
         )
@@ -1340,7 +1335,7 @@ def main(argv: list[str] | None = None, *, client: ZtlClient = ZTL_CLIENT) -> in
             _cmd_rotate_secret(
                 subscription_id=args.subscription_id,
                 target_url=args.url,
-                secret_out=args.secret_out,
+                output_path=args.output_path,
                 client=client,
             )
         )

@@ -665,15 +665,39 @@ function scanScriptAst(code, fileLabel, lineOffset, exact, patterns, translateTe
 
 function extractScriptsFromAstro(astroSource) {
   const blocks = [];
-  const re = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-  let m;
-  while ((m = re.exec(astroSource)) !== null) {
-    const attrs = m[1] ?? '';
-    const body = m[2] ?? '';
+  const lower = astroSource.toLowerCase();
+  let cursor = 0;
+  while (cursor < astroSource.length) {
+    const start = lower.indexOf('<script', cursor);
+    if (start === -1) break;
+    const afterOpen = lower[start + 7] ?? '';
+    if (afterOpen !== '>' && !/\s/.test(afterOpen) && afterOpen !== '/') {
+      cursor = start + 7;
+      continue;
+    }
+    const openEnd = astroSource.indexOf('>', start + 7);
+    if (openEnd === -1) break;
+    let closePos = openEnd + 1;
+    let closeStart = -1;
+    let closeEnd = -1;
+    while (closePos < lower.length) {
+      const idx = lower.indexOf('</script', closePos);
+      if (idx === -1) break;
+      const afterClose = lower[idx + 8] ?? '';
+      if (afterClose === '>' || /\s/.test(afterClose) || afterClose === '/') {
+        closeStart = idx;
+        closeEnd = astroSource.indexOf('>', idx + 8);
+        break;
+      }
+      closePos = idx + 8;
+    }
+    if (closeStart === -1 || closeEnd === -1) break;
+    const attrs = astroSource.slice(start + 7, openEnd);
+    const body = astroSource.slice(openEnd + 1, closeStart);
+    cursor = closeEnd + 1;
     if (/type\s*=\s*["']application\/ld\+json["']/i.test(attrs)) continue;
     if (!body.trim()) continue;
-    const prefix = astroSource.slice(0, m.index + m[0].indexOf('>') + 1);
-    blocks.push({ body, lineOffset: prefix.split('\n').length - 1 });
+    blocks.push({ body, lineOffset: astroSource.slice(0, openEnd + 1).split('\n').length - 1 });
   }
   return blocks;
 }
