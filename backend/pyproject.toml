@@ -11,7 +11,7 @@ dependencies = [
     # BaseHTTPMiddleware task lifecycle around DbSession + idempotency.
     "fastapi>=0.115,<0.140",
     "starlette>=1.0,<1.4",
-    "anyio>=4.0,<4.15",
+    "anyio>=4.0,<4.17",
     "uvicorn[standard]>=0.30",
     # [email] pulls in email-validator, which backs pydantic's EmailStr, used
     # on every endpoint that accepts an address.
